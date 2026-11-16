@@ -104,6 +104,7 @@
         },
         {
           "id": "UI01.project-tree",
+          "originalGuiResearch": "docs/analysis/original-gui/ui-01-project-tree-docking.md",
           "group": "UI01",
           "expectation": "Project folder with two levels per component: file then internal component. +/- or file double-click expands. Internal component double-click opens its editor; active component highlighted.",
           "references": [
@@ -345,6 +346,7 @@
         },
         {
           "id": "UI01.file-toolbar",
+          "originalGuiResearch": "docs/analysis/original-gui/ui-01-toolbar-docking-followup.md",
           "group": "UI01",
           "expectation": "New/Open Project/Insert Files/Save Project/Save File; Save File disabled when no component editor open; tile controls.",
           "references": [
@@ -2560,6 +2562,9 @@
         {
           "id": "UI02.timeline-timed-strips",
           "originalGuiResearch": "docs/analysis/original-gui/seg-04-track-headers.md",
+          "originalGuiResearchFollowups": [
+            "docs/analysis/original-gui/seg-03-04-rulers-track-selectors.md"
+          ],
           "baselineKind": "Original Help anddiagram;dynamic original blocked",
           "references": [
             {
@@ -2719,6 +2724,9 @@
         {
           "id": "UI02.timeline-keyboard-history",
           "originalGuiResearch": "docs/analysis/original-gui/seg-05-clipboard-history.md",
+          "originalGuiResearchFollowups": [
+            "docs/analysis/original-gui/seg-05-edit-position-insert.md"
+          ],
           "title": "Owned Segment Timeline keyboard history/document focus",
           "referenceBasis": [
             {
@@ -3851,6 +3859,9 @@
         {
           "id": "UI02.priority-17",
           "originalGuiResearch": "docs/analysis/original-gui/seg-07-note-gestures.md",
+          "originalGuiResearchFollowups": [
+            "docs/analysis/original-gui/seg-07-note-velocity-audition.md"
+          ],
           "group": "UI02",
           "phase": "SSP04",
           "screenshotNumber": 17,

@@ -165,7 +165,7 @@ Repeat 0 で **Segment Length > Clocktime** を選び、0分8秒0ミリ秒で確
 
 Windows の既定出力を WASAPI ループバックで記録した。48 kHz、ステレオ、32-bit float。5 ms刻みで立ち上がりを探し、60 msの窓で各音の基音を照合した。末尾2音の予定時刻前後のピークは、4小節相当の自然終了5条件で最大0.000065、5小節の対照条件では0.046〜0.047。録音の時刻エラーは全条件0。各録音に1件の不連続フラグがあり、いずれも再生操作より前だった。 [解析コード](../../../work/original-gui/SEG-10-extra-bar-playback/20261112T092438914057Z/measure.py) · [録音ごとの発音時刻とピーク](../../../work/original-gui/SEG-10-extra-bar-playback/20261112T092438914057Z/playback-measurements.json)
 
-原版ヘルプは、末尾の追加小節の音は Segment が自然終了するときに鳴ると説明している。今回の Sequence では、4小節で自然終了した5条件の録音に末尾2音はなく、本体の第5小節に含めた対照条件で2音を確認した。確認した再生入口は **Play From Start**。Pattern Part、別 Segment からの切替、Runtime の再生は追試範囲。 [原版ヘルプの Extra Measures](../../../../../work/analysis/original-manual-session/20261010T031624075Z/help-extracted/htm/extrameasures.htm)
+原版ヘルプは、末尾の追加小節の音は Segment が自然終了するときに鳴ると説明している。今回の Sequence では、4小節で自然終了した5条件の録音に末尾2音はなく、本体の第5小節に含めた対照条件で2音を確認した。確認した再生入口は **Play From Start**。後続の試験では、内蔵 Pattern Part の自然終了時に末尾音を確認し、別 Segment からの直接 Transition では切替位置によるピックアップ音の差を測った。Runtime ファイルの保存値を照合し、外部ホストでの再生は追試範囲。 [Pattern Part の再生と Runtime 保存](seg-10-pattern-extra-runtime.md) · [直接 Transition の録音](seg-10-transition-pickup.md) [原版ヘルプの Extra Measures](../../../../../work/analysis/original-manual-session/20261010T031624075Z/help-extracted/htm/extrameasures.htm)
 
 | 条件 | Repeat | 音楽長 | 音楽ループの開始〜終了 | 参照時刻長 |
 | --- | ---: | ---: | --- | ---: |

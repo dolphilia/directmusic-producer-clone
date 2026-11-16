@@ -67,7 +67,7 @@ DirectMusic Producer 5.3.0.900 の調査用コピーで、FarmGame の **Ocarina
 | 1.500秒 | 1.694秒 | 687 Hz が続いて減衰 | 1.690秒の窓から1,134 Hzを検出 |
 | 1.750秒 | 2.214秒 | 687 Hz が続いて減衰 | 2.215秒の窓から1,134 Hzを検出 |
 
-終端の計算値から10〜120 ms後の1,134 Hzの最大振幅は、1.500秒のノートで Forward **0.000149**、Loop and Release **0.020505**。1.750秒ではそれぞれ **0.000030**、**0.001650**。長い2音では Note Off の後も次のループ終端までは687 Hzが続き、Loop and Release でのみ終端側の成分が上の基準を満たした。録音から確認したのはこの PCM と Volume Release 1.200秒の組み合わせ。短いノートの終端以降と、聞こえるレベルで終端まで鳴り切る条件は未確認。 [試験波形・Forward](../../../work/original-gui/SEG-14-dls-note-release/20261112T034510468273Z/captures/probe-forward/output.wav) · [試験波形・Loop and Release](../../../work/original-gui/SEG-14-dls-note-release/20261112T034510468273Z/captures/probe-release/output.wav)
+終端の計算値から10〜120 ms後の1,134 Hzの最大振幅は、1.500秒のノートで Forward **0.000149**、Loop and Release **0.020505**。1.750秒ではそれぞれ **0.000030**、**0.001650**。長い2音では Note Off の後も次のループ終端までは687 Hzが続き、Loop and Release でのみ終端側の成分が上の基準を満たした。録音から確認したのはこの PCM と Volume Release 1.200秒の組み合わせ。この試行では短いノートの終端以降と、聞こえるレベルで終端まで鳴り切る条件は未確認。短いノートの終端成分は、その後、別の Volume Release を含めて追試した。 [短いノートと Volume Release の追試](seg-14-dls-short-note-release.md) [試験波形・Forward](../../../work/original-gui/SEG-14-dls-note-release/20261112T034510468273Z/captures/probe-forward/output.wav) · [試験波形・Loop and Release](../../../work/original-gui/SEG-14-dls-note-release/20261112T034510468273Z/captures/probe-release/output.wav)
 
 ![Forward の試験 Project。Ocarina の3ノート](figures/dlsrelease-49-probe-forward-notes.jpg)
 ![Forward の試験波形。2音目と3音目の間の再生位置](figures/dlsrelease-probe-forward-middle.jpg)

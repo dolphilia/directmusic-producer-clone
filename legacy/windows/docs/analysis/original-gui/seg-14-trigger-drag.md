@@ -56,7 +56,7 @@ Producer が前面の間、Windows の `GetCursorInfo`、左ボタンと Ctrl・
 | Motif から SSBird 上 | 1,945 | 標準矢印 |
 | Motif から Sequence | 1,916 | 標準矢印 |
 
-同じ対照操作で並行した Windows のマウスイベント監視にも記録が入らなかった。Computer Use の Windows ドラッグでは開始点と終了点を指定できる。ボタンを押した状態で止める指定と修飾キーの指定は利用できなかった。Windows のマウスキーと固定キーをセッション中に試したが、自動入力では左ボタンの押下状態と Ctrl の保持を確認できなかった。**押下中のカーソルと修飾キー付きドラッグは追試待ち。** [位置・ボタン・カーソルの CSV 一覧とハッシュ](#保存値と証拠) · [座標とカーソルの採取コード](../../../work/original-gui/SEG-14-trigger-drag/20261111T213853601014Z/observe-drag.py) · [マウスイベントの監視コード](../../../work/original-gui/SEG-14-trigger-drag/20261111T213853601014Z/observe-drag-events.py)
+同じ対照操作で並行した Windows のマウスイベント監視にも記録が入らなかった。Computer Use の Windows ドラッグでは開始点と終了点を指定できる。ボタンを押した状態で止める指定と修飾キーの指定は利用できなかった。Windows のマウスキーと固定キーをセッション中に試したが、自動入力では左ボタンの押下状態と Ctrl の保持を確認できなかった。追試で押下中の Arrow、通常版で移動した回、Ctrl・Shift の修飾ビットを指定した場合の選択と保存を記録した。 [Ctrl・Shift ドラッグの追試](seg-14-trigger-modifier-gestures.md) [位置・ボタン・カーソルの CSV 一覧とハッシュ](#保存値と証拠) · [座標とカーソルの採取コード](../../../work/original-gui/SEG-14-trigger-drag/20261111T213853601014Z/observe-drag.py) · [マウスイベントの監視コード](../../../work/original-gui/SEG-14-trigger-drag/20261111T213853601014Z/observe-drag-events.py)
 
 ## 空の拍へ Copy と Paste
 

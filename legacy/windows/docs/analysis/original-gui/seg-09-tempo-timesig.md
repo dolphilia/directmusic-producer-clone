@@ -95,4 +95,4 @@ Ctrl+S 後の SGP で `tetr` と `tims` を読み取った。後続の Band 編�
 
 ## 追試する条件
 
-Tempo の値域と不正値、Tick 0 に完全一致する重複、複数グループの TimeSig の優先順位、薄いラベルの選定条件を調べる。再生中のテンポ切替と音声は SEG-11・12 の対象。[UI 互換性台帳](../ui-compatibility.json)
+同じ4/4→6/8素材を使い、幅と操作順による薄い拍子ラベル、境界の格子、F11、Insert と Undo、3/4にした対照を確認した。別の専用コピーで Group 1 と Group 2 の拍子を変え、共通ルーラー、各 Sequence、Segment Properties の参照差を保存値と照合した。Tempo Properties の値域と不正値、同じ Tick に重なる2件、TimeSig の移動と記録順、別起動での再読込も照合した。再生中のテンポ切替と音声は SEG-11・12 の対象。 [拍子境界と薄いラベル](seg-03-09-meter-viewport.md) · [複数グループの TimeSig と格子](seg-09-time-signature-groups.md) · [Tempo の入力境界と競合](seg-09-tempo-boundaries.md) · [UI 互換性台帳](../ui-compatibility.json)

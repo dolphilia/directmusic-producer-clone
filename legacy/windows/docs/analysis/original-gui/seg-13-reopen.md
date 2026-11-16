@@ -39,4 +39,4 @@ Info の Subject は `GUI Study`。Boundary は Align to Beat と on any Barline
 
 Segment1 を選び Ctrl+S。更新時刻の変化を確認し、再保存した `Segment1.sgp` の660バイトが再起動前の固定ファイルと一致した。Project2.pro と Segment2.sgp も、この再保存操作の前後で固定ファイルに一致した。[再読込と再保存の照合](../../../work/original-gui/SEG-01/20261110T235055790894Z/properties-reopen.json)
 
-このケースは既存の調査用 INI による Project の自動再オープンと、Segment の明示的な再オープン。Save As、別パスでの参照復元、編集後に閉じるときの保存・破棄・取消し、履歴の再起動時の扱いは別ケースとして続ける。
+このケースは既存の調査用 INI による Project の自動再オープンと、Segment の明示的な再オープン。別名保存の保存先別の変化、既存参照、同じ GUID の再読込と、閉鎖時の保存・破棄・取消しは別ケースで確認した。別の Sequence 試験では、再起動後に音符が戻り Undo と Redo が無効だった。Segment 参照が欠落した場合は、保存せず Target を戻した場合、Empty を保存した場合、外部ファイルを手動で指定した場合を照合した。 [Segment 参照の復元](seg-15-segment-reference-recovery.md) [別名保存と閉鎖確認](seg-13-save-as-close.md) · [Sequence の保存と再起動](seg-15-cross-group-paste.md#保存された音符)

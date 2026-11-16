@@ -67,7 +67,7 @@ Loop Start `2:1:1:0` の状態で End の Bar を4から1へ入力し、Tab で�
 
 Clock Time Looping をオンにすると、Start と End のミリ秒欄が有効になり、Music Time の欄は値を表示したまま灰色になる。Repeat 1 のまま `3000`〜`5000` ms を入力し、Tab で確定して保存した。長さと各トラックは同じ音楽時刻の素材を使った。SGP の `segh` はフラグ2、参照時刻30000000〜50000000（100 ns単位）、参照時刻の長さ0。音楽時刻の Start at 3072 と両端点も保持された。
 
-この素材で Play From Start の最初の画像は Elapsed `0.210`、Offset `0.209` 秒。音楽時刻で設定した第2小節より前が見える。Elapsed `4.744` 秒で Offset `4.791` 秒、次の Elapsed `5.076` 秒で Offset `3.075` 秒へ戻った。Elapsed `7.003` 秒で自然終了し、Offset は `0.000`。音楽時刻の有限ループで観測した曲末までの進行と異なる。参照時刻で長さや各トラックも設定した素材で追試する。[原版ヘルプ Loop タブ](../../../work/original-gui/SEG-11-12/20261111T034632165034Z/help/looptab.htm)
+この素材で Play From Start の最初の画像は Elapsed `0.210`、Offset `0.209` 秒。音楽時刻で設定した第2小節より前が見える。Elapsed `4.744` 秒で Offset `4.791` 秒、次の Elapsed `5.076` 秒で Offset `3.075` 秒へ戻った。Elapsed `7.003` 秒で自然終了し、Offset は `0.000`。音楽時刻の有限ループで観測した曲末までの進行と異なる。後の追試では時計時刻の長さと有効な Track Flags を設定し、Sequence の再生時刻と CC を録音した。 [Clock Time ループと CC Reset](seg-08-12-clock-time-cc-reset.md) · [原版ヘルプ Loop タブ](../../../work/original-gui/SEG-11-12/20261111T034632165034Z/help/looptab.htm)
 
 ![Clock Time の開始3000、終了5000 ms。音楽時刻欄は灰色](figures/loop-34-clock-range-committed.jpg)
 
@@ -119,4 +119,4 @@ Infinite と Barline を保存後、Transport Options を非表示に戻し、�
 
 追試はループ端点ハンドルの入口と操作、端点の保存と再表示が食い違う条件、Reset、他の停止境界や Transition、参照時刻を全トラックに設定した素材、実際の音声出力。
 
-同じ Sequence の先頭再生で、全区間と部分区間の有限 Repeat、全区間 Infinite の各周回で鳴る音を録音した。 [ピックアップと末尾の追加小節の再生](seg-10-extra-bar-playback.md)
+同じ Sequence の先頭再生で、全区間と部分区間の有限 Repeat、全区間 Infinite の各周回で鳴る音を録音した。別の Sequence では音楽時刻の有限ループで、Pitch Bend・Expression の明示的な Reset 曲線の位置と2回の折り返しを録音で比較した。 [ピックアップと末尾の追加小節の再生](seg-10-extra-bar-playback.md) · [CC のループ折り返しと Reset](seg-08-cc-loop-reset.md)

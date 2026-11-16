@@ -83,6 +83,8 @@ L13 のヘッダーを右クリックして **Unlink Part Reference**。行頭�
 
 ## 再生時の Variation と MIDI
 
+後続の単一 PChannel の試験で、同じ C5 に Pitch Bend・Expression を組み合わせ、表示、赤い番号、MIDI、実音と曲線の所属変更を照合した。 [Pattern Part の CC と Variation の検証](seg-14-pattern-cc-variation-audio.md)
+
 解除後、13が Variation 1 の曲線を表示している状態で **1** を再度ダブルクリックした試行では、下段の追加曲線2本が一度隠れ、同じ操作を繰り返すと戻った。この途中状態の保存マスクは未採取。下記の試聴では、追加曲線2本が見える状態で開始し、赤い **1** を確認した。Variation 2 の試聴は **2** をダブルクリックして切り替え、赤い **2** を確認した。
 
 ![1 のボタンを再操作した直後。追加した2本が一度隠れる](figures/patcc-24-same-variation-hidden.jpg)
@@ -132,6 +134,8 @@ L13 のヘッダーを右クリックして **Unlink Part Reference**。行頭�
 ![下端の Chord Level の4候補](figures/patcc-34-chord-level.jpg)
 
 ![Selected のノート色ダイアログ。赤を選択した状態で開く](figures/patcc-35-note-color.jpg)
+
+後続の試験では Inversion Boundaries の自動と手動、Default Play Mode と Chord Level の確定、ノート挿入後の表示、保存と MIDI を照合した。 [音域と新規ノートの既定値](seg-14-pattern-part-defaults.md)
 
 Properties を元の位置に戻して閉じ、Project を閉じる際の SSBird の確認は **No**。ディスク上は再起動前の Variation 2 の保存版と全バイト一致。終了時は Project を閉じた停止状態の Producer が1件、View は Project Tree、Standard Toolbar、Status Bar、Transport Controls の4項目。 [終了時のウィンドウ](../../../work/original-gui/SEG-14-pattern-controls/20261111T165909583325Z/captures/106-final-windows.json)
 

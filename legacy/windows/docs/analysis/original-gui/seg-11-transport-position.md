@@ -94,4 +94,4 @@ Play Cursor を観測する回は、View の Transport Options を表示した�
 
 [追従オフの撮影ログ](../../../work/original-gui/SEG-11-12/20261111T034632165034Z/captures/play-cursor-off-series.json) · [追従オンに戻した撮影ログ](../../../work/original-gui/SEG-11-12/20261111T034632165034Z/captures/play-cursor-restored-series.json) · [原版ヘルプ Toggle Play Cursor](../../../work/original-gui/SEG-11-12/20261111T034632165034Z/help/toggleplaycursorbutton.htm)
 
-再生のみを試した段階で、専用 Project2 の3ファイルの SHA-256 は固定入力と一致した。音声出力は未収録。次に、再開時のフォーカス条件、追従オフでの手動スクロール、他文書や Secondary Segment との同時再生を調べる。
+再生のみを試した段階で、専用 Project2 の3ファイルの SHA-256 は固定入力と一致した。この回は画面を採取した。別の試験では2文書の Primary と Secondary の同時再生、背面のエディターやエディターを閉じた文書の発音、メインと枠の停止を録音で照合した。再開時のフォーカス条件と追従オフでの手動スクロールは追試に残る。 [複数文書の再生と停止](seg-15-multi-document-playback.md)

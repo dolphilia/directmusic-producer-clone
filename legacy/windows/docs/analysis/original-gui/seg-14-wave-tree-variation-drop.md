@@ -22,7 +22,7 @@ Properties を閉じて試した。空き位置は **a の1小節目** `(309, 21
 
 Tree で最初に `SfxCow.wvp` の左側をクリックした時点では子ノードが現れなかった。ファイル行をダブルクリックすると Wave エディターが開き、子ノードが選択された。Segment に戻って子ノードを単独クリックすると、表示は Segment のまま Transport の対象が SfxCow に切り替わった。後に Segment 項目から SfxCow を参照した状態では、Tree のプラスをクリックして子ノードを展開できた。
 
-単独選択時と両方を表示した時の後半のドラッグ試行について、直前と直後の保存済み Wave 項目が同じだったことを確認した。前回はファイル行からの追加に成功したが、今回の試行では空き位置での成功も再現できなかった。複数選択、子ノード、非表示の波形がドロップの可否に与える影響は未確定。撮影したのはドラッグ終了後で、押下中の実カーソルとドロップ可否表示は未観測。 [前回のドロップ試験](seg-14-wave-drop-overlap.md) · [同梱ヘルプの Wave 挿入手順](../../../../../work/analysis/original-manual-session/20261010T031624075Z/help-extracted/htm/insertingwavesinthewavetrack.htm)
+単独選択時と両方を表示した時の後半のドラッグ試行について、直前と直後の保存済み Wave 項目が同じだったことを確認した。前回はファイル行からの追加に成功したが、今回の試行では空き位置での成功も再現できなかった。複数選択、子ノード、非表示の波形がドロップの可否に与える影響は未確定。この回の撮影はドラッグ終了後。追試では通常版で複数 Variation と重なりへの追加、および押下中のコピー・禁止カーソルを確認した。診断用コピーで OLE の追跡を維持すると子ノードからも追加できた。 [Project Tree ドロップと OLE の追跡](seg-14-wave-tree-drop-routing.md) [前回のドロップ試験](seg-14-wave-drop-overlap.md) · [同梱ヘルプの Wave 挿入手順](../../../../../work/analysis/original-manual-session/20261010T031624075Z/help-extracted/htm/insertingwavesinthewavetrack.htm)
 
 ![1・2 の両方を表示。ファイル行を空きレイヤー a にドラッグした直後](figures/wavetree-11-both-file-empty.jpg)
 ![2 のみ表示。同じファイル行と同じ空き座標](figures/wavetree-15-two-cow-file-empty.jpg)

@@ -132,7 +132,7 @@ WetDryMix ヘッダーを選び、**Parameter Control Track Properties > Flags >
 | 11 / Enable Play オン（復帰を含む3回） | 0.124〜0.150 | 0.198〜0.200 | 0.02865 |
 | 11 / Enable Play オフ（2回） | 0.121〜0.131 | 0.128〜0.131 | 0.01652〜0.01653 |
 
-PChannel 11 でトラックを有効にすると遅延成分が大きくなり、音源の長さを過ぎた残響も強まった。無効でも Echo1 の遅延音は出ており、係数はほぼ一定。オフの画面には曲線が残り、保存値は曲線の2件を保ってトラックの `trkx` が **0x50 → 0x40**。各曲線単独の係数や、2本が重なる時間のパラメーターの適用順は未測定。
+PChannel 11 でトラックを有効にすると遅延成分が大きくなり、音源の長さを過ぎた残響も強まった。無効でも Echo1 の遅延音は出ており、係数はほぼ一定。オフの画面には曲線が残り、保存値は曲線の2件を保ってトラックの `trkx` が **0x50 → 0x40**。後続調査では Linear・Sine 単独と重なりを比較し、原版がオフにして保存したファイルを別プロセスで開いた直後には、オンに近い発音を観測した。 [Start From Current と曲線ごとの発音](seg-14-parameter-start-current.md)
 
 最後に Wave Part を **12 / SFX** に戻して保存し、別プロセスで Clocktime の表示を確認した。作業コピーで変わった Project 内のファイルは **SfxAlarm.sgp、FarmGameProject.pro**。凍結入力28件はハッシュ一致。終了時は Project を閉じた Producer が1件で、View は標準4項目。 [終了時のウィンドウ](../../../work/original-gui/SEG-14-parameter-followup/20261111T152629035053Z/captures/87-final-windows.json)
 
@@ -142,4 +142,4 @@ PChannel 11 でトラックを有効にすると遅延成分が大きくなり�
 
 ![Project を閉じた作業領域](figures/paramf-38-final.jpg)
 
-残る追試は、押下中のプレビューとネイティブカーソル、修飾キーによる追加選択、ペイン下端の Start From Current、埋め込み AudioPath に DMO がない場合、ToolGraph に対象がある場合、および1本ずつの発音と重なった時間の適用順。
+後続試験で、対象を欠く AudioPath、ToolGraph の2つの Stage、Enable Play の再読込、Start From Current の先行値と複数選択、開始・終了時刻が同じ曲線の保存順と発音を照合した。発音の適用境界とドラッグ中の点線枠、ネイティブカーソルは追加試験で照合した。Ctrl・Shift の追加選択とドラッグは、診断用コピーで受信ビットを指定して照合した。実キーを保持した操作は追試へ。 [対象探索と Enable Play の再読込](seg-14-parameter-targets.md) · [先行値、複数選択と同時開始の曲線](seg-14-parameter-curve-order.md) · [発音境界とドラッグ中の表示](seg-14-parameter-boundary-gestures.md) · [Ctrl・Shift 操作](seg-14-parameter-modifier-gestures.md)

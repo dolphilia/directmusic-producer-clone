@@ -124,7 +124,7 @@ Script 行の第6小節をクリックすると、ルーラーの色が消えて
 
 Windows の Computer Use API は、ネイティブアプリでクリックと一緒に修飾キーを保持する入力を提供していない。**マウス キー**を一時的に有効にし、ポインターを第6小節に置いて、テンキー5、Ctrl+テンキー5、Num Lock を切り替えた状態でテンキー5を試した。無修飾のテンキー5でもクリックが Producer に届いたことを確認できず、Ctrl・Shift 付きのクリックやドラッグによる選択は未観測。マウス キーの設定値は **62→63→62**、Num Lock は試験時と復元時に1回ずつ切り替えた。 [設定値の記録](../../../work/original-gui/SEG-14-script-modifiers/20261112T055543432842Z/mouse-keys.json) · [Microsoft のマウス キーの説明](https://support.microsoft.com/en-us/accessibility/windows/use-mouse-keys-to-move-the-mouse-pointer)
 
-通常ドラッグでは、入力要求から約53 ms後に撮影を要求した試行で、応答がドラッグ終了の応答をまたいだ。得られた画像では移動先に通常の白い矢印が写る。画像がマウスボタンの押下中だったことを確定できず、押下保持中の Script 行の形状は追試対象。 [ドラッグと撮影の時刻](../../../work/original-gui/SEG-14-script-modifiers/20261112T055543432842Z/script-selection-audit.json)
+通常ドラッグでは、入力要求から約53 ms後に撮影を要求した試行で、応答がドラッグ終了の応答をまたいだ。得られた画像では移動先に通常の白い矢印が写る。画像がマウスボタンの押下中だったことを確定できず、追試で押下中の Arrow と、解放直後に現れる点線枠付きの矢印を採取した。Ctrl・Shift の選択範囲は診断用コピーの画面と貼り付け後の保存で照合した。 [Ctrl・Shift 選択とカーソル](seg-14-script-modifier-gestures.md) [ドラッグと撮影の時刻](../../../work/original-gui/SEG-14-script-modifiers/20261112T055543432842Z/script-selection-audit.json)
 
 ![マウス キーを有効にしてテンキー5を送った後。第6小節にポインター、第3小節に選択](figures/scrselection-22-mouse-keys.jpg)
 

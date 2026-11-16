@@ -17,6 +17,8 @@
 
 非表示にした項目は `Bookmarks`、`Transport Options`、`Output Status`、`Secondary Segment Toolbar`、`Synth Status`、`Wave/MIDI Export Toolbar`、`DLS Conditions (Audition)`。これらが観測対象になる試験では該当項目を表示し、撮影時のチェック状態を記録する。
 
+Output Status のボタンは、PChannel ごとのミュート・ソロ、全チャンネルのミュート解除、右クリックで開く名前入力欄を実機で照合した。 [複数の Pattern Part と PChannel ごとの発音](seg-14-pattern-multipart-audio.md)
+
 ![表示変更前の View メニュー。Project Tree から DLS Conditions までチェックが付いている](figures/toolbar-06-view-full.jpg)
 
 ![表示変更前の Segment。9段のツールバーの下、y=315 から Timeline が始まる](figures/toolbar-05-all-segment.jpg)
@@ -41,4 +43,8 @@
 
 終了と再起動の前後で、試験コピーの2本の SGP は固定素材と同じ SHA-256 だった。試験コピーの `Project2.pro` は終了後に再書き込みされ、開いているエディターの記録とファイル管理情報に差分があった。固定素材3ファイルはハッシュが一致した。
 
-今後の UI01 調査では、フローティングとドッキング、狭いウィンドウでの行送り、ウィンドウ寸法と配置の復元を観測する。
+同じ4項目表示で、Project Tree のキーボード選択、F2 と Rename…、物理名・論理名の保存と再読込を確認した。 [Project Tree の選択と名前変更](ui-01-tree-rename.md)
+
+同じ4項目を基準に、Standard と Transport の浮動・固定、狭いウィンドウでの見切れと段送り、別起動での配置の復元を確認した。 [ツールバーの移動・固定・狭幅での配置](ui-01-toolbar-docking.md)
+
+この4項目を表示した状態で、Project や Segment の開閉・選択に応じて File と Edit などがどう切り替わるか比較した。 [本体メニューの有効状態とキーボード操作](ui-01-main-menus.md)

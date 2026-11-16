@@ -55,7 +55,7 @@ ChordMap の子ノードを選び、**Chordmap Properties > Chordmap > Edit Mode
 
 ![可変長で再生成。第3小節の第4拍に 2DM](figures/pathf-17-variable-result.jpg)
 
-最初の接続の **Weight 50** をダブルクリックで選択し、**0** を入力して Tab。図では線が残り、保存でも接続先と長さは同じ。Segment2 を生成すると **2DM** は入らなかった。重み付きの経路が複数ある場合の優先順や、分岐を追加する下側ボックスは追試に残る。 [重み0の ChordMap](../../../work/original-gui/SEG-14-chord-path/20261111T163112782207Z/captures/variable-zero-weight-Chordmap1.cdp) · [生成結果](../../../work/original-gui/SEG-14-chord-path/20261111T163112782207Z/captures/style-weight-zero-Segment2.sgp) · [同梱ヘルプの Connection Properties](../../../../../work/analysis/original-manual-session/20261010T031624075Z/help-extracted/htm/connectionproperties.htm)
+最初の接続の **Weight 50** をダブルクリックで選択し、**0** を入力して Tab。図では線が残り、保存でも接続先と長さは同じ。Segment2 を生成すると **2DM** は入らなかった。重み付きの複数分岐と、下側ボックスで追加した接続の別起動後の復元を追試で照合した。 [Chord Path の複数分岐と接続の復元](seg-14-chord-path-branches.md) [重み0の ChordMap](../../../work/original-gui/SEG-14-chord-path/20261111T163112782207Z/captures/variable-zero-weight-Chordmap1.cdp) · [生成結果](../../../work/original-gui/SEG-14-chord-path/20261111T163112782207Z/captures/style-weight-zero-Segment2.sgp) · [同梱ヘルプの Connection Properties](../../../../../work/analysis/original-manual-session/20261010T031624075Z/help-extracted/htm/connectionproperties.htm)
 
 ![接続線を保持したまま Weight 0、Min・Max 3](figures/pathf-18-weight-zero.jpg)
 

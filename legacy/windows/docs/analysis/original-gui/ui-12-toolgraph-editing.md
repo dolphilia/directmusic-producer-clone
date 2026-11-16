@@ -93,4 +93,4 @@ Project を閉じると **BGDawn.sgp、APFarm1.aup、Toolgraph1.tgp** の順で�
 
 保存直後と再起動後の Toolgraph1.tgp の SHA-256 は一致した。作業 Project は Toolgraph1.tgp と取り込み後の Graph.tgp を持ち、FarmGameProject.pro が更新された。BGDawn.sgp・APFarm1.aup を含む既存文書と凍結入力21ファイルはハッシュが一致した。 [保存内容とハッシュの照合](../../../work/original-gui/SEG-14-pattern-style/20261111T074828536163Z/toolgraph-live-audit.json)
 
-Tool の追加、列のドラッグ、グループ行との交点の切替、固有の Properties、Parameter Control の Tools 側は、利用可能な Tool を用意して追試する。
+後続試験で Parameter Control の Tools 側を観測した。試験 Tool を配置した位置に応じて Stage の候補が変わり、対象とパラメーターを選んで保存できた。Designer 内での Tool の追加、列のドラッグ、グループ行との交点の切替、固有の Properties は追試へ。 [試験 Tool と Parameter Control](seg-14-parameter-targets.md#tools-の-stage-とパラメーター選択)

@@ -98,6 +98,8 @@ DirectMusic Producer 5.3.0.900 の作業コピー1件で、Wave Part の **in or
 
 第4小節は、1を外した直後の撮影では空欄で、同じ周の後の撮影や2周目で再び波形が現れた試行がある。表示が復元されたフレームと発音の切り替え時刻は、この撮影間隔の範囲では特定できない。青い光と黒い矢印は操作ツールの表示。時刻は操作 API の前後と録音、画面の Elapsed をそれぞれ記録した。 [撮影元、寸法とハッシュ](../../../work/original-gui/SEG-14-wave-live-variation-boundary/20261112T030957995875Z/published-figures.json)
 
+その後、1周目第5小節の発音が分かれた付近を同じ素材で追試し、クリックを録音の再生開始から6.871〜7.040秒の範囲まで絞った。 [Variation 途中切替と第5小節の発音境界](seg-14-wave-variation-switch-time.md)
+
 先行する2試行では録音プロセスの終了時に WAV が残らなかった。録音の終了まで呼び出し元を維持して再試行した。再生ボタンを押した後に停止状態が続いた1試行も、発音表から除外した。
 
 Project を閉じると `Segment1.sgp` の保存確認が出た。**No** を選択し、試験の表示変更を破棄した。凍結した28ファイルと作業コピーの SGP・WVP の SHA-256 を照合した。Project を閉じ、Producer 1件で **Project Tree、Standard Toolbar、Status Bar、Transport Controls** を表示した。 [入出力と録音の検証](../../../work/original-gui/SEG-14-wave-live-variation-boundary/20261112T030957995875Z/audit.json) · [最終ウィンドウ一覧](../../../work/original-gui/SEG-14-wave-live-variation-boundary/20261112T030957995875Z/captures/final-windows.json)

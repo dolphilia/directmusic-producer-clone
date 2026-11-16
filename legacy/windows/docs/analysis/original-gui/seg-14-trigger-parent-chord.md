@@ -75,6 +75,8 @@
 
 この比較で開始位置は一定だった。親の Chord の位置は子の音高に反映され、親の Enable Control の切り替えで条件付き Enter が選ぶ初回の Variation が変わった。観測範囲は **Group 1、Secondary / Align to Barline、親・子とも4/4** の構成。親の先頭のコードが条件を満たした内部のタイミングは、この MIDI からは特定できない。 [全 Note On と親子の保存値](../../../work/original-gui/SEG-14-trigger-parent-chord/20261111T210106012671Z/trigger-parent-chord-audit.json) · [照合スクリプト](../../../work/original-gui/SEG-14-trigger-parent-chord/20261111T210106012671Z/analyze-parent-chord.py)
 
+追加の比較で、親の最初のコードが Enter の前後・同時・次の拍に来る条件も測定した。先頭に 1CM7 があるケースと、保存時刻の拍頭への変化を併記した。 [条件付き Enter と親・子のコード変更位置](seg-14-trigger-enter-chord-positions.md)
+
 ## 終了時の状態
 
 Wave/MIDI Export Toolbar を非表示に戻して Project を閉じた。親と子の保存確認では **No** を選び、収録時に保存した版を保持した。凍結入力28件のハッシュは一致し、開始時と終了時の Producer は同じ1件。View は **Project Tree、Standard Toolbar、Status Bar、Transport Controls** の4項目。 [終了時のウィンドウ一覧](../../../work/original-gui/SEG-14-trigger-parent-chord/20261111T210106012671Z/captures/81-final-windows.json)

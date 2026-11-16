@@ -53,7 +53,7 @@ BGDawn の Tempo 行の第3小節に **Insert** で項目を作ると、初期�
 
 ## 参照名の即時更新と別エディターの開閉
 
-Project Tree で SSBird の子を選び **F2** を押すとインライン編集枠が現れた。この回の文字入力と Enter では名前が変わらなかった。**F11 > Segment** の Name 欄で名前を選び、**SSBirdCheck** と入力して **Tab** で確定すると、子ノード、Transport のコロン以降、BGDawn の第3小節のトリガーラベルが更新された。ファイルノードの表記は **SSBird.sgp**。トリガーの Properties を開き直すと、参照欄は **FarmGameProject: SSBirdCheck**、時刻は3:1:1だった。
+Project Tree で SSBird の子を選び **F2** を押すとインライン編集枠が現れた。この回の文字入力と Enter では名前が変わらなかった。**F11 > Segment** の Name 欄で名前を選び、**SSBirdCheck** と入力して **Tab** で確定すると、子ノード、Transport のコロン以降、BGDawn の第3小節のトリガーラベルが更新された。ファイルノードの表記は **SSBird.sgp**。トリガーの Properties を開き直すと、参照欄は **FarmGameProject: SSBirdCheck**、時刻は3:1:1だった。後続試験では、F2 の欄に文字キーを送り、Enter で論理名を確定できた。 [Tree のインライン改名](ui-01-tree-rename.md)
 
 ![SSBird 文書ノードで F2 を押したときの編集枠](figures/multi-45-rename-inline.jpg)
 ![変更前の SSBird Segment Properties](figures/multi-48-ssbird-name-properties.jpg)
@@ -92,4 +92,4 @@ Producer を通常終了し、旧ウィンドウの消失を確認して同じ�
 
 ![試験前の BGPredawn に戻した作業用 Project。次に開く APFarm.aup がツリー先頭に見える](figures/multi-85-ready-audiopath.jpg)
 
-Script 同士の別文書への Merge・Overwrite は後続試験で照合した。Script の入力グループ1・2は原版で双方1〜32となった。Tempo などグループを指定できるトラックの別グループへの貼り付け、同時再生時の優先順、参照先のファイル移動・欠落時の挙動は追試対象。 [Script Track の別文書への貼り付け](seg-14-script-track-cross-document.md)
+Script 同士の別文書への Merge・Overwrite は後続試験で照合した。Script の入力グループ1・2は原版で双方1〜32となった。Sequence と Marker では、同じ文書と別文書の Group 1 → 2 に貼り付け、既存イベント、履歴、再読込を照合した。Segment 参照は単一 Project での移動・欠落と、先行読込を含む別 Project での参照選択を照合した。再生中のエディター切り替え、エディターを閉じた文書の再生、Primary と Secondary の同時発音は、異なる音高の2文書で録音を照合した。他トラックのグループ差は追試対象。 [Script Track の別文書への貼り付け](seg-14-script-track-cross-document.md) · [Sequence と Marker の比較](seg-15-cross-group-paste.md) · [改名・欠落・復元](seg-15-segment-reference-recovery.md) · [別 Project の参照](seg-15-reference-project-order.md) · [複数文書の再生と停止](seg-15-multi-document-playback.md)

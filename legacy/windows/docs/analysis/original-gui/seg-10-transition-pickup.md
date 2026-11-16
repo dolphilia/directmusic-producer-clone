@@ -161,7 +161,7 @@ C の **Boundary** で見えている **Quick Response** をクリックし、�
 
 Quick は **Quick Response**、After は **After Prepare Time**。WASAPI ループバックで Windows の既定出力を48 kHz、ステレオ、32-bit float で記録。50 msの窓を5 ms刻みで動かし、4音の基音を比較した。検出したピックアップの立ち上がりは C 本体の約0.64秒前と約0.13秒前。検出した全ピックアップの発音中に、A の MIDI 50 も検出した。8本とも時刻エラーは0で、不連続フラグは再生操作より前の開始直後に1件。 [測定結果](../../../work/original-gui/SEG-10-transition-pickup/20261112T102847678332Z/transition-pickup-measurements.json) · [第7回の音高別の振幅 CSV](../../../work/original-gui/SEG-10-transition-pickup/20261112T102847678332Z/audio/explicit-barline-quick-early/pitch-profile.csv) · [解析コード](../../../work/original-gui/SEG-10-transition-pickup/20261112T102847678332Z/measure.py)
 
-18点の .sgp を照合した。Boundary の保存値は Immediate・Quick Response が `0x00000000`、Barline・Quick Response が `0x00002000`、Barline・After Prepare Time が `0x00002400`。第3回以降の A と C の .sgp はそれぞれ全バイト一致。明示指定は試聴側の操作として扱えた。今回の範囲は4/4・120 BPM、マーカーと中間の Transition Segment・Pattern を使わない直接切替。 [保存値と録音の照合結果](../../../work/original-gui/SEG-10-transition-pickup/20261112T102847678332Z/transition-pickup-audit.json) · [照合コード](../../../work/original-gui/SEG-10-transition-pickup/20261112T102847678332Z/audit.py)
+18点の .sgp を照合した。Boundary の保存値は Immediate・Quick Response が `0x00000000`、Barline・Quick Response が `0x00002000`、Barline・After Prepare Time が `0x00002400`。第3回以降の A と C の .sgp はそれぞれ全バイト一致。明示指定は試聴側の操作として扱えた。今回の範囲は4/4・120 BPM、マーカーと中間の Transition Segment・Pattern を使わない直接切替。 [保存値と録音の照合結果](../../../work/original-gui/SEG-10-transition-pickup/20261112T102847678332Z/transition-pickup-audit.json) · [照合コード](../../../work/original-gui/SEG-10-transition-pickup/20261112T102847678332Z/audit.py) · [切替元の Marker と切替先の Align の追試](seg-10-transition-markers-align.md)
 
 ## 初回の異常終了と復旧
 

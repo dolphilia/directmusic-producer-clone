@@ -7539,8 +7539,21 @@
         "pointer": "/criteria"
       },
       "reference": {
-        "inventoryStatus": "未着手",
-        "evidence": [],
+        "inventoryStatus": "作業中",
+        "evidence": [
+          {
+            "path": "docs/analysis/original-gui/seg-14-variation-external-functions.md",
+            "sha256": "08da844b90fc7b36fe2dfd0e977e00bbf86e276457e342c3d4b85890bfc9a38d"
+          },
+          {
+            "path": "docs/analysis/original-gui/seg-14-style-seed-bounds.md",
+            "sha256": "be4856331b67e7916281e7704132545cca99aad0697b38b7e9e549a83f9d07f5"
+          },
+          {
+            "path": "docs/analysis/original-gui/seg-14-style-seed-references.md",
+            "sha256": "bddc12cc260670b5340a9c2ed55f53961a75aacd91700ea6d3dea2f7790c7967"
+          }
+        ],
         "firstScope": "所有/共有、編集/複製/auditionとプロパティ"
       },
       "appearance": {
@@ -10249,6 +10262,10 @@
           {
             "path": "C:\\Users\\dolph\\OneDrive\\ドキュメント\\GitHub\\directmusic-producer-clone\\work\\analysis\\help\\htm\\chcplxch.gif",
             "sha256": "7e752d1a52ad2e26d4140a30152d05555182e83aca3325907e955191dc686379"
+          },
+          {
+            "path": "docs/analysis/original-gui/seg-14-chord-path-branches.md",
+            "sha256": "ff14deb4025b8acd015a8c7454ca2cc53c3258badf9c4cbbb4aa43b350c9165d"
           }
         ],
         "firstScope": "節点/イベント、選択、接続、編集手順"

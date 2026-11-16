@@ -136,4 +136,6 @@ Producer を通常終了し、0件を確認してから、作業コピーの SSB
 
 ![Project を閉じた作業領域](figures/partf-40-final.jpg)
 
+Note Color の追試では、第1・第2表示の色を別に設定できた。解除の直後は L 表記が外れ、Part GUID と選択は共有された。12でノートを挿入した保存から GUID と選択が分かれた。 [Note Color とリンク中の選択](seg-14-pattern-note-color.md)
+
 リンク中と解除後の CC・Var Switch Point、Variation 別の MIDI、別起動での再表示、Part タブ下部の候補は追試で照合した。残るのは、マーカーによる再生中の Variation 切替、Part ごとの録音と CC の発音差、修飾キーと押下中のカーソル、Part 下部の値変更、Style の Seed を変えたときの選択と再生。 [CC と Var Switch Point の追試](seg-14-pattern-controls.md)

@@ -96,4 +96,6 @@ Ctrl+S で保存し、通常終了後に同じ調査用コピーを単独で起�
 
 ![同じ位置の上段を選ぶと Type が Marker に切り替わる](figures/evt-79-reopened-marker-properties.jpg)
 
+Marker のグループ間・文書間の貼り付けは、Marker と Enter Switch Point の混在、全選択と単一選択、Merge と Overwrite を保存値と照合した。部分範囲は1小節と半小節で、上下段の色と保存時刻、Overwrite の消去端を確認した。 [Marker の貼り付け](seg-15-cross-group-paste.md#2-marker-と-enter-switch-point) · [部分範囲の貼り付け](seg-15-marker-range-paste.md)
+
 残りの観測は、Marker の時刻変更・ドラッグ、同種の重なりと Cycle Markers、範囲の確定と一括取り消し、遷移に対する各種マーカーの効き方、Mute のドラッグ中・履歴、Clear Remap の確定と境界、チャンネル追加・削除の確定、実音声。原版ヘルプの `Mute Track` では再割り当て方向の注意書きと掲載例が食い違うため、ここでは GUI・保存で確認した結果を記録した。

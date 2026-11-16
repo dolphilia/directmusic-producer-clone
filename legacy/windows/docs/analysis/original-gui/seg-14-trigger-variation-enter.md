@@ -72,6 +72,8 @@ Enter がない場合と、Variation 1 の過去の Enter だけの場合は、�
 
 保存された `mrkr` のフラグは無条件の Enter が **1**、Chord Change 付きが **5**。全試行で子の2トラックは親3072を起点とし、親自身の2音、MIDI の768 ticks/拍と600,000 µs/拍は一致した。Pattern の Note On は開始時刻ごとに24・23・20件で、各試行の最初から最後まで同じベロシティだった。
 
+追加の比較では、子の Pattern ノートを固定し、親と子のコードを個別に前後へずらした。今回の条件では子だけのコード追加で MIDI は変化せず、親のコードがある条件で初回 Variation が変化した。 [条件付き Enter と親・子のコード変更位置](seg-14-trigger-enter-chord-positions.md)
+
 ## 終了時の状態
 
 MIDI 書き出しツールバーを非表示にし、Project を保存して閉じた。開始時と同じ Producer 1件で、View は Project Tree、Standard Toolbar、Status Bar、Transport Controls の4項目。凍結入力28件のハッシュは一致した。 [終了時のウィンドウ一覧](../../../work/original-gui/SEG-14-trigger-variation-enter/20261111T193612664571Z/captures/105-final-windows.json)

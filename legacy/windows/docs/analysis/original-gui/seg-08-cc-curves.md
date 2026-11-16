@@ -113,4 +113,4 @@ Expression の空セル (624, 472) で Insert の後、描き始める前に Esc
 
 ## 追試する条件
 
-押下中の破線プレビューとポインター、中心ドラッグ、複数曲線の選択、値の上下限、レーンの高さ変更、削除と復元、音への効果を調べる。Esc の試験は描画待機中の1例で、押下中の取消は未観測。対応する画像要件は [UI 互換性台帳](../ui-compatibility.json) の `UI02.priority-29`〜`37`。
+別の専用コピーで中心ドラッグ、複数曲線の選択、値の上下限、削除と Undo、保存したレーン高さの開閉を照合した。続く録音で Pitch Bend と Expression の発音、直接切替での Reset、保存と再読込を照合した。押下中の破線とカーソル、押下中の Esc、個別高さを変える UI の入口は継続調査の対象。 [CC 曲線の移動とレーン高さ](seg-08-cc-drag-selection-height.md) · [CC の発音と Reset](seg-08-cc-playback-reset.md) · [UI 互換性台帳の画像要件 UI02.priority-29〜37](../ui-compatibility.json)

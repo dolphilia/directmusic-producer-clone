@@ -84,4 +84,8 @@ Chord 行のヘッダーをクリックして F11 を押すと `Chord Track Prop
 
 ![別起動後の Key タブ。Db と1フラット](figures/harm-92-chord-key-reopened.jpg)
 
-追試項目は Chord の複数選択とドラッグ、鍵盤のホバー・押下中と右側の Scale、試聴と実音声、Key を変えたときのピッチ表示、グループと Flags の変更、Pattern・Style と組み合わせた Chord Rhythm。
+2BM7 の Level 3 では、Next で4候補を循環し、ルート位置の許可はクリック後も残った。第2転回だけを禁止した保存と、3候補を禁止して Project を開き直した保存を、同じノートの MIDI と照合した。 [Chord Inversion の Legal? と Pattern Part の音域](seg-14-chord-inversion-range.md)
+
+2BM7 の Chord Inversion は、候補別の試聴と Segment に重ねた出力を録音で照合した。 [候補別試聴](seg-14-chord-audition.md)
+
+追試項目は Chord の複数選択とドラッグ、鍵盤のホバー・押下中と右側の Scale、Chord/Scale の試聴、Key を変えたときのピッチ表示、グループと Flags の変更、Pattern・Style と組み合わせた Chord Rhythm。

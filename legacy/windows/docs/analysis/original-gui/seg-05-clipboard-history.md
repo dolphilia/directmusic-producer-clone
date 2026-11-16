@@ -75,4 +75,4 @@ Segment2 の Edit は Undo と Redo が灰色。Edit を閉じた直後の Ctrl+
 
 確認した各段階で `guid`、`segh`、`tims`、`curl` は固定入力と一致。別文書 Segment2.sgp と Project2.pro の全バイトも固定入力と一致した。
 
-Sequence で残るのは Delete キーの履歴、別トラック・別文書への貼付け、クリップの部分重複・終端、選択範囲と Overwrite の細かな消去範囲。Tempo の文書間貼り付けと文書ごとの履歴は [複数 Segment の試験](seg-15-multiple-documents.md#文書をまたぐ-clipboard-と-undoredo) に記録した。
+Sequence の別トラック・別文書への貼付けは Group 1 から Group 2 への Merge・Overwrite で照合した。Delete キーの履歴、長音の部分重複・クリップ終端、範囲選択時の消去端は追試に残る。 [グループ間の貼り付け](seg-15-cross-group-paste.md#1-sequence)Tempo の文書間貼り付けと文書ごとの履歴は [複数 Segment の試験](seg-15-multiple-documents.md#文書をまたぐ-clipboard-と-undoredo) に記録した。

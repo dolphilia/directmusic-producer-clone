@@ -103,7 +103,7 @@ Seed 1 を保存して **File > Exit**。Producer が0件になったことを�
 | 同じプロセスで Project を再読込・1回目 | 60, 60, 84, 84, 60, 72, 72, 84 | [MIDI](../../../work/original-gui/SEG-14-style-seed/20261111T180835698272Z/captures/171-seed1-same-process-reload.mid) |
 | 同じプロセスで Project を再読込・2回目 | 72, 72, 84, 48, 48, 48, 72, 84 | [MIDI](../../../work/original-gui/SEG-14-style-seed/20261111T180835698272Z/captures/172-seed1-same-process-replay.mid) |
 
-この結果は **Style 1件、Pattern 1件、固定コード、Repeat 0、Play From Start** の試聴に対応する。再読込後に **Edit Seed** の同値を OK で確定する経路、数値の上限、複数 Style を参照する場合、Segment のループ中に Seed が適用される位置は未観測。
+この結果は **Style 1件、Pattern 1件、固定コード、Repeat 0、Play From Start** の試聴に対応する。再読込後の **Edit Seed** の同値確定と数値の上限は追試で照合した。複数 Style の切替と有限ループは同じ再生時間の対照を作り、MIDI と位置線を照合した。 [Seed の再適用と入力範囲](seg-14-style-seed-bounds.md) · [複数 Style と有限ループ](seg-14-style-seed-references.md)
 
 ## 終了時の状態
 

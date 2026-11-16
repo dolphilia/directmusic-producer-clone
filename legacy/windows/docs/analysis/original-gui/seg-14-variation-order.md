@@ -68,9 +68,15 @@ Project Tree の内側の **SSBird** を右クリックし、**Properties > Loop
 ![自然終了後。Transport が停止状態に戻った時点で赤い2が残った例](figures/varorder-24-stop-red.jpg)
 ![別の回の自然終了後。赤い番号が消えた例](figures/varorder-25-stop-clear.jpg)
 
-この比較で確認したのは、**in order from first** の内蔵 Pattern、同じコードのまま、マーカーなし、Segment エディターが開いた状態での挙動。実際の折返しを含め、1回の再生内で1と2が交互になる例は観測されなかった。Reset オンで両表示時の開始が2になった理由、残りの Play モード、Style から再生した場合の選択順は追試に残る。同梱ヘルプでは、Part の Play はループ時の選択方式、Pattern の Reset は Segment 再生ごとにサイクル先頭へ戻す指定として説明している。 [Part の Play](../../../../../work/analysis/original-manual-session/20261010T031624075Z/help-extracted/htm/partproperties.htm) · [Pattern の Reset](../../../../../work/analysis/original-manual-session/20261010T031624075Z/help-extracted/htm/patterntrackproperties.htm)
+この比較で確認したのは、**in order from first** の内蔵 Pattern、同じコードのまま、マーカーなし、Segment エディターが開いた状態での挙動。実際の折返しを含め、1回の再生内で1と2が交互になる例は観測されなかった。Reset オンで両表示時の開始が2になった理由と、Style から再生した場合の選択順は追試に残る。同梱ヘルプでは、Part の Play はループ時の選択方式、Pattern の Reset は Segment 再生ごとにサイクル先頭へ戻す指定として説明している。 [Part の Play](../../../../../work/analysis/original-manual-session/20261010T031624075Z/help-extracted/htm/partproperties.htm) · [Pattern の Reset](../../../../../work/analysis/original-manual-session/20261010T031624075Z/help-extracted/htm/patterntrackproperties.htm)
+
+単一 PChannel と4つの Variation を使った後続試験では、初期表示の番号、単独指定、2つの番号を同時表示した状態を MIDI と録音で比較した。 [Pattern Part の CC と Variation の検証](seg-14-pattern-cc-variation-audio.md)
+
+Play の残り3方式は、4つの Variation を持つ1 Part で、同じ Segment の連続試聴と5回の折り返しを比較した。 [Play 3方式と有限ループ](seg-14-variation-play-modes.md)
 
 ## Variation Choices の表と選択
+
+後続の試験で、離れた行の選択、行数警告、コピーと貼り付け、有効・無効の保存を照合した。 [Variation Choices の行選択・貼り付け・Enable](seg-14-variation-choices-rows.md)
 
 Part 上部の **音符と疑問符のボタン**を押すと **Variation Choices: SSBird - Pattern (Pattern)** が別の子ウィンドウで開いた。左から1〜32の行番号と細い選択ボタン、**Functions、Root、Type、Dest** の列。比較素材では1・2行目に黒い文字と明るいセル、3〜32行目に網掛け。1行目の選択ボタンを押すと、同じ行のセル全体が赤くなった。右クリックで **Enable、Disable、Copy Row(s)、Paste Row(s)、IMA、DirectMusic、Properties**。DirectMusic にチェックがあり、コピー前の Paste Row(s) と Properties は灰色だった。
 

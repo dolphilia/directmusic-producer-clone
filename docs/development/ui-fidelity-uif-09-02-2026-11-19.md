@@ -1,0 +1,27 @@
+# UIF-09-02　S1の本体・新規Project・文書復元
+
+UIF-09-02を受け入れた。UIF-09-01で固定した展開済みのarm64 Releaseで、1280／900 ptの2段・3段・9段表示、新規Projectと2文書の保存、別起動の復元と再演奏を確認した。Studio CueのGUI範囲WAVは、保存したProjectから別プロセスで再生成したWAVと全バイト一致した。CTestは147件成功した。[候補の来歴](ui-fidelity-uif-09-01-2026-11-19.md) · [独立照合結果](../../local/evidence/ui-fidelity/UIF-09-02/verification.json) · [Release CTest](../../local/evidence/ui-fidelity/UIF-09-02/ctest-release.log)
+
+## 原版の観測と画面
+
+O。UI01の図19・21・05を目視した。作業領域はメニュー下端から通常60 px、Synth追加90 px、全表示270 px。原版の比較入力はPChannel 10展開済みのSegment1。SEG-13は本文と全6図を確認した。図02は閉じたProjectルートと空の作業領域、図04は開き直したSegment1の展開済みSequenceと第11〜20小節。図05〜08では順にLength 20 Bars・Start 2:1:1:0、InfiniteとClock Time Looping、SubjectのGUI Study、Align to Beatとon any Barlineを確認した。今回のMac比較は新規の4小節・PChannel 1を用い、図05〜08の個別設定は原版の資料確認までとした。[UI01](../../legacy/windows/docs/analysis/original-gui/ui-01-view-toolbars.md) · [SEG-13](../../legacy/windows/docs/analysis/original-gui/seg-13-reopen.md) · [原版資料のSHA-256](../../local/evidence/ui-fidelity/UIF-09-02/original.sha256)
+
+L。子窓を最大化した同じArchive CueでViewを切り替えた。メニュー下端から作業領域までの距離は両幅で60／90／270 pt。全表示はStandard、Bookmarks、Transport Controls、Transport Options、Output Status、Secondary、Synth Status、Wave/MIDI Export、DLS Conditionsの順。900 ptでは第4 Secondary枠の設定とAdd Bookmarkを開いてEscで取り消し、Shift＋F11でTreeを隠して戻した。macOSのネイティブ枠、操作欄の幅と追加コマンド、字形は原版との差として残る。[1280 pt通常](../../local/evidence/ui-fidelity/UIF-09-02/wide-compact.jpg) · [1280 pt Synth追加](../../local/evidence/ui-fidelity/UIF-09-02/wide-synth.jpg) · [1280 pt全表示](../../local/evidence/ui-fidelity/UIF-09-02/wide-all.jpg) · [900 pt通常](../../local/evidence/ui-fidelity/UIF-09-02/narrow-compact.jpg) · [900 pt Synth追加](../../local/evidence/ui-fidelity/UIF-09-02/narrow-synth.jpg) · [900 pt全表示](../../local/evidence/ui-fidelity/UIF-09-02/narrow-all.jpg) · [第4枠の設定](../../local/evidence/ui-fidelity/UIF-09-02/narrow-secondary-options.jpg) · [Add Bookmark](../../local/evidence/ui-fidelity/UIF-09-02/narrow-bookmark.jpg)
+
+## 作成・文書の切替・再読込
+
+L。FileのNew Projectで `S1 Studio` を作成し、⌘Nで `Studio Cue` と `Archive Cue` を追加した。どちらも4小節・4/4、SequenceはPChannel 1を展開。ピアノロールのダブルクリックで音符を入れ、F11でStudioはC5・第1小節第2拍、ArchiveはE5・第1小節第3拍、両方ともVelocity 100・長さ191 tickと確認した。Save Project後にJAZPと2件のDMSGを独立に読み取り、相対ファイル名と文書GUIDの対応、各12,288 tick、音符MIDI 60／64・開始768／1,536 tickを照合した。[保存したProject](../../local/evidence/ui-fidelity/UIF-09-02/project/S1%20Studio.pro) · [StudioのProperties](../../local/evidence/ui-fidelity/UIF-09-02/studio-note.jpg) · [ArchiveのProperties](../../local/evidence/ui-fidelity/UIF-09-02/archive-note.jpg)
+
+900 ptで2文書を横・縦整列し、Cascadeで重ねた。Treeの論理行を選択するとPropertiesと次回Primaryがその文書を指し、ダブルクリックまたはTreeへクリックでフォーカスを移してReturnを押すと子窓も切り替わった。アクセシビリティ経由の行選択直後はReturnで子窓が切り替わらなかったため、実座標でのクリックと、別起動での矢印キーから再確認した。Archiveの最大化した子窓を閉じると、残ったStudioの子窓とPrimaryに戻った。[横整列](../../local/evidence/ui-fidelity/UIF-09-02/narrow-tile-horizontal.jpg) · [縦整列](../../local/evidence/ui-fidelity/UIF-09-02/narrow-tile-vertical.jpg) · [Cascade](../../local/evidence/ui-fidelity/UIF-09-02/narrow-cascade.jpg) · [Treeの選択後](../../local/evidence/ui-fidelity/UIF-09-02/narrow-archive-physical-single.jpg) · [Return後](../../local/evidence/ui-fidelity/UIF-09-02/narrow-archive-physical-return.jpg) · [Archiveを閉じた後](../../local/evidence/ui-fidelity/UIF-09-02/narrow-after-archive-close.jpg)
+
+作成時PID 54474を通常終了し、同じ専用設定でPID 59076を起動した。Synth追加の3段と、閉じたProjectルートが戻った。初期の本体幅は1280 pt、子窓とPrimaryの選択は空。原版SEG-13と同様に、文書はTreeから明示的に開く。矢印とReturnで各文書を開くと、Sequenceの展開状態、保存した音符・開始・長さ、次回Primaryが戻った。再読込・演奏の前後で3ファイルのSHA-256・サイズ・更新時刻が一致した。[別起動直後](../../local/evidence/ui-fidelity/UIF-09-02/reopen-tree-initial.jpg) · [別起動のStudio](../../local/evidence/ui-fidelity/UIF-09-02/reopen-studio-note.jpg) · [別起動のArchive](../../local/evidence/ui-fidelity/UIF-09-02/reopen-archive-note.jpg) · [保存前後のハッシュ照合用一覧](../../local/evidence/ui-fidelity/UIF-09-02/project-before-reopen.sha256)
+
+## 再生と範囲WAV
+
+L。作成時にArchive、別起動後にArchiveとStudioを先頭から再生した。内蔵出力の48 kHz／256 framesで3試行とも非ゼロ出力を確認し、Spaceで停止後に出力peakは0。停止位置は順に2,531／1,679／991 tickで、いずれも文書終端より前だった。音響録音・聴取と物理MIDIは未検証。[作成時の停止](../../local/evidence/ui-fidelity/UIF-09-02/archive-stopped.json) · [別起動のArchive停止](../../local/evidence/ui-fidelity/UIF-09-02/reopen-archive-stopped.json) · [別起動のStudio停止](../../local/evidence/ui-fidelity/UIF-09-02/reopen-studio-stopped.json)
+
+0〜6,144 tickを48 kHz・16-bitステレオで書き出した。新規2文書の範囲WAVは各192,000 frames。StudioのGUI書き出しと、保存したJAZPを開いた別プロセスのWAVは全バイト一致し、最初の非ゼロはフレーム24,001。Archiveを別プロセスで書き出すと最初の非ゼロは48,001で、保存した1拍の差と一致した。[GUIの書き出し](../../local/evidence/ui-fidelity/UIF-09-02/create-exported.jpg) · [StudioのWAV](../../local/evidence/ui-fidelity/UIF-09-02/studio-gui.wav) · [ArchiveのWAV](../../local/evidence/ui-fidelity/UIF-09-02/archive-standalone.wav)
+
+R7の範囲WAVの入力は `Toolbar Comparison.pro`。R7で新規作成した `Distribution Check.pro` も書き出したが、入力が異なるため、R7との回帰比較には前者のハッシュ確認済みコピーを使った。同じコピー・0〜6,144 tick・48 kHzで、現行のStandard StereoはR7の保存済みWAVと、旧候補で今回再生成したWAVに全バイト一致した。現行の初期値Standard Stereo & Reverbは同じ設定で再現し、基準から122,711フレームに差が出た。最初の発音は両方ともフレーム6,001。差はフレーム7,436からで、UIF-07-56で記録したWaves Reverb経路の変更と整合する。原版の残響波形との照合は保留。[R7の入力ハッシュ](../../local/evidence/r7-frame/input.sha256) · [R7の範囲WAV](../../local/evidence/r7-distribution/render/s1.wav) · [現行のStandard Stereo](../../local/evidence/ui-fidelity/UIF-09-02/r7-new-preset-4.wav) · [現行のStandard Stereo & Reverb](../../local/evidence/ui-fidelity/UIF-09-02/r7-new-preset-5.wav) · [Waves Reverb経路の変更](ui-fidelity-uif-07-56-2026-11-17.md)
+
+次は同じ展開済み候補でUIF-09-03のS2を照合する。[計画書](../plans/macos-original-gui-refinement-plan.md#uif-09-統合と引継ぎのケース)

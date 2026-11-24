@@ -1,0 +1,15 @@
+# UIF-05-81 Wave Propertiesの右下ドラッグとOffset By
+
+## 原版の観測
+
+O。SEG-14の追試3枚を個別に目視した。Wave Propertiesの右下を右へ53 px、下へ74 pxドラッグすると、391×200 pxの寸法を保って窓が移動した。下端に一部だけ見えるOffset ByのBeat欄に1を入力してTabを押すと、22,050サンプルになった。Startは `3:3:1:0`、表示上のEndは `3:4:1:-79` に変わり、Lengthは41,832から19,782サンプルに短縮された。Source Endは `4:2:1:-79`、Source Lengthは63,868サンプル。別起動で短い波形と表示値が復元された。本文の保存値は物理・論理開始7,680 tick、長さ1,457 tick、ソース内開始0.500秒。外部の録画・保存物の代わりに、掲載画像と本文の監査値を照合に用いた。[窓の移動](../../legacy/windows/docs/analysis/original-gui/figures/wavef-15-corner-drag.jpg) · [Offset By確定後](../../legacy/windows/docs/analysis/original-gui/figures/wavef-16-offset-committed.jpg) · [別起動後](../../legacy/windows/docs/analysis/original-gui/figures/wavef-30-restore-offset.jpg) · [原版の保存値](../../legacy/windows/docs/analysis/original-gui/seg-14-wave-track-followup.md#endlengthoffset-by)
+
+## macOS Release版の変更と照合
+
+L。macOS 15.6.1、Retina 2×。UIF-05-80のFarmGameProjectの保存コピーを入力にし、120 BPM・4/4、120 pt／小節、SfxCowのLength固定で比較した。修正前は右下から移動できず、Tabで22,050サンプルと表示してもEnd・Length・波形は確定しなかった。右下に固定寸法の移動操作を追加し、Music TimeのOffset ByをTabで確定して次の欄に進むようにした。Music Timeの表示範囲は保存時の長さからソース内開始を引いて計算する。Source Endには元の長さから計算した終端を示す。[修正前のTab](../../local/evidence/ui-fidelity/UIF-05-81/before-tab.jpg) · [右下ドラッグ](../../apps/desktop/src/Main.cpp#L657) · [Tab確定](../../apps/desktop/src/editors/WaveEditor.cpp#L895) · [表示区間](../../modules/formats/src/wave_track.cpp#L446)
+
+L。1280／900 ptで右下を右へ53 pt、下へ74 ptドラッグした。画像から測った移動はそれぞれ約54.4／74.8 ptと52.6／74.4 ptで、窓は391×274 ptのまま。Beat欄を1にしてTabを押すとGridへフォーカスが移り、Start `3:3:1:0`、End `3:4:1:-79`、Length 19,782、Offset By 22,050サンプルを表示した。波形の左端は同時刻のまま右端が1拍短くなった。900 ptでUndoして41,832サンプルとOffset 0、Redoして短い波形へ戻り、別起動で22,050と19,782サンプルが復元された。[1280 ptの初期位置](../../local/evidence/ui-fidelity/UIF-05-81/wide-final-initial.jpg) · [1280 ptの移動後](../../local/evidence/ui-fidelity/UIF-05-81/wide-final-corner.jpg) · [900 ptの移動後](../../local/evidence/ui-fidelity/UIF-05-81/narrow-final-corner.jpg) · [Tab確定後](../../local/evidence/ui-fidelity/UIF-05-81/narrow-final-tab.jpg) · [短い波形](../../local/evidence/ui-fidelity/UIF-05-81/narrow-final-waveform.jpg) · [Undo](../../local/evidence/ui-fidelity/UIF-05-81/narrow-undo.jpg) · [Redo](../../local/evidence/ui-fidelity/UIF-05-81/narrow-redo.jpg) · [別起動](../../local/evidence/ui-fidelity/UIF-05-81/reopen-offset.jpg)
+
+L。両幅のSGPは全バイト一致。入力との差はSfxCowの `waih` のソース内開始0→5,000,000（100 ns単位）だけで、他の20依存文書は全バイト一致した。起動し直したReleaseのCore Audio callbackは48 kHzでWave 55,844フレーム、ストリーミング欠落0、40秒での自然終了を記録した。音響録音・聴取は未実施。SfxCowだけが鳴るVariation 2で範囲WAVを44.1 kHzで書き出すと、保存後の冒頭19,782フレームは入力版の22,050フレーム目からのPCMと左右とも一致した。MacのWAVでは表示の19,782フレームより後にもPCMがある。原版のOffset By操作には録音値がないため、この後続波形の長さの原版比較は保留とした。Release CTestは145件成功。[RIFF・画面・PCMの検査](../../local/evidence/ui-fidelity/UIF-05-81/verification.json) · [Core Audioの記録](../../local/evidence/ui-fidelity/UIF-05-81/reopen-monitor.json) · [範囲WAV](../../local/evidence/ui-fidelity/UIF-05-81/saved-offset.wav) · [Release CTest](../../local/evidence/ui-fidelity/UIF-05-81/ctest-release.log)
+
+GUIの移動・確定・復元と保存値を修正して受入。MacはOffset Byの4欄と既存ボタンを表示できる高さを採ったため、窓は原版より74 pt相当高い。短縮後の波形名はMacで省略される。次はClock TimeのSfxCowでLoopの開始・終端と250 ms周期を照合する。

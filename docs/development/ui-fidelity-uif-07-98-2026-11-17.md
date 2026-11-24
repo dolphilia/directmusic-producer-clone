@@ -1,0 +1,13 @@
+# UIF-07-98 Sineの終了端を値領域の下外で解放
+
+## 原版と比較条件
+
+O。図17（1280×752 px）では、Sineの終了端を (497,389) から (497,458) へ真下にドラッグし、値領域の下で解放している。図16と同じ赤いSine、青いLinear、選択ハンドルを表示している。開始 `1:2:1:-34` と78.750、終了 `1:4:1:-92` と30.000、Duration `0:2:0:-58`、Type Sineも一致する。時刻線はx=483に残り、Offsetは1.337秒。図と操作記録は調査コミット `4eb821833a48bb37c34deb042c9e6c895f0d994c` と一致した。資料で確認できるのは解放直後の画面と操作記録まで。[図17](../../legacy/windows/docs/analysis/original-gui/figures/paramf-17-end-below.jpg) · [原版の操作記録](../../legacy/windows/docs/analysis/original-gui/seg-14-parameter-control-followup.md#単独ハンドルの境界) · [資料ハッシュ](../../local/evidence/ui-fidelity/UIF-07-98/original.sha256)
+
+D・L。UIF-07-97で確認した幅別Projectをそれぞれ複製し、macOS 15.6.1・Retina 2×のReleaseで開いた。SfxAlarmを最大化して横ズームを5回押し、Sineを選んで時刻線をOffset 1.337秒に合わせ、Curve(s)を開いた。900 ptでは試験用の設定でPropertiesをポインターの解放点より下に置いた。終了端をRetina画像の (962,776) から (962,914) へ、原版と同じ69 pt下へドラッグした。1280 ptの変更前Releaseでは終了時刻を保ったまま終了値が0.000になり、曲線が下がって、時刻線が押下位置のOffset 1.433秒に移った。Editメニューで `Undo Parameter Curve Properties` が有効になり、終了時にProjectの保存確認が出た。一時編集は破棄した。[比較入力の来歴](ui-fidelity-uif-07-97-2026-11-17.md#修正と再照合) · [変更前の解放後](../../local/evidence/ui-fidelity/UIF-07-98/baseline-released-detail.png) · [変更前のProperties](../../local/evidence/ui-fidelity/UIF-07-98/baseline-released-sheet.txt) · [変更前のUndo](../../local/evidence/ui-fidelity/UIF-07-98/baseline-after-edit.txt)
+
+## 修正と再照合
+
+I・L。Echo曲線の終了端を、値0を描く下端より下で解放した場合はプレビューを破棄する。解放判定には描画と同じ値から座標への変換を使い、値0の線は確定できる位置に含めた。1280 ptと900 ptの両方で、解放前後の赤いSine、青いLinear、選択ハンドル、時刻線（Retina画像でx=934〜935）が一致した。Offsetは1.337秒のままだった。Curve(s)の開始 `1:2:1:-34` と78.750、終了 `1:4:1:-91` と30.000、Duration `0:2:0:-57`、Type Sineを保った。終了とDurationにはUIF-07-96の入力に由来する各1 tickの差が残る。交差部の点線とProperties窓の装飾も原版と差がある。[解放判定](../../apps/desktop/src/editors/Timeline.cpp#L6910) · [1280 ptの解放前](../../local/evidence/ui-fidelity/UIF-07-98/wide-armed-detail.png) · [1280 ptの解放後](../../local/evidence/ui-fidelity/UIF-07-98/wide-released-detail.png) · [900 ptの解放後](../../local/evidence/ui-fidelity/UIF-07-98/narrow-released-detail.png) · [900 ptのProperties](../../local/evidence/ui-fidelity/UIF-07-98/narrow-released-sheet.txt)
+
+L・D。両幅のEditメニューでUndoとRedoは解放前後とも無効だった。どちらも保存確認なしで終了し、21ファイルのSHA-256と更新時刻、Projectの参照20件が入力と一致した。SGPにLinearと空のFeedbackが残り、Sineは734〜2213 ticks、78.750から32-bit floatの30.000001907348633を保った。修正して受入。追試資料は17/38図を目視済み。Release CTestは145件成功。[1280 ptの履歴](../../local/evidence/ui-fidelity/UIF-07-98/wide-after-menu-detail.png) · [900 ptの履歴](../../local/evidence/ui-fidelity/UIF-07-98/narrow-after-menu-detail.png) · [画像と保存値の検証](../../local/evidence/ui-fidelity/UIF-07-98/verification.json) · [検証スクリプト](../../local/evidence/ui-fidelity/UIF-07-98/verify.py) · [Release CTest](../../local/evidence/ui-fidelity/UIF-07-98/ctest-release.log)

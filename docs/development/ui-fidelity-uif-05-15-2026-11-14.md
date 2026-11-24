@@ -1,0 +1,15 @@
+# UIF-05-15 Project TreeのRegionから浮動Propertiesを開く
+
+## 原版の観測
+
+O。DirectMusic Producer 5.3.0.900の `dlsrelease-09-regions.jpg` と `dlsrelease-11-region-properties.jpg` を目視した。Ocarinaの下にArticulationとRegionsがあり、Regionsの子を選ぶとF11で右下の浮動Propertiesを開ける。タイトルにはCollection、楽器、鍵域、参照Waveが並ぶ。RegionとSample/Playbackの2タブがあり、RegionではPhase Group IDとMultichannelがオフ。グループ番号1、Master、Left (or Mono)は灰色。Override Wave SettingsのAttenuationとFine Tuneはオフで0.0 dBと0.00 S/Tones、Root NoteはオンでC#7。後ろにInstrument Editorが残る。[原版の操作](../../legacy/windows/docs/analysis/original-gui/seg-14-dls-note-release.md#instrumentregionwave-の入口) · [展開したTree](../../legacy/windows/docs/analysis/original-gui/figures/dlsrelease-09-regions.jpg) · [原版のRegion Properties](../../legacy/windows/docs/analysis/original-gui/figures/dlsrelease-11-region-properties.jpg)
+
+## macOS Release版の修正と照合
+
+L。UIF-05-14のFarmGameProjectと合成Ocarinaを複製した。楽器の子にArticulationとRegionsを追加し、C6 to D#9の選択でInstrument Editorと既存の浮動Propertiesを同じRegionに結び付けた。RegionタブにPhase Group、Master、Multichannel、Wave Channel、Attenuation、Fine Tune、Root Noteを原版の順に配置した。D。Phase Group、Master、Multichannelとチャンネルマスクは `wlnk` を使用する。MacではRegionとWaveの有効値の差からサンプル項目のチェックを表示する。チェックを入れて入力を始め、値を確定するとRegionを編集する。チェックを外すとその項目をWaveの値へ戻す。数値やリンクの編集には既存の文書履歴を使う。[Project Treeとウィンドウ](../../apps/desktop/src/Main.cpp) · [Regionタブ](../../apps/desktop/src/editors/ProducerProperties.cpp) · [Windows SDKのWAVELINK](https://github.com/microsoft/win32metadata/blob/main/generation/WinSDK/RecompiledIdlHeaders/shared/dls1.h#L196-L213) · [Multichannelフラグ](https://github.com/microsoft/win32metadata/blob/main/generation/WinSDK/RecompiledIdlHeaders/shared/dls2.h#L112-L123)
+
+macOS 15.6.1、Retina 2×、1280／900 ptの別プロセスで照合した。1280 ptでは開閉ボタンとクリックで、900 ptでは右矢印と下矢印を使ってRegionを選んだ。F11でRegion Propertiesが右下に開き、両幅でPhase Group／Multichannelがオフ、Left (or Mono)、Attenuation 0.0 dB、Fine Tune 0.00 S/Tones、Root NoteオンとC#7を確認した。1280 ptではRootの上スピンでD7に変更し、F11で閉じた後にInstrument EditorへD7が反映され、UndoでC#7に戻ることを確認した。900 ptではSample/Playbackに切り替えてフレーム数とForwardループの要約を確認し、Regionに戻って閉じるボタンを押した。どちらも親とRegion行が残った。[1280 ptのTree](../../local/evidence/ui-fidelity/UIF-05-15/main-tree.jpg) · [1280 ptのProperties](../../local/evidence/ui-fidelity/UIF-05-15/main-properties.jpg) · [900 ptのProperties](../../local/evidence/ui-fidelity/UIF-05-15/narrow-properties.jpg) · [閉鎖後](../../local/evidence/ui-fidelity/UIF-05-15/narrow-closed.jpg) · [操作記録](../../local/evidence/ui-fidelity/UIF-05-15/ax.json)
+
+両幅でCommand-SしたDLPとPROは入力と全バイト一致した。RIFFを独立に読み、Region Root 85、Wave Root 60、両方の減衰・微調整0とWave Linkの4値が0であることを確認した。形式ライブラリの対照ではPhase Group 7、MasterとMultichannelをオン、Rightを指定して再読込し、Wave pool参照とRootの保持、値を戻した場合の全バイト一致を確認した。Release CTestは145件成功した。[独立照合](../../local/evidence/ui-fidelity/UIF-05-15/verification.json) · [Wave Linkの対照](../../local/evidence/ui-fidelity/UIF-05-15/check-link.cpp) · [Release CTest](../../local/evidence/ui-fidelity/UIF-05-15/ctest-release.log)
+
+Regionのツリー選択、F11、Regionタブと無変更保存を修正して受入。Macではネイティブタイトルバーを使い、比較時のTreeを228 ptにした。Articulationの子項目、Waveと値が同一の個別上書きの永続化、Phase GroupとMultichannelによる発音の照合は残る。Sample/Playbackは現在要約を表示し、Overrideとループ編集は次のケースで扱う。

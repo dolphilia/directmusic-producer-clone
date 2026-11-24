@@ -6,9 +6,9 @@
 
 位置付け：新しい開発方針に対する技術提案。依存ライブラリの導入・アプリの移植はまだ実施していない。
 
-配置変更後の注記：本文のソース評価・configure結果は配置変更前の調査記録。参照リンクは`legacy/windows/`へ更新した。現在の開発入口は[リポジトリ構成](../architecture/repository-layout.md)と[開発環境](../development/building.md)を参照する。本文の工程案は実施計画書の正本ではない。
+配置変更後の注記：本文のソース評価・configure結果は配置変更前の調査記録。参照リンクは`legacy/windows/`へ更新した。現在の開発入口は[リポジトリ構成](../architecture/repository-layout.md)と[開発環境](../development/building.md)を参照する。実施順序と受入条件の正本は[Mac先行再構築計画](../plans/directmusic-producer-macos-reconstruction-plan.md)。本文と従来のMac開発計画の工程案は、選定時の資料・後続の近代化構想として保持する。
 
-**採用状況：2026-11-10、ユーザーがC++20＋JUCE 9＋CMakeを軸とする推奨案の採用を決定。** 本文の代替案比較は選定時の調査として保持する。本文中の工程案は調査時のたたき台であり、実施計画書は後の工程で別途作成する。リポジトリ構成については[構造調整の提案](../proposals/repository-structure-proposal-2026-11-10.md)を参照する。
+**採用状況：2026-11-10、ユーザーがC++20＋JUCE 9＋CMakeを軸とする推奨案の採用を決定。** 本文の代替案比較は選定時の調査として保持する。本文中の工程案は調査時のたたき台であり、現在は別途作成した開発計画に従う。リポジトリ構成については[構造調整の提案](../proposals/repository-structure-proposal-2026-11-10.md)を参照する。
 
 ## 推奨する構成
 
@@ -43,8 +43,8 @@ JUCEの公開条件または商用契約がプロジェクトの方針に合う�
 
 | 確認対象 | 現状と移行への影響 |
 | --- | --- |
-| [ルートCMake](../../CMakeLists.txt) | `LANGUAGES CXX RC`、Windows x86を要求する判定、`cxx_std_17`。`producer_core`も`winmm`、`ole32`、`dxguid`、`xaudio2`などに依存する |
-| [CMakePresets.json](../../CMakePresets.json) | Visual Studio 2022／Win32専用。macOS用presetはない |
+| [旧ルートCMake](../../legacy/windows/CMakeLists.txt) | `LANGUAGES CXX RC`、Windows x86を要求する判定、`cxx_std_17`。`producer_core`も`winmm`、`ole32`、`dxguid`、`xaudio2`などに依存する |
+| [旧CMakePresets.json](../../legacy/windows/CMakePresets.json) | Visual Studio 2022／Win32専用。調査時点ではmacOS用presetはなかった |
 | [riff.cpp](../../legacy/windows/src/producer/riff.cpp) | RIFF木の解析・未知chunk／padding保持に価値がある。ファイル保存は`CreateFileW`／`MoveFileExW`。文字列codecはUTF-16のcode unitと`wchar_t`を結び付けている |
 | [sequence.cpp](../../legacy/windows/src/producer/sequence.cpp)、[document.h](../../legacy/windows/src/producer/document.h) | 音符・CC・範囲編集、履歴、保存の規則がある。`DWORD`／`GUID`、RIFFに結び付いた編集モデルから切り出しが必要 |
 | [timeline.cpp](../../legacy/windows/src/producer/timeline.cpp)、[拍子モデル](../../legacy/windows/src/time_signature/time_signature_map.h) | 小節／拍／tick、グリッドの知見を再利用できる。拍子モデルの型はWindows互換ヘッダーを通じている |

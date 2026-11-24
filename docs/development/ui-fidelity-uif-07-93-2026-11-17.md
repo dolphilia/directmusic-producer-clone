@@ -1,0 +1,13 @@
+# UIF-07-93 WetDryMixの空白で全選択を解除
+
+## 原版と比較条件
+
+O。図12（1280×752 px）では、上下反転後にWetDryMixの曲線より右の空白をクリックすると、2本の塗りが青に戻り、黒いハンドルが消える。ストリップの淡黄色は続く。開いたままの `Echo1-WetDryMix Properties` は `Curve(s)` を保ち、時刻、端点値、Typeの全欄をダッシュで表示する。編集欄、Flip VerticalとFlip Horizontalはいずれも無効。時刻線はx=496、Elapsedは0.000秒、Offsetは1.420秒。図と本文は調査コミット `4eb821833a48bb37c34deb042c9e6c895f0d994c` と一致した。[図12](../../legacy/windows/docs/analysis/original-gui/figures/paramf-12-selection-clear.jpg) · [原版の操作記録](../../legacy/windows/docs/analysis/original-gui/seg-14-parameter-control-followup.md#重なり全選択と一括反転) · [資料ハッシュ](../../local/evidence/ui-fidelity/UIF-07-93/original.sha256)
+
+D・L。UIF-07-87で保存したProjectを幅別に複製し、macOS 15.6.1・Retina 2×のReleaseで開いた。SfxAlarmを最大化して横ズームを5回押し、図11と同じ全選択と上下反転を再現した。900 ptでは試験用の設定でPropertiesを曲線の下に配置した。図12の空白に相当する本体画像の (958,772) 付近をクリックした。修正前の1280 ptでは塗りが青に戻ったが、背景が灰色になり、Propertiesは `Parameter Control Track Properties` に切り替わった。時刻線は手前のグリッドの2112 ticksに移動し、Offsetは1.375秒だった。[比較入力の来歴](ui-fidelity-uif-07-87-2026-11-17.md#切替と保存の照合) · [修正前の選択解除](../../local/evidence/ui-fidelity/UIF-07-93/baseline-cleared-detail.png) · [修正前のProperties](../../local/evidence/ui-fidelity/UIF-07-93/baseline-cleared-sheet.txt)
+
+## 修正と再照合
+
+I・L。展開済みの同じEchoストリップ内で、曲線のPropertiesを表示する選択から空白を左クリックした場合は、選択を解除して曲線欄を無効表示で残す。ストリップの背景は淡黄色を保ち、時刻線はクリック位置に置く。両幅で2本が青に戻り、ハンドルが消え、Feedbackの背景は灰色のままだった。再クリックでも同じ状態を確認した。Propertiesの15欄はダッシュで、矢印と両方の反転ボタンは無効。原版との間には曲線が交差する箇所の点線やProperties窓の外観に差が残る。[クリック時の切替](../../apps/desktop/src/editors/Timeline.cpp#L6155) · [背景の描画](../../apps/desktop/src/editors/Timeline.cpp#L3953) · [無効欄の表示](../../apps/desktop/src/editors/ProducerProperties.cpp#L4284) · [1280 ptの選択解除](../../local/evidence/ui-fidelity/UIF-07-93/wide-cleared-detail.png) · [900 ptの選択解除](../../local/evidence/ui-fidelity/UIF-07-93/narrow-cleared-detail.png) · [900 ptのProperties](../../local/evidence/ui-fidelity/UIF-07-93/narrow-cleared-sheet.jpg)
+
+L・D。時刻線はx=958〜959 Retina pxの2181 ticks。Offsetは1.419秒で原版より1 ms短く、Timelineに戻ったフォーカスでOption＋右を押すと2182 ticksに進んだ。保存前の各21ファイルは入力と一致した。Save Fileで保存した `SfxAlarm.sgp` はUIF-07-92で反転したSGPとバイト単位で一致し、他20ファイルとProject参照20件を保持した。続けて個別選択すると編集欄が有効になり、Linearの75.000→41.000、Sineの21.250→83.750を両幅で読み出せた。試験終了時にProject側の未保存変更を破棄し、保存済みSGPを保持した。修正して受入。追試の12/38図を目視。Release CTest 145件成功。[時刻線とフォーカス](../../local/evidence/ui-fidelity/UIF-07-93/narrow-key-focus.txt) · [再選択したSine](../../local/evidence/ui-fidelity/UIF-07-93/narrow-sine-after-sheet.txt) · [画像と保存値の検証](../../local/evidence/ui-fidelity/UIF-07-93/verification.json) · [検証スクリプト](../../local/evidence/ui-fidelity/UIF-07-93/verify.py) · [Release CTest](../../local/evidence/ui-fidelity/UIF-07-93/ctest-release.log)

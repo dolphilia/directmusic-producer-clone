@@ -1,0 +1,17 @@
+# UIF-07-82 Parameter Control追試の初期状態
+
+## 原版と追試用Project
+
+O。図01（1280×752 px）は、最大化したSfxAlarmを開いた直後を示す。Treeで論理SfxAlarmが青く選ばれ、子にAudiopathが見える。停止位置はOffset 0。上が空のFeedback、下が青いWetDryMixで、展開行はそれぞれ82 px。WetDryMixに右上がりのLinearが1本あり、薄い黒の枠は画像上のx=314〜470、y=368〜394に見える。本文にある既存Linearの開始と終了は401〜1928 clocks、値は25.000→59.000。図と本文は調査コミット `4eb821833a48bb37c34deb042c9e6c895f0d994c` と一致した。本文が参照する20261111T152629035053Zの凍結入力28件と撮影一覧JSONは、ローカル作業ツリーと指定の2コミットで確認できなかった。[図01](../../legacy/windows/docs/analysis/original-gui/figures/paramf-01-baseline.jpg) · [原版の操作記録](../../legacy/windows/docs/analysis/original-gui/seg-14-parameter-control-followup.md#同じストリップに2本描く) · [資料ハッシュ](../../local/evidence/ui-fidelity/UIF-07-82/original.sha256)
+
+L・D。UIF-07-81の1280 pt用Project（21ファイル）から作成用コピーを作り、修正前のReleaseのFile > Open Projectで開いた。曲線を選びF11でPropertiesを開いた。Start Time Tickを25から17、End Time Tickを20から8、Start Valueを24.691から25.000、End Valueを58.025から59.000へ入力し、各欄をReturnで確定した。形状はLinear。Save ProjectのSfxAlarm.sgp保存確認はYesを選んだ。[比較入力の来歴](ui-fidelity-uif-07-81-2026-11-17.md#修正と照合) · [入力後のProperties](../../local/evidence/ui-fidelity/UIF-07-82/author-exact-properties.jpg) · [保存確認](../../local/evidence/ui-fidelity/UIF-07-82/author-saved.txt)
+
+L。保存差分はSfxAlarm.sgpの `prcc` の時刻2欄と単精度の値2欄、およびProject内の同じSegmentの保存時刻8バイト。展開値 `pcdv=1`、空のFeedback、PChannel 11のEcho1、Waveと埋め込みAudioPath、参照20件を保持した。Segmentの長さは2248 ticksと14,632,699×100 nsで本文と一致した。作成用の21ファイルを保存済みの追試入力とし、両幅に独立したコピーを作った。原版の図に載るAPFarm1.aupやContainer3.copなど7項目の追加素材はこの入力に含まれない。[追試用Project](../../local/evidence/ui-fidelity/UIF-07-82/author/FarmGameProject/FarmGameProject.pro) · [保存時のマニフェスト](../../local/evidence/ui-fidelity/UIF-07-82/authored-inputs.json) · [RIFFと参照の検証](../../local/evidence/ui-fidelity/UIF-07-82/verification.json)
+
+## 修正と再読込の判定
+
+I・L。同じ値の修正前画像に青い塗りはあったが、原版図01の薄い枠がなかった。展開済みEchoの既知の曲線を描くとき、両端の範囲に幅1 ptの黒68%の枠を加えた。選択時は黒枠と8個のハンドルを表示し、描画途中のプレビューでは従来の塗りを使う。1 ptと透明度は原版のJPEGの暗さと青の上に重なる枠を基にした近似。[描画処理](../../apps/desktop/src/editors/Timeline.cpp#L4024) · [修正前](../../local/evidence/ui-fidelity/UIF-07-82/author-before-outline-detail.png) · [1280 ptの修正後](../../local/evidence/ui-fidelity/UIF-07-82/wide-tree-focus-detail.png) · [900 ptの修正後](../../local/evidence/ui-fidelity/UIF-07-82/narrow-tree-focus-detail.png)
+
+L。macOS 15.6.1・Retina 2×で各コピーを空のUI設定から別プロセスで開いた。SfxAlarmを開いた直後からFeedbackとWetDryMixが展開されていた。子窓を最大化し、横ズーム5回、Treeの論理SfxAlarmを選択。両幅で停止位置0 ticks、Offset 0、82 ptの2行と右端のマイナス2個、空の上段、下段の青い直線と細い枠を確認した。枠はRetina画像上でx=619〜909、y=729〜782付近。原版とMacで曲線の時間方向の表示幅とTreeの項目数に差がある。続けて青い曲線をクリックすると赤と黒いハンドルが現れ、F11で `1:1:3:17 → 1:3:3:8`、Duration `0:2:0:-9`、`25.000 → 59.000`、Linearが戻った。[1280 ptの初回表示](../../local/evidence/ui-fidelity/UIF-07-82/wide-initial-segment.jpg) · [900 ptのTreeと停止状態](../../local/evidence/ui-fidelity/UIF-07-82/narrow-tree-focus.txt) · [900 ptの選択表示](../../local/evidence/ui-fidelity/UIF-07-82/narrow-selected-detail.png) · [900 ptのProperties](../../local/evidence/ui-fidelity/UIF-07-82/narrow-properties.jpg)
+
+L。両幅でPlay From Startを実行し、48 kHzのCore Audio callbackでWave 70,235フレーム・欠落0件と1.463秒での自然終了を確認した。Echoの自動化は未対応と表示された。保存せず正常終了し、幅別コピー42ファイル・作成用21ファイルと複製元21ファイルの内容・更新時刻を照合した。修正して受入。追試資料は1/38図を目視。Release CTest 145件成功。次のケースは作成用の保存済みProjectを新しい作業場所へ複製して進める。[再生時の通知](../../local/evidence/ui-fidelity/UIF-07-82/narrow-play.txt) · [Core Audio callback](../../local/evidence/ui-fidelity/UIF-07-82/narrow-run-monitor.json) · [Releaseビルド](../../local/evidence/ui-fidelity/UIF-07-82/build-release.log) · [Release CTest](../../local/evidence/ui-fidelity/UIF-07-82/ctest-release.log)

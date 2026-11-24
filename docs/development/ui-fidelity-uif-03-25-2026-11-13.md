@@ -1,0 +1,22 @@
+# UIF-03-25 同じ拍のTempoとCycle Tempos
+
+## 原版の根拠
+
+- O。第2小節の第3拍に96.50が1件ある状態で右クリックすると、Deleteが有効で、InsertとCycle Temposは無効。次の空拍へのInsertは直前の96.50を引き継がず、120.00・2／4／0で始まる。Tickに300を入力し、Beatの下スピンで2／3／300に移す。[占有拍のメニュー](../../legacy/windows/docs/analysis/original-gui/figures/timed-19-tempo-occupied-menu.jpg) · [第4拍への挿入](../../legacy/windows/docs/analysis/original-gui/figures/timed-22-tempo-inherit.jpg) · [移動後のProperties](../../legacy/windows/docs/analysis/original-gui/figures/timed-28-tempo-same-beat.jpg)
+- O。同拍に2件ある場合は斜体で1件だけ表示される。Cycle Temposは有効になり、表示は120.00から96.50へ切り替わる。赤いカーソルはメニューを開いた位置の付近に残る。ルーラーのクリックで黒い選択が消え、96.50の斜体表示を保つ。Tick 300の前後でTransportは96.50と120.00になる。原版の保存記録は4608 clocksの96.50と4908 clocksの120.00。[2件目の表示](../../legacy/windows/docs/analysis/original-gui/figures/timed-29-stacked-tempos.jpg) · [Cycle Temposのメニュー](../../legacy/windows/docs/analysis/original-gui/figures/timed-30-cycle-tempos-menu.jpg) · [切替後](../../legacy/windows/docs/analysis/original-gui/figures/timed-31-cycle-to-first.jpg) · [Tick 300より前](../../legacy/windows/docs/analysis/original-gui/figures/timed-32-ruler-before-tick300.jpg) · [Tick 300より後](../../legacy/windows/docs/analysis/original-gui/figures/timed-33-ruler-after-tick300.jpg) · [本文と保存値](../../legacy/windows/docs/analysis/original-gui/seg-09-tempo-timesig.md)
+
+## 実装と照合
+
+変更前のReleaseでも、右クリックからの挿入、Tick 300の入力、Beatの下スピンでの移動、同拍の表示切替が成立した。Cycleで96.50を選ぶとカーソルは拍頭へ移り、ルーラーはGrid設定でクリック位置を0／384 ticksへ吸着させた。Cycleでは表示とPropertiesの対象だけを切り替え、カーソルを保持するようにした。ルーラーの単独クリックはクリック位置を使い、Shift＋クリックとドラッグでの範囲端点はSnapに合わせる。複数イベントのラベルは通常ウェイトのセリフ斜体にし、表示右端にかかる拍でも同拍の件数で判定する。[変更前のCycle](../../local/evidence/ui-fidelity/UIF-03-25/before-cycle.jpg) · [変更前のルーラー](../../local/evidence/ui-fidelity/UIF-03-25/before-ruler-high.jpg) · [Timeline](../../apps/desktop/src/editors/Timeline.cpp) · [Cycleの表示比較](../../local/evidence/ui-fidelity/UIF-03-25/stacked-comparison.png)
+
+UIF-03-24の96.50入りSegmentを使用。macOS 15.6.1、Retina 2倍、本体1280×828 ptと900×828 pt、子窓最大化、150 pt／小節、停止中。比較時のTreeは120 pt幅にした。両幅で96.50が1件のときはDeleteが有効、InsertとCycle Temposは無効だった。第4拍に120.00・2／4／0を挿入し、数値キーとTabでTick 300を確定してBeatの下スピンを押すと、120.00・2／3／300になった。黒い第3拍に斜体の120.00が1件見え、Cycle Temposが有効になった。[入力の作成手順](../../local/evidence/ui-fidelity/UIF-03-25/prepare.py) · [占有拍のメニュー](../../local/evidence/ui-fidelity/UIF-03-25/main-occupied.jpg) · [スピン後](../../local/evidence/ui-fidelity/UIF-03-25/main-moved.jpg) · [2件目の表示](../../local/evidence/ui-fidelity/UIF-03-25/narrow-stacked.jpg) · [Cycleメニュー](../../local/evidence/ui-fidelity/UIF-03-25/main-cycle-menu.jpg)
+
+両幅でCycleを選ぶと斜体の96.50に切り替わり、カーソルは2:3:154に留まった。F11の対象は96.50・2／3／0。ルーラーで2:3:154と2:3:543を指定すると黒い選択が解除され、斜体の96.50を保ったままTransportが96.50→120.00に切り替わった。通常幅では2:3:543のままCycleを往復し、表示を96.50に戻してもTransportは120.00を保持した。GridのShift＋クリックと第2〜第3小節頭のドラッグで範囲選択を確認した。[変更前後のカーソル](../../local/evidence/ui-fidelity/UIF-03-25/cycle-comparison.png) · [ルーラーの前後](../../local/evidence/ui-fidelity/UIF-03-25/ruler-comparison.png) · [範囲選択](../../local/evidence/ui-fidelity/UIF-03-25/main-ruler-range.jpg)
+
+両幅と変更前の保存SGPは全バイト一致。前ケースからのRIFFの変更は `tetr` に追加した16バイトだけで、Tempoは0／4608／4908 ticksに120.00／96.50／120.00。別プロセスでProjectを復元し、TreeからSegment1を開くと拍内の先頭イベントが表示された。F11とCycleで2／3／0の96.50、2／3／300の120.00を確認した。別起動のSMFは4908 ticksに500,000 µs／四分音符を追加し、音符とCCのトラックは前ケースと全バイト一致した。[保存SGP](../../local/evidence/ui-fidelity/UIF-03-25/main-saved.sgp) · [別起動の1件目](../../local/evidence/ui-fidelity/UIF-03-25/reopen-first.jpg) · [別起動の2件目](../../local/evidence/ui-fidelity/UIF-03-25/reopen-second.jpg) · [SMF](../../local/evidence/ui-fidelity/UIF-03-25/main/Segment1.mid)
+
+先頭2小節の48 kHz WAVは、96.50が続く前ケースの203,689フレームから194,283フレームになった。4908 ticksは計算上155,658フレーム。以降を指定した範囲WAVは38,625フレームで全体の末尾と一致した。この素材ではその区間に発音がなく、PCMは無音だった。ReleaseビルドとCTest 144件が成功し、ZIPの解凍検査と実行ファイルの一致を確認した。[先頭2小節のWAV](../../local/evidence/ui-fidelity/UIF-03-25/full.wav) · [4908 ticks以降のWAV](../../local/evidence/ui-fidelity/UIF-03-25/after-4908.wav) · [独立検査](../../local/evidence/ui-fidelity/UIF-03-25/verification.json) · [CTest](../../local/evidence/ui-fidelity/UIF-03-25/ctest-release.log) · [候補ZIPのSHA-256](../../local/evidence/ui-fidelity/UIF-03-25/release-archive.sha256)
+
+## 受入と残差
+
+占有拍のInsert／Delete／Cycle、120.00の挿入と時刻変更、斜体の1件表示、CycleとTransportの独立、保存・別起動を受入。図29の原版はBeatを変更して閉じた直後も赤線が元の第4拍側にあり、Macでは移動先の2:3:300へ移った。図31では原版のTransportが120.00を表示し、Macではクリック位置の96.50に更新される。原版でその値を更新する条件は未観測。図32／33のOffsetは原版3.155／3.422秒、今回のMacのクリック位置では3.125／3.401秒。占有拍のCut／Copy／Select All／Delete Track(s)はMacでは無効。Core Audio callbackと実音の録音・聴取は今回未検証。[アクセシビリティ記録](../../local/evidence/ui-fidelity/UIF-03-25/accessibility.json)

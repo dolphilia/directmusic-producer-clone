@@ -6,7 +6,7 @@
 
 新しい製品はC++20、JUCE 9、CMakeを軸にし、macOSではCore Audio／Core MIDIを利用する。GUI、デバイス、音声処理の基盤にJUCEを使い、音楽モデルと編集規則はアプリ側で所有する。
 
-既存C++の知見を活かし、小さなMIDIシーケンサーから発展させる。旧COM構成・32bit ABI・原版UIの完全再現を、新製品の設計制約にはしない。
+既存C++の知見を活かす。追加指示による[採用判断0003](0003-producer-reconstruction-first.md)に従い、まず原版に近いMac版を再構築し、その後にブラッシュアップする。旧COM構成・32bit ABIを内部へ持ち込む必要はない。
 
 ## 適用範囲
 
@@ -14,4 +14,4 @@
 
 JUCEのcommit固定、公開・配布時のライセンス方式、依存物のnoticeは実際の導入時に扱う。この採用記録は、既存コードのライセンス変更や商用契約の締結を意味しない。
 
-詳細な比較と出典は[技術スタック調査](../reference/macos-technology-strategy-2026-11-10.md)。実施計画書は後の工程で作成する。
+詳細な比較と出典は[技術スタック調査](../reference/macos-technology-strategy-2026-11-10.md)。現在の実施順序と受入条件は[Mac先行再構築計画](../plans/directmusic-producer-macos-reconstruction-plan.md)に定める。

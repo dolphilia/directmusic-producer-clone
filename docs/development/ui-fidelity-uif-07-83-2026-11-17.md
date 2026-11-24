@@ -1,0 +1,15 @@
+# UIF-07-83 WetDryMixの右クリックメニュー
+
+## 原版と比較条件
+
+O。図02（257×315 px）では `Cut`、`Copy`、`Paste`、`Select All`、`Add New Parameter...`、`Delete Parameter(s)`、`Draw Curve`、`Delete`、`Snap To`、`Add Track(s)...`、`Delete Track(s)`、`Properties` の12項目が並ぶ。5本の区切りがあり、Cut／Copy／Paste／Deleteは灰色。展開済みWetDryMixにLinearが1本あるためSelect Allが有効で、Draw Curveの右にInsが見える。本文に右クリック座標 (348, 352) の記載がある。図はメニューの切り出しで、原版の絶対表示位置とEsc直後の状態は未観測。図と本文は調査コミット `4eb821833a48bb37c34deb042c9e6c895f0d994c` と一致した。[図02](../../legacy/windows/docs/analysis/original-gui/figures/paramf-02-draw-menu.jpg) · [原版の操作記録](../../legacy/windows/docs/analysis/original-gui/seg-14-parameter-control-followup.md#同じストリップに2本描く) · [資料ハッシュ](../../local/evidence/ui-fidelity/UIF-07-83/original.sha256)
+
+D・L。UIF-07-82の追試用Projectをコピーし、macOS 15.6.1・Retina 2×のReleaseをそれぞれ空のUI設定で起動した。File > Open Projectで専用コピーを開き、SfxAlarmを最大化して横ズームを5回押した。右クリック位置は青い曲線の上の値領域で、Retina画像上の (684, 697)。修正前はDraw CurveとIns、項目順と区切りが揃っており、Select Allが灰色で有効項目は7個だった。[追試用Projectの出自](ui-fidelity-uif-07-82-2026-11-17.md#原版と追試用project) · [修正前のメニュー](../../local/evidence/ui-fidelity/UIF-07-83/baseline-menu-detail.png) · [900 ptのパス照合](../../local/evidence/ui-fidelity/UIF-07-83/narrow-file-selection.txt)
+
+## 修正と照合
+
+I。展開中のEchoパラメーター行に曲線がある場合にSelect Allを有効にし、メニューと既存のEditコマンドを接続した。1本なら通常の曲線選択になり、複数本なら編集中の行の全曲線を選択する。全選択の対象は同じ文書の改訂に結び付け、履歴操作や選択解除で破棄する。複数本のDeleteは同じUndo単位にした。複数本のPropertiesは現段階ではトラックを示し、原版で観測された直前の曲線の値と一括反転は後続の図で扱う。[有効状態とメニュー](../../apps/desktop/src/editors/Timeline.cpp#L3751) · [Editコマンド](../../apps/desktop/src/editors/Timeline.cpp#L8150)
+
+L。1280 pt・900 ptとも、右クリックから横0・下約1.5 ptの位置に257×314 ptのメニューが開いた。原版と同順の12項目、区切り5本、有効8項目、Draw Curveの右欄のInsを照合した。ラベル、色と罫線の描画は近似。Escの直後にはWetDryMixが青いままで、停止中の編集位置は576 ticks（Offset 0.375秒）。再クリックなしのOption＋右で577 ticksへ移り、Timelineにキー操作が戻ったことを確認した。1280 ptではメニューのSelect All、900 ptではEsc後のCommand+Aで赤い曲線と黒い選択枠になり、F11で既存の値とLinearを確認した。900 ptで空のFeedbackを右クリックするとSelect Allは無効だった。[1280 ptのメニュー](../../local/evidence/ui-fidelity/UIF-07-83/wide-menu-detail.png) · [900 ptのメニュー](../../local/evidence/ui-fidelity/UIF-07-83/narrow-menu-detail.png) · [Esc直後](../../local/evidence/ui-fidelity/UIF-07-83/narrow-escape-detail.png) · [キー動作](../../local/evidence/ui-fidelity/UIF-07-83/narrow-focus.txt) · [全選択後のProperties](../../local/evidence/ui-fidelity/UIF-07-83/narrow-select-all-properties.txt) · [空のFeedback](../../local/evidence/ui-fidelity/UIF-07-83/narrow-feedback-menu.txt)
+
+L・D。別の回帰確認用コピーでは既存Linearに734〜2065 ticks、78.750→16.250のSineをRIFFで加えた。Control+Aで2本とも赤くなり、Deleteで2本が消え、Undo一回で未保存印が消えて2本の青い曲線が戻った。図02の両幅は保存せず終了し、WetDryMixの401〜1928 ticks、25.000→59.000、Linear、空のFeedback、参照20件を保持した。複製元と作業コピー4組の各21ファイルをハッシュと更新時刻で確認した。修正して受入。追試の2/38図を目視し、Release CTest 145件成功。[複数の選択](../../local/evidence/ui-fidelity/UIF-07-83/multiple-select-all-detail.png) · [複数削除後のUndo](../../local/evidence/ui-fidelity/UIF-07-83/multiple-undo.jpg) · [RIFF・画像・ファイルの検証](../../local/evidence/ui-fidelity/UIF-07-83/verification.json) · [Releaseビルド](../../local/evidence/ui-fidelity/UIF-07-83/build-release.log) · [Release CTest](../../local/evidence/ui-fidelity/UIF-07-83/ctest-release.log)

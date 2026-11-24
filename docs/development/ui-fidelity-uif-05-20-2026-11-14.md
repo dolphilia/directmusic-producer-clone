@@ -1,0 +1,15 @@
+# UIF-05-20 Segment1でOcarinaの3ノートとBandの割当を照合する
+
+## 原版の観測
+
+O。DirectMusic Producer 5.3.0.900の画像3枚を目視した。120 BPM、4/4、5小節のSegment1を開いた直後はC5付近。鍵盤のスクロールを上げると、鍵域の各行にOcarina、C7の一つ上に青いC#7のノートが3件現れる。SequenceのPChannel名はOboeで、Bands行の先頭にDLS Note Offがある。Band名の先頭付近をダブルクリックすると、Band Editorの1行にPCh# 1、Oboe、Ocarina (DLS)、Oct 0、Trans None、Priority Standardが並び、格子にマーカー1が出る。[原版の操作とノート値](../../legacy/windows/docs/analysis/original-gui/seg-14-dls-note-release.md#同じノートと範囲で保存再生) · [初期の音域](../../legacy/windows/docs/analysis/original-gui/figures/dlsrelease-27-sequence-forward.jpg) · [スクロール後](../../legacy/windows/docs/analysis/original-gui/figures/dlsrelease-28-sequence-scroll.jpg) · [Band Editor](../../legacy/windows/docs/analysis/original-gui/figures/dlsrelease-41-band-anchor.jpg)
+
+## 実装と照合
+
+L。変更前は3ノートが現れたが、SequenceとBand Editorの楽器名はDLS (0)、鍵盤には楽器名がなく、狭い拍セルでDLS Note Offは省略された。DLSの名前と鍵域を割当先のコレクションとBank／Programから解決し、Sequenceの楽器欄・鍵盤とBand Editorに表示した。解決できないときは従来のDLSパッチ番号を表示する。Band EditorのPCh NameはSequenceと同じ出力チャンネル名を使う。Bands行のラベルは次の項目かSegment端まで表示領域を広げ、ダブルクリックは原版画像で観測された項目の先頭付近で照合した。[変更前のスクロール後](../../local/evidence/ui-fidelity/UIF-05-20/base-high.jpg) · [変更前のBand](../../local/evidence/ui-fidelity/UIF-05-20/base-band.jpg) · [Sequenceの描画](../../apps/desktop/src/editors/Timeline.cpp) · [Band Editor](../../apps/desktop/src/editors/BandEditor.cpp) · [DLS割当先の名前と鍵域](../../apps/desktop/src/Main.cpp)
+
+macOS 15.6.1、Retina 2×、1280／900 ptの別プロセスで、生成したSegment1とUIF-05-19のForward DLPを開いた。最初のC5付近からスクロール値を60→35にしてC7付近へ移動し、両幅でOcarinaの鍵名と3つのノートを確認した。画面幅は2560／1800 px、高さは1656 px。原版1280×752 pxで1小節約77 px、Macの比較倍率では70 pt。青い部分の開始位置は第1小節頭から原版で約19／134／250 px、Macで約18／123／228 pt。横倍率を考慮すると両方とも約1／7／13拍後で、長さは0.75／3／3.5拍に対応する。Macは青い部分の外側にノートの黒枠が見える。Bandを開くと両幅とも1行と格子の1が表示され、閉じると拡大したSegment1に戻ってスクロール値35を保持した。MacのBand Editorには操作ボタンとDLS Download Keysも表示される。[1280 ptの初期画面](../../local/evidence/ui-fidelity/UIF-05-20/main-start.jpg) · [1280 ptの鍵盤](../../local/evidence/ui-fidelity/UIF-05-20/main-high.jpg) · [900 ptの鍵盤](../../local/evidence/ui-fidelity/UIF-05-20/narrow-high.jpg) · [900 ptのBand](../../local/evidence/ui-fidelity/UIF-05-20/narrow-band.jpg) · [閉鎖後](../../local/evidence/ui-fidelity/UIF-05-20/narrow-return.jpg)
+
+D。原版のSEG-14試験素材は手元にないため、資料の120 BPM・4/4・5小節、開始768／5,376／9,984 ticks、長さ576／2,304／2,688 ticks、MIDI 85・Velocity 100を合成Segment1へ設定した。DLS Note Offは時刻0、PChannel 1、Bank MSB 0／LSB 1・Patch 0で、Forward DLPのCollection GUIDを参照する。PChannel名Oboeは比較用のMac表示設定、Pan 67とVol 107は格子の位置を目視で合わせた近似値。Command-SしたSGP、DLP、PROは入力と全バイト一致し、RIFFから3ノートと参照を独立照合した。保存したProjectから48 kHz、16 bit、ステレオ、480,000フレームのWAVを書き出し、開始フレーム24,000／168,000／312,000を検出した。Release CTest 145件成功。Core Audioでの演奏と実音は今回未照合。[入力生成](../../local/evidence/ui-fidelity/UIF-05-20/prepare.cpp) · [操作記録](../../local/evidence/ui-fidelity/UIF-05-20/ax.json) · [独立照合](../../local/evidence/ui-fidelity/UIF-05-20/verification.json) · [範囲WAV](../../local/evidence/ui-fidelity/UIF-05-20/segment1-forward.wav) · [Release CTest](../../local/evidence/ui-fidelity/UIF-05-20/ctest-release.log)
+
+鍵盤の表示、3ノート、Bandの割当と復帰を修正して受入。保存したSegment1を後続のNote Offと自然終了の照合に使う。

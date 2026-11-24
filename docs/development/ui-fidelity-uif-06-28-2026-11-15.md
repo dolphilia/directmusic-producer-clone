@@ -1,0 +1,19 @@
+# UIF-06-28 Pattern Partの復元とProjectの閉鎖
+
+## 原版の再読込と閉鎖
+
+O。図36・38〜40を個別に目視し、図37はUIF-06-12の記録を参照した。図36では和音比較前のSSBirdを別プロセスで開き、上から10・11・11が折りたたみ、12が展開。12のVariation 3に青いノートがあり、Segment Propertiesには6 Barsがある。次に先頭を選び、`Bird Edit` とPChannel 10を確認した。Propertiesを閉じて `Close Project` を選ぶと、図38は `The Segment 'SSBird.sgp' has been modified. Save changes?` と、Yes・Yes All・No・No All・Cancelを示す。原版ではNoで保存済みのSSBirdを保持した。図39ではProject Tree・Standard Toolbar・Status Bar・Transport Controlsにチェック。図40のTree、灰色の作業領域、ステータス欄に文書の表示がなく、本体が1窓残った。本文と4図のSHA-256をコミット `4eb821833a48bb37c34deb042c9e6c895f0d994c` と照合した。[原版本文](../../legacy/windows/docs/analysis/original-gui/seg-14-pattern-part.md#別プロセスで再読込) · [図36](../../legacy/windows/docs/analysis/original-gui/figures/partf-36-reopened.jpg) · [図38](../../legacy/windows/docs/analysis/original-gui/figures/partf-38-close-prompt.jpg) · [図39](../../legacy/windows/docs/analysis/original-gui/figures/partf-39-view.jpg) · [図40](../../legacy/windows/docs/analysis/original-gui/figures/partf-40-final.jpg) · [図37の先行記録](ui-fidelity-uif-06-12-2026-11-15.md) · [資料ハッシュ](../../local/evidence/ui-fidelity/UIF-06-28/reference.sha256)
+
+## macOS Release版の照合
+
+L。幅ごとにUIF-06-25のVariation 3保存版を複製した。入力の開閉フィールドは保存順の11の2表示が1・1、12が0、10が0。修正前は、表示が複数あるPartRefを初回表示で自動展開し、11の2行が両方開いた。修正版は各 `pprc` のオフセット32の値を使う。展開は0、折りたたみは1。個別の開閉を文書の編集履歴と保存に接続し、再生リビジョンを保持した。1280 ptで10を閉じる操作のUndo／Redoを確認した。別の回帰試行で、10に同じPartRefの表示を加えると2段とも展開し、保存した両 `pprc` のマスクは1、展開モードは0。別起動でも2段の展開を確認した。[修正前の別起動](../../local/evidence/ui-fidelity/UIF-06-28/baseline-opened.jpg) · [開閉の読み書き](../../modules/formats/src/style.cpp#L369) · [開閉と再生リビジョンの試験](../../tests/segment_ref_tests.cpp#L576) · [追加表示の別起動](../../local/evidence/ui-fidelity/UIF-06-28/add-reopened.jpg)
+
+L。1280／900 ptで10を折りたたんで保存し、通常終了後の別プロセスでSSBirdを開いた。10・11・11の折りたたみと12の展開は、開閉ボタンに触れる前に復元した。小節幅を約59 ptにそろえ、Variation 3のC5が同じ位置に青く描かれることを画像で照合した。Segment Propertiesは `SSBird`、`6 Bars`。続いて10のPartタブは `Bird Edit`、PChannel 10。Propertiesを閉じた後の閲覧だけの試行は、両幅とも保存確認なしでProjectを閉じた。[1280 ptの別起動](../../local/evidence/ui-fidelity/UIF-06-28/wide-reopened.jpg) · [900 ptの別起動](../../local/evidence/ui-fidelity/UIF-06-28/narrow-reopened.jpg) · [Segment Properties](../../local/evidence/ui-fidelity/UIF-06-28/wide-segment-properties.jpg) · [Bird Edit](../../local/evidence/ui-fidelity/UIF-06-28/narrow-bird.jpg)
+
+L。開閉を未保存にした試行では、1280 ptで12を閉じ、900 ptで11の片方だけを開いた。両幅でSSBirdを名指しした保存確認の5ボタンとYesの初期フォーカスを照合した。1280 ptではEscで取り消して変更した開閉を保持し、もう一度閉じてNoをクリックした。900 ptではTabを2回押してNoへ移動し、Returnで確定。再読込で保存済みの開閉に戻り、各22ファイルはNoの前の保存版と全バイト一致した。SGPの入力との差は10の展開モード0→1の1バイト。PROはSSBirdの更新情報を反映し、他20ファイル、ノート、曲線、PartRefを保持した。[保存確認](../../local/evidence/ui-fidelity/UIF-06-28/wide-prompt.jpg) · [Esc後の状態](../../local/evidence/ui-fidelity/UIF-06-28/wide-cancelled.jpg) · [Noのフォーカス](../../local/evidence/ui-fidelity/UIF-06-28/narrow-no-focused.jpg) · [No後の再読込](../../local/evidence/ui-fidelity/UIF-06-28/narrow-after-no-reopened.jpg) · [ファイルの照合](../../local/evidence/ui-fidelity/UIF-06-28/verification.json)
+
+L。閉鎖後に直前の文書の `Playback notices` が残る差を修正した。最終ビルドで両幅ともNoの後に本体1窓、標準Viewの4項目、空のTreeとステータス欄、灰色の作業領域を確認した。48 kHzのCore Audio callbackは待機状態で再生・発音中のボイス0。0〜4,608 tickの48 kHz WAVは各172,800フレームで入力の書き出しと全バイト一致した。Release CTestは145件成功。[1280 ptの閉鎖後](../../local/evidence/ui-fidelity/UIF-06-28/wide-final-build-closed.jpg) · [900 ptの閉鎖後](../../local/evidence/ui-fidelity/UIF-06-28/narrow-final-build-closed.jpg) · [終了時のView](../../local/evidence/ui-fidelity/UIF-06-28/narrow-final-build-view.jpg) · [通知を消す処理](../../apps/desktop/src/Main.cpp#L5306) · [Release CTest](../../local/evidence/ui-fidelity/UIF-06-28/ctest-verified.log)
+
+## 受入と残項目
+
+図36・38〜40の開閉復元、Properties、未保存時の保存確認と破棄、標準Viewと作業領域を修正して受入。原版で閲覧の後に保存確認が出た原因は確定できない。原版の保存実物と実音は未照合。閉鎖した作業領域の灰色と無文書時のTransportアイコン、ピアノロールの右側の描画には差がある。次は図01・02で元のPChannel 11の概要と展開を照合する。[計画書](../plans/macos-original-gui-refinement-plan.md#uif-06-stylepattern和声の個別ケース)

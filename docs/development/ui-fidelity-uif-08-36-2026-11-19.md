@@ -1,0 +1,19 @@
+# UIF-08-36　Farm Demoのタイトルバー移動と右端ドラッグ
+
+図28・29を目視し、Farm Demo実機資料は39/39点。macOSではScript Designerの子窓を右70 pt、下46 ptへ移動できた。タイトルと右端の操作後もルーチン一覧のキーボードフォーカスを保つよう修正し、両幅で受け入れた。原版の固定寸法の専用窓と、Macのネイティブタイトルバーの移動は保留した。[照合結果](../../local/evidence/ui-fidelity/UIF-08-36/verification.json)
+
+## 原版と比較対象
+
+O。図28はタイトルバーをドラッグした後、図29は右端を内側へドラッグした後の専用窓。どちらも464×285 px。本文では左上が (408, 232) から (478, 278) へ移動し、右端をドラッグしても位置と寸法を保ったと記録する。両図の画像自体はウィンドウの切り出しで、画面上の絶対座標は本文による。本文と2枚は調査コミット `4eb821833a48bb37c34deb042c9e6c895f0d994c` とバイト一致。元の操作ログは今回の環境にない。[図28](../../legacy/windows/docs/analysis/original-gui/figures/farm-28-title-moved.jpg) · [図29](../../legacy/windows/docs/analysis/original-gui/figures/farm-29-frame-resize-probe.jpg) · [原版の操作記録](../../legacy/windows/docs/analysis/original-gui/ui-14-farm-demo-live.md#ウィンドウとボタン) · [原版資料のSHA-256](../../local/evidence/ui-fidelity/UIF-08-36/reference/windows-reference.sha256)
+
+L・D。前ケースの配布Projectを複製し、macOS 15.6.1のReleaseを1280×828／900×828 ptで別プロセス起動した。FarmMusicのRoutinesで `dmSSBird` を選び、Primaryを停止して比較した。Retina 2×の撮影で本体枠は2560×1656／1800×1656 px。診断に本体のネイティブ枠を含む画面座標を加え、撮影の寸法と照合した。子窓は本体画像に写る青いタイトル帯の四辺から移動量と幅の変化を求めた。[比較コピーの作成](../../local/evidence/ui-fidelity/UIF-08-36/setup.py) · [本体枠の診断](../../apps/desktop/src/Main.cpp#L1686) · [子窓タイトル帯の計測](../../local/evidence/ui-fidelity/UIF-08-36/title_bounds.py)
+
+## 本体と子窓の枠操作
+
+L。本体は両幅とも画面上の左上 (320, 87) ptにあった。ネイティブタイトルバーの2か所から右70 pt、下46 ptのドラッグを入力した試行では座標は変わらなかった。右端を内側へ50 ptドラッグすると、1280 ptでは1230 ptへ縮み、900 ptでは最小幅を維持した。900 ptの対照では外側へ50 pt広げて950 ptにでき、同じ距離を内側へ戻すと900 ptになった。いずれも本体の高さ828 ptと左上の位置を保持。両幅で本体枠の操作後に、上矢印でWolf、下矢印でBirdを選べた。[1280 ptのタイトル入力](../../local/evidence/ui-fidelity/UIF-08-36/wide-after-title-drag-gesture.json) · [1280 ptの右端ドラッグ](../../local/evidence/ui-fidelity/UIF-08-36/wide-after-edge-inward-gesture.json) · [900 ptの外側ドラッグ](../../local/evidence/ui-fidelity/UIF-08-36/narrow-after-edge-outward-gesture.json)
+
+L。FarmMusicを本体内の子窓に復元し、同じ右70 pt、下46 ptの入力を行うと、青いタイトル帯の四辺が右140 px、下92 pxへ移った。続いて右端を内側へ50 ptドラッグすると、タイトル帯は左上と高さを維持し、右辺が100 px左へ動いた。本体枠は両操作で同じ。900 ptでは、初期幅の子窓を右へ移すと右端が本体内で切れたため、子窓を左へ寄せて先に100 pt縮め、右端が見える位置から同じ入力を繰り返した。[1280 ptの移動後](../../local/evidence/ui-fidelity/UIF-08-36/wide-child-after-title.jpg) · [1280 ptの右端ドラッグ後](../../local/evidence/ui-fidelity/UIF-08-36/wide-child-after-right-edge.jpg) · [900 ptの幅調整前](../../local/evidence/ui-fidelity/UIF-08-36/narrow-clipped/narrow-child-after-title.jpg) · [900 ptの幅調整後の比較開始点](../../local/evidence/ui-fidelity/UIF-08-36/narrow-child-selected-before-title.jpg) · [900 ptの右端ドラッグ後](../../local/evidence/ui-fidelity/UIF-08-36/narrow-child-after-right-edge.jpg)
+
+I・L。修正前は子窓の枠を操作するとBirdの青い選択が残っても、矢印キーでは動かず、一覧を再度クリックすると操作できた。子窓の外枠がキーボードフォーカスを取らず、フォーカスが文書内にあるときはそこに留めるよう修正した。両幅でタイトル移動後と右端ドラッグ後のそれぞれに、クリックし直さず上矢印でWolf、下矢印でBirdへ戻れた。別の対照では、SfxCow Segmentの子窓を開き、Ctrl+TabでFarmMusicへ戻れた。対照の最初の操作ではTree行を選んだ後もフォーカスが一覧にあり、ReturnでBirdが試聴されたため、停止状態の照合は枠操作だけを行った別プロセスで採り直した。[修正前の上矢印後](../../local/evidence/ui-fidelity/UIF-08-36/baseline/wide-child-after-up.txt) · [修正後の上矢印後](../../local/evidence/ui-fidelity/UIF-08-36/wide-child-title-after-up.txt) · [900 ptの右端ドラッグと下矢印後](../../local/evidence/ui-fidelity/UIF-08-36/narrow-child-edge-after-down.txt) · [子窓のフォーカス](../../apps/desktop/src/appearance/Workspace.cpp#L16) · [子窓切替の対照](../../local/evidence/ui-fidelity/UIF-08-36/document-switch/wide-extra-return-to-script.txt)
+
+両幅の枠操作中はCore Audio callbackが進み、Primary・Secondary・非ゼロ出力は0件。通常終了後も各21入力ファイルのSHA-256と更新時刻を保持した。Debug／Release CTestは各147件成功。子窓の操作後のフォーカスは修正して受入。本体と子窓の可変幅はMacで観測した差として記録した。原版の固定寸法の専用窓、今回の操作ツールで座標変化を確認できなかったネイティブタイトルバーの移動、別倍率と複数画面での動作は保留。次はUIF-09の配布候補のクリーンビルドと展開後の起動。[照合コード](../../local/evidence/ui-fidelity/UIF-08-36/verify.py) · [Debug CTest](../../local/evidence/ui-fidelity/UIF-08-36/ctest-debug-final.log) · [Release CTest](../../local/evidence/ui-fidelity/UIF-08-36/ctest-release-final.log)

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ProducerAuthoring LANGUAGES CXX)
+project(ProducerAuthoring VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -9,6 +9,26 @@ if(NOT "cxx_std_20" IN_LIST CMAKE_CXX_COMPILE_FEATURES)
   message(FATAL_ERROR "The new product requires a compiler with C++20 support.")
 endif()
 
-# Add product module and application targets with their first implementations.
-# The independent Windows recovery project lives in legacy/windows/.
-message(STATUS "Repository layout configured; product binaries and JUCE integration are not implemented yet.")
+include(cmake/ProducerWarnings.cmake)
+include(CTest)
+option(PRODUCER_BUILD_DESKTOP "Build the JUCE desktop application" ON)
+
+if(PRODUCER_BUILD_DESKTOP)
+  if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/JUCE/CMakeLists.txt")
+    message(FATAL_ERROR "JUCE is missing. Run: git submodule update --init --recursive")
+  endif()
+  add_subdirectory(third_party/JUCE EXCLUDE_FROM_ALL)
+endif()
+
+add_subdirectory(modules/music)
+add_subdirectory(modules/formats)
+add_subdirectory(modules/project)
+add_subdirectory(modules/engine)
+
+if(PRODUCER_BUILD_DESKTOP)
+  add_subdirectory(apps/desktop)
+endif()
+
+if(BUILD_TESTING)
+  add_subdirectory(tests)
+endif()

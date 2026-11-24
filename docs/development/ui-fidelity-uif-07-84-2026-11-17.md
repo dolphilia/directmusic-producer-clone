@@ -1,0 +1,13 @@
+# UIF-07-84 Draw Curve確定直後の入力待ち
+
+## 原版と比較条件
+
+O。図03（1280×752 px）ではDraw Curveを選ぶと、ステータスバーのElapsedとOffsetの左に `Start, End` が出る。WetDryMixの左側とSegment内の値領域が淡い黄色になり、空のFeedbackは灰色。既存のLinearは細い枠のある青のまま。停止中の時刻線は図02の右クリック座標と同じx=348で、Offsetは0.477秒。図ではポインターが値領域外にあり、原版の値領域内のネイティブカーソルとEsc後は未観測。図と本文は調査コミット `4eb821833a48bb37c34deb042c9e6c895f0d994c` と一致した。[図03](../../legacy/windows/docs/analysis/original-gui/figures/paramf-03-draw-armed.jpg) · [原版の操作記録](../../legacy/windows/docs/analysis/original-gui/seg-14-parameter-control-followup.md#同じストリップに2本描く) · [資料ハッシュ](../../local/evidence/ui-fidelity/UIF-07-84/original.sha256)
+
+D・L。前回と同じUIF-07-82の追試用Projectを幅別に複製し、macOS 15.6.1・Retina 2×のReleaseを独立した設定で起動。File > Open Projectからパスを確認して開き、SfxAlarmを最大化して横ズームを5回押した。右クリックはRetina画像上の (682, 697)。修正前も黄色と `Start, End` は表示された。時刻線は右クリック位置より左のx=652〜653、576 ticksにグリッド吸着し、Offsetは0.375秒だった。[追試用Projectの出自](ui-fidelity-uif-07-82-2026-11-17.md#原版と追試用project) · [修正前の入力待ち](../../local/evidence/ui-fidelity/UIF-07-84/baseline-armed-detail.png) · [修正前の状態](../../local/evidence/ui-fidelity/UIF-07-84/baseline-armed.txt)
+
+## 修正と再照合
+
+I・L。展開したEchoパラメーターの値領域からDraw Curveを確定した時点で、メニューを開いたときのポインターの時刻をTimelineの時刻線に使用する。1280 ptではメニューをクリックし、900 ptでは下キーでDraw Curveに移ってReturnで確定した。両幅でメニューが閉じ、時刻線がx=682〜683 Retina px、734 ticks、Offset 0.477秒となった。Elapsedは0秒。2行はそれぞれ82 ptで、WetDryMixの淡い黄色、空のFeedbackの灰色、細い枠のある青いLinearを全て保持した。Macの横倍率、ステータスバーの字形・欄幅、Treeの項目数には差がある。操作ツールのポインターが重なるためカーソルの形状は画像で未照合。[待機開始の処理](../../apps/desktop/src/editors/Timeline.cpp#L3803) · [1280 ptの入力待ち](../../local/evidence/ui-fidelity/UIF-07-84/wide-armed-detail.png) · [900 ptの入力待ち](../../local/evidence/ui-fidelity/UIF-07-84/narrow-armed-detail.png) · [900 ptのステータスバー](../../local/evidence/ui-fidelity/UIF-07-84/narrow-armed-status.png) · [キーによる確定](../../local/evidence/ui-fidelity/UIF-07-84/narrow-menu-keyboard.txt)
+
+L・D。Escで黄色と `Start, End` が消え、時刻線734 ticksと青い曲線を保持した。Option＋右で735 ticksに進み、Timelineへのキー入力が有効であることを確認。900 ptで解除直後に既存の塗りより上をドラッグしても曲線と未保存印は増えなかった。選択し直して開いたPropertiesは401〜1928 ticks、25.000→59.000、Linearで、両幅のRIFFとも一致した。保存せず終了し、各Projectの参照20件と、複製元・修正前・両幅の計84ファイルの内容・更新時刻を確認した。修正して受入。追試の3/38図を目視。Release CTest 145件成功。[Esc直後](../../local/evidence/ui-fidelity/UIF-07-84/narrow-escape-detail.png) · [Timelineのキー操作](../../local/evidence/ui-fidelity/UIF-07-84/narrow-focus.txt) · [解除後のドラッグ](../../local/evidence/ui-fidelity/UIF-07-84/narrow-drag-after-escape-detail.png) · [既存曲線のProperties](../../local/evidence/ui-fidelity/UIF-07-84/narrow-curve-properties.txt) · [RIFF・画像・ファイルの検証](../../local/evidence/ui-fidelity/UIF-07-84/verification.json) · [Releaseビルド](../../local/evidence/ui-fidelity/UIF-07-84/build-release.log) · [Release CTest](../../local/evidence/ui-fidelity/UIF-07-84/ctest-release.log)

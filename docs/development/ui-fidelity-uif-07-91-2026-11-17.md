@@ -1,0 +1,15 @@
+# UIF-07-91 WetDryMixの2曲線を全選択
+
+## 原版と比較条件
+
+O。図10（1280×752 px）では、WetDryMixをアクティブにしてCtrl＋Aを押すとLinearとSineの塗りが両方赤くなり、それぞれに黒い選択枠とハンドルが出る。モデルレスの `Echo1-WetDryMix Properties` は `Curve(s)`、開始 `1:2:1:-34`、終了 `1:3:4:-47`、Duration `0:1:3:-13`、78.750→16.250、Sineを表示したまま。図09と同じx=455に時刻線があり、Elapsedは0.000秒、Offsetは1.159秒。図と本文は調査コミット `4eb821833a48bb37c34deb042c9e6c895f0d994c` と一致した。[図10](../../legacy/windows/docs/analysis/original-gui/figures/paramf-10-select-all.jpg) · [原版の操作記録](../../legacy/windows/docs/analysis/original-gui/seg-14-parameter-control-followup.md#重なり全選択と一括反転) · [資料ハッシュ](../../local/evidence/ui-fidelity/UIF-07-91/original.sha256)
+
+D・L。UIF-07-87で保存した幅別Projectを複製し、macOS 15.6.1・Retina 2×のReleaseを `--open` と独立した設定で起動した。SfxAlarmを最大化して横ズームを5回押し、Sineを選んでF11を押した。Propertiesを開いたまま図09の位置をクリックしてWetDryMixにフォーカスを戻した。900 ptでは比較用の設定だけでPropertiesを曲線の下に置いた。1280 ptの修正前ReleaseではCtrl＋Aで両方が赤くなったが、開いたPropertiesは `Parameter Control Track Properties` のTrack Group Assignmentに切り替わった。[比較入力の来歴](ui-fidelity-uif-07-87-2026-11-17.md#切替と保存の照合) · [全選択前の画面](../../local/evidence/ui-fidelity/UIF-07-91/baseline-sine-selected-detail.png) · [修正前の全選択](../../local/evidence/ui-fidelity/UIF-07-91/baseline-select-all-detail.png) · [修正前のProperties](../../local/evidence/ui-fidelity/UIF-07-91/baseline-all-sheet.txt)
+
+## 修正と再照合
+
+I・L。Echoレーンの全選択に入るとき、直前にPropertiesに表示していた曲線の位置を文書のリビジョンとともに保持した。全選択を繰り返しても同じ値が残り、単独選択へ戻ると編集できる。全選択中は値を表示専用とし、時刻・端点値・Typeなどの編集とFlip Vertical／Flip Horizontalを無効にしている。原版の図では反転ボタンが有効に見え、次の図11で一括反転が観測されている。[Propertiesの参照](../../apps/desktop/src/editors/Timeline.cpp#L7684) · [全選択](../../apps/desktop/src/editors/Timeline.cpp#L8188) · [曲線欄の状態](../../apps/desktop/src/editors/ProducerProperties.cpp#L4282)
+
+L。1280 ptはCtrl＋A、900 ptはCommand＋Aで全選択し、両方の赤い塗りと各曲線の黒いハンドルを確認した。もう一方のキーで再度Select Allを実行しても選択と表示が続いた。両幅の時刻線はx=882〜883 Retina pxの1783 ticksに留まり、Offsetは1.160秒で原版より1 ms長い。直後のOption＋右で1784 ticksへ進み、開いたままのPropertiesに `Curve(s)`、開始 `1:2:1:-34`、終了 `1:3:4:-46`、Duration `0:1:3:-12`、78.750→16.250、Sineが残った。比較用ProjectのSine終点が2066 ticksのため、終了は原版より1 tick後ろ、Durationは1 tick長い。交差部分の点線と窓の外観にも差が残る。[1280 ptの全選択](../../local/evidence/ui-fidelity/UIF-07-91/wide-select-all-detail.png) · [900 ptの全選択](../../local/evidence/ui-fidelity/UIF-07-91/narrow-select-all-detail.png) · [900 ptの再選択](../../local/evidence/ui-fidelity/UIF-07-91/narrow-select-again-detail.png) · [900 ptのProperties](../../local/evidence/ui-fidelity/UIF-07-91/narrow-all-sheet.jpg) · [キー入力の結果](../../local/evidence/ui-fidelity/UIF-07-91/narrow-key-focus.txt)
+
+L・D。1280 ptでは左端のクリックでLinear単独選択と編集欄へ戻り、もう一度全選択すると表示専用のPropertiesに直前のLinearと25.000→59.000が残った。操作前後と終了後で各21ファイルのハッシュと更新時刻が一致し、SGPの2曲線と空のFeedback、Project参照20件を確認した。修正して受入。追試の10/38図を目視。Release CTest 145件成功。[Linearから全選択したProperties](../../local/evidence/ui-fidelity/UIF-07-91/wide-all-linear-sheet.jpg) · [画像の数値と保存物の検証](../../local/evidence/ui-fidelity/UIF-07-91/verification.json) · [検証スクリプト](../../local/evidence/ui-fidelity/UIF-07-91/verify.py) · [Releaseビルド](../../local/evidence/ui-fidelity/UIF-07-91/build-release.log) · [Release CTest](../../local/evidence/ui-fidelity/UIF-07-91/ctest-release.log)

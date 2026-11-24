@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16">
+  <rect x="5" y="1" width="8" height="10" fill="#ffffff" data-disabled-fill="#c0c0c0" data-retained-fill="#c0c0c0"/>
+  <rect x="5.5" y="1.5" width="7" height="9" fill="none" stroke="#222222" data-disabled-stroke="#737373"/>
+  <rect x="7" y="3" width="8" height="10" fill="#ffffff" data-disabled-fill="#c0c0c0" data-retained-fill="#c0c0c0"/>
+  <rect x="7.5" y="3.5" width="7" height="9" fill="none" stroke="#222222" data-disabled-stroke="#737373"/>
+  <rect x="9" y="5" width="7" height="10" fill="#ffffff" data-disabled-fill="#c0c0c0" data-retained-fill="#c0c0c0"/>
+  <rect x="9.5" y="5.5" width="6" height="9" fill="none" stroke="#222222" data-disabled-stroke="#737373"/>
+  <rect x="11" y="7" width="3" height="1" fill="#222222" data-disabled-fill="#737373"/>
+  <rect x="11" y="9" width="3" height="1" fill="#222222" data-disabled-fill="#737373"/>
+  <rect x="11" y="11" width="3" height="1" fill="#222222" data-disabled-fill="#737373"/>
+  <rect x="0" y="7" width="3" height="2" fill="#264b80" data-disabled-fill="#737373"/>
+  <path d="M 2 4 L 2 12 L 7 8 Z" fill="#264b80" data-disabled-fill="#737373"/>
+</svg>

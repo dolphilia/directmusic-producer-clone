@@ -1,0 +1,11 @@
+# UIF-05-91 同時表示の重なりを保存して開き直す
+
+O。図52・62・64を個別に目視した。図52では表示にVariation 1を加えると、第4小節の青いAlarmが赤い選択中のCowと重なる。第2小節のレイヤーbと第6小節のレイヤーaにもAlarmが見える。図62はProjectを閉じて同じProducerで開き直した直後で、第4小節の重なりが青で復元される。図64ではCowだけが描かれる後半をクリックして開いたPropertiesで2にだけチェックが付く。原版には既存の撮影と調査記録を使用した。設定ファイルを分離した別起動はMacで追加した検証条件である。[図52](../../legacy/windows/docs/analysis/original-gui/figures/wavetree-52-overlap-show-both.jpg) · [図62](../../legacy/windows/docs/analysis/original-gui/figures/wavetree-62-reopened-segment.jpg) · [図64](../../legacy/windows/docs/analysis/original-gui/figures/wavetree-64-reopen-overlap-mask.jpg) · [原版の調査記録](../../legacy/windows/docs/analysis/original-gui/seg-14-wave-tree-variation-drop.md#既存波形と重なる位置への-insert)
+
+L。UIF-05-90で保存した表示2のProjectを複製し、macOS 15.6.1のRelease、Retina 2×の1280／900 ptで照合した。両幅でVariation 1を加えてSegment1を保存し、FileのClose Projectで閉じ、同じプロセスのFile履歴から開き直した。保存直後と再読込後の両方で、第4小節のレイヤーaのAlarmとCowの重なり、第2小節のbと第6小節のaのAlarmを確認した。Macの保存直後の画像はWave項目を選択していない状態なので、図52の選択色と点線は図64に対応する別起動後の選択画像と照合した。[1280 ptの保存直後](../../local/evidence/ui-fidelity/UIF-05-91/wide-saved.jpg) · [1280 ptの開き直し](../../local/evidence/ui-fidelity/UIF-05-91/wide-same-process.jpg) · [900 ptの開き直し](../../local/evidence/ui-fidelity/UIF-05-91/narrow-same-process.jpg)
+
+L。開始時に存在しない設定ファイルを指定し、保存済みProjectを別プロセスで開いた。両幅でPChannel 1の1・2だけが有効になり、重なりと第2・第6小節のAlarmが復元された。Cowだけがある12,112 tickをクリックするとCowが赤くなり、Alarmは青のまま残った。F11でSfxCowのPropertiesを開き、Start `4:2:4:0`、所属2を確認した。設定なしの起動ではズームが既定値、空のPChannel 2は折りたたまれていた。図62ではPChannel 2も展開されている。原版の選択時の点線枠と、非選択時の波形名の文字色にはMacとの差が残る。[1280 ptの別起動](../../local/evidence/ui-fidelity/UIF-05-91/wide-fresh.jpg) · [900 ptの別起動](../../local/evidence/ui-fidelity/UIF-05-91/narrow-fresh.jpg) · [900 ptの選択](../../local/evidence/ui-fidelity/UIF-05-91/narrow-cow.jpg) · [Cowの所属](../../local/evidence/ui-fidelity/UIF-05-91/narrow-membership.jpg)
+
+L。両幅のSGPは全バイト一致した。入力からの差は `wpcu` の表示マスクが2から3へ変わった1バイトだけだった。既存Wave項目5件のチャンクは全バイト一致し、Cowは物理開始10,560、論理開始9,984、長さ2,225 tick、所属2。再読込とPropertiesの参照後のSGPは保存直後と一致した。Projectファイルは保存したSegment1の更新時刻を反映し、他の20ファイルは入力と一致した。[保存したSGP](../../local/evidence/ui-fidelity/UIF-05-91/wide-saved.sgp) · [照合値](../../local/evidence/ui-fidelity/UIF-05-91/verification.json)
+
+現行実装で受入。Release CTest 145件成功。次はWaveファイルを開く前後で、Project Treeのファイル行とWave子ノードを使う操作を照合する。[Release CTest](../../local/evidence/ui-fidelity/UIF-05-91/ctest-release.log)

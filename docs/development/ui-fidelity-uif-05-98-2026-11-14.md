@@ -1,0 +1,13 @@
+# UIF-05-98 Wave項目のWave／Loopタブ
+
+D。同梱Help図05・06を個別に目視した。Waveタブは、参照欄の下にBar／Beat／Grid／Tickを配置し、EndとLengthの下にSourceを表示する。右のSamples列ではLengthとOffset Byの値に枠が付き、Source Lengthのサンプル数は枠の外に表示する。LoopタブもSamples列を縦線で区切り、Start・End・Lengthの3行に上下ボタンが付く。Help図の範囲は0〜60,630、長さ60,631サンプルで、Endは最後のサンプルを含む。Clock Timeの無効なGridとLoopオフの状態は、原版の実操作を記録したUIF-05-61と照合した。[Help図05](../../legacy/windows/docs/analysis/original-gui/figures/wave-help-05-item-wave-tab.gif) · [Help図06](../../legacy/windows/docs/analysis/original-gui/figures/wave-help-06-item-loop-tab.gif) · [原版のClock Time](ui-fidelity-uif-05-61-2026-11-14.md)
+
+L。浮動Wave Propertiesの両タブで、時刻とSamplesを濃い縦線で区切った。Waveタブの配置LengthとOffset Byに凹んだ枠を付け、読み取り専用の表示とした。Sourceのサンプル数は枠なしで表示する。Loopでは参照元の灰色の数値を各配置欄の下に置く既存の表示を使う。[実装](../../apps/desktop/src/editors/WaveEditor.cpp) · [変更前のWave](../../local/evidence/ui-fidelity/UIF-05-98/before-wave.jpg) · [変更前のLoop](../../local/evidence/ui-fidelity/UIF-05-98/before-loop.jpg)
+
+L。macOS Release版を1280／900 ptで操作した。ループ付きのSfxCowを参照するMusic Time項目では、配置の長さ63,882、参照元63,868サンプルを表示した。EndをロックするとLengthを編集でき、LengthをロックするとEndを編集できた。Offset Byに32 tickを仮入力すると表示は919サンプルに変わり、Escで0に戻った。Loop LengthのロックでLengthの時刻欄・サンプル欄・上下ボタンが無効になり、解除してEndの下矢印を1回押すと、配置は22,008〜33,009、長さ11,002サンプルになった。灰色の参照元は17,600〜33,010、長さ15,411サンプルを表示した。別プロセスの900 ptでも同じ値を復元した。[1280 ptのWave](../../local/evidence/ui-fidelity/UIF-05-98/wide-wave.jpg) · [900 ptの仮入力](../../local/evidence/ui-fidelity/UIF-05-98/narrow-verified-offset-draft.jpg) · [Escの後](../../local/evidence/ui-fidelity/UIF-05-98/narrow-verified-wave.jpg) · [Loop Lengthのロック](../../local/evidence/ui-fidelity/UIF-05-98/wide-loop-locked.jpg) · [900 ptの別起動](../../local/evidence/ui-fidelity/UIF-05-98/restart-narrow-loop.jpg)
+
+L。ループなしのFarmGame配布素材では、Clock TimeのGridが無効で、配置長63,870、参照元63,868サンプルだった。参照候補6件を名前順に開き、EscでSfxCowを保持した。両幅でLoopはオフ、表示範囲は0〜63,867、長さ63,868。時刻・Samplesの欄、上下ボタン、Lengthの鍵は無効で、参照元のループ行は表示されなかった。[1280 ptのWave](../../local/evidence/ui-fidelity/UIF-05-98/plain-wide-wave.jpg) · [900 ptのWave](../../local/evidence/ui-fidelity/UIF-05-98/plain-narrow-wave.jpg) · [900 ptのLoop](../../local/evidence/ui-fidelity/UIF-05-98/plain-narrow-loop.jpg)
+
+L。SGPとWVPのRIFFを独立に読み取った。両幅の保存済みSGPは全バイト一致し、元との差は `waih` と `wvcu` のLoop終端の2バイトだった。参照GUID、開始192 tick、長さ2,225 tick、Offset 0、WVPの `wsmp` とPCMを保持した。PROの変化はSegment1の `filh` の更新日時。ループなしの素材21ファイルはすべて入力と一致した。Release CTestは145件成功した。[保存値の照合](../../local/evidence/ui-fidelity/UIF-05-98/verification.json) · [Release CTest](../../local/evidence/ui-fidelity/UIF-05-98/ctest-final.log)
+
+外観を修正して受入。macOSのタイトルバー、下端のApply Placement・Revert Placement・Open Waveを含む窓の高さ、背景色に差が残る。今回の照合範囲は画面操作と保存値。原版の新規操作撮影と実音の照合は未実施。

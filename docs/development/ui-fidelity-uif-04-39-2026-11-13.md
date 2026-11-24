@@ -1,0 +1,11 @@
+# UIF-04-39 Secondaryの2枠同時再生と停止の操作案内
+
+O。原版の `out-24-bird-secondary.jpg`（1280×752 px）では、PrimaryのSegment1とBGNightにSSBirdを重ねている。両枠のコンボは灰色で、開始ボタンは暗赤色の停止アイコン。枠2の直下に「Stop. (Ctrl+Alt+2) Right click to set options.」、Status Barに「Stop secondary segment 2」が出る。赤い位置線は第7小節の末尾付近、Elapsedは13.733秒。原版資料はショートカットを表示しているが、キーを押した結果は記録していない。[原版の画像](../../legacy/windows/docs/analysis/original-gui/figures/out-24-bird-secondary.jpg) · [原版の実機記録](../../legacy/windows/docs/analysis/original-gui/ui-13-transport-export-live.md#primary-と-secondary-の開始停止) · [資料のSHA-256](../../local/evidence/ui-fidelity/UIF-04-39/original.sha256)
+
+L。変更前のMac Releaseでは2枠を同時再生できた。枠2にはアクセシビリティ上の説明があったが、原版のツールチップとStatus Barの案内はなく、Ctrl+Alt+2を押しても枠2は演奏を続けた。Secondaryの開始／停止ボタンに、状態別のツールチップとホバー時のStatus Barを追加した。Ctrl+Alt+1〜9（MacではControl+Option+数字）を表示中の各枠に割り当て、通常クリックと同じ開始・境界停止を呼ぶようにした。待機中は同じキーで予約取消しに入る。枠2の演奏中も停止ボタンを右クリックして試聴設定を開ける。[変更前の画面](../../local/evidence/ui-fidelity/UIF-04-39/before-after-keys.jpg) · [ツールチップの実装](../../apps/desktop/src/appearance/SecondaryToolbar.cpp) · [キー割り当て](../../apps/desktop/src/Main.cpp)
+
+macOS 15.6.1、1280 ptと900 ptの別プロセスで、UIF-04-38の合成Projectを使用した。Hostを先頭から再生し、枠1のCue AをBarlineで開始した後、枠2のCue Bを通常幅ではクリック、900 ptではCtrl+Alt+2で開始した。両幅で2枠ともコンボが無効、停止アイコンが暗赤色、PrimaryのHostと最大化した子窓を保持した。枠2の停止ボタンにポインターを置くと同じ文言のツールチップとStatus Barが出て、Elapsed／Offsetは表示を続けた。通常幅で右クリックの設定を開いて取り消し、同じキーで枠2が停止してHostと枠1が継続することを確認した。900 ptでの枠2停止はキー入力直後に全体を停止しており、枠別の停止完了は通常幅の観測。原版に対してツールチップは約207 pt幅（原版の約234 px）で、フォント、Float、Status Barの枠とWaveの描画にも差がある。[原版とMacの案内比較](../../local/evidence/ui-fidelity/UIF-04-39/comparison.png) · [通常幅の案内](../../local/evidence/ui-fidelity/UIF-04-39/main-tooltip.jpg) · [900 ptの案内](../../local/evidence/ui-fidelity/UIF-04-39/narrow-tooltip.jpg) · [操作記録](../../local/evidence/ui-fidelity/UIF-04-39/ax.json)
+
+48 kHzのCore Audio callbackでCue A、Cue Bの活動を同時に確認した。通常幅はElapsed 6.165〜22.933秒、900 ptは7.669〜18.805秒の採取範囲で、Primaryの位置線とSecondaryの発音フレームが増加した。通常幅では枠2の停止後、23.136秒の採取で枠1だけが活動し、Hostの同じ再生が続いた。PROと参照ファイル計7点のSHA-256は一致。Release CTestは145件成功。実音の録音・聴取と浮動ツールバーでの操作は未検証。[同時発音と位置の検査](../../local/evidence/ui-fidelity/UIF-04-39/verification.json) · [Release CTest](../../local/evidence/ui-fidelity/UIF-04-39/ctest-release.log) · [検証したReleaseのSHA-256](../../local/evidence/ui-fidelity/UIF-04-39/release.sha256)
+
+UIF-04-39を修正して受入。次は枠1の停止要求から境界停止までを追い、枠2とPrimaryの継続、コンボと開始案内の復帰を照合する。

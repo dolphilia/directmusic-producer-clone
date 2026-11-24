@@ -1,0 +1,13 @@
+# UIF-07-92 WetDryMixの2曲線を一度に上下反転
+
+## 原版と比較条件
+
+O。図11（1280×752 px）では、WetDryMixで全選択した直後にFlip Verticalを押すと、2本の赤い塗りと黒いハンドルを保ったまま、両端が `100 − 元の値` に変わる。調査記録の反転後の端点値はLinearが75.000→41.000、Sineが21.250→83.750。`Echo1-WetDryMix Properties` の `Curve(s)` は開始Bar 1、終了Bar 1とBeat 3、DurationのBar 0を表示し、異なる時刻欄、両端の値とTypeをダッシュで示す。時刻線はx=455、Elapsedは0.000秒、Offsetは1.159秒。図と本文は調査コミット `4eb821833a48bb37c34deb042c9e6c895f0d994c` と一致した。[図11](../../legacy/windows/docs/analysis/original-gui/figures/paramf-11-flip-all.jpg) · [原版の操作記録](../../legacy/windows/docs/analysis/original-gui/seg-14-parameter-control-followup.md#重なり全選択と一括反転) · [資料ハッシュ](../../local/evidence/ui-fidelity/UIF-07-92/original.sha256)
+
+D・L。UIF-07-87で保存した幅別Projectを複製し、macOS 15.6.1・Retina 2×のReleaseで別々に開いた。SfxAlarmを最大化して横ズームを5回押し、図09と同じ位置からSineを選んでPropertiesを表示したまま全選択した。900 ptでは比較用の設定でPropertiesを曲線の下に置いた。全選択直後は直前のSineの値を表示する。前回のReleaseで無効だったFlip Verticalを、修正後の両幅で1回押した。[比較入力の来歴](ui-fidelity-uif-07-87-2026-11-17.md#切替と保存の照合) · [前回の全選択時のProperties](../../local/evidence/ui-fidelity/UIF-07-91/wide-all-sheet.txt) · [今回の反転前のProperties](../../local/evidence/ui-fidelity/UIF-07-92/narrow-all-sheet.txt)
+
+## 修正と再照合
+
+I・L。Echoレーンで保存値を持つ対応形状を全選択しているときにFlip Verticalを有効にした。1件の文書編集で全レコードの端点2欄を反転する。反転直後は全選択と位置を保ち、各欄を曲線間で比較して共通値と混在値を表示する。両幅で2本の赤い塗りと黒いハンドル、共通4欄とダッシュ11欄を確認した。時刻線はx=882〜883 Retina pxの1783 ticks、Offsetは1.160秒で原版より1 ms長い。原版のSine終点2065 ticksに対し、Macの比較入力と保存結果は2066 ticks。混在時の数値欄とTypeは表示専用で、複数選択中のFlip Horizontalは無効。原版とMacには交差部の点線とProperties窓の外観にも差が残る。[一括編集](../../apps/desktop/src/editors/Timeline.cpp#L7701) · [端点だけの更新](../../modules/formats/src/param_control.cpp#L274) · [共通欄の表示](../../apps/desktop/src/editors/ProducerProperties.cpp#L4282) · [1280 ptの反転後](../../local/evidence/ui-fidelity/UIF-07-92/wide-flipped-detail.png) · [900 ptの反転後](../../local/evidence/ui-fidelity/UIF-07-92/narrow-flipped-detail.png) · [900 ptのProperties](../../local/evidence/ui-fidelity/UIF-07-92/narrow-flip-sheet.jpg)
+
+L・D。保存前の各21ファイルは入力と一致した。Save Fileで `SfxAlarm.sgp` を保存し、Projectの終了確認ではProject側の未保存変更を破棄した。保存後のSGPを入力と比較し、WetDryMixの4つのfloat欄に端点値だけが書き込まれたことを確認した。両幅とも別プロセスで同じProjectを開き、Linearの75.000→41.000、Sineの21.250→83.750を個別Propertiesで読み戻した。他20ファイルのハッシュと更新時刻、Project参照20件、空のFeedbackは維持された。修正して受入。追試の11/38図を目視。Release CTest 145件成功。既存の `param_codec` に、時刻順が逆の拡張レコードの保存、未対応のStart Modeを含む場合の保全、1回のUndoの検査を追加した。[再読込したLinear](../../local/evidence/ui-fidelity/UIF-07-92/narrow-reopened-linear-sheet.txt) · [再読込したSine](../../local/evidence/ui-fidelity/UIF-07-92/narrow-reopened-sine-sheet.txt) · [画像と保存物の検証](../../local/evidence/ui-fidelity/UIF-07-92/verification.json) · [検証スクリプト](../../local/evidence/ui-fidelity/UIF-07-92/verify.py) · [Release CTest](../../local/evidence/ui-fidelity/UIF-07-92/ctest-release.log)

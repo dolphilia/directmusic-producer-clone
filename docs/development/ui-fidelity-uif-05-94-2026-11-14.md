@@ -1,0 +1,9 @@
+# UIF-05-94 Variation 1・2の同時表示で参照済みWaveをドラッグする
+
+O。図55・56を個別に目視した。Variation 1・2を選んだSegment1で、参照済みのSfxCowの子ノードとSfxCow.wvpのファイル行を順に第1小節の空きレイヤーaへドラッグした。両方で追加されず、Treeの選択は子ノードからファイル行へ移る。Segment1の編集面、TransportのSfxCow、第4小節の赤いCowと青いAlarm、Waveの時刻6.875秒、位置線のOffset 0.250秒は両画像で保持されている。原版の本文は、Segmentに戻るクリックまでTransportがSfxCowを指すと記録している。[図55](../../legacy/windows/docs/analysis/original-gui/figures/wavetree-55-both-cow-child-empty.jpg) · [図56](../../legacy/windows/docs/analysis/original-gui/figures/wavetree-56-both-cow-file-empty.jpg) · [原版の操作記録](../../legacy/windows/docs/analysis/original-gui/seg-14-wave-tree-variation-drop.md#project-tree-からのドラッグ)
+
+L。UIF-05-91で保存したProjectを複製し、macOS 15.6.1のRelease、Retina 2×の1280／900 ptで確認した。開始時は第3小節に所属1・2のCow、第4小節に所属2のCowと所属1のAlarmがある。変更前は両方のドラッグで追加されず、TransportもSfxCowを保ったが、続けて編集中のSegment1の空きレイヤーをクリックした後もTransportがSfxCowを指していた。Timelineを押したとき、アクティブなSegmentのTransportに戻るように修正した。[変更前のクリック後](../../local/evidence/ui-fidelity/UIF-05-94/before-segment.jpg) · [Timelineの入力処理](../../apps/desktop/src/editors/Timeline.cpp#L3590) · [Transportの切替](../../apps/desktop/src/Main.cpp#L3121)
+
+L。両幅で、子ノードとファイル行からのドラッグ後にTreeのハイライトを照合した。選択した第4小節のCowが赤いまま残り、第1小節のレイヤーaへは追加されなかった。両ドラッグの間で位置線は動かなかった。Macでは第4小節のCowを選んだ位置に位置線があり、Offsetは7.816／8.050秒だった。原版でこの時点の位置線は第1小節にある。次に空き位置のTimelineをクリックすると、両幅でTransportはSegment1、位置線は第1小節の0.500秒、既存のCowは青に戻った。原版の赤いCowの点線枠と非選択時の波形名の文字色には差が残る。[1280 ptの子ノード](../../local/evidence/ui-fidelity/UIF-05-94/wide-child.jpg) · [900 ptのファイル行](../../local/evidence/ui-fidelity/UIF-05-94/narrow-file.jpg) · [900 ptでSegment1へ復帰](../../local/evidence/ui-fidelity/UIF-05-94/narrow-segment.jpg)
+
+L。保存確認後、各幅のProjectと素材を含む22ファイルは入力と全バイト一致した。SGPの `wpcu` は表示マスク3、Wave項目5件のチャンクと設定された所属・配置は入力と一致した。Transportの復帰を修正して受入。原版との比較には既存の撮影と調査記録を使用し、今回のMacの確認は停止中の画面操作と保存値を対象にした。Release CTest 145件成功。[画面と保存値の照合](../../local/evidence/ui-fidelity/UIF-05-94/verification.json) · [Release CTest](../../local/evidence/ui-fidelity/UIF-05-94/ctest-release.log)

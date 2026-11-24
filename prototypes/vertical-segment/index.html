@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vertical Segment · DirectMusic Producer Clone</title>
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="segment.js"></script>
+</head>
+<body>
+  <main class="app">
+    <header class="masthead">
+      <div class="identity">
+        <span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>
+        <div>
+          <p>DirectMusic Producer Clone</p>
+          <h1>Vertical Segment</h1>
+        </div>
+      </div>
+      <div class="direction-control">
+        <span id="direction-title">時間の向き</span>
+        <div class="mode-buttons" role="group" aria-labelledby="direction-title">
+          <button id="bottom-up" type="button" aria-pressed="true" aria-label="時間を下から上へ">下 → 上</button>
+          <button id="top-down" type="button" aria-pressed="false" aria-label="時間を上から下へ">上 → 下</button>
+        </div>
+      </div>
+      <span class="prototype">実験プロトタイプ</span>
+    </header>
+
+    <section class="transport" aria-label="Transport">
+      <div class="transport-buttons">
+        <button id="start" class="icon-button" type="button" aria-label="先頭へ" title="先頭へ"><i class="icon-start"></i></button>
+        <button id="play" class="icon-button primary" type="button" aria-label="再生" title="再生 / 一時停止 (Space)"><i class="icon-play"></i></button>
+        <button id="stop" class="icon-button" type="button" aria-label="停止" title="停止"><i class="icon-stop"></i></button>
+        <button id="loop" class="icon-button toggle" type="button" aria-pressed="true" aria-label="ループ" title="全8小節をループ"><i class="icon-loop">↻</i></button>
+      </div>
+      <div class="time-display">
+        <div><span>POSITION</span><output id="position" aria-label="小節・拍・分割" aria-live="off">01<span>.</span>1<span>.</span>1</output></div>
+        <div><span>TEMPO</span><strong>108 <small>BPM</small></strong></div>
+        <div><span>METER</span><strong>4/4</strong></div>
+      </div>
+      <div class="transport-options">
+        <button class="toggle labelled" id="audio" type="button" aria-pressed="true">試聴音</button>
+        <button class="toggle labelled" id="follow" type="button" aria-pressed="true">再生位置を追従</button>
+      </div>
+    </section>
+
+    <div class="workspace">
+      <aside class="tracks panel" aria-labelledby="tracks-title">
+        <div class="panel-heading">
+          <h2 id="tracks-title">Tracks</h2>
+        </div>
+        <div class="segment-title">
+          <span class="document-icon" aria-hidden="true">♪</span>
+          <div><strong>Tidal Studies</strong><small>Segment · 8 小節</small></div>
+        </div>
+        <div class="part-label">Sequence Parts</div>
+        <div id="parts" class="parts"></div>
+        <label class="overlay-option"><input id="overlay" type="checkbox" checked> 他の Part を重ねて表示</label>
+
+        <div class="tips">
+          <h3>操作</h3>
+          <p><kbd>Space</kbd> 再生・一時停止</p>
+          <p><kbd>⌫</kbd> 選択ノートを削除</p>
+          <p>スクロールで小節を移動</p>
+        </div>
+      </aside>
+
+      <section class="editor" aria-labelledby="editor-title">
+        <div class="editor-toolbar">
+          <div class="editor-title">
+            <h2 id="editor-title">Piano Roll</h2>
+            <span id="active-part" class="active-part"></span>
+          </div>
+          <div class="editor-tools">
+            <div class="mode-buttons" role="group" aria-label="編集モード">
+              <button id="select" type="button" aria-pressed="true">選択</button>
+              <button id="draw" type="button" aria-pressed="false">入力</button>
+            </div>
+            <label class="select-field">Snap
+              <select id="snap">
+                <option value="0.25">1/16</option>
+                <option value="0.5">1/8</option>
+                <option value="1">拍</option>
+              </select>
+            </label>
+            <label class="select-field">時間軸
+              <select id="zoom">
+                <option value="8">2 小節</option>
+                <option value="16" selected>4 小節</option>
+                <option value="32">全 8 小節</option>
+              </select>
+            </label>
+          </div>
+        </div>
+
+        <div class="roll">
+          <div class="axis-head">
+            <div>小節 <span id="time-arrow" aria-hidden="true">↑</span></div>
+            <div><span>低音</span><span>音高 →</span><span>高音</span></div>
+          </div>
+          <div id="stage" class="stage" aria-label="縦型ピアノロール">
+            <div class="pitch-grid" id="pitch-grid" aria-hidden="true"></div>
+            <div id="scene" class="scene">
+              <div id="measures" class="measures"></div>
+              <div id="notes" class="notes" aria-label="Sequence ノート"></div>
+            </div>
+            <div id="playhead" class="playhead" aria-hidden="true"><span id="playhead-position"></span></div>
+          </div>
+          <div class="keyboard">
+            <div class="keyboard-label">鍵盤</div>
+            <div class="keys" id="keys" aria-label="試聴鍵盤"></div>
+          </div>
+        </div>
+
+        <div class="editor-footer">
+          <span id="edit-help">ドラッグで移動 · ダブルクリックで入力</span>
+          <output id="visible-bars" aria-label="表示中の小節" aria-live="off"></output>
+        </div>
+      </section>
+
+      <aside class="inspector panel" aria-label="プロパティと全体表示">
+        <section class="properties" aria-labelledby="properties-title">
+          <div class="panel-heading">
+            <h2 id="properties-title">Properties</h2>
+          </div>
+          <div id="note-details" class="note-details" hidden>
+            <div class="note-title">
+              <strong id="note-pitch"></strong>
+              <small id="note-midi"></small>
+            </div>
+            <dl class="property-list">
+              <div><dt>開始</dt><dd id="note-start"></dd></div>
+              <div><dt>長さ</dt><dd id="note-length"></dd></div>
+            </dl>
+            <label class="velocity">Velocity <output id="velocity-value" for="velocity"></output>
+              <input id="velocity" type="range" min="1" max="127" aria-label="Velocity">
+            </label>
+            <button id="delete" class="delete" type="button">ノートを削除</button>
+          </div>
+          <p id="empty-selection" class="empty-selection" hidden>ノートを選択すると開始位置・長さ・Velocityを表示します。</p>
+        </section>
+
+        <section class="overview-panel" aria-labelledby="overview-title">
+          <div class="panel-heading">
+            <h2 id="overview-title">Overview</h2>
+            <span>8 小節</span>
+          </div>
+          <div id="overview" class="overview" aria-label="小節をクリックして移動">
+            <div id="overview-notes" class="overview-notes" aria-hidden="true"></div>
+            <div id="overview-window" class="overview-window" aria-hidden="true"></div>
+            <div id="overview-cursor" class="overview-cursor" aria-hidden="true"></div>
+            <div id="overview-bars" class="overview-bars"></div>
+          </div>
+          <p class="overview-hint">小節をクリックして移動</p>
+        </section>
+      </aside>
+    </div>
+  </main>
+</body>
+</html>

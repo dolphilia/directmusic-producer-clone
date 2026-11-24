@@ -1,0 +1,15 @@
+# UIF-05-17 Instrument EditorのRegionからPropertiesを開く
+
+## 原版の観測と受入条件
+
+O。DirectMusic Producer 5.3.0.900の `dlsrelease-61-region-rectangle-menu.jpg` と `dlsrelease-62-region-rectangle-properties.jpg` を目視した。鍵盤の一段上、DLS1のOcarina矩形にメニューが現れ、Insert Region、Insert Layer、Delete Region、Delete Layer、Propertiesが並ぶ。挿入の後と削除の後に区切りがあり、2件のDeleteは灰色。PropertiesでC6〜D#9の浮動窓が開き、背景にInstrument Editorが残る。資料では、別の入口であるTreeのRegion選択でも同じ対象を確認している。今回の受入は、矩形内の右クリック、メニューの順序、同じRegionの表示、閉鎖後の選択、無変更保存までとする。[原版の操作](../../legacy/windows/docs/analysis/original-gui/seg-14-dls-note-release.md#instrumentregionwave-の入口) · [原版のメニュー](../../legacy/windows/docs/analysis/original-gui/figures/dlsrelease-61-region-rectangle-menu.jpg) · [原版のProperties](../../legacy/windows/docs/analysis/original-gui/figures/dlsrelease-62-region-rectangle-properties.jpg)
+
+## 修正と照合
+
+L。macOS 15.6.1、Retina 2×でUIF-05-16の900 pt用合成DLP／PROを複製した。変更前のReleaseではOcarinaのRegion矩形を右クリックしてもメニューが開かなかった。描画に使う矩形をそのまま判定に使い、押下位置に共通のProducer外観でメニューを表示した。PropertiesはTreeからのF11と同じ文書・楽器・Regionの指定を通る。鍵盤の左クリックは既存の試聴経路を通る。Insert Regionと、複数Region時のDelete Regionは既存の領域編集を呼ぶ。原版で有効だったInsert Layerは未実装のため灰色にした。[変更前](../../local/evidence/ui-fidelity/UIF-05-17/base-right.jpg) · [矩形とメニュー](../../apps/desktop/src/editors/DlsEditor.cpp) · [Propertiesの対象](../../apps/desktop/src/Main.cpp)
+
+原版の1280×752 px画像でメニューは約170×133 px、1行約22 px、文字の左余白約38 px。Macは1280／900 ptの親窓で、画像は2560×1656／1800×1656 px。メニューは約168×132 pt、1行22 pt、文字の左余白38 pt。どちらの幅でも矩形の押下位置の直下に全5項目が収まった。浮動Propertiesの画像は782×464 pxで、macOSのタイトルバーでは末尾が省略される。元の画面例のTreeは折りたたまれているが、F11との対照のためMacではC6〜D#9の行を展開した。[1280 ptのメニュー](../../local/evidence/ui-fidelity/UIF-05-17/main-menu.jpg) · [900 ptのメニュー](../../local/evidence/ui-fidelity/UIF-05-17/narrow-menu.jpg)
+
+1280 ptではEscでメニューを閉じ、矩形外のDLS1行を右クリックしても開かないことを確認した。メニューを開き直し、Propertiesをクリックした。900 ptでは下矢印でPropertiesに移動し、Enterで確定した。両幅でF11と同じタイトル・Sample/Playbackの操作部品を照合した。Overrideオフ、灰色のForward、81,438フレーム、Start 29,198、Length 23,176を表示した。900 ptではRegionタブでRoot C#7を確認した。閉じるボタンで親へ戻ると、Ocarina矩形とTreeのRegion選択が残った。Command-Sで保存した両方のDLPは入力と全バイト一致し、PROのハッシュも入力と一致した。ReleaseビルドとCTest 145件が成功した。[1280 ptのProperties](../../local/evidence/ui-fidelity/UIF-05-17/main-menu-props.jpg) · [900 ptのRegionタブ](../../local/evidence/ui-fidelity/UIF-05-17/narrow-menu-region.jpg) · [900 ptのSample/Playback](../../local/evidence/ui-fidelity/UIF-05-17/narrow-menu-props.jpg) · [閉鎖後](../../local/evidence/ui-fidelity/UIF-05-17/narrow-closed.jpg) · [操作記録](../../local/evidence/ui-fidelity/UIF-05-17/ax.json) · [入力ハッシュ](../../local/evidence/ui-fidelity/UIF-05-17/input.sha256) · [Release CTest](../../local/evidence/ui-fidelity/UIF-05-17/ctest-release.log)
+
+右クリックから同じRegionを開く経路を受入。900 ptの途中の別試行ではInsert Regionの実行でC0〜G10が加わり、Command-Zでは戻らなかったため、作業コピーの未保存変更を破棄した。挿入・削除後の履歴とレイヤー操作は別途照合する。今回の音声は試聴なしをモニターで確認した。原版の試験用DLPはRegionの保存種別がLoop and Releaseで、表示は灰色のForwardだった。Macの比較素材はWaveもRegionもForwardで保存した合成DLPであり、原版の表示と発音の不一致は後続で扱う。[原版の再読込と録音](../../legacy/windows/docs/analysis/original-gui/seg-14-dls-note-release.md#読み直した-region-の表示と録音)

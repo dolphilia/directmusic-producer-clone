@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ボタン見本帳 · クラシック Windows GUI</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="buttons.css">
+  <script defer src="buttons.js"></script>
+  <script defer src="utility-windows.js"></script>
+</head>
+<body>
+  <main class="page button-page">
+    <header class="masthead">
+      <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true"></span> CLASSIC GUI STUDY</a>
+      <nav aria-label="見本と関連ページ">
+        <a href="index.html">GUI 見本</a>
+        <a href="#utility-windows">補助ウィンドウ</a>
+        <a href="index.html#rendering">HiDPI 比較</a>
+        <a href="research.md">調査ノート ↗</a>
+      </nav>
+    </header>
+
+    <header class="button-intro">
+      <div>
+        <p class="intro-label" lang="en">CLASSIC WINDOWS</p>
+        <h1>ボタン見本帳</h1>
+        <p class="intro-description">ボタンを押したまま、枠の凹みと文字の位置を見比べてください。</p>
+      </div>
+      <fieldset class="switcher">
+        <legend>外観プリセット</legend>
+        <div class="segmented" lang="en">
+          <label><input type="radio" name="appearance" value="95"><span>Windows 95</span></label>
+          <label><input type="radio" name="appearance" value="98" checked><span>Windows 98</span></label>
+          <label><input type="radio" name="appearance" value="2000"><span>Windows 2000</span></label>
+        </div>
+      </fieldset>
+    </header>
+
+    <div class="stage button-stage" id="button-stage" data-theme="98">
+      <section class="button-panel raised" aria-labelledby="live-heading">
+        <div class="caption panel-caption">
+          <span class="caption-icon" aria-hidden="true">▦</span>
+          <h2 id="live-heading">操作できる見本</h2>
+        </div>
+        <div class="panel-body">
+          <div class="panel-intro">
+            <p><kbd>Tab</kbd> で移動 <span aria-hidden="true">·</span> <kbd>Space</kbd> で押下</p>
+            <button class="win-button" id="reset-lab" type="button"><span>初期状態に戻す</span></button>
+          </div>
+
+          <div class="control-grid">
+            <form class="control-group" id="command-form">
+              <fieldset>
+                <legend>プッシュボタン</legend>
+                <div class="control-content">
+                  <label class="text-entry" for="example-name">名前 <input class="edit-box inset" id="example-name" name="label" type="text" value="サンプル" maxlength="28" autocomplete="off"></label>
+                  <div class="control-row command-buttons">
+                    <button class="win-button default-command" type="submit"><span>OK</span></button>
+                    <button class="win-button" id="cancel-command" type="button"><span>キャンセル</span></button>
+                    <button class="win-button" type="button" disabled><span>適用</span></button>
+                  </div>
+                  <p class="control-note">名前欄で <kbd>Enter</kbd> を押すと OK を実行します。</p>
+                </div>
+              </fieldset>
+            </form>
+
+            <fieldset class="control-group" id="choice-group">
+              <legend>チェックボックスとラジオ</legend>
+              <div class="control-content choices">
+                <div class="control-row">
+                  <label class="choice"><input type="checkbox" id="grid-choice" checked><span class="choice-mark" aria-hidden="true"></span><span class="choice-text">グリッドを表示</span></label>
+                  <label class="choice"><input type="checkbox" id="mixed-choice"><span class="choice-mark" aria-hidden="true"></span><span class="choice-text">揃えを継承（<span id="mixed-state">混在</span>）</span></label>
+                </div>
+                <div class="control-row" role="group" aria-label="配置方向">
+                  <label class="choice"><input type="radio" name="orientation" value="横" checked><span class="choice-mark" aria-hidden="true"></span><span class="choice-text">横</span></label>
+                  <label class="choice"><input type="radio" name="orientation" value="縦"><span class="choice-mark" aria-hidden="true"></span><span class="choice-text">縦</span></label>
+                  <label class="choice"><input type="radio" name="orientation" value="自動" disabled><span class="choice-mark" aria-hidden="true"></span><span class="choice-text">自動</span></label>
+                </div>
+              </div>
+            </fieldset>
+
+            <fieldset class="control-group">
+              <legend>ツールバー</legend>
+              <div class="control-content">
+                <div class="mini-toolbar" role="group" aria-label="再生のツールボタン">
+                  <span class="grip" aria-hidden="true"></span>
+                  <button class="win-button icon-button toolbar-button" id="play-demo" type="button" aria-label="再生" title="再生"><span class="glyph glyph-play" aria-hidden="true"></span></button>
+                  <button class="win-button icon-button toolbar-button" id="stop-demo" type="button" aria-label="停止" title="停止"><span class="glyph glyph-stop" aria-hidden="true"></span></button>
+                  <span class="tool-divider" aria-hidden="true"></span>
+                  <button class="win-button icon-button toolbar-button" id="grid-tool" type="button" aria-label="グリッド表示" aria-pressed="true" title="グリッド表示"><span class="glyph glyph-grid" aria-hidden="true"></span></button>
+                  <button class="win-button icon-button toolbar-button" type="button" aria-label="削除" title="削除（無効）" disabled><span class="glyph glyph-delete" aria-hidden="true">×</span></button>
+                </div>
+                <p class="control-note" id="toolbar-note">フラット枠はポインターを重ねると浮き出ます。</p>
+              </div>
+            </fieldset>
+
+            <fieldset class="control-group">
+              <legend>トグルとドロップダウン</legend>
+              <div class="control-content">
+                <div class="control-row">
+                  <button class="win-button latch-button" id="loop-demo" type="button" aria-pressed="false"><span>ループ</span></button>
+                  <div class="split-control" id="split-control">
+                    <button class="win-button" id="add-demo" type="button"><span>新規</span></button>
+                    <button class="win-button icon-button drop-button" id="open-menu" type="button" aria-label="新規の種類を選ぶ" aria-haspopup="menu" aria-expanded="false" aria-controls="kind-menu"><span class="glyph glyph-down" aria-hidden="true"></span></button>
+                    <div class="split-menu raised" id="kind-menu" role="menu" aria-label="新規の種類" hidden>
+                      <button type="button" role="menuitem" tabindex="-1">トラック</button>
+                      <button type="button" role="menuitem" tabindex="-1">マーカー</button>
+                      <button type="button" role="menuitem" tabindex="-1">リージョン</button>
+                    </div>
+                  </div>
+                </div>
+                <p class="control-note">ループは押し込んだ状態を保持します。</p>
+              </div>
+            </fieldset>
+
+            <fieldset class="control-group">
+              <legend>スクロール矢印</legend>
+              <div class="control-content">
+                <div class="sample-scroll" role="group" aria-label="スクロール見本">
+                  <button class="win-button icon-button scroll-button" id="scroll-back" type="button" aria-label="左へスクロール" disabled><span class="glyph glyph-left" aria-hidden="true"></span></button>
+                  <div class="scroll-track">
+                    <input id="scroll-position" type="range" min="1" max="8" value="1" aria-label="スクロール位置">
+                  </div>
+                  <button class="win-button icon-button scroll-button" id="scroll-next" type="button" aria-label="右へスクロール"><span class="glyph glyph-right" aria-hidden="true"></span></button>
+                </div>
+                <p class="control-note">位置 <span id="scroll-value">1</span> / 8</p>
+              </div>
+            </fieldset>
+
+            <fieldset class="control-group">
+              <legend>タイトルバー</legend>
+              <div class="control-content title-example">
+                <button class="win-button" id="reopen-window" type="button" hidden><span>見本窓を開く</span></button>
+                <div class="mini-window raised" id="mini-window" data-size="normal">
+                  <div class="caption">
+                    <strong>見本窓</strong>
+                    <div class="window-controls">
+                      <button class="win-button icon-button caption-key" id="minimize-window" type="button" aria-label="最小化" title="最小化" aria-controls="mini-window-body" aria-expanded="true"><span class="glyph minimize" aria-hidden="true"></span></button>
+                      <button class="win-button icon-button caption-key" id="enlarge-window" type="button" aria-label="最大化" title="最大化"><span class="glyph maximize" aria-hidden="true"></span></button>
+                      <button class="win-button icon-button caption-key" id="close-window" type="button" aria-label="閉じる" title="閉じる"><span class="glyph glyph-delete" aria-hidden="true">×</span></button>
+                    </div>
+                  </div>
+                  <div class="mini-window-body inset" id="mini-window-body">見本窓の内容</div>
+                </div>
+              </div>
+            </fieldset>
+          </div>
+        </div>
+        <div class="lab-status">
+          <output class="status-message" id="lab-status" aria-live="polite">準備完了</output>
+          <span id="lab-theme" lang="en">Windows 98</span>
+        </div>
+      </section>
+
+      <section class="button-panel state-panel raised" aria-labelledby="states-heading">
+        <div class="caption panel-caption">
+          <span class="caption-icon" aria-hidden="true">▤</span>
+          <h2 id="states-heading">状態の比較</h2>
+        </div>
+        <div class="panel-body state-body">
+          <table class="state-matrix">
+            <thead><tr><th scope="col">状態</th><th scope="col">見本</th><th scope="col">枠・文字の変化</th></tr></thead>
+            <tbody>
+              <tr><th scope="row">通常</th><td><span class="win-button" aria-hidden="true"><span>OK</span></span></td><td>上と左が明るい凸枠</td></tr>
+              <tr><th scope="row">押下中</th><td><span class="win-button" data-state="down" aria-hidden="true"><span>OK</span></span></td><td>凹枠、文字は右下へ 1 px</td></tr>
+              <tr><th scope="row">フォーカス</th><td><span class="win-button" data-state="focus" aria-hidden="true"><span>OK</span></span></td><td>内側に点線</td></tr>
+              <tr><th scope="row">既定</th><td><span class="win-button" data-state="default" aria-hidden="true"><span>OK</span></span></td><td>外側に黒い枠</td></tr>
+              <tr><th scope="row">無効</th><td><span class="win-button" data-state="disabled" aria-hidden="true"><span>適用</span></span></td><td>灰色の浮き彫り文字</td></tr>
+              <tr><th scope="row">トグル ON</th><td><span class="win-button" data-state="latched" aria-hidden="true"><span>ループ</span></span></td><td>凹枠と網掛けを保持</td></tr>
+              <tr><th scope="row">ホバー</th><td><span class="flat-pair" aria-hidden="true"><span class="win-button icon-button flat-demo"><span class="glyph glyph-play"></span></span><span>→</span><span class="win-button icon-button flat-demo" data-state="hot"><span class="glyph glyph-play"></span></span></span></td><td>フラット枠が浮き出る</td></tr>
+            </tbody>
+          </table>
+          <p class="state-note">固定見本は外観プリセットに連動します。最下段はフラットツールバーの例です。</p>
+        </div>
+      </section>
+    </div>
+
+    <section class="utility-demo" id="utility-windows" aria-labelledby="utility-heading">
+      <div class="section-bar">
+        <div>
+          <h2 id="utility-heading">補助ウィンドウ</h2>
+          <p>補助窓のタイトルバーはドラッグできます。「別のアプリ」を前面にして、窓の重なり方を比べてください。</p>
+        </div>
+        <fieldset class="switcher">
+          <legend>前面のアプリ</legend>
+          <div class="segmented">
+            <label><input type="radio" name="foreground" value="main" checked><span>メイン</span></label>
+            <label><input type="radio" name="foreground" value="other"><span>別のアプリ</span></label>
+          </div>
+        </fieldset>
+      </div>
+
+      <div class="utility-layout">
+        <div class="stage utility-stage" id="utility-stage" data-theme="98" data-front="main">
+          <div class="utility-desk" id="utility-desk">
+            <div class="utility-window utility-other raised" id="utility-other">
+              <div class="caption"><strong>別のアプリ</strong></div>
+              <div class="other-content inset">メモ</div>
+            </div>
+
+            <div class="utility-window utility-main raised" id="utility-main">
+              <div class="caption">
+                <span class="pixel-icon" data-glyph="app" aria-hidden="true"></span>
+                <strong>メインウィンドウ</strong>
+                <div class="window-controls">
+                  <button class="win-button icon-button caption-key" id="utility-minimize" type="button" aria-label="メインを最小化" title="最小化"><span class="glyph minimize" aria-hidden="true"></span></button>
+                </div>
+              </div>
+              <div class="utility-content">
+                <p>編集領域</p>
+                <div class="utility-canvas inset" id="utility-canvas" aria-hidden="true">
+                  <span class="utility-block"></span><span class="utility-block"></span><span class="utility-block"></span>
+                  <span class="utility-guide"></span>
+                </div>
+              </div>
+            </div>
+
+            <div class="utility-window utility-float utility-tool raised" id="utility-tool">
+              <div class="caption">
+                <strong>ツールウィンドウ</strong>
+                <div class="window-controls">
+                  <button class="win-button icon-button caption-key" id="close-utility-tool" type="button" aria-label="ツールウィンドウを閉じる" title="閉じる"><span class="glyph glyph-delete" aria-hidden="true">×</span></button>
+                </div>
+              </div>
+              <div class="utility-content control-row" role="group" aria-label="編集ツール">
+                <button class="win-button" type="button" data-tool="select" aria-pressed="true"><span>選択</span></button>
+                <button class="win-button" type="button" data-tool="draw" aria-pressed="false"><span>描画</span></button>
+              </div>
+            </div>
+
+            <div class="utility-window utility-float utility-palette raised" id="utility-palette">
+              <div class="caption">
+                <strong>パレットウィンドウ</strong>
+                <div class="window-controls">
+                  <button class="win-button icon-button caption-key" id="close-utility-palette" type="button" aria-label="パレットウィンドウを閉じる" title="閉じる"><span class="glyph glyph-delete" aria-hidden="true">×</span></button>
+                </div>
+              </div>
+              <div class="utility-content control-row" role="group" aria-label="編集領域の表示">
+                <button class="win-button" type="button" data-overlay="grid" aria-pressed="true"><span>グリッド</span></button>
+                <button class="win-button" type="button" data-overlay="guide" aria-pressed="true"><span>ガイド</span></button>
+              </div>
+            </div>
+          </div>
+          <div class="utility-status">
+            <output id="utility-status" aria-live="polite">メインが前面にあります。</output>
+          </div>
+        </div>
+
+        <aside class="utility-reference" aria-label="スタイルと表示の設定">
+          <dl>
+            <dt>ツールウィンドウ</dt>
+            <dd><code>WS_EX_TOOLWINDOW</code><p>低いタイトルバー。メインより前面にあり、別のアプリを前面にするとその背後に回ります。</p></dd>
+            <dt>パレットウィンドウ</dt>
+            <dd><code>WS_EX_PALETTEWINDOW</code><p>低いタイトルバーと凸枠。別のアプリが前面に来ても、その上に表示されます。</p></dd>
+          </dl>
+          <label class="utility-hide"><input id="utility-hide" type="checkbox">別のアプリに切り替えたら補助窓を隠す</label>
+          <div class="utility-actions" role="group" aria-label="見本窓の復元">
+            <button id="utility-restore" type="button" disabled>メインを復元</button>
+            <button id="open-utility-tool" type="button" disabled>ツールを開く</button>
+            <button id="open-utility-palette" type="button" disabled>パレットを開く</button>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <footer class="footer button-footer">
+      <span>配色・書体・ツールバーの組み合わせは比較用のプリセットです。</span>
+      <div><a href="https://learn.microsoft.com/en-us/windows/win32/controls/button-styles">Win32 ボタン</a> · <a href="https://learn.microsoft.com/en-us/windows/win32/controls/toolbar-control-and-button-styles">ツールバー</a> · <a href="https://learn.microsoft.com/en-us/windows/win32/winmsg/extended-window-styles">ウィンドウスタイル</a></div>
+    </footer>
+  </main>
+</body>
+</html>

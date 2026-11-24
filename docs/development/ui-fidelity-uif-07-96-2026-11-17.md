@@ -1,0 +1,13 @@
+# UIF-07-96 Sineの終了端を有効領域内で移動
+
+## 原版と比較条件
+
+O。図15（1280×752 px）と本文では、Sineの終了ハンドルを (483,399) から (497,388) にドラッグすると赤いSineが右へ延び、終了値は30.000になる。Propertiesは開始 `1:2:1:-34` と78.750、終了 `1:4:1:-92`（2212 ticks）、Duration `0:2:0:-58`、Type Sineを示す。開始値は直前の図14で79.000と表示されていた。Linearの青い塗りとSineの黒いハンドルが見え、時刻線は押下位置のx=483、Offsetは1.337秒。資料は調査コミット `4eb821833a48bb37c34deb042c9e6c895f0d994c` と一致した。この操作直後の原版のRIFFは手元の資料にない。[図15](../../legacy/windows/docs/analysis/original-gui/figures/paramf-15-end-inside.jpg) · [原版の操作記録](../../legacy/windows/docs/analysis/original-gui/seg-14-parameter-control-followup.md#単独ハンドルの境界) · [資料ハッシュ](../../local/evidence/ui-fidelity/UIF-07-96/original.sha256)
+
+D・L。UIF-07-95でUndo後に保存した幅別Projectを独立して複製し、macOS 15.6.1・Retina 2×のReleaseで開いた。SfxAlarmを最大化して横ズームを5回押し、Sineを選択してCurve(s)を開いた。900 ptでは試験用の設定でPropertiesを曲線の下に置いた。両幅で原版と同じ論理座標差の右14 pt、上11 ptにそろえ、Retina画像の (934,798) から (962,776) へ終了端をドラッグした。1280 ptの修正前Releaseでも終了端は更新されたが、時刻線はSineの開始734 ticks、Offset 0.477秒へ移った。[比較入力の来歴](ui-fidelity-uif-07-95-2026-11-17.md#再選択と保存の照合) · [1280 ptの修正前](../../local/evidence/ui-fidelity/UIF-07-96/baseline-dragged-detail.png) · [修正前の時刻線](../../local/evidence/ui-fidelity/UIF-07-96/baseline-dragged.txt)
+
+## 修正と再照合
+
+I・L。Echo曲線の終了端のドラッグを確定するとき、押下時刻を時刻線に使うようにした。曲線全体のドラッグと端点の編集が使う履歴名はそれぞれ従来どおり。両幅で赤いSineとハンドルが右へ延び、開始端と青いLinearを保った。時刻線はx=934〜935 Retina pxの2055 ticksに残り、Offsetは原版と同じ1.337秒。確定直後の入力先はTimelineだった。開いたままのCurve(s)に終了 `1:4:1:-91`（2213 ticks）、Duration `0:2:0:-57`、終了値30.000が表示され、開始 `1:2:1:-34`、78.750、Type Sineを保った。終了とDurationの1 tick差は、比較入力の終了時刻が原版より1 tick後ろにある状態で同じ147 ticksの延長を加えた結果。原版の交差部の点線とProperties窓の装飾には差が残る。[ドラッグ確定処理](../../apps/desktop/src/editors/Timeline.cpp#L6912) · [1280 ptの確定後](../../local/evidence/ui-fidelity/UIF-07-96/wide-dragged-detail.png) · [900 ptの確定後](../../local/evidence/ui-fidelity/UIF-07-96/narrow-dragged-detail.png) · [900 ptのProperties](../../local/evidence/ui-fidelity/UIF-07-96/narrow-dragged-sheet.txt)
+
+L・D。保存前のファイルは入力と一致した。Save File後、`SfxAlarm.sgp` の差はWetDryMixにあるSineの終了時刻と終了値の2欄だけだった。終了値は画面で30.000、RIFFの32-bit floatでは30.000001907348633。両幅のSGPがバイト一致し、別起動で2曲線の青い表示を確認してからSineを選び、同じ終了時刻と値を読み戻した。他20ファイルとProject参照20件を保持した。試験終了の確認ではProject側の未保存変更を破棄し、保存済みSGPを保持した。修正して受入。追試の15/38図を目視。Release CTest 145件成功。[900 ptの別起動](../../local/evidence/ui-fidelity/UIF-07-96/narrow-reopened-detail.png) · [別起動のProperties](../../local/evidence/ui-fidelity/UIF-07-96/narrow-reopen-sheet.txt) · [画像と保存値の検証](../../local/evidence/ui-fidelity/UIF-07-96/verification.json) · [検証スクリプト](../../local/evidence/ui-fidelity/UIF-07-96/verify.py) · [Release CTest](../../local/evidence/ui-fidelity/UIF-07-96/ctest-release.log)

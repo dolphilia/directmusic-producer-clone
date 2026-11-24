@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>クラシック Windows GUI · 外観試作</title>
+  <link rel="stylesheet" href="styles.css">
+  <script defer src="demo.js"></script>
+  <script defer src="rendering.js"></script>
+</head>
+<body>
+  <main class="page">
+    <header class="masthead">
+      <a class="brand" href="#top"><span class="brand-mark" aria-hidden="true"></span> CLASSIC GUI STUDY</a>
+      <nav aria-label="ページ内の移動">
+        <a href="#specimen">GUI 見本</a>
+        <a href="buttons.html">ボタン見本</a>
+        <a href="#rendering">HiDPI 比較</a>
+        <a href="research.md">調査ノート ↗</a>
+      </nav>
+    </header>
+
+    <section class="intro" id="top" aria-labelledby="title">
+      <h1 id="title"><span>クラシック</span> Windows GUI</h1>
+      <p>Windows 95・98・2000の部品を、操作できるシーケンサーとピクセル拡大図で比較する。</p>
+    </section>
+
+    <section class="specimen" id="specimen" aria-labelledby="specimen-title">
+      <div class="section-bar">
+        <div><h2 id="specimen-title">GUI 見本</h2><p>トラック・ノート・ループ設定を操作できます。</p></div>
+        <div class="settings">
+          <fieldset class="switcher">
+            <legend>外観プリセット</legend>
+            <div class="segmented">
+              <label><input type="radio" name="theme" value="95"><span>Windows 95</span></label>
+              <label><input type="radio" name="theme" value="98" checked><span>Windows 98</span></label>
+              <label><input type="radio" name="theme" value="2000"><span>Windows 2000</span></label>
+            </div>
+          </fieldset>
+          <label class="scale-control">UI サイズ
+            <select id="ui-scale"><option value="1">100%</option><option value="1.25">125%</option><option value="1.5">150%</option><option value="2">200%</option></select>
+          </label>
+        </div>
+      </div>
+      <div class="stage" id="stage" data-theme="98">
+        <div class="stage-scroller" id="stage-scroller" tabindex="0" aria-label="シーケンサー見本の表示領域">
+          <div class="window raised" id="demo-window" lang="en">
+            <div class="caption">
+              <span class="app-icon pixel-icon" aria-hidden="true" data-glyph="app"></span>
+              <strong>Stepfield Sequencer</strong>
+              <span class="window-controls">
+                <button class="classic caption-button" id="collapse" aria-label="Collapse window" aria-expanded="true" aria-controls="window-body" title="Collapse"><i class="minimize"></i></button>
+                <button class="classic caption-button" id="expand" aria-label="Expand window" aria-pressed="false" title="Expand"><i class="maximize"></i></button>
+              </span>
+            </div>
+            <div id="window-body">
+              <div class="menu-bar" aria-label="Application commands">
+                <div class="menu-group">
+                  <button class="menu-trigger" aria-expanded="false" aria-controls="session-menu"><u>S</u>ession</button>
+                  <div class="menu-popup raised" id="session-menu" hidden>
+                    <button data-action="reset"><span></span><span>Reset demo</span><kbd></kbd></button>
+                  </div>
+                </div>
+                <div class="menu-group">
+                  <button class="menu-trigger" aria-expanded="false" aria-controls="view-menu"><u>V</u>iew</button>
+                  <div class="menu-popup raised" id="view-menu" hidden>
+                    <button data-action="inspector" aria-pressed="true"><span class="menu-check"></span><span>Track inspector</span><kbd>F4</kbd></button>
+                    <button data-action="velocity" aria-pressed="true"><span class="menu-check"></span><span>Velocity lane</span><kbd></kbd></button>
+                    <hr>
+                    <button data-action="gradient" aria-pressed="true"><span class="menu-check"></span><span>Gradient captions</span><kbd></kbd></button>
+                    <button data-action="inactive" aria-pressed="false"><span class="menu-check"></span><span>Inactive caption</span><kbd></kbd></button>
+                  </div>
+                </div>
+                <div class="menu-group">
+                  <button class="menu-trigger" aria-expanded="false" aria-controls="transport-menu"><u>T</u>ransport</button>
+                  <div class="menu-popup raised" id="transport-menu" hidden>
+                    <button data-action="play"><span></span><span id="play-label">Play</span><kbd>Space</kbd></button>
+                    <button data-action="rewind"><span></span><span>Return to start</span><kbd></kbd></button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="tool-bar" aria-label="Transport controls">
+                <span class="grip" aria-hidden="true"></span>
+                <div class="tool-group">
+                  <button class="classic tool" data-action="rewind" aria-label="Return to start" title="Return to start"><i class="rewind"></i></button>
+                  <button class="classic tool" id="play" data-action="play" aria-label="Play or pause" aria-pressed="false" title="Play or pause"><i class="play"></i></button>
+                  <button class="classic tool" data-action="stop" aria-label="Stop" title="Stop"><i class="stop"></i></button>
+                  <button class="classic tool" id="loop-tool" data-action="loop" aria-label="Loop playback" aria-pressed="true" title="Loop playback"><i class="loop"></i></button>
+                </div>
+                <span class="tool-divider" aria-hidden="true"></span>
+                <label class="tool-field">Tempo <input class="inset" id="tempo" type="number" min="30" max="300" value="120"><span>bpm</span></label>
+                <output class="position inset" id="position" aria-label="Bar and beat">001 : 01</output>
+                <span class="tool-divider" aria-hidden="true"></span>
+                <button class="classic tool inspector-tool" data-action="inspector" aria-label="Track inspector" aria-pressed="true" title="Track inspector"><span class="pixel-icon" aria-hidden="true" data-glyph="inspector"></span></button>
+              </div>
+
+              <div class="workspace">
+                <aside class="library" aria-labelledby="library-title">
+                  <div class="pane-label raised" id="library-title">Session</div>
+                  <div class="library-body inset">
+                    <details open>
+                      <summary><span class="pixel-icon" aria-hidden="true" data-glyph="folder"></span>Harbor Sketch</summary>
+                      <ul class="track-tree">
+                        <li><button data-track="lead" aria-pressed="true"><span class="pixel-icon" aria-hidden="true" data-glyph="track"></span><span class="tree-label">Glass Keys</span></button></li>
+                        <li><button data-track="bass" aria-pressed="false"><span class="pixel-icon" aria-hidden="true" data-glyph="track"></span><span class="tree-label">Low Current</span></button></li>
+                        <li><button data-track="drums" aria-pressed="false"><span class="pixel-icon" aria-hidden="true" data-glyph="track"></span><span class="tree-label">Machine Room</span></button></li>
+                      </ul>
+                    </details>
+                    <div class="library-foot">3 MIDI tracks</div>
+                  </div>
+                </aside>
+
+                <section class="editor raised" aria-labelledby="editor-title">
+                  <div class="pane-label editor-label"><strong id="editor-title">Piano Roll</strong><span id="editor-track">Glass Keys</span></div>
+                  <div class="roll inset">
+                    <div class="ruler-corner">PITCH</div>
+                    <div class="roll-scroll" id="roll-scroll" tabindex="0" aria-label="Piano roll, use left and right arrows to scroll">
+                      <div class="ruler" id="ruler"></div>
+                      <div class="notes" id="notes">
+                        <div class="playhead" id="playhead" aria-hidden="true"></div>
+                        <div id="note-layer"></div>
+                      </div>
+                      <div class="velocity" id="velocity-bars" aria-label="Velocity lane"></div>
+                    </div>
+                    <div class="pitch-keys" id="pitch-keys" aria-hidden="true"></div>
+                    <div class="velocity-label" id="velocity-label">VEL</div>
+                    <div class="roll-scrollbar">
+                      <button class="classic scroll-arrow" data-scroll="-1" aria-label="Scroll timeline left"><i class="arrow left"></i></button>
+                      <input class="track-scroll" id="roll-range" type="range" min="0" max="1" value="0" aria-label="Timeline scroll position">
+                      <button class="classic scroll-arrow" data-scroll="1" aria-label="Scroll timeline right"><i class="arrow"></i></button>
+                    </div>
+                  </div>
+                </section>
+
+                <aside class="inspector raised" id="inspector" aria-labelledby="inspector-title">
+                  <div class="pane-label raised" id="inspector-title">Track Inspector</div>
+                  <div class="tabs" role="tablist" aria-label="Inspector pages">
+                    <button class="tab raised" id="general-tab" role="tab" type="button" aria-controls="general-panel" aria-selected="true" data-tab="general">General</button>
+                    <button class="tab raised" id="loop-tab" role="tab" type="button" aria-controls="loop-panel" aria-selected="false" tabindex="-1" data-tab="loop">Loop</button>
+                  </div>
+                  <form id="track-form" autocomplete="off">
+                    <div class="tab-sheet raised">
+                      <div id="general-panel" role="tabpanel" aria-labelledby="general-tab">
+                        <label class="stack-label">Track name<input class="inset" id="track-name" maxlength="24" required></label>
+                        <label class="stack-label">MIDI channel
+                          <span class="classic-select inset"><select id="channel"></select><i class="classic"><span class="arrow down"></span></i></span>
+                        </label>
+                        <fieldset class="classic-group">
+                          <legend>Monitor</legend>
+                          <label class="check-line"><input class="classic-check" name="monitor" type="radio" value="output" checked> Output</label>
+                          <label class="check-line"><input class="classic-check" name="monitor" type="radio" value="off"> Off</label>
+                        </fieldset>
+                        <label class="check-line"><input class="classic-check" type="checkbox" id="track-mute"> Mute track</label>
+                      </div>
+                      <div id="loop-panel" role="tabpanel" aria-labelledby="loop-tab" hidden>
+                        <fieldset class="classic-group">
+                          <legend>Loop range</legend>
+                          <label class="check-line"><input class="classic-check" type="checkbox" id="track-loop"> Loop playback</label>
+                          <label class="stack-label">Start bar<input class="inset" id="loop-start" type="number" min="1" max="8" required></label>
+                          <label class="stack-label">End bar (inclusive)<input class="inset" id="loop-end" type="number" min="1" max="8" required></label>
+                        </fieldset>
+                      </div>
+                    </div>
+                    <div class="form-actions">
+                      <button class="classic default-button" id="apply" type="submit" disabled>Apply</button>
+                      <button class="classic" id="revert" type="button" disabled>Revert</button>
+                    </div>
+                  </form>
+                </aside>
+              </div>
+              <div class="status-bar">
+                <output class="status-text" id="status" aria-live="polite">Ready</output>
+                <span id="status-track">Ch. 01 · Glass Keys</span>
+                <span>4/4</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="specimen-foot"><span id="theme-description"></span><span>Space  再生・一時停止 <b>·</b> F4  インスペクター</span></div>
+      <p class="stage-hint" id="stage-hint" hidden>見本の右側は横スクロールで表示できます。</p>
+    </section>
+
+    <section class="rendering" id="rendering" aria-labelledby="rendering-title">
+      <div class="section-bar">
+        <div>
+          <h2 id="rendering-title">HiDPI 描画比較</h2>
+          <p>同じ部品を同じ論理寸法で描き、文字と枠線のピクセルを比べる。</p>
+        </div>
+        <div class="settings render-settings">
+          <label class="scale-control">比較 DPR
+            <select id="comparison-scale">
+              <option value="auto">端末に合わせる</option>
+              <option value="1">1×</option><option value="1.25">1.25×</option>
+              <option value="1.5">1.5×</option><option value="2">2×</option><option value="3">3×</option>
+            </select>
+          </label>
+          <label class="scale-control">比較対象
+            <select id="comparison-mode">
+              <option value="bitmap">1× ビットマップ拡大</option>
+              <option value="unsnapped">整列なしで再描画</option>
+            </select>
+          </label>
+        </div>
+      </div>
+      <div class="compare-grid">
+        <article class="compare-card">
+          <h3>実解像度で再描画</h3>
+          <p>文字はアウトラインで描き、ベベルの端点は描画先のピクセル境界に合わせる。</p>
+          <canvas id="sharp" class="sample" role="img" aria-label="実解像度で再描画したボタン、チェックボックス、入力欄"></canvas>
+          <div class="magnification">
+            <canvas id="sharp-detail" role="img" aria-label="再描画したボタンの角と文字のピクセル拡大"></canvas>
+            <output id="sharp-size"></output>
+          </div>
+        </article>
+        <article class="compare-card">
+          <h3 id="compare-heading">1× ビットマップ拡大</h3>
+          <p id="compare-description">1× で描いた同じ部品を、最近傍補間で指定 DPR まで拡大する。</p>
+          <canvas id="reference" class="sample" role="img" aria-label="比較対象のボタン、チェックボックス、入力欄"></canvas>
+          <div class="magnification">
+            <canvas id="reference-detail" role="img" aria-label="比較対象のボタンの角と文字のピクセル拡大"></canvas>
+            <output id="reference-size"></output>
+          </div>
+        </article>
+      </div>
+      <p class="render-note" id="render-note" aria-live="polite"></p>
+    </section>
+    <footer class="footer">
+      <span>独立した外観試作 · 合成ノートで動作</span>
+      <a href="research.md">資料と設計判断を読む ↗</a>
+    </footer>
+  </main>
+</body>
+</html>

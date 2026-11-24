@@ -23,7 +23,7 @@
     },
     {
       "name": "macos-debug",
-      "displayName": "macOS arm64 Debug (layout scaffold)",
+      "displayName": "macOS arm64 Debug",
       "inherits": "macos-base",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug"
@@ -31,11 +31,25 @@
     },
     {
       "name": "macos-release",
-      "displayName": "macOS arm64 Release (layout scaffold)",
+      "displayName": "macOS arm64 Release",
       "inherits": "macos-base",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release"
       }
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "macos-debug",
+      "configurePreset": "macos-debug",
+      "output": { "outputOnFailure": true },
+      "execution": { "noTestsAction": "error" }
+    },
+    {
+      "name": "macos-release",
+      "configurePreset": "macos-release",
+      "output": { "outputOnFailure": true },
+      "execution": { "noTestsAction": "error" }
     }
   ],
   "buildPresets": [

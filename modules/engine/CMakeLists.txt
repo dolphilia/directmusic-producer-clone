@@ -1,0 +1,8 @@
+find_package(Threads REQUIRED)
+add_library(producer_engine STATIC src/renderer.cpp src/midi_take.cpp src/secondary_bank.cpp src/audio_path.cpp src/wave_stream.cpp src/output_status.cpp)
+target_include_directories(producer_engine PUBLIC include)
+target_link_libraries(producer_engine PUBLIC producer_music PRIVATE producer_warnings Threads::Threads)
+if(PRODUCER_BUILD_DESKTOP)
+  target_sources(producer_engine PRIVATE src/audio_player.cpp src/midi_devices.cpp)
+  target_link_libraries(producer_engine PRIVATE juce::juce_audio_devices)
+endif()

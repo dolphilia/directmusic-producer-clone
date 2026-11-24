@@ -1,0 +1,26 @@
+# Third-party software
+
+## JUCE
+
+- Source: https://github.com/juce-framework/JUCE
+- Version: 9.0.5
+- Fixed commit: `d60b7a78030661574a615b586d9325ba7a7fa7dd`
+- Copyright: Raw Material Software Limited and the contributors identified in the source.
+- Dual licensing: AGPLv3 or the commercial JUCE licence. See the supplied [LICENSE](third_party/JUCE/LICENSE.md) and [dependency inventory](third_party/JUCE/JUCE.spdx.json).
+
+The source and its notices are retained in the submodule. This local development build uses the publicly available source under its open-source terms; it does not purchase or claim a commercial licence, or assign a licence to the pre-existing recovery material. An external distribution must include the corresponding source/notices required by the applicable licence or use an appropriate commercial licence.
+
+No original Microsoft executable, DLL, Windows font or GM sound bank is bundled with the new application. The small legacy test inputs remain reference inputs in `legacy/windows/Q1DlsOracle/` and are not automatically installed into the application.
+
+## GeneralUser GS
+
+- Author and distribution page: [S. Christian Collins](https://schristiancollins.com/generaluser/)
+- Version: 2.0.3, documentation revision 6, from [fixed packaging commit](https://github.com/mrbumpy409/GeneralUser-GS/tree/684543d5e5efaef08d02be50dcda8d552478fa60)
+- License: [GeneralUser GS License v2.0](https://github.com/mrbumpy409/GeneralUser-GS/blob/684543d5e5efaef08d02be50dcda8d552478fa60/documentation/LICENSE.txt)
+- `GeneralUser-GS.sf2` SHA-256: `9575028c7a1f589f5770fccc8cff2734566af40cd26ed836944e9a5152688cfe`
+
+The desktop build verifies the source archive hash and includes the unmodified bank and its license under `Contents/Resources/SoundFonts/`. The license describes the permitted use of the bank and the provenance of its samples.
+
+## VST 3 SDK
+
+The plug-in host uses the VST 3 SDK distributed in the fixed JUCE submodule. The Steinberg SDK is licensed under the [MIT License](third_party/JUCE/modules/juce_audio_processors_headless/format_types/VST3_SDK/LICENSE.txt), which is included under `Contents/Resources/VST3-SDK/`.

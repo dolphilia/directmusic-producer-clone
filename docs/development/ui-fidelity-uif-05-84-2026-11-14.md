@@ -1,0 +1,11 @@
+# UIF-05-84 Clock Timeのループ境界
+
+O。SEG-14の追試3枚を個別に目視した。SfxCowのLoopをオンにし、SamplesのStartに63,868を入力している間は時刻欄と長さは前の値。Tabで確定すると63,862〜63,867の6サンプルになり、End欄に選択が移った。続けてEndに0を入れて確定すると0〜5の6サンプルになり、Length欄に選択が移った。両方でLengthは0 msだった。原版は境界を試した編集を後で破棄した。[入力中](../../legacy/windows/docs/analysis/original-gui/figures/wavef-27-enter-start-past-source.jpg) · [末尾の補正](../../legacy/windows/docs/analysis/original-gui/figures/wavef-28-clamp-start.jpg) · [先頭の補正](../../legacy/windows/docs/analysis/original-gui/figures/wavef-29-clamp-end.jpg) · [原版の観測](../../legacy/windows/docs/analysis/original-gui/seg-14-wave-track-followup.md#別プロセスでの復元とサンプル境界)
+
+L。macOS 15.6.1、Retina 2×。UIF-05-83でLoopをオフにして保存したFarmGameProjectのコピーを使用した。修正前はStartの入力中に時刻・長さが変化し、Tabを押すと範囲のエラーが表示された。修正後のClock TimeのSamples欄は確定時に関連する欄を更新し、Lengthの鍵が開いた状態で端点が成立しない場合は、入力方向に応じて範囲内の6サンプルへ補正する。素材全体が6サンプルより短い場合は確保できる範囲を使い、鍵を閉じた編集では固定した長さを優先する。この2条件はMac側の実装判断。Tabは次の有効なSamples欄を選択する。[修正前の警告](../../local/evidence/ui-fidelity/UIF-05-84/before-tab.jpg) · [Tabの処理](../../apps/desktop/src/editors/WaveEditor.cpp#L1507) · [境界補正](../../apps/desktop/src/editors/WaveEditor.cpp#L1533)
+
+L。1280／900 ptで入力中の63,868、確定後の63,862〜63,867、Endを0にして確定した後の0〜5を確認した。TabでEnd、次いでLengthの値が選択され、両端の操作で6サンプル／0 ms。900 ptでUndoは末尾、Redoは先頭へ戻った。Macでは検証用コピーに各範囲を保存して比較した。`waih` と `wvcu` の端点が一致し、保存した元の配置長14,483,039（100 ns単位）、他の20依存文書を保持した。[1280 ptの入力中](../../local/evidence/ui-fidelity/UIF-05-84/wide-typing.jpg) · [1280 ptの末尾](../../local/evidence/ui-fidelity/UIF-05-84/wide-tail.jpg) · [900 ptの先頭](../../local/evidence/ui-fidelity/UIF-05-84/narrow-head.jpg) · [Undo](../../local/evidence/ui-fidelity/UIF-05-84/narrow-undo.jpg) · [Redo](../../local/evidence/ui-fidelity/UIF-05-84/narrow-redo.jpg) · [RIFFの検査](../../local/evidence/ui-fidelity/UIF-05-84/verification.json)
+
+L。別プロセスで末尾の保存物を再読込し、同じ範囲と48 kHzのCore Audio callbackでの70,238 Waveフレーム、約1.448秒での自然終了を確認した。末尾の範囲WAVは同じ素材のオフ版と全バイト一致し、先頭の範囲WAVは元PCMの先頭6サンプルが0のため全フレームが無音。原版の境界ケースの音響データは資料に掲載されておらず、音響録音・聴取は未実施。Release CTestは145件成功。[別起動の表示](../../local/evidence/ui-fidelity/UIF-05-84/replay-tail.jpg) · [Core Audioの記録](../../local/evidence/ui-fidelity/UIF-05-84/replay-monitor.json) · [Release CTest](../../local/evidence/ui-fidelity/UIF-05-84/ctest-release.log)
+
+修正して受入。浮動窓の高さと数値の配置には原版との差が残る。次は境界編集を保存確認で破棄した後のProject閉鎖と標準Viewを照合する。

@@ -10,7 +10,9 @@
 | [原版GUIの資料台帳](plans/macos-original-gui-source-register.md) | 旧UIFの2コミットに含まれる全調査文書と画像の割当 |
 | [Mac先行再構築計画](plans/directmusic-producer-macos-reconstruction-plan.md) | 一時中断中。R0〜R7の実績・残作業と受入条件 |
 | [原版へ近づけるための参照基準](reference/directmusic-producer-macos-baseline.md) | 資料・コード・推定の区分、既知の差分、利用できる入力 |
+| [日本語UI用語対応表](reference/japanese-ui-glossary.md) | DirectMusic固有用語と音楽・MIDI編集用語の推奨表記 |
 | [UTMのWindows XP原版環境](development/original-producer-utm-xp-2026-11-23.md) | 原版の起動・試聴、復旧ISO、比較への使い方 |
+| [macOSクリーンインストール後の開発再開](development/macos-clean-install.md) | チェックアウトの復元、macOS版の新規ビルド、CrossOverとUTMの退避・復旧 |
 | [後続の近代化計画](plans/macos-development-plan.md) | 先行版の後で見直すM0〜M5の構想 |
 | [リポジトリ構成](architecture/repository-layout.md) | 現在の配置、責務、依存方向 |
 | [技術スタックの採用](decisions/0001-technology-stack.md) | C++20＋JUCE 9＋CMakeを採用した判断 |

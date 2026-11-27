@@ -4,6 +4,8 @@
 
 ## 起動入口
 
+macOSを初期化する場合は、配布ZIPと両ボトルをまとめた[開発再開用の復旧一式](macos-clean-install.md#crossoverで編集保存を確認する)を使う。
+
 Finderで `~/Applications/CrossOver/DMUSProd.app` を開く。CrossOver本体とボトルはRTL9210B-CG上にある。ボトルは `DMP-53900`、Windows 10 64ビット構成。CrossOverは公式配布の14日間試用で、継続使用にはライセンスが必要。[CodeWeaversの配布](https://www.codeweavers.com/crossover/download-links) · [試用条件](https://www.codeweavers.com/crossover/download)
 
 | 実体 | 保存先 |

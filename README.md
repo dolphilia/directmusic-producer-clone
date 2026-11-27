@@ -23,12 +23,13 @@ Segment の Timeline に Script Track を追加すると、ルーチンを時刻
 ## 開発の入口
 
 - [文書索引](docs/README.md)
-- [現在の計画 — Windows重点調査をmacOS版に反映する（5a6974aa）](docs/plans/macos-windows-gui-followup-5a6974aa-plan.md)
+- [現在の計画 — Windows追加調査をmacOS版に反映する（9ceedcdd）](docs/plans/macos-windows-gui-followup-9ceedcdd-plan.md)
 - [先行再構築計画・段階ごとの受入条件](docs/plans/directmusic-producer-macos-reconstruction-plan.md)
 - [後続の近代化計画](docs/plans/macos-development-plan.md)
 - [リポジトリ構成と依存方向](docs/architecture/repository-layout.md)
 - [技術スタックの採用](docs/decisions/0001-technology-stack.md)
 - [開発環境・ビルド](docs/development/building.md)
+- [macOS初期化後の開発・CrossOver・UTM復旧](docs/development/macos-clean-install.md)
 - [Mac配布候補・利用手順・S1〜S6の対応](docs/development/reconstruction-r7-distribution-2026-11-12.md)
 - [実装・検証記録](docs/development/reconstruction-progress-2026-11-10.md)
 - [配置変更の記録](docs/development/repository-layout-migration-2026-11-10.md)

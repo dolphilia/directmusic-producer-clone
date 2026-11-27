@@ -1,5 +1,7 @@
 # 開発環境とビルド
 
+macOSを初期化した場合は、[クリーンインストール後の開発再開](macos-clean-install.md)から開発ツールの導入、作業ツリーと原版環境の復旧、新規ビルドを進める。
+
 ## 現在の実装
 
 C++20＋JUCE 9.0.5でMacアプリを構築する。Project・Segment・Transport、Band・DLS・Wave、Styleと和声、参照と対応するScript・Tool・DSPの経路を、R7の代表Projectで照合した。配布候補と実行範囲、音響録音・物理MIDIの残作業は検証記録にある。[先行再構築計画](../plans/directmusic-producer-macos-reconstruction-plan.md) · [配布候補と機能別の確認範囲](reconstruction-r7-distribution-2026-11-12.md)

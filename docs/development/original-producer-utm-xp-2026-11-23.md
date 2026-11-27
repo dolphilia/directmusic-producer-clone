@@ -49,6 +49,8 @@ UTMの一覧から **Windows** を開き、XP内の **`C:\DMP\DMUSProd.exe`** �
 
 ## 保存と復元
 
+macOSを初期化する場合は、現用VMの停止時バックアップとUTM本体をまとめた[開発再開用の復旧一式](macos-clean-install.md#utmでwindows-xpと原版の発音を確認する)を使う。
+
 稼働中のVMでスナップショットの作成を試したところ、QEMUは `State blocked by non-migratable device '0000:00:01.2/1/usb-audio'` を返した。UTMの一覧でスナップショットが作成されていないことと、VMが引き続き稼働していることを確認した。設定の控えと復旧ISOは外部作業領域にある。
 
 XPの通常終了後、UTMで `stopped` を確認し、設定と内蔵ディスクを含む `Windows.utm` 一式を次の場所へ複製した。

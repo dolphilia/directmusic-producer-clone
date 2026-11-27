@@ -99,7 +99,7 @@ public:
     ~WaveTrackEditor() override;
     const std::size_t track;
     bool isRootEditor() const noexcept override{return false;}
-    std::string title() const override{return "Wave Track: "+document->name();}
+    std::string title() const override{return (TRANS("Wave Track")+": "+document->name()).toStdString();}
     std::function<std::vector<std::shared_ptr<producer::project::Document>>()> catalog;
     std::function<juce::String()> projectName;
     std::function<void(std::shared_ptr<producer::project::Document>,producer::formats::directmusic::WavePartAddress)> insertWave;
@@ -230,7 +230,7 @@ public:
     std::function<juce::String(std::uint32_t)> pchannelName;
     std::function<void(std::uint32_t,const juce::String&)> renamePChannel;
     std::function<void(const std::string&)> failure;
-    std::string title() const override {return "Wave Track Properties";}
+    std::string title() const override {return TRANS("Wave Track Properties").toStdString();}
     void refreshDocument() override;
     void resized() override;
     void paint(juce::Graphics&) override;

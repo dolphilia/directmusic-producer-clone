@@ -143,7 +143,7 @@ private:
         if(!juce::isPositiveAndBelow(row,getNumRows()))return;
         if(e.mods.isPopupMenu()){
             juce::PopupMenu menu;
-            menu.addItem(1,"Set Variable...");
+            menu.addItem(1,TRANS("Set Variable..."));
             menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&table).withMousePosition(),
                 [safe=juce::Component::SafePointer<ScriptEditor>(&owner_)](int result){
                     if(safe&&result==1)safe->changeVariable();
@@ -192,7 +192,7 @@ ScriptEditor::ScriptEditor(std::shared_ptr<project::Document> owner,std::functio
     routines_->contextMenu=[this](juce::Point<int> position){
         auto& list=routines_->list;
         juce::PopupMenu menu;
-        menu.addItem(1,"Call Routine(s)",call_.isEnabled());
+        menu.addItem(1,TRANS("Call Routine(s)"),call_.isEnabled());
         const auto options=juce::PopupMenu::Options().withTargetComponent(&list)
             .withTargetScreenArea({position.x,position.y,1,1})
             .withParentComponent(getTopLevelComponent());

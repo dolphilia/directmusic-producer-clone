@@ -10,7 +10,7 @@ namespace dm=producer::formats::directmusic;
 namespace music=producer::music;
 namespace {
 constexpr int pianoWidth=58,rulerHeight=23,scrollSize=14;
-constexpr int pitchHeights[]{7,9,11,13,16,21};
+constexpr int pitchHeights[]{PatternRoll::minimumPitchRowHeight,9,11,13,16,21};
 constexpr int patternTopPitch=70;
 constexpr double baseTicksPerPixel=6;
 const music::HarmonyTimeline referenceHarmony;
@@ -48,10 +48,13 @@ void desktop::paintPatternRepeatBackground(juce::Graphics& g,juce::Rectangle<flo
     g.setTiledImageFill(tile,0,0,1.0f);
     g.fillRect(area);
 }
-PatternRoll::PatternRoll() {
+PatternRoll::PatternRoll(bool classicPitchRail)
+    : vertical_(classicPitchRail?std::unique_ptr<juce::ScrollBar>(std::make_unique<ProducerScrollBar>(true))
+                               :std::make_unique<juce::ScrollBar>(true)),
+      pitchRailWidth_(classicPitchRail?timelinePitchRailWidth:scrollSize) {
     setTitle("Pattern Piano Roll");setWantsKeyboardFocus(true);
-    for(auto* bar:{&horizontal_,&vertical_}){addAndMakeVisible(*bar);bar->addListener(this);}
-    horizontal_.setTitle("Pattern time");vertical_.setTitle("Pattern pitch");
+    for(auto* bar:{&horizontal_,vertical_.get()}){addAndMakeVisible(*bar);bar->addListener(this);}
+    horizontal_.setTitle("Pattern time");vertical_->setTitle("Pattern pitch");
     for(bool increase:{true,false}){
         auto& button=increase?pitchIn_:pitchOut_;
         button.setTitle(increase?"Zoom Pattern Pitch In":"Zoom Pattern Pitch Out");
@@ -61,7 +64,7 @@ PatternRoll::PatternRoll() {
     }
 }
 PatternRoll::~PatternRoll() {
-    horizontal_.removeListener(this);vertical_.removeListener(this);
+    horizontal_.removeListener(this);vertical_->removeListener(this);
 }
 void PatternRoll::showPart(const dm::StylePart* part,unsigned level,std::uint32_t visibleVariations,
                            dm::StyleNoteColours colours,bool keepView,std::shared_ptr<const music::HarmonyTimeline> harmony) {
@@ -143,7 +146,7 @@ void PatternRoll::notify(std::optional<std::size_t> primary) {
     if(selectionChanged)selectionChanged(primary);
 }
 juce::Rectangle<int> PatternRoll::gridBounds() const {
-    auto width=std::max(0,getWidth()-gridLeft()-(timelineGutter_?0:scrollSize));
+    auto width=std::max(0,getWidth()-gridLeft()-(timelineGutter_?0:pitchRailWidth_));
     if(motifTimeline_&&timelineEnd_)
         width=juce::roundToInt(std::clamp(x(*timelineEnd_)-gridLeft(),0.0f,static_cast<float>(width)));
     return {gridLeft(),gridTop(),width,
@@ -198,7 +201,7 @@ void PatternRoll::sync() {
     horizontal_.setBounds(grid.getX(),grid.getBottom(),grid.getWidth(),scrollSize);
     const bool segmentGrid=timelineGutter_&&!stylePatternEditing_&&!motifTimeline_;
     const auto pitchRight=grid.getX()-(segmentGrid?desktop::timelineHeaderRuleWidth:0);
-    vertical_.setBounds(timelineGutter_?pitchRight-scrollSize:grid.getRight(),grid.getY(),scrollSize,grid.getHeight());
+    vertical_->setBounds(timelineGutter_?pitchRight-pitchRailWidth_:grid.getRight(),grid.getY(),pitchRailWidth_,grid.getHeight());
     if(!timelineGutter_){
         Tick first=0,last=3072;
         if(part_) {
@@ -218,10 +221,10 @@ void PatternRoll::sync() {
         left_=static_cast<Tick>(horizontal_.getCurrentRangeStart());
     }
     const auto visibleKeys=std::min(128.0,std::max(1.0,grid.getHeight()/static_cast<double>(keyHeight_)));
-    vertical_.setRangeLimits(0,128);
-    vertical_.setCurrentRange(127-topPitch_,visibleKeys,juce::dontSendNotification);
-    vertical_.setSingleStepSize(1);
-    topPitch_=127-static_cast<int>(vertical_.getCurrentRangeStart());
+    vertical_->setRangeLimits(0,128);
+    vertical_->setCurrentRange(127-topPitch_,visibleKeys,juce::dontSendNotification);
+    vertical_->setSingleStepSize(1);
+    topPitch_=127-static_cast<int>(vertical_->getCurrentRangeStart());
     repaint();
 }
 void PatternRoll::resized(){sync();}
@@ -245,9 +248,8 @@ void PatternRoll::followMotifTimeline(Tick first,double ticksPerPixel,Tick lengt
     followTimeline(first,ticksPerPixel,stylePianoWidth,length,length);
 }
 void PatternRoll::setInstrumentName(juce::String name){
-    if(instrumentName_==name)return;
-    instrumentName_=std::move(name);
-    setDescription(instrumentName_);
+    if(getDescription()==name)return;
+    setDescription(name);
     repaint();
 }
 void PatternRoll::paintNoteSummary(juce::Graphics& g,juce::Rectangle<int> area,Tick first,double ticksPerPoint) const {
@@ -320,14 +322,14 @@ void PatternRoll::paint(juce::Graphics& g) {
             g.setColour(juce::Colour(pitch%12==0?0xff999999:0xffd3d3d3));
             g.drawHorizontalLine(y,0,static_cast<float>(grid.getRight()));
         }
-        if(height>=10&&(pitch%12==0||instrumentName_.isNotEmpty())) {
-            auto label=instrumentName_;
-            if(pitch%12==0){
-                const auto octave="C"+juce::String(pitch/12-(producerGrid?0:1));
-                label=label.isEmpty()?octave:octave+": "+label;
-            }
+        if(height>=(segmentGrid?7:10)&&(pianoKeyLabel||pitch%12==0)) {
+            const auto label=pianoKeyLabel?pianoKeyLabel(pitch):"C"+juce::String(pitch/12-(producerGrid?0:1));
+            if(label.isEmpty())continue;
+            juce::Graphics::ScopedSaveState style(g);
+            if(segmentGrid)g.setFont(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(),
+                static_cast<float>(std::min(11,height)),juce::Font::plain));
             g.setColour(sharp(pitch)?juce::Colours::white:juce::Colours::black);
-            const auto labelWidth=grid.getX()-6-(timelineGutter_?scrollSize:0)-
+            const auto labelWidth=grid.getX()-6-(timelineGutter_?pitchRailWidth_:0)-
                 (segmentGrid?desktop::timelineHeaderRuleWidth:0);
             g.drawText(label,3,y,labelWidth,height,juce::Justification::centredLeft);
         }
@@ -716,10 +718,10 @@ bool PatternRoll::keyPressed(const juce::KeyPress& key) {
 void PatternRoll::contextMenu(juce::Point<int> point) {
     if(showTimelineMenu){showTimelineMenu(point);return;}
     juce::PopupMenu menu;
-    if(openProperties)menu.addItem(1,"Note Properties",!selected_.empty());
-    if(stylePatternEditing_)menu.addItem(4,"Insert Note",canInsertAtPatternCursor());
-    menu.addItem(2,"Select All",part_&&!pitches_.empty());
-    menu.addItem(3,"Delete",!selected_.empty());
+    if(openProperties)menu.addItem(1,TRANS("Note Properties"),!selected_.empty());
+    if(stylePatternEditing_)menu.addItem(4,TRANS("Insert Note"),canInsertAtPatternCursor());
+    menu.addItem(2,TRANS("Select All"),part_&&!pitches_.empty());
+    menu.addItem(3,TRANS("Delete"),!selected_.empty());
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
         [safe=juce::Component::SafePointer<PatternRoll>(this)](int selected){
             if(!safe)return;

@@ -2,6 +2,22 @@
 #include "IconAssets.h"
 #include <bit>
 
+float producerJapaneseTextHeight(juce::StringRef text, float defaultHeight, float japaneseHeight) {
+    for(auto characters=text.text;!characters.isEmpty();){
+        const auto ch=characters.getAndAdvance();
+        if((ch>=0x3040&&ch<=0x30ff)||(ch>=0x3400&&ch<=0x9fff)||(ch>=0xf900&&ch<=0xfaff)
+            ||(ch>=0xff66&&ch<=0xff9f))return japaneseHeight;
+    }
+    return defaultHeight;
+}
+
+namespace {
+juce::Font controlTextFont(juce::StringRef text,bool useJapaneseTextSize) {
+    const bool japanese=useJapaneseTextSize||juce::LocalisedStrings::getCurrentMappings()!=nullptr;
+    return juce::Font(juce::FontOptions(japanese?producerJapaneseTextHeight(text,11.0f,9.0f):11.0f));
+}
+}
+
 void drawProducerBeatDivision(juce::Graphics& g, juce::Rectangle<int> area, int count, int denominator, juce::Colour ink) {
     const juce::Graphics::ScopedSaveState saved(g);
     const int x = area.getX() + 3, y = area.getCentreY();
@@ -42,6 +58,79 @@ void drawProducerBevelEdges(juce::Graphics& g, juce::Rectangle<int> bounds,
     g.fillRect(bounds.withLeft(bounds.getRight() - 1).withTrimmedTop(1));
 }
 
+void drawProducerPropertyPage(juce::Graphics& g, const juce::TabbedButtonBar& tabs, int bottom) {
+    const auto frame = tabs.getBounds().withTop(tabs.getBottom() - 1).withBottom(bottom);
+    if (frame.isEmpty()) return;
+    g.setColour(ProducerPropertyTabLook::pageColour());
+    g.fillRect(frame);
+    drawProducerBevelEdges(g, frame, juce::Colours::white, juce::Colour(0xffa0a0a0));
+}
+
+int ProducerPropertyTabLook::getTabButtonBestWidth(juce::TabBarButton& button, int) {
+    const auto& caption = button.getButtonText();
+    const juce::Font font(juce::FontOptions(producerJapaneseTextHeight(caption, 12.0f, 11.0f)));
+    return std::max(42, juce::GlyphArrangement::getStringWidthInt(font, caption) + 2 * captionInset + 3);
+}
+
+void ProducerPropertyTabLook::drawTabAreaBehindFrontButton(juce::TabbedButtonBar&, juce::Graphics& g,
+                                                           int width, int height) {
+    g.setColour(juce::Colours::white);
+    g.fillRect(0, height - 1, width, 1);
+}
+
+void ProducerPropertyTabLook::drawTabButton(juce::TabBarButton& button, juce::Graphics& g, bool, bool down) {
+    const bool selected = button.isFrontTab();
+    const auto bounds = button.getLocalBounds().withTrimmedTop(selected ? 0 : 2)
+        .withTrimmedBottom(selected ? 0 : 1);
+    const int y = bounds.getY(), right = bounds.getRight(), bottom = bounds.getBottom();
+    g.setColour(down ? pageColour().darker(0.06f) : pageColour());
+    g.fillRect(bounds.withTrimmedTop(1).reduced(1, 0));
+    g.setColour(juce::Colours::white);
+    g.fillRect(2, y, right - 4, 1);
+    g.fillRect(0, y + 2, 1, bottom - y - 2);
+    g.fillRect(1, y + 1, 1, 1);
+    g.setColour(juce::Colour(0xffa0a0a0));
+    g.fillRect(right - 2, y + 1, 1, bottom - y - 1);
+    g.setColour(juce::Colour(0xff707070));
+    g.fillRect(right - 1, y + 2, 1, bottom - y - 2);
+    g.setColour(button.isEnabled() ? juce::Colours::black : juce::Colours::grey);
+    g.setFont(juce::FontOptions(producerJapaneseTextHeight(button.getButtonText(), 12.0f, 11.0f)));
+    g.drawText(button.getButtonText(), bounds.reduced(captionInset, 1), juce::Justification::centredLeft);
+
+    if (button.hasKeyboardFocus(false)) drawProducerFocusDots(g, bounds.reduced(2, 2));
+}
+
+namespace {
+constexpr int propertyPagesSideMargin = 5;
+constexpr int propertyPagesVerticalMargin = 4;
+}
+
+ProducerPropertyPages::ProducerPropertyPages() : TabbedComponent(juce::TabbedButtonBar::TabsAtTop) {
+    setTabBarDepth(23);
+    getTabbedButtonBar().setLookAndFeel(&tabLook_);
+}
+
+ProducerPropertyPages::~ProducerPropertyPages() {
+    getTabbedButtonBar().setLookAndFeel(nullptr);
+}
+
+void ProducerPropertyPages::addPropertyPage(const juce::String& caption, juce::Component& page) {
+    addTab(caption, ProducerPropertyTabLook::pageColour(), &page, false);
+}
+
+void ProducerPropertyPages::resized() {
+    auto area = getLocalBounds().reduced(propertyPagesSideMargin, propertyPagesVerticalMargin);
+    getTabbedButtonBar().setBounds(area.removeFromTop(getTabBarDepth()));
+    const auto content = area.reduced(1, 0).withTrimmedBottom(1);
+    for (int i = 0; i < getNumTabs(); ++i)
+        if (auto* page = getTabContentComponent(i))
+            page->setBounds(content);
+}
+
+void ProducerPropertyPages::paint(juce::Graphics& g) {
+    drawProducerPropertyPage(g, getTabbedButtonBar(), getHeight() - propertyPagesVerticalMargin);
+}
+
 namespace {
 void paintButtonFace(juce::Graphics& g, juce::Rectangle<int> bounds, bool down,
                      bool highlighted = false, bool isDefault = false) {
@@ -66,7 +155,7 @@ void ProducerDialogButton::paintButton(juce::Graphics& g, bool, bool down) {
     const auto bounds = getLocalBounds();
     paintButtonFace(g, bounds, down, false, isEnabled() && isDefault && isDefault());
     g.setColour(isEnabled() ? juce::Colours::black : juce::Colours::grey);
-    g.setFont(juce::FontOptions(11.0f));
+    g.setFont(controlTextFont(getButtonText(),useJapaneseTextSize));
     const auto labelBounds = bounds.translated(down ? 1 : 0, down ? 1 : 0);
     if (paintLabel) paintLabel(g, labelBounds);
     else g.drawText(getButtonText(), labelBounds, juce::Justification::centred);
@@ -125,9 +214,13 @@ namespace {
 class ClassicComboLook final : public juce::LookAndFeel_V2 {
     static constexpr int itemHeight = 11;
     static constexpr int border = 1;
-    static juce::Font font() { return juce::Font(juce::FontOptions(11.0f)); }
+    static juce::Font font(const juce::Component* owner,juce::StringRef text) {
+        if(const auto* classic=dynamic_cast<const ProducerClassicComboBox*>(owner))
+            return classic->getDisplayFont(text);
+        return controlTextFont(text,false);
+    }
 
-    juce::Font getComboBoxFont(juce::ComboBox&) override { return font(); }
+    juce::Font getComboBoxFont(juce::ComboBox& box) override { return font(&box,box.getText()); }
 
     void positionComboBoxText(juce::ComboBox& box, juce::Label& label) override {
         LookAndFeel_V2::positionComboBoxText(box, label);
@@ -170,7 +263,7 @@ class ClassicComboLook final : public juce::LookAndFeel_V2 {
         }
         const auto textInk = !enabled ? juce::Colours::grey : focused ? juce::Colours::white : juce::Colours::black;
         g.setColour(textInk);
-        g.setFont(font());
+        g.setFont(font(&box,box.getText()));
         if(classic&&classic->paintValue)
             classic->paintValue(g,text,box.getText(),textInk);
         else
@@ -201,7 +294,7 @@ class ClassicComboLook final : public juce::LookAndFeel_V2 {
 
     void getIdealPopupMenuItemSizeWithOptions(const juce::String& text, bool, int, int& width, int& height,
                                               const juce::PopupMenu::Options& options) override {
-        width = juce::GlyphArrangement::getStringWidthInt(font(), text) + 4;
+        width = juce::GlyphArrangement::getStringWidthInt(font(options.getTargetComponent(),text), text) + 4;
         height = options.getStandardItemHeight() > 0 ? options.getStandardItemHeight() : itemHeight;
     }
 
@@ -221,7 +314,7 @@ class ClassicComboLook final : public juce::LookAndFeel_V2 {
             g.fillRect(area);
         }
         g.setColour(item.isEnabled ? (highlighted ? juce::Colours::white : juce::Colours::black) : juce::Colours::grey);
-        g.setFont(font());
+        g.setFont(font(options.getTargetComponent(),item.text));
         g.drawText(item.text, area.withTrimmedLeft(1), juce::Justification::centredLeft);
     }
 };
@@ -234,6 +327,10 @@ ProducerClassicComboBox::ProducerClassicComboBox(int popupRowHeight) : popupRowH
 }
 
 ProducerClassicComboBox::~ProducerClassicComboBox() { setLookAndFeel(nullptr); }
+
+juce::Font ProducerClassicComboBox::getDisplayFont(juce::StringRef text) const {
+    return controlTextFont(text,useJapaneseTextSize);
+}
 
 void ProducerClassicComboBox::showPopup() {
     juce::ComboBox::showPopup();
@@ -291,9 +388,10 @@ public:
         const auto available = display ? display->userBounds.getSmallestIntegerContainer() : anchor.expanded(0, height);
         auto width = anchor.getWidth() + (compact_ ? 2 : 0);
         if (selector.fitPopupWidth) {
-            const juce::Font font{juce::FontOptions(11.0f)};
-            for (int row = 0; row < selector.getNumItems(); ++row)
-                width = std::max(width, juce::GlyphArrangement::getStringWidthInt(font, selector.getItemText(row)) + 24);
+            for (int row = 0; row < selector.getNumItems(); ++row) {
+                const auto text=selector.getItemText(row);
+                width = std::max(width, juce::GlyphArrangement::getStringWidthInt(selector.getDisplayFont(text),text) + 24);
+            }
         }
         if (compact_ || selector.fitPopupWidth) width = std::min(width, available.getWidth());
         const auto y = anchor.getBottom() + height <= available.getBottom() ? anchor.getBottom() : anchor.getY() - height;
@@ -350,14 +448,15 @@ private:
         const auto ink = enabled ? (selected ? juce::Colours::white : juce::Colours::black)
                                  : (selected ? juce::Colours::lightgrey : juce::Colours::dimgrey);
         g.setColour(ink);
-        g.setFont(juce::FontOptions(11.0f));
+        const auto text=selector_.getItemText(row);
+        g.setFont(selector_.getDisplayFont(text));
         if(selector_.paintValue){
             const juce::Rectangle<int> area{2,0,width-4,rowSize};
-            selector_.paintValue(g,area,selector_.getItemText(row),ink);
+            selector_.paintValue(g,area,text,ink);
             if(selected)drawProducerFocusDots(g,area.reduced(1));
         }else{
             const auto inset = compact_ ? 1 : 2;
-            g.drawText(selector_.getItemText(row), inset, 0, width - 2 * inset, rowSize, juce::Justification::centredLeft);
+            g.drawText(text, inset, 0, width - 2 * inset, rowSize, juce::Justification::centredLeft);
             if (selected && (compact_ || selector_.keepSelectionOnEscape)) {
                 if (compact_) g.setColour(juce::Colour(0xffb9dcf8));
                 const auto borderInset = compact_ ? 0 : 1;
@@ -584,7 +683,7 @@ void ProducerCheckBox::paintButton(juce::Graphics& g, bool, bool down) {
     g.setColour(normalColours ? juce::Colours::black : juce::Colour(0xff777777));
     auto focus=square.expanded(2);
     if(getButtonText().isNotEmpty()) {
-        const juce::Font font{juce::FontOptions(11.0f)};
+        const auto font=controlTextFont(getButtonText(),useJapaneseTextSize);
         const auto label=getLocalBounds().withTrimmedLeft(19);
         g.setFont(font);
         g.setColour(normalColours?juce::Colours::black:juce::Colour(0xff777777));
@@ -645,7 +744,7 @@ std::unique_ptr<juce::AccessibilityHandler> ProducerRadioButton::createAccessibi
 void ProducerRadioButton::paintButton(juce::Graphics& g, bool, bool down) {
     drawProducerRadioIndicator(g, {2.0f, (getHeight() - 11.0f) / 2, 11.0f, 11.0f}, isEnabled(),
                                getToggleState(), down);
-    const juce::Font font{juce::FontOptions(11.0f)};
+    const auto font=controlTextFont(getButtonText(),false);
     const auto text = getLocalBounds().withTrimmedLeft(16);
     g.setColour(isEnabled() ? juce::Colours::black : juce::Colours::grey);
     g.setFont(font);
@@ -723,6 +822,7 @@ const char* toolbarIconName(ProducerToolbarButton::Icon icon) {
         case Icon::tileHorizontal: return "tile-horizontal";
         case Icon::tileVertical: return "tile-vertical";
         case Icon::properties: return "properties";
+        case Icon::settings: return "settings";
         case Icon::zoomIn: return "zoom-in";
         case Icon::zoomOut: return "zoom-out";
         case Icon::projectTree: return "project-tree";
@@ -864,7 +964,18 @@ ProducerLook::ProducerLook() {
     setColour(juce::ComboBox::backgroundColourId,juce::Colours::white);
     setColour(juce::TextEditor::backgroundColourId,juce::Colours::white);
 }
-juce::Font ProducerLook::getTextButtonFont(juce::TextButton&,int) {return juce::Font(juce::FontOptions(12.0f));}
+juce::Font ProducerLook::getTextButtonFont(juce::TextButton& button,int) {
+    const auto height=juce::LocalisedStrings::getCurrentMappings()
+        ?producerJapaneseTextHeight(button.getButtonText(),12.0f,9.0f):12.0f;
+    return juce::Font(juce::FontOptions(height));
+}
+
+juce::Font ProducerLook::getLabelFont(juce::Label& label) {
+    const auto font=LookAndFeel_V2::getLabelFont(label);
+    if(!juce::LocalisedStrings::getCurrentMappings())return font;
+    const auto height=font.getHeight();
+    return font.withHeight(producerJapaneseTextHeight(label.getText(),height,std::min(height,11.0f)));
+}
 void ProducerLook::drawButtonBackground(juce::Graphics& g,juce::Button& button,const juce::Colour&,bool over,bool down) {
     paintButtonFace(g,button.getLocalBounds(),down||button.getToggleState(),button.isEnabled()&&over);
 }
@@ -997,6 +1108,11 @@ bool ProducerMenuLook::usesProducerStyle(const juce::PopupMenu::Options& options
     return scope == Scope::popupAndSubmenus || menuBarFor(options) != nullptr;
 }
 
+juce::Font ProducerMenuLook::getItemFont(juce::StringRef text) const {
+    const bool japanese=useJapaneseTextSize||juce::LocalisedStrings::getCurrentMappings()!=nullptr;
+    return juce::Font(juce::FontOptions(japanese?producerJapaneseTextHeight(text,textHeight,11.0f):textHeight));
+}
+
 void ProducerMenuLook::getIdealPopupMenuItemSizeWithOptions(const juce::String& text, bool separator,
                                                                 int standardHeight, int& width, int& height,
                                                                 const juce::PopupMenu::Options& options) {
@@ -1006,7 +1122,7 @@ void ProducerMenuLook::getIdealPopupMenuItemSizeWithOptions(const juce::String& 
     }
     const auto minimumWidth = options.getTargetComponent() != nullptr
         ? minimumMenuWidth - 2 * getPopupMenuBorderSizeWithOptions(options) : 0;
-    const juce::Font font{juce::FontOptions(textHeight)};
+    const auto font=getItemFont(text);
     const int insets = compact ? 35 : menuTextInset + menuShortcutInset + 18;
     width = std::max(minimumWidth, juce::GlyphArrangement::getStringWidthInt(font, text) + insets);
     height = separator ? menuSeparatorHeight : compact ? 17 : menuRowHeight;
@@ -1058,7 +1174,7 @@ void ProducerMenuLook::drawPopupMenuItemWithOptions(juce::Graphics& g, const juc
     const auto ink = !item.isEnabled ? juce::Colour(0xff808080)
                                      : highlighted ? juce::Colours::white : juce::Colours::black;
     g.setColour(ink);
-    const juce::Font font{juce::FontOptions(textHeight)};
+    const auto font=getItemFont(item.text);
     g.setFont(font);
 
     const auto centreY = static_cast<float>(area.getCentreY());

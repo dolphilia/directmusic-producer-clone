@@ -71,8 +71,8 @@ public:
             addAndMakeVisible(control);
         alignMessage_.setFont(juce::FontOptions(11.0f));
         alignMessage_.setBorderSize({});
-        boundary_.setTitle("Performance Boundary");
-        for(const auto& [mode,label]:boundaryChoices)boundary_.addItem(label,static_cast<int>(mode)+1);
+        boundary_.setTitle(TRANS("Performance Boundary"));
+        for(const auto& [mode,label]:boundaryChoices)boundary_.addItem(TRANS(label),static_cast<int>(mode)+1);
         boundary_.setSelectedId(static_cast<int>(options.boundary)+1,juce::dontSendNotification);
         boundary_.onChange=[this]{
             if(isAligned()&&entry_==ValidStart::boundary)entry_=ValidStart::tick;
@@ -105,7 +105,7 @@ public:
             controlling_.getToggleState(),cut==cut_.end()?Options::CutOff::regenerate:cuts[cut-cut_.begin()]};
     }
 
-    ProducerDialogButton ok{"OK"},cancel{"Cancel"};
+    ProducerDialogButton ok{"OK"},cancel{TRANS("Cancel")};
 
 private:
     static constexpr std::array validStarts{ValidStart::tick,ValidStart::grid,ValidStart::beat,ValidStart::measure};
@@ -158,21 +158,21 @@ private:
     }
 
     ValidStart entry_;
-    ProducerGroupFrame performance_{"Performance Boundary"},align_{"Align Options"},timing_{"Timing"};
+    ProducerGroupFrame performance_{TRANS("Performance Boundary")},align_{TRANS("Align Options")},timing_{TRANS("Timing")};
     ProducerClassicComboBox boundary_{12};
-    ProducerCheckBox marker_{"Start at next marker"},controlling_{"Controlling Segment"};
-    juce::Label alignMessage_{"","If no enter switchpoints\n(destination), switch:"};
-    std::array<ProducerRadioButton,4> entries_{ProducerRadioButton("at any Time"),ProducerRadioButton("on any Grid"),
-        ProducerRadioButton("on any Beat"),ProducerRadioButton("on any Barline")};
-    std::array<ProducerRadioButton,3> cut_{ProducerRadioButton("Don't Cut Off"),
-        ProducerRadioButton("Don't Cut Off Secondary Segs"),ProducerRadioButton("Cut Off (Regenerate 2ndary Segs)")};
-    std::array<ProducerRadioButton,2> timingChoices_{ProducerRadioButton("Quick Response"),ProducerRadioButton("After Prepare Time")};
+    ProducerCheckBox marker_{TRANS("Start at next marker")},controlling_{TRANS("Controlling Segment")};
+    juce::Label alignMessage_{"",TRANS("If no enter switchpoints\n(destination), switch:")};
+    std::array<ProducerRadioButton,4> entries_{ProducerRadioButton(TRANS("at any Time")),ProducerRadioButton(TRANS("on any Grid")),
+        ProducerRadioButton(TRANS("on any Beat")),ProducerRadioButton(TRANS("on any Barline"))};
+    std::array<ProducerRadioButton,3> cut_{ProducerRadioButton(TRANS("Don't Cut Off")),
+        ProducerRadioButton(TRANS("Don't Cut Off Secondary Segs")),ProducerRadioButton(TRANS("Cut Off (Regenerate 2ndary Segs)"))};
+    std::array<ProducerRadioButton,2> timingChoices_{ProducerRadioButton(TRANS("Quick Response")),ProducerRadioButton(TRANS("After Prepare Time"))};
 };
 
 class AuditionDialog final : public juce::DialogWindow {
 public:
     AuditionDialog(SecondaryToolbar& owner,Options options)
-        : DialogWindow("Secondary Segment Audition Options",juce::Colour(0xffefefef),false,false),form(options) {
+        : DialogWindow(TRANS("Secondary Segment Audition Options"),juce::Colour(0xffefefef),false,false),form(options) {
         setAssociatedComponent(&owner);
         setUsingNativeTitleBar(true);
         setContentNonOwned(&form,true);
@@ -216,7 +216,7 @@ class SecondaryToolbar::Row final : public juce::Component {
             if(!isEnabled()||getSelectedId()==0)return;
             juce::PopupMenu menu;
             menu.setLookAndFeel(&getParentComponent()->getLookAndFeel());
-            menu.addItem(1,"Clear assignment");
+            menu.addItem(1,TRANS("Clear assignment"));
             menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
                 [safe=juce::Component::SafePointer(this)](int result){
                     if(result==1&&safe&&safe->isEnabled())safe->setSelectedId(0);
@@ -257,10 +257,10 @@ public:
         : owner_(owner), index_(row), number(juce::String(static_cast<int>(row+1))) {
         const auto id=number.getButtonText();
         for(auto* control:std::initializer_list<juce::Component*>{&number,&choice,&play})addAndMakeVisible(control);
-        number.setTitle("Secondary slot "+id+" options");
+        number.setTitle(TRANS("Secondary slot %s options").replaceFirstOccurrenceOf("%s",id));
         number.setTooltip("Secondary Segment Audition Options");
         number.onClick=[&owner,row]{owner.showOptions(row);};
-        choice.setTitle("Secondary Segment "+id);
+        choice.setTitle(TRANS("Secondary Segment")+" "+id);
         choice.onChange=[&owner,row,this]{
             choice.setTooltip(choice.getSelectedId()==0?"Select Segment":"Select Segment. Right-click or press Delete to clear the assignment.");
             choice.setTextWhenNothingSelected({});
@@ -341,7 +341,7 @@ SecondaryToolbar::SecondaryToolbar() : countLook_(std::make_unique<SlotCountLook
     count_.setColour(juce::Slider::textBoxOutlineColourId,juce::Colours::transparentBlack);
     count_.setRange(1,static_cast<double>(maximumRows),1);
     count_.setWantsKeyboardFocus(true);
-    count_.setTitle("Number of Secondary slots");
+    count_.setTitle(TRANS("Number of Secondary slots"));
     count_.setTooltip("Number of Secondary Segments");
     count_.onValueChange=[this]{setRowCount(rowCount());if(rowCountChanged)rowCountChanged(rowCount());};
     setRowCount(1);

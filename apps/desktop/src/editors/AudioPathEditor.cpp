@@ -474,7 +474,7 @@ AudioPathEditor::AudioPathEditor(std::shared_ptr<producer::project::Document> so
 }
 AudioPathEditor::~AudioPathEditor()=default;
 std::string AudioPathEditor::title() const {
-    return "AudioPath: "+(embedded_?document->name()+" / ":std::string{})+pathName_;
+    return (TRANS("AudioPath")+": "+(embedded_?document->name()+" / ":std::string{})+juce::String(pathName_)).toStdString();
 }
 void AudioPathEditor::refreshDocument() {
     try{
@@ -613,12 +613,12 @@ void AudioPathEditor::showCellMenu(int column) {
         add("Properties",editEffect_);
     }else if(column==mixGroupColumn){
         add("Add Port...",addPort_);add("Add Route...",addRoute_);
-        if(port_)menu.addItem("Port Properties...",[safe=juce::Component::SafePointer<AudioPathEditor>(this)]{
+        if(port_)menu.addItem(TRANS("Port Properties..."),[safe=juce::Component::SafePointer<AudioPathEditor>(this)]{
             if(safe&&safe->port_)safe->editPort(false);
         });
         add("Route Properties...",editRoute_);add("Remove Route",deleteRoute_);
     }else{
-        menu.addItem("Add/Remove Buses...",busesEditable(),false,[safe=juce::Component::SafePointer<AudioPathEditor>(this)]{
+        menu.addItem(TRANS("Add/Remove Buses..."),busesEditable(),false,[safe=juce::Component::SafePointer<AudioPathEditor>(this)]{
             if(safe)safe->editBuses();
         });
         add("Add Buffer...",addBuffer_);add("Remove Buffer",deleteBuffer_);add("Properties",editBuffer_);
@@ -637,10 +637,11 @@ void AudioPathEditor::commit(const std::string& label,const Edit& edit) {
     }catch(const std::exception& e){refreshDocument();if(failure)failure(e.what());}
 }
 void AudioPathEditor::show(std::string title,std::string instruction,const std::function<void(juce::AlertWindow&)>& fields,Apply apply) {
-    dialog_=std::make_unique<juce::AlertWindow>(title,instruction,juce::MessageBoxIconType::NoIcon,this);
+    dialog_=std::make_unique<juce::AlertWindow>(TRANS(juce::String(title)),TRANS(juce::String(instruction)),
+        juce::MessageBoxIconType::NoIcon,this);
     auto* window=dialog_.get();window->setLookAndFeel(&getLookAndFeel());fields(*window);
-    window->addButton("Apply",1,juce::KeyPress(juce::KeyPress::returnKey));
-    window->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey));
+    window->addButton(TRANS("Apply"),1,juce::KeyPress(juce::KeyPress::returnKey));
+    window->addButton(TRANS("Cancel"),0,juce::KeyPress(juce::KeyPress::escapeKey));
     window->enterModalState(true,juce::ModalCallbackFunction::create([safe=juce::Component::SafePointer<AudioPathEditor>(this),
         dialog=juce::Component::SafePointer<juce::AlertWindow>(window),apply=std::move(apply)](int result){
         if(dialog)dialog->setVisible(false);
@@ -654,8 +655,8 @@ void AudioPathEditor::editPort(bool add) {
     for(const auto& p:path_.ports)base=std::max(base,std::uint64_t(p.base)+p.count);
     const auto current=add?dm::AudioPathPort{static_cast<std::uint32_t>(base),16,0,{}}:path_.ports[index];
     show(add?"Add Port":"Port Properties","Set the PChannel range.",[&](auto& window){
-        window.addTextEditor("base",juce::String(static_cast<juce::int64>(current.base)+1),"First PChannel");
-        window.addTextEditor("count",juce::String(current.count),"PChannel Count");
+        window.addTextEditor("base",juce::String(static_cast<juce::int64>(current.base)+1),TRANS("First PChannel"));
+        window.addTextEditor("count",juce::String(current.count),TRANS("PChannel Count"));
     },[index,add](auto& editor,const auto& window){
         const auto base=static_cast<std::uint32_t>(integer(window.getTextEditorContents("base"),1,0xfffffffcu)-1);
         const auto count=static_cast<std::uint32_t>(integer(window.getTextEditorContents("count"),1,0xfffffffcu));
@@ -674,10 +675,10 @@ void AudioPathEditor::editRoute(bool add) {
     for(const auto& existing:parent.routes)base=std::max(base,existing.base+existing.count);
     auto value=route?parent.routes[*route]:dm::AudioPathRoute{base,1,0,{}};
     show(add?"Add PChannel Route":"Route Properties","Enter buffer numbers in signal order. An empty list disconnects the range.",[&](auto& window){
-        window.addTextEditor("base",juce::String(static_cast<juce::int64>(value.base)+1),"First PChannel");
-        window.addTextEditor("count",juce::String(value.count),"PChannel Count");
+        window.addTextEditor("base",juce::String(static_cast<juce::int64>(value.base)+1),TRANS("First PChannel"));
+        window.addTextEditor("count",juce::String(value.count),TRANS("PChannel Count"));
         juce::StringArray ids;for(const auto i:value.buffers)ids.add(juce::String(i+1));
-        window.addTextEditor("buffers",ids.joinIntoString(", "),"Buffers");
+        window.addTextEditor("buffers",ids.joinIntoString(", "),TRANS("Buffers"));
     },[port,route,value](auto& editor,const auto& window) mutable {
         value.base=static_cast<std::uint32_t>(integer(window.getTextEditorContents("base"),1,0xfffffffcu)-1);
         value.count=static_cast<std::uint32_t>(integer(window.getTextEditorContents("count"),1,0xfffffffcu));
@@ -694,7 +695,7 @@ void AudioPathEditor::editRoute(bool add) {
 }
 void AudioPathEditor::addBuffer() {
     show("Add Buffer","Choose a synth input or a Send destination.",[](auto& window){
-        window.addComboBox("type",{"Stereo Input","Mono Input","Stereo Mix-in","Mono Mix-in","Environmental Reverb"},"Buffer Type");
+        window.addComboBox("type",{"Stereo Input","Mono Input","Stereo Mix-in","Mono Mix-in","Environmental Reverb"},TRANS("Buffer Type"));
         window.getComboBoxComponent("type")->setSelectedId(1);
     },[](auto& editor,const auto& window){
         const auto type=window.getComboBoxComponent("type")->getSelectedId();
@@ -713,8 +714,8 @@ void AudioPathEditor::editBuffer() {
     const auto title=juce::String(type)+" / "+bufferName(index)+" / "+juce::String(value.channels)+" channels";
     show("Buffer Properties",title.toStdString(),[&](auto& window){
         window.addTextBlock(standard&&editable?"Changing levels creates a User Defined buffer.":juce::String{});
-        window.addTextEditor("volume",juce::String(value.volume),"Volume (-10000 to 0)");
-        window.addTextEditor("pan",juce::String(value.pan),"Pan (-10000 to 10000)");
+        window.addTextEditor("volume",juce::String(value.volume),TRANS("Volume (-10000 to 0)"));
+        window.addTextEditor("pan",juce::String(value.pan),TRANS("Pan (-10000 to 10000)"));
         for(const auto* id:{"volume","pan"})window.getTextEditor(id)->setReadOnly(!editable);
     },[index,editable](auto& editor,const auto& window){
         if(!editable)return;
@@ -784,9 +785,9 @@ void AudioPathEditor::editEffect() {
     const auto status=effect.classId==dm::fileOutputClass?"Records this buffer from this position in the Effects List.":
         effect.classId==dm::wavesReverbClass?"Playback uses the built-in Waves Reverb settings.":"Stored effect data is retained.";
     show("Effect Properties",status,[&](auto& window){
-        window.addTextEditor("type",type,"Effect Type");
+        window.addTextEditor("type",type,TRANS("Effect Type"));
         window.getTextEditor("type")->setReadOnly(true);
-        window.addTextEditor("name",effect.name,"Instance name");
+        window.addTextEditor("name",effect.name,TRANS("Instance name"));
         window.getTextEditor("name")->setInputRestrictions(255);
         window.getTextEditor("name")->setReadOnly(!editable);
     },[buffer,index,editable](auto& editor,const auto& window){
@@ -808,9 +809,9 @@ void AudioPathEditor::editSend(bool add) {
     if(destinations.empty())return;
     const auto before=add?effect_:std::nullopt;
     show(add?"Insert Send":"Send Properties","Choose a mix-in buffer and its send attenuation.",[&](auto& window){
-        window.addComboBox("target",names,"Destination");window.getComboBoxComponent("target")->setSelectedId(selected);
+        window.addComboBox("target",names,TRANS("Destination"));window.getComboBoxComponent("target")->setSelectedId(selected);
         window.getComboBoxComponent("target")->setTitle("Destination");
-        window.addTextEditor("gain",juce::String(attenuation),"Attenuation (-10000 to 0)");
+        window.addTextEditor("gain",juce::String(attenuation),TRANS("Attenuation (-10000 to 0)"));
         window.getTextEditor("gain")->setTitle("Attenuation");
     },[buffer,effect,before,destinations=std::move(destinations)](auto& editor,const auto& window){
         const auto target=destinations.at(static_cast<std::size_t>(window.getComboBoxComponent("target")->getSelectedId()-1));

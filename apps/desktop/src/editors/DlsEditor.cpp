@@ -277,7 +277,7 @@ public:
 
 private:
     struct Field{
-        explicit Field(const char* title):label({},title){}
+        explicit Field(const juce::String& title):label({},title){}
         juce::Label label;
         ProducerInsetTextEditor value;
         void show(unsigned n){show(juce::String(n));}
@@ -361,13 +361,13 @@ private:
             static ProducerMenuLook look{168,ProducerMenuLook::Scope::popupAndSubmenus};
             juce::PopupMenu menu;
             menu.setLookAndFeel(&look);
-            menu.addItem(1,"Insert Region");
-            menu.addItem(2,"Insert Layer",false);
+            menu.addItem(1,TRANS("Insert Region"));
+            menu.addItem(2,TRANS("Insert Layer"),false);
             menu.addSeparator();
-            menu.addItem(3,"Delete Region",canDelete);
-            menu.addItem(4,"Delete Layer",false);
+            menu.addItem(3,TRANS("Delete Region"),canDelete);
+            menu.addItem(4,TRANS("Delete Layer"),false);
             menu.addSeparator();
-            menu.addItem(5,"Properties",editor.requestRegionProperties!=nullptr);
+            menu.addItem(5,TRANS("Properties"),editor.requestRegionProperties!=nullptr);
             const auto options=juce::PopupMenu::Options().withTargetComponent(this)
                 .withTargetScreenArea({position.x,position.y,1,1})
                 .withParentComponent(getTopLevelComponent()).withMaximumNumColumns(1);
@@ -462,18 +462,20 @@ private:
     DlsEditor& owner;
     const dm::Region* selected=nullptr;
     producer::music::Envelope envelope;
-    ProducerGroupFrame instrumentFrame{"Instrument"},regionFrame{"Region"},articulationFrame{"Instrument Articulation"};
+    ProducerGroupFrame instrumentFrame{TRANS("Instrument")},regionFrame{TRANS("Region")},
+        articulationFrame{TRANS("Instrument Articulation")};
     Keyboard keyboard;
     Graph graph;
     ProducerClassicComboBox wave;
-    juce::Label condition,volume{{},"Volume"};
-    ProducerCheckBox drums{"Drums"},overlap{"Note Overlap Allowed"},useInstrument{"Use Instrument Articulation"},dls1{"DLS1 Articulation"};
-    ProducerDialogButton details{"Details..."},waveEdit{"Edit"},stop{"Stop"};
+    juce::Label condition,volume{{},TRANS("Volume")};
+    ProducerCheckBox drums{TRANS("Drums")},overlap{TRANS("Note Overlap Allowed")},
+        useInstrument{TRANS("Use Instrument Articulation")},dls1{TRANS("DLS1 Articulation")};
+    ProducerDialogButton details{TRANS("Details...")},waveEdit{TRANS("Edit")},stop{TRANS("Stop")};
     std::array<ProducerDialogButton,4> articulationTabs{ProducerDialogButton{"Pitch"},ProducerDialogButton{"Mod LFO"},
         ProducerDialogButton{"Vib LFO"},ProducerDialogButton{"Filter"}};
-    Field msb{"MSB"},lsb{"LSB"},patch{"Patch"},root{"Root"},lowKey{"Note Range"},highKey{"to"},
-        lowVelocity{"Velocity Range"},highVelocity{"to"},group{"Key Group"},
-        attack{"Attack"},decay{"Decay"},sustain{"Sustain (%)"},release{"Release"};
+    Field msb{"MSB"},lsb{"LSB"},patch{TRANS("Patch")},root{TRANS("Root")},lowKey{TRANS("Note Range")},highKey{TRANS("to")},
+        lowVelocity{TRANS("Velocity Range")},highVelocity{TRANS("to")},group{TRANS("Key Group")},
+        attack{TRANS("Attack")},decay{TRANS("Decay")},sustain{TRANS("Sustain (%)")},release{TRANS("Release")};
 };
 DlsEditor::DlsEditor(std::shared_ptr<producer::project::Document> source):DocumentEditor(std::move(source)),
     canvas_(std::make_unique<Canvas>(*this)),instrumentPanel_(std::make_unique<InstrumentPanel>(*this)){
@@ -521,10 +523,10 @@ DlsEditor::DlsEditor(std::shared_ptr<producer::project::Document> source):Docume
 }
 DlsEditor::~DlsEditor(){waveScroll_.removeListener(this);instrumentViewport_.setViewedComponent(nullptr,false);}
 std::string DlsEditor::title() const{
-    if(openedPoolWave())return "Wave: "+view_.waves[wave_].name;
+    if(openedPoolWave())return (TRANS("Wave")+": "+view_.waves[wave_].name).toStdString();
     if(!showInstrumentPanel_||instrument_>=view_.instruments.size())return DocumentEditor::title();
     const auto& i=view_.instruments[instrument_];
-    const auto prefix=i.name.empty()?"Instrument: ":"Instrument: "+i.name+": ";
+    const auto prefix=TRANS("Instrument").toStdString()+": "+(i.name.empty()?std::string{}:i.name+": ");
     return prefix+std::to_string((i.bank>>8)&127u)+", "+
         std::to_string(i.bank&127u)+", "+std::to_string(i.program);
 }
@@ -623,7 +625,7 @@ void DlsEditor::openInstrument(std::size_t index,std::size_t region){
     if(leavingWave&&poolWaveViewChanged)poolWaveViewChanged(std::nullopt);
 }
 dm::Region DlsEditor::sampleValue() const{if(page_.getSelectedId()!=5)for(const auto& r:view_.regions)if(r.instrument==instrument_&&region_&&r.index==*region_)return r;if(wave_<view_.waves.size()){auto r=dm::waveParameters(dm::dlsWaveAt(document->root(),wave_));r.wave=wave_;return r;}return {};}
-void DlsEditor::refreshDocument(){updating_=true;try{view_=dm::inspectDls(document->root());valid_=true;instrument_=view_.instruments.empty()?0:std::min(instrument_,view_.instruments.size()-1);wave_=view_.waves.empty()?0:std::min(wave_,view_.waves.size()-1);instruments_.clear(juce::dontSendNotification);for(const auto& i:view_.instruments)instruments_.addItem(juce::String(i.name.empty()?"Instrument "+std::to_string(i.program+1):i.name),static_cast<int>(i.index)+1);instruments_.setSelectedId(static_cast<int>(instrument_)+1,juce::dontSendNotification);regions_.clear(juce::dontSendNotification);regions_.addItem("Instrument / Wave defaults",1);bool found=false;for(const auto& r:view_.regions)if(r.instrument==instrument_){regions_.addItem("Region "+juce::String(static_cast<int>(r.index)+1)+"  Keys "+juce::String(r.keyLow)+"-"+juce::String(r.keyHigh),static_cast<int>(r.index)+2);if(region_&&*region_==r.index){found=true;wave_=r.wave;}}if(!found)region_.reset();regions_.setSelectedId(region_?static_cast<int>(*region_)+2:1,juce::dontSendNotification);waves_.clear(juce::dontSendNotification);for(std::size_t i=0;i<view_.waves.size();++i)waves_.addItem("Wave "+juce::String(static_cast<int>(i)+1)+" "+juce::String(view_.waves[i].name),static_cast<int>(i)+1);waves_.setSelectedId(static_cast<int>(wave_)+1,juce::dontSendNotification);}catch(const std::exception& e){valid_=false;view_={};notice_.setText(e.what(),juce::dontSendNotification);}updating_=false;setName(title());configure();}
+void DlsEditor::refreshDocument(){updating_=true;try{view_=dm::inspectDls(document->root());valid_=true;instrument_=view_.instruments.empty()?0:std::min(instrument_,view_.instruments.size()-1);wave_=view_.waves.empty()?0:std::min(wave_,view_.waves.size()-1);instruments_.clear(juce::dontSendNotification);for(const auto& i:view_.instruments)instruments_.addItem(juce::String(i.name.empty()?"Instrument "+std::to_string(i.program+1):i.name),static_cast<int>(i.index)+1);instruments_.setSelectedId(static_cast<int>(instrument_)+1,juce::dontSendNotification);regions_.clear(juce::dontSendNotification);regions_.addItem(TRANS("Instrument / Wave defaults"),1);bool found=false;for(const auto& r:view_.regions)if(r.instrument==instrument_){regions_.addItem("Region "+juce::String(static_cast<int>(r.index)+1)+"  Keys "+juce::String(r.keyLow)+"-"+juce::String(r.keyHigh),static_cast<int>(r.index)+2);if(region_&&*region_==r.index){found=true;wave_=r.wave;}}if(!found)region_.reset();regions_.setSelectedId(region_?static_cast<int>(*region_)+2:1,juce::dontSendNotification);waves_.clear(juce::dontSendNotification);for(std::size_t i=0;i<view_.waves.size();++i)waves_.addItem("Wave "+juce::String(static_cast<int>(i)+1)+" "+juce::String(view_.waves[i].name),static_cast<int>(i)+1);waves_.setSelectedId(static_cast<int>(wave_)+1,juce::dontSendNotification);}catch(const std::exception& e){valid_=false;view_={};notice_.setText(e.what(),juce::dontSendNotification);}updating_=false;setName(title());configure();}
 void DlsEditor::configure(){fieldsUsed_=0;const auto add=[&](const char* label,const juce::String& value){auto n=static_cast<std::size_t>(fieldsUsed_++);labels_[n].setText(label,juce::dontSendNotification);fields_[n].setTitle(label);fields_[n].setText(value,juce::dontSendNotification);};const int page=page_.getSelectedId();const auto sample=sampleValue();
     waveformLoop_.reset();
     if(page==5&&sample.loopLength)waveformLoop_=std::pair{static_cast<std::size_t>(sample.loopStart),static_cast<std::size_t>(sample.loopStart)+sample.loopLength};

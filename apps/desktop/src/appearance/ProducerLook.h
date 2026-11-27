@@ -4,9 +4,41 @@
 
 void drawProducerFocusDots(juce::Graphics&, juce::Rectangle<int>);
 void drawProducerBevelEdges(juce::Graphics&, juce::Rectangle<int>, juce::Colour topLeft, juce::Colour bottomRight);
+void drawProducerPropertyPage(juce::Graphics&, const juce::TabbedButtonBar&, int bottom);
 void drawProducerInsetTextFrame(juce::Graphics&, juce::Rectangle<int>, bool enabled);
 void drawProducerBeatDivision(juce::Graphics&, juce::Rectangle<int>, int count, int denominator, juce::Colour ink);
 void drawProducerRadioIndicator(juce::Graphics&, juce::Rectangle<float>, bool enabled, bool checked, bool pressed);
+float producerJapaneseTextHeight(juce::StringRef text, float defaultHeight, float japaneseHeight);
+
+class ProducerPropertyTabLook : public juce::LookAndFeel_V2 {
+public:
+    static juce::Colour pageColour() { return juce::Colour(0xfff0f0f0); }
+    static juce::Colour windowColour() { return juce::Colour(0xffc7c7c7); }
+
+protected:
+    int getTabButtonBestWidth(juce::TabBarButton&, int depth) override;
+    int captionInset = 6;
+
+private:
+    int getTabButtonOverlap(int) override { return 0; }
+    int getTabButtonSpaceAroundImage() override { return 0; }
+    void drawTabAreaBehindFrontButton(juce::TabbedButtonBar&, juce::Graphics&, int width, int height) override;
+    void drawTabButton(juce::TabBarButton&, juce::Graphics&, bool over, bool down) override;
+};
+
+class ProducerPropertyPages : public juce::TabbedComponent {
+public:
+    ProducerPropertyPages();
+    ~ProducerPropertyPages() override;
+    void addPropertyPage(const juce::String& caption, juce::Component& page);
+
+protected:
+    void resized() override;
+
+private:
+    void paint(juce::Graphics&) override;
+    ProducerPropertyTabLook tabLook_;
+};
 
 class ProducerTableHeaderLook : public juce::LookAndFeel_V2 {
 public:
@@ -20,6 +52,7 @@ public:
     explicit ProducerDialogButton(const juce::String& label);
     std::function<bool()> isDefault;
     std::function<void(juce::Graphics&, juce::Rectangle<int>)> paintLabel;
+    bool useJapaneseTextSize = false;
 
 private:
     void paintButton(juce::Graphics&, bool over, bool down) override;
@@ -59,10 +92,12 @@ public:
     ~ProducerClassicComboBox() override;
     void showPopup() override;
     int popupRowHeight() const { return popupRowHeight_; }
+    juce::Font getDisplayFont(juce::StringRef text) const;
     ValuePainter paintValue;
     juce::Colour focusedValueBackground{0xff0066b8};
     juce::Colour popupSelectionBackground{0xff0066b8};
     bool highlightValueWhilePopupOpen = true;
+    bool useJapaneseTextSize = false;
 
 protected:
     bool keyPressed(const juce::KeyPress&) override;
@@ -239,6 +274,7 @@ public:
     explicit ProducerCheckBox(const juce::String& label = {});
     void setMixed(bool);
     bool useEnabledColoursWhenDisabled = false;
+    bool useJapaneseTextSize = false;
 
 private:
     bool mixed_ = false;
@@ -264,7 +300,7 @@ public:
                       fromStart, play, stop, stopAtBoundary, record, stopRecording, transition,
                       browse, waveCapture, midiCapture, allNotesOff,
                       metronome, playCursor, midiMonitor, midiPerformance,
-                      addDlsConditions, deleteDlsConditions, editDlsConditions };
+                      addDlsConditions, deleteDlsConditions, editDlsConditions, settings };
 
     explicit ProducerToolbarButton(const juce::String& label, Icon icon = Icon::none);
     void setIcon(Icon icon);
@@ -306,6 +342,7 @@ public:
     ProducerLook();
     void useClassicScrollbar(juce::ScrollBar&);
     juce::Font getTextButtonFont(juce::TextButton&,int) override;
+    juce::Font getLabelFont(juce::Label&) override;
     void drawButtonBackground(juce::Graphics&,juce::Button&,const juce::Colour&,bool,bool) override;
     void drawMenuBarBackground(juce::Graphics&,int,int,bool,juce::MenuBarComponent&) override;
     juce::Font getMenuBarFont(juce::MenuBarComponent&,int,const juce::String&) override;
@@ -342,9 +379,11 @@ public:
     void drawResizableFrame(juce::Graphics&, int, int, const juce::BorderSize<int>&) override;
     void drawPopupMenuItemWithOptions(juce::Graphics&, const juce::Rectangle<int>&, bool,
                                       const juce::PopupMenu::Item&, const juce::PopupMenu::Options&) override;
+    bool useJapaneseTextSize = false;
 
 private:
     bool usesProducerStyle(const juce::PopupMenu::Options&) const;
+    juce::Font getItemFont(juce::StringRef text) const;
     const int minimumMenuWidth;
     const Scope scope;
     const float textHeight;

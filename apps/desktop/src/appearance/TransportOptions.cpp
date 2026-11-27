@@ -31,9 +31,11 @@ public:
         marker.onClick=[this]{updateEnabled();};
         useDefault.setToggleState(options.useDefault,notify);
         useDefault.onClick=[this]{updateEnabled();};
-        boundary.setTitle("Performance Boundary");
-        boundary.addItemList({"Immediate","Grid","Beat","Barline","Align to Beat","Align to Barline",
-                              "Align to Segment","End of Segment","End of Segment Queue"},1);
+        boundary.setTitle(TRANS("Performance Boundary"));
+        int id=1;
+        for(const auto* label:{"Immediate","Grid","Beat","Barline","Align to Beat","Align to Barline",
+                               "Align to Segment","End of Segment","End of Segment Queue"})
+            boundary.addItem(TRANS(label),id++);
         boundary.setSelectedId(static_cast<int>(options.boundary)+1,notify);
         boundary.onChange=[this]{updateEnabled();};
         setupRadios(align,1);
@@ -46,12 +48,12 @@ public:
         const auto cutoff=std::find(cuts.begin(),cuts.end(),options.cut);
         cut[cutoff==cuts.end()?2:static_cast<std::size_t>(cutoff-cuts.begin())].setToggleState(true,notify);
         timing[options.prepare?1:0].setToggleState(true,notify);
-        bridge.setTitle("Transition Segment");
-        bridge.addItem("None",1);
+        bridge.setTitle(TRANS("Transition Segment"));
+        bridge.addItem(TRANS("None"),1);
         bridge.addItemList(bridges,2);
         bridge.setSelectedId(bridgeId,notify);
-        pattern.setTitle("Transition Pattern");
-        pattern.addItem("None",1);
+        pattern.setTitle(TRANS("Transition Pattern"));
+        pattern.addItem(TRANS("None"),1);
         pattern.setSelectedId(1,notify);
         custom.setTitle("Custom");
         custom.setFont(juce::FontOptions(11.0f));
@@ -83,28 +85,29 @@ public:
         return !useDefault.getToggleState()&&TransitionOptions::isAligned(boundaryChoice())?1:bridge.getSelectedId();
     }
 
-    ProducerDialogButton ok{"OK"},cancel{"Cancel"};
+    ProducerDialogButton ok{"OK"},cancel{TRANS("Cancel")};
 
 private:
     static constexpr std::array validStarts{engine::ValidStart::tick,engine::ValidStart::grid,
         engine::ValidStart::beat,engine::ValidStart::measure};
     static constexpr std::array cuts{engine::LaunchInvalidation::preserve,engine::LaunchInvalidation::cutPrimary,
         engine::LaunchInvalidation::cutAll};
-    ProducerGroupFrame boundaryFrame{"Performance Boundary"},alignFrame{"Align Options"},
-        segmentFrame{"Transition Segment"},patternFrame{"Transition Pattern"};
-    ProducerCheckBox marker{"Transition at next marker"},useDefault{"Use Segment's Default"},
-        modulate{"Modulate"},toNothing{"Transition to Nothing"},longPattern{"Long"};
+    ProducerGroupFrame boundaryFrame{TRANS("Performance Boundary")},alignFrame{TRANS("Align Options")},
+        segmentFrame{TRANS("Transition Segment")},patternFrame{TRANS("Transition Pattern")};
+    ProducerCheckBox marker{TRANS("Transition at next marker")},useDefault{TRANS("Use Segment's Default")},
+        modulate{TRANS("Modulate")},toNothing{TRANS("Transition to Nothing")},longPattern{TRANS("Long")};
     ProducerClassicComboBox boundary,bridge,pattern;
-    juce::Label markerFallback{"","If no markers, transition:"},alignMessage{"","If no enter switchpoints\n(destination), switch:"},customLabel{"","Custom:"};
+    juce::Label markerFallback{"",TRANS("If no markers, transition:")},
+        alignMessage{"",TRANS("If no enter switchpoints\n(destination), switch:")},customLabel{"",TRANS("Custom:")};
     ProducerInsetTextEditor custom;
     ProducerSpinButton customUp{true},customDown{false};
-    std::array<ProducerRadioButton,4> align{ProducerRadioButton("at any Time"),ProducerRadioButton("on any Grid"),
-        ProducerRadioButton("on any Beat"),ProducerRadioButton("on any Barline")};
-    std::array<ProducerRadioButton,3> cut{ProducerRadioButton("Don't Cut Off"),ProducerRadioButton("Don't Cut Off Secondary Segments"),
-        ProducerRadioButton("Cut Off (Regenerate 2ndary Segs)")};
-    std::array<ProducerRadioButton,2> timing{ProducerRadioButton("Quick Response"),ProducerRadioButton("After Prepare Time")},
-        patternLength{ProducerRadioButton("Play Entire Pattern"),ProducerRadioButton("Play 1 Bar of Pattern")},
-        additional{ProducerRadioButton("Play Entire Additional Pattern"),ProducerRadioButton("Play 1 Bar of Additional Pattern")};
+    std::array<ProducerRadioButton,4> align{ProducerRadioButton(TRANS("at any Time")),ProducerRadioButton(TRANS("on any Grid")),
+        ProducerRadioButton(TRANS("on any Beat")),ProducerRadioButton(TRANS("on any Barline"))};
+    std::array<ProducerRadioButton,3> cut{ProducerRadioButton(TRANS("Don't Cut Off")),ProducerRadioButton(TRANS("Don't Cut Off Secondary Segments")),
+        ProducerRadioButton(TRANS("Cut Off (Regenerate 2ndary Segs)"))};
+    std::array<ProducerRadioButton,2> timing{ProducerRadioButton(TRANS("Quick Response")),ProducerRadioButton(TRANS("After Prepare Time"))},
+        patternLength{ProducerRadioButton(TRANS("Play Entire Pattern")),ProducerRadioButton(TRANS("Play 1 Bar of Pattern"))},
+        additional{ProducerRadioButton(TRANS("Play Entire Additional Pattern")),ProducerRadioButton(TRANS("Play 1 Bar of Additional Pattern"))};
 
     void setupRadios(auto& controls,int group) {
         for(std::size_t index=0;index<controls.size();++index){
@@ -179,7 +182,7 @@ private:
 class TransitionDialog final : public juce::DialogWindow {
 public:
     TransitionDialog(juce::Component& owner,const TransitionOptions& options,const juce::StringArray& bridges,int bridgeId)
-        : DialogWindow("Transition Options",juce::Colour(0xffefefef),false,false),form(options,bridges,bridgeId) {
+        : DialogWindow(TRANS("Transition Options"),juce::Colour(0xffefefef),false,false),form(options,bridges,bridgeId) {
         setAssociatedComponent(&owner);
         setUsingNativeTitleBar(true);
         setContentNonOwned(&form,true);

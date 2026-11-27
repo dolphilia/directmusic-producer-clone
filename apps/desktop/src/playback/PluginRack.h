@@ -1,14 +1,25 @@
 #pragma once
 
 #include <producer/engine/instrument_rack.h>
+#include <producer/formats/riff.h>
 #include <juce_audio_processors/juce_audio_processors.h>
 
 namespace desktop {
+inline constexpr std::size_t maximumPluginAssignments = 64;
+
 struct PluginAssignment {
     std::uint32_t pchannel;
     juce::PluginDescription description;
     juce::MemoryBlock state;
 };
+
+using PluginAssignments = std::map<std::uint32_t, PluginAssignment>;
+using PluginFormats = std::shared_ptr<juce::AudioPluginFormatManager>;
+
+PluginFormats makePluginFormats();
+void scanInstalledInstruments(const PluginFormats&, std::vector<juce::PluginDescription>&);
+producer::formats::Bytes encodePluginAssignments(const PluginAssignments&);
+PluginAssignments decodePluginAssignments(producer::formats::ByteView);
 
 class HostedInstrument {
 public:
@@ -29,6 +40,10 @@ private:
     int frames_=0,channels_=0,mainChannels_=0;
     bool sustained_=false,discard_=false,silent_=true,failed_=false;
 };
+
+using PluginLoaded = std::function<void(std::shared_ptr<HostedInstrument>, std::string)>;
+void loadPluginVoice(const PluginFormats&, PluginAssignment, double rate, int frames, bool offline,
+                     PluginLoaded, bool synchronous = false);
 
 class PluginRack final : public producer::engine::InstrumentRack {
 public:

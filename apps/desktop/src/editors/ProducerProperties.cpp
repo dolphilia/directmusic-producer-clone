@@ -67,7 +67,7 @@ constexpr int patternNotePage=44,patternNoteVariationsPage=45;
 constexpr int chordKeyPage=46;
 constexpr int signpostAuditionPage=47;
 constexpr int groovePage=9,lyricPage=11;
-const juce::Colour segmentPageColour{0xfff0f0f0};
+const auto segmentPageColour = ProducerPropertyTabLook::pageColour();
 constexpr std::array cutOffFlags{dm::triggerNoInvalidate, dm::triggerInvalidatePrimary, std::uint32_t{0}};
 Tick integer(const juce::String& input,Tick low,Tick high) {
     const auto text=input.trim().toStdString();std::size_t used=0;Tick value=0;
@@ -156,17 +156,17 @@ juce::String guidText(const producer::formats::Guid& id) {
 }
 class ProducerProperties::Tabs final : public juce::TabbedButtonBar {
 public:
-    Tabs() : TabbedButtonBar(juce::TabbedButtonBar::TabsAtTop){}
+    Tabs() : TabbedButtonBar(juce::TabbedButtonBar::TabsAtTop) { setLookAndFeel(&look); }
     ~Tabs() override { setLookAndFeel(nullptr); }
 
-    void setSegmentStyle(bool enabled) { setStyle(enabled ? Style::segment : Style::system); }
+    void setSegmentStyle(bool enabled) { setStyle(enabled ? Style::segment : Style::general); }
     void setMotifStyle() { setStyle(Style::motif); }
     bool usesSegmentStyle() const { return style == Style::segment; }
-    bool usesClassicStyle() const { return style != Style::system; }
+    bool usesArrowNavigation() const { return style != Style::general; }
     std::function<void(int, bool)> onChange;
 
     void currentTabChanged(int index, const juce::String&) override {
-        if (usesClassicStyle()) {
+        if (usesArrowNavigation()) {
             for (int i = 0; i < getNumTabs(); ++i)
                 getTabButton(i)->setWantsKeyboardFocus(i == index);
         }
@@ -174,22 +174,29 @@ public:
     }
 
     juce::TabBarButton* createTabButton(const juce::String& name,int index) override {
-        if (usesClassicStyle()) return new Heading(name, *this);
-        auto* button=TabbedButtonBar::createTabButton(name,index);
+        const auto caption=TRANS(name);
+        if (usesArrowNavigation()) return new Heading(caption, *this);
+        auto* button=TabbedButtonBar::createTabButton(caption,index);
         button->setWantsKeyboardFocus(true);
         return button;
     }
 
 private:
-    enum class Style { system, segment, motif };
+    void visibilityChanged() override {
+        if (auto* parent = getParentComponent()) parent->repaint();
+    }
+
+    enum class Style { general, segment, motif };
     void setStyle(Style next) {
         if (style == next) return;
         style = next;
-        look.motif = style == Style::motif;
-        setTitle(look.motif ? "Motif Properties tabs" : usesClassicStyle() ? "Segment Properties tabs" : "");
-        setFocusContainerType(usesClassicStyle() ? FocusContainerType::focusContainer
-                                                 : FocusContainerType::keyboardFocusContainer);
-        setLookAndFeel(usesClassicStyle() ? &look : nullptr);
+        look.setStyle(style);
+        setTitle(style == Style::motif ? TRANS("Motif Properties tabs")
+                                      : usesSegmentStyle() ? TRANS("Segment Properties tabs") : juce::String{});
+        setFocusContainerType(usesArrowNavigation() ? FocusContainerType::focusContainer
+                                                    : FocusContainerType::keyboardFocusContainer);
+        resized();
+        repaint();
         if (auto* parent = getParentComponent()) parent->repaint();
     }
     class Heading final : public juce::TabBarButton {
@@ -214,15 +221,19 @@ private:
         Tabs& tabs;
     };
 
-    class PropertyTabLook final : public juce::LookAndFeel_V2 {
+    class PropertyTabLook final : public ProducerPropertyTabLook {
     public:
-        bool motif=false;
-    private:
-        int getTabButtonOverlap(int) override { return 0; }
-        int getTabButtonSpaceAroundImage() override { return 0; }
+        void setStyle(Style style) {
+            style_ = style;
+            captionInset = style_ == Style::motif ? 7 : 6;
+        }
 
+    private:
         int getTabButtonBestWidth(juce::TabBarButton& button, int depth) override {
-            if(motif){
+            const auto& caption = button.getButtonText();
+            if (style_ == Style::general || producerJapaneseTextHeight(caption, 12.0f, 11.0f) == 11.0f)
+                return ProducerPropertyTabLook::getTabButtonBestWidth(button, depth);
+            if (style_ == Style::motif) {
                 constexpr std::array widths{51,46,63};
                 return widths.at(static_cast<std::size_t>(button.getIndex()));
             }
@@ -250,39 +261,14 @@ private:
             constexpr std::array widths{58, 48, 48, 64};
             const int index = button.getIndex();
             return index >= 0 && index < static_cast<int>(widths.size())
-                ? widths[static_cast<std::size_t>(index)] : LookAndFeel_V2::getTabButtonBestWidth(button, depth);
+                ? widths[static_cast<std::size_t>(index)] : ProducerPropertyTabLook::getTabButtonBestWidth(button, depth);
         }
 
-        void drawTabAreaBehindFrontButton(juce::TabbedButtonBar&, juce::Graphics& g, int width, int height) override {
-            g.setColour(juce::Colours::white);
-            g.fillRect(0, height - 1, width, 1);
-        }
-
-        void drawTabButton(juce::TabBarButton& button, juce::Graphics& g, bool, bool down) override {
-            const bool selected = button.isFrontTab();
-            const auto bounds = button.getLocalBounds().withTrimmedTop(selected ? 0 : 2)
-                .withTrimmedBottom(selected ? 0 : 1);
-            const int y = bounds.getY(), right = bounds.getRight(), bottom = bounds.getBottom();
-            g.setColour(down ? segmentPageColour.darker(0.06f) : segmentPageColour);
-            g.fillRect(bounds.withTrimmedTop(1).reduced(1, 0));
-            g.setColour(juce::Colours::white);
-            g.fillRect(2, y, right - 4, 1);
-            g.fillRect(0, y + 2, 1, bottom - y - 2);
-            g.fillRect(1, y + 1, 1, 1);
-            g.setColour(juce::Colour(0xffa0a0a0));
-            g.fillRect(right - 2, y + 1, 1, bottom - y - 1);
-            g.setColour(juce::Colour(0xff707070));
-            g.fillRect(right - 1, y + 2, 1, bottom - y - 2);
-            g.setColour(button.isEnabled() ? juce::Colours::black : juce::Colours::grey);
-            g.setFont(juce::FontOptions(12.0f));
-            g.drawText(button.getButtonText(), bounds.reduced(motif ? 7 : 6, 1), juce::Justification::centredLeft);
-
-            if (button.hasKeyboardFocus(false)) drawProducerFocusDots(g, bounds.reduced(2, 2));
-        }
+        Style style_ = Style::general;
     };
 
     PropertyTabLook look;
-    Style style = Style::system;
+    Style style = Style::general;
     bool movingByArrow = false;
 };
 
@@ -322,11 +308,11 @@ class ProducerProperties::BoundaryRadioGroup final : public juce::Component {
 public:
     BoundaryRadioGroup(const juce::String& title, bool framed, std::initializer_list<const char*> labels,
                        const juce::String& explanation = {})
-        : explanation_(explanation), framed_(framed), compact_(explanation.isNotEmpty()) {
-        setTitle(title);
+        : explanation_(TRANS(explanation)), framed_(framed), compact_(explanation.isNotEmpty()) {
+        setTitle(TRANS(title));
         for (const auto* label : labels) {
             const int index = choices_.size();
-            auto* choice = choices_.add(std::make_unique<Choice>(label));
+            auto* choice = choices_.add(std::make_unique<Choice>(TRANS(label)));
             choice->setClickingTogglesState(false);
             choice->setRadioGroupId(1, juce::dontSendNotification);
             choice->onClick = [this, index] { select(index); };
@@ -481,11 +467,11 @@ private:
 class ProducerProperties::BoundarySettingsPanel final : public juce::Component {
 public:
     BoundarySettingsPanel() {
-        setTitle("Performance Boundary settings");
+        setTitle(TRANS("Performance Boundary settings"));
         name_.setFont(juce::FontOptions(11.0f));
         name_.setBorderSize(juce::BorderSize<int>(0, 1, 0, 1));
-        combo_.setTitle("Performance Boundary");
-        for (int i = 0; const auto& mode : boundaryModes) combo_.addItem(mode.name, ++i);
+        combo_.setTitle(TRANS("Performance Boundary"));
+        for (int i = 0; const auto& mode : boundaryModes) combo_.addItem(TRANS(mode.name), ++i);
         marker_.setExplicitFocusOrder(1);
         combo_.setExplicitFocusOrder(2);
         align_.setExplicitFocusOrder(3);
@@ -550,7 +536,7 @@ private:
         align_.setBounds(left + 7, 14, getWidth() - left - 7, height - 14);
     }
     void paint(juce::Graphics& g) override {
-        drawBoundaryGroupFrame(g, {0, 14, leftWidth(), height - 14}, "Performance Boundary");
+        drawBoundaryGroupFrame(g, {0, 14, leftWidth(), height - 14}, TRANS("Performance Boundary"));
     }
     void focusOfChildComponentChanged(FocusChangeType) override {
         if (hasKeyboardFocus(true) && onFocus) onFocus(getBounds());
@@ -561,7 +547,7 @@ private:
 
     ProducerClassicComboBox combo_;
     juce::Label name_;
-    ProducerCheckBox marker_{"Start at next marker"}, useDefault_{"Use Segment's Default"};
+    ProducerCheckBox marker_{TRANS("Start at next marker")}, useDefault_{TRANS("Use Segment's Default")};
     BoundaryRadioGroup align_{"Align Options", true,
         {"at any Time", "on any Grid", "on any Beat", "on any Barline"}, alignExplanation};
 };
@@ -610,7 +596,8 @@ public:
         const bool preserve=preserveFocusedText&&id==field&&choices.empty()&&text.hasKeyboardFocus(true);
         field=std::move(id);options=std::move(choices);
         const bool timing=timingField(),marker=markerField(),classic=timing||marker;
-        label.setText(field=="tempo.bpm"||marker?title+":":title,juce::dontSendNotification);
+        const auto caption=TRANS(title);
+        label.setText(field=="tempo.bpm"||marker?caption+TRANS(":"):caption,juce::dontSendNotification);
         label.setBorderSize(marker?juce::BorderSize<int>{}:defaultLabelBorder);
         text.setMultiLine(field=="info.UCMT",true);
         text.setReturnKeyStartsNewLine(field=="info.UCMT");
@@ -645,11 +632,11 @@ public:
         text.setVisible(!checkbox&&options.empty());choice.setVisible(!checkbox&&!options.empty());text.setReadOnly(!enabled);
         check.setVisible(checkbox);
         if(checkbox){
-            check.setButtonText(title);check.setTitle(title);check.setEnabled(enabled);
+            check.setButtonText(caption);check.setTitle(caption);check.setEnabled(enabled);
             check.setToggleState(value=="1",juce::dontSendNotification);
             check.onClick=[this]{const auto id=field;if(commit)commit(id,check.getToggleState()?"1":"0");};
         }
-        if(!preserve)text.setText(value,juce::dontSendNotification);
+        if(!preserve)text.setText(classic&&!enabled&&value=="None"?TRANS("None"):value,juce::dontSendNotification);
         text.setTextToShowWhenEmpty({},juce::Colours::grey);
         text.onReturnKey=[this,value]{
             const auto id=field;
@@ -663,11 +650,11 @@ public:
         }):nullptr;
         text.onEscapeKey=commitTextOnFocusChange||classic?std::function<void()>([this,value]{text.setText(value,false);}):nullptr;
         choice.clear(juce::dontSendNotification);int selected=0;
-        for(std::size_t i=0;i<options.size();++i){choice.addItem(options[i].second,static_cast<int>(i)+1);if(options[i].first==value)selected=static_cast<int>(i)+1;}
-        if(!options.empty()&&!selected){options.push_back({value,"Preserved: "+value});choice.addItem(options.back().second,static_cast<int>(options.size()));selected=static_cast<int>(options.size());}
+        for(std::size_t i=0;i<options.size();++i){choice.addItem(TRANS(options[i].second),static_cast<int>(i)+1);if(options[i].first==value)selected=static_cast<int>(i)+1;}
+        if(!options.empty()&&!selected){options.push_back({value,TRANS("Preserved: ")+value});choice.addItem(options.back().second,static_cast<int>(options.size()));selected=static_cast<int>(options.size());}
         choice.setSelectedId(selected,juce::dontSendNotification);choice.setEnabled(enabled);
         choice.onChange=[this]{const auto i=choice.getSelectedId()-1;if(i>=0&&i<static_cast<int>(options.size())&&commit){const auto id=field;const auto value=options[static_cast<std::size_t>(i)].first;commit(id,value);}};
-        text.setTitle(title);choice.setTitle(title);setTitle(title);
+        text.setTitle(caption);choice.setTitle(caption);setTitle(caption);
     }
     void resized() override {
         if(field=="chord.name"){
@@ -742,7 +729,7 @@ public:
         for(std::size_t i=0;i<fields_.size();++i){
             auto& field=fields_[i];
             const juce::String label=labels[i];
-            field.label.setText(label,juce::dontSendNotification);
+            field.label.setText(TRANS(label),juce::dontSendNotification);
             field.label.setFont(juce::FontOptions(10.5f));
             field.label.setBorderSize({0,0,0,0});
             field.editor.setTitle("Start "+label);
@@ -774,7 +761,7 @@ public:
             addAndMakeVisible(*label);
         }
         auto& group=propertyGroup_;
-        group.editor.setTitle("Time Signature Track Group");
+        group.editor.setTitle(TRANS("Time Signature Track Group"));
         group.editor.setFont(juce::FontOptions(11));
         group.editor.setIndents(3,0);
         group.editor.insetFrame=true;
@@ -785,8 +772,8 @@ public:
             if(groupChanged&&(delta||text!=propertyGroup_.committed))groupChanged(text,delta);
         };
         group.editor.cancel=[this]{if(cancel)cancel();};
-        group.up.setTitle("Increase Time Signature Track Group");
-        group.down.setTitle("Decrease Time Signature Track Group");
+        group.up.setTitle(TRANS("Increase Time Signature Track Group"));
+        group.down.setTitle(TRANS("Decrease Time Signature Track Group"));
         group.up.onClick=[this]{spin(propertyGroup_,1);};
         group.down.onClick=[this]{spin(propertyGroup_,-1);};
         for(auto* button:{&group.up,&group.down}){
@@ -863,9 +850,9 @@ private:
     }
     std::array<Field,4> fields_;
     Field propertyGroup_;
-    ProducerGroupFrame group_{"Start Time"};
-    juce::Label at_{"","Start at"},timeSig_{"","Use TimeSig of Track Group"};
-    ProducerCheckBox extendTimeSig_{"Extend Primary TimeSig"},playInAudioPath_{"Play on new instance of embedded audiopath"};
+    ProducerGroupFrame group_{TRANS("Start Time")};
+    juce::Label at_{"",TRANS("Start at")},timeSig_{"",TRANS("Use TimeSig of Track Group")};
+    ProducerCheckBox extendTimeSig_{TRANS("Extend Primary TimeSig")},playInAudioPath_{TRANS("Play on new instance of embedded audiopath")};
 };
 
 namespace {
@@ -952,7 +939,7 @@ class ProducerProperties::ConnectionPanel final : public juce::Component {
 public:
     ConnectionPanel() {
         tabs_.setSegmentStyle(true);
-        tabs_.setTitle("Connection Properties tabs");
+        tabs_.setTitle(TRANS("Connection Properties tabs"));
         tabs_.addTab("Connection Properties",juce::Colour(0xfff0f0f0),0);
         addAndMakeVisible(tabs_);
         addAndMakeVisible(weightGroup_);
@@ -973,9 +960,7 @@ public:
         showValues();
     }
     void paint(juce::Graphics& g) override {
-        g.fillAll(juce::Colour(0xfff0f0f0));
-        g.setColour(juce::Colours::white);
-        g.drawRect(getLocalBounds().withTrimmedTop(25).reduced(5,1));
+        drawProducerPropertyPage(g, tabs_, getHeight() - 4);
     }
     void resized() override {
         tabs_.setBounds(7,4,getWidth()-14,23);
@@ -1025,8 +1010,8 @@ private:
         maximum_.show(variable?juce::String(value.maxBeats):juce::String{},variable,false);
     }
     Tabs tabs_;
-    ProducerGroupFrame weightGroup_{"Connection Weight"},lengthGroup_{"Connection Length"};
-    juce::Label hint_{"","(variable mode only)"},minLabel_{"","Min Beats:"},maxLabel_{"","Max Beats:"};
+    ProducerGroupFrame weightGroup_{TRANS("Connection Weight")},lengthGroup_{TRANS("Connection Length")};
+    juce::Label hint_{"",TRANS("(variable mode only)")},minLabel_{"",TRANS("Min Beats:")},maxLabel_{"",TRANS("Max Beats:")};
     PropertyNumberField weight_,minimum_,maximum_;
     juce::Component::SafePointer<ChordMapEditor> editor_;
     std::optional<ChordMapEditor::ConnectionSelection> selection_;
@@ -1040,11 +1025,11 @@ class ProducerProperties::ChordMapPanel final : public juce::Component {
 public:
     explicit ChordMapPanel(ProducerProperties& owner):owner_(owner) {
         tabs_.setSegmentStyle(true);
-        tabs_.setTitle("Chordmap Properties tabs");
+        tabs_.setTitle(TRANS("Chordmap Properties tabs"));
         tabs_.addTab("Chordmap",juce::Colour(0xfff0f0f0),0);
         nameLabel_.setFont(juce::FontOptions(11));
         nameLabel_.setBorderSize({0,0,0,0});
-        name_.setTitle("Chordmap Name");
+        name_.setTitle(TRANS("Chordmap Name"));
         name_.setFont(juce::FontOptions(11));
         name_.setColour(juce::TextEditor::textColourId,juce::Colours::black);
         name_.setIndents(3,0);
@@ -1080,9 +1065,7 @@ public:
         variable_.setToggleState(variable,juce::dontSendNotification);
     }
     void paint(juce::Graphics& g) override {
-        g.fillAll(juce::Colour(0xfff0f0f0));
-        g.setColour(juce::Colours::white);
-        g.drawRect(getLocalBounds().withTrimmedTop(25).reduced(5,1));
+        drawProducerPropertyPage(g, tabs_, getHeight() - 4);
     }
     void resized() override {
         tabs_.setBounds(7,4,getWidth()-14,23);
@@ -1108,10 +1091,10 @@ private:
     ProducerProperties& owner_;
     std::shared_ptr<producer::project::Document> document_;
     Tabs tabs_;
-    juce::Label nameLabel_{"","Name:"};
+    juce::Label nameLabel_{"",TRANS("Name:")};
     juce::TextEditor name_;
-    ProducerGroupFrame mode_{"Edit Mode"};
-    ProducerRadioButton fixed_{"Fixed"},variable_{"Variable"};
+    ProducerGroupFrame mode_{TRANS("Edit Mode")};
+    ProducerRadioButton fixed_{TRANS("Fixed")},variable_{TRANS("Variable")};
 };
 juce::Component& ProducerProperties::bindChordMap(const std::shared_ptr<producer::project::Document>& document) {
     if(!chordMapPanel_)chordMapPanel_=std::make_unique<ChordMapPanel>(*this);
@@ -1122,7 +1105,7 @@ class ProducerProperties::EmbeddedAudioPathPanel final : public juce::Component 
 public:
     EmbeddedAudioPathPanel() {
         tabs_.setSegmentStyle(true);
-        tabs_.setTitle("Audiopath Properties tabs");
+        tabs_.setTitle(TRANS("Audiopath Properties tabs"));
         for(const auto* name:{"Audiopath","Info"})tabs_.addTab(name,juce::Colour(0xffd4d0c8),-1);
         addAndMakeVisible(tabs_);
         addAndMakeVisible(label_);
@@ -1145,9 +1128,7 @@ public:
         showPage(tabs_.getCurrentTabIndex());
     }
     void paint(juce::Graphics& g) override {
-        g.fillAll(segmentPageColour);
-        g.setColour(juce::Colours::white);
-        g.drawRect(getLocalBounds().withTrimmedTop(31).reduced(2,0));
+        drawProducerPropertyPage(g, tabs_, getHeight() - 4);
         drawProducerInsetTextFrame(g,value_.getBounds(),false);
     }
     void resized() override {
@@ -1159,7 +1140,7 @@ private:
     void showPage(int index) {
         const bool info=index==1;
         const juce::String label=info?"GUID":"Name";
-        label_.setText(label,juce::dontSendNotification);
+        label_.setText(TRANS(label),juce::dontSendNotification);
         value_.setTitle(label);
         value_.setText(info?guid_:name_,juce::dontSendNotification);
     }
@@ -1180,7 +1161,7 @@ public:
             label->setBorderSize({0,0,0,0});
             addAndMakeVisible(*label);
         }
-        name_.setTitle("Band Name");
+        name_.setTitle(TRANS("Band Name"));
         name_.setFont(juce::FontOptions(11.0f));
         name_.setIndents(3,0);
         name_.setSelectAllWhenFocused(true);
@@ -1238,8 +1219,8 @@ public:
     }
 
 private:
-    juce::Label nameLabel_{"","Band:"},startLabel_{"","Start Time:"},belongsLabel_{"","Belongs To:"};
-    juce::Label bar_{"","Bar"},beat_{"","Beat"},tick_{"","Tick"};
+    juce::Label nameLabel_{"","Band:"},startLabel_{"",TRANS("Start Time:")},belongsLabel_{"",TRANS("Belongs To:")};
+    juce::Label bar_{"",TRANS("Bar")},beat_{"",TRANS("Beat")},tick_{"",TRANS("Tick")};
     ProducerInsetTextEditor name_;
     juce::String savedName_;
     std::array<PropertyNumberField,5> fields_;
@@ -1258,7 +1239,7 @@ public:
             label->setBorderSize({0,0,0,0});
             addAndMakeVisible(*label);
         }
-        text_.setTitle("Lyric Text");
+        text_.setTitle(TRANS("Lyric Text"));
         text_.setFont(juce::FontOptions(11.0f));
         text_.setIndents(3,0);
         text_.setColour(juce::TextEditor::textColourId,juce::Colours::black);
@@ -1343,12 +1324,12 @@ public:
 
 private:
     static constexpr std::array<std::uint32_t,3> timingFlags{4,8,16};
-    juce::Label lyricLabel_{"","Lyric:"},startLabel_{"","Start Time:"},belongsLabel_{"","Belongs To:"};
-    juce::Label bar_{"","Bar"},beat_{"","Beat"},tick_{"","Tick"},savedTiming_;
+    juce::Label lyricLabel_{"",TRANS("Lyric:")},startLabel_{"",TRANS("Start Time:")},belongsLabel_{"",TRANS("Belongs To:")};
+    juce::Label bar_{"",TRANS("Bar")},beat_{"",TRANS("Beat")},tick_{"",TRANS("Tick")},savedTiming_;
     LyricTextEditor text_;
     juce::String savedText_;
     std::array<PropertyNumberField,5> fields_;
-    ProducerGroupFrame timingGroup_{"Timing"};
+    ProducerGroupFrame timingGroup_{TRANS("Timing")};
     std::array<ProducerRadioButton,3> timing_{ProducerRadioButton{"Quick response"},
         ProducerRadioButton{"Before Time Stamp"},ProducerRadioButton{"At Time Stamp"}};
 };
@@ -1361,21 +1342,21 @@ public:
         setup(octave_,"Transpose Octave","band.transposeOctave",-10,10);
         setup(interval_,"Transpose Interval","band.transposeInterval",-11,11);
         interval_.editor.setInputRestrictions(5,"-0123456789Nnone");
-        pbOctave_.setTitle("Pitch Bend Range Octave");
-        pbInterval_.setTitle("Pitch Bend Range Interval");
-        highKey_.setTitle("Download Range High");
-        lowKey_.setTitle("Download Range Low");
+        pbOctave_.setTitle(TRANS("Pitch Bend Range Octave"));
+        pbInterval_.setTitle(TRANS("Pitch Bend Range Interval"));
+        highKey_.setTitle(TRANS("Download Range High"));
+        lowKey_.setTitle(TRANS("Download Range Low"));
         for(auto* label:{&patchNumbers_,&channelName_,&priorityLevel_,&priorityValue_,&octLabel_,&intLabel_,
                         &bendOctLabel_,&bendIntLabel_,&hiLabel_,&loLabel_,&pbOctave_,&pbInterval_,&highKey_,&lowKey_}){
             label->setFont(juce::FontOptions(11));
             label->setBorderSize({0,0,0,0});
             addAndMakeVisible(*label);
         }
-        channelName_.setTitle("PChannel Name");
-        priorityLevel_.setTitle("Priority Level");
-        priorityValue_.setTitle("Priority Value");
+        channelName_.setTitle(TRANS("PChannel Name"));
+        priorityLevel_.setTitle(TRANS("Priority Level"));
+        priorityValue_.setTitle(TRANS("Priority Value"));
         addAndMakeVisible(patch);
-        patch.setTooltip("Choose a General MIDI, GS or DLS instrument");
+        patch.setTooltip(TRANS("Choose a General MIDI, GS or DLS instrument"));
         patch.paintLabel=[this](juce::Graphics& g,juce::Rectangle<int> bounds){
             g.drawText(patch.getButtonText(),bounds.reduced(5,0),juce::Justification::centredLeft);
         };
@@ -1520,12 +1501,12 @@ private:
         for(auto* label:{&channelName_,&priorityLevel_,&priorityValue_,&patchNumbers_,&pbOctave_,&pbInterval_,&highKey_,&lowKey_})
             drawProducerInsetTextFrame(g,label->getBounds(),label==&channelName_);
     }
-    ProducerCheckBox instrumentEnabled_{"Instrument"},volumeEnabled_{"Vol:"},panEnabled_{"Pan:"},
-        transposeEnabled_{"Transpose"},rangeEnabled_{"Range"},priorityEnabled_{"Priority:"},bendEnabled_{"PB Range"};
+    ProducerCheckBox instrumentEnabled_{TRANS("Instrument")},volumeEnabled_{TRANS("Vol:")},panEnabled_{TRANS("Pan:")},
+        transposeEnabled_{TRANS("Transpose")},rangeEnabled_{TRANS("Range")},priorityEnabled_{TRANS("Priority:")},bendEnabled_{"PB Range"};
     PropertyNumberField channel_,volume_,pan_,octave_,interval_;
     juce::Label patchNumbers_,channelName_,priorityLevel_,priorityValue_,pbOctave_,pbInterval_,highKey_,lowKey_;
     juce::Label octLabel_{"","Oct:"},intLabel_{"","Int:"},bendOctLabel_{"","Oct:"},bendIntLabel_{"","Int:"},
-        hiLabel_{"","Hi:"},loLabel_{"","Low:"};
+        hiLabel_{"","Hi:"},loLabel_{"",TRANS("Low:")};
 };
 class ProducerProperties::NotePanel final : public juce::Component {
 public:
@@ -1538,7 +1519,7 @@ public:
     NotePanel() {
         const juce::Font font{juce::FontOptions(11.0f)};
         const auto addLabel=[&](juce::Label& label,const char* title){
-            label.setText(title,juce::dontSendNotification);
+            label.setText(TRANS(title),juce::dontSendNotification);
             label.setFont(font);
             label.setColour(juce::Label::textColourId,juce::Colours::black);
             label.setBorderSize({});
@@ -1699,7 +1680,7 @@ public:
                    digits.isNotEmpty()&&digits.containsOnly("0123456789"))commit(i,text,0,true);
             };
         }
-        type_.setTitle("Type");
+        type_.setTitle(TRANS("Type"));
         type_.addItemList({"Sine","Logarithmic","Exponential","Instant","Linear"},1);
         type_.onChange=[this]{if(change&&type_.getSelectedId()>0)change("curve.shape",juce::String(5-type_.getSelectedId()));};
         enableReset_.onClick=[this]{if(change)change("curve.resetEnabled",enableReset_.getToggleState()?"1":"0");};
@@ -1812,7 +1793,7 @@ public:
 
 private:
     void addLabel(juce::Label& label,const char* text){
-        label.setText(text,juce::dontSendNotification);label.setFont(juce::FontOptions(11.0f));
+        label.setText(TRANS(text),juce::dontSendNotification);label.setFont(juce::FontOptions(11.0f));
         label.setBorderSize({0,0,0,0});addAndMakeVisible(label);
     }
     void paint(juce::Graphics& g) override {
@@ -1852,8 +1833,8 @@ private:
     std::array<juce::Label,4> columns_,rowLabels_;
     juce::Label startLabel_,endLabel_,resetLabel_,typeLabel_,explanation_,variationPitch_;
     ProducerListComboBox type_{11, 5};
-    ProducerCheckBox enableReset_{"Enable Reset"};
-    ProducerDialogButton flipVertical_{"Flip Vertical"},flipHorizontal_{"Flip Horizontal"};
+    ProducerCheckBox enableReset_{TRANS("Enable Reset")};
+    ProducerDialogButton flipVertical_{TRANS("Flip Vertical")},flipHorizontal_{TRANS("Flip Horizontal")};
     std::array<ProducerCheckBox,32> variationButtons_;
     bool resetPage_=false,variationPage_=false,liveEndpoints_=false;
 };
@@ -1861,8 +1842,8 @@ private:
 class ProducerProperties::SwitchPointPanel final : public juce::Component {
 public:
     SwitchPointPanel(){
-        enterChord_.setTitle("Enter Trigger only with Chord Change");
-        exitChord_.setTitle("Exit Trigger only with Chord Change");
+        enterChord_.setTitle(TRANS("Enter Trigger only with Chord Change"));
+        exitChord_.setTitle(TRANS("Exit Trigger only with Chord Change"));
         for(auto* component:std::initializer_list<juce::Component*>{
                 &enter_,&exit_,&enterChord_,&exitChord_,&group_,&description_})addAndMakeVisible(*component);
         description_.setFont(juce::FontOptions(11.0f));
@@ -1962,8 +1943,8 @@ private:
         for(std::size_t i=0;i<variations_.size();++i)
             variations_[i].setBounds(12+static_cast<int>(i%8)*cell,62+static_cast<int>(i/8)*16,cell,15);
     }
-    ProducerCheckBox enter_{"Enter"},exit_{"Exit"},enterChord_{"Trigger only with Chord Change"},
-        exitChord_{"Trigger only with Chord Change"};
+    ProducerCheckBox enter_{TRANS("Enter")},exit_{TRANS("Exit")},enterChord_{TRANS("Trigger only with Chord Change")},
+        exitChord_{TRANS("Trigger only with Chord Change")};
     juce::GroupComponent group_{"","Variations"};
     juce::Label description_{"","The selected marker(s) belongs to the following variation(s)"};
     std::array<ProducerCheckBox,32> variations_;
@@ -2028,7 +2009,7 @@ public:
     LoopPanel() {
         for(auto* box:{&repeatGroup_,&clockGroup_,&musicGroup_})addAndMakeVisible(*box);
         for(auto* button:std::initializer_list<juce::Button*>{&infinite_,&clock_,&reset_})addAndMakeVisible(*button);
-        clock_.setTitle("Clock Time Looping");
+        clock_.setTitle(TRANS("Clock Time Looping"));
         repeat_.setup(*this,"Repeat",true,true);
         repeat_.editor.setExplicitFocusOrder(1);
         infinite_.setExplicitFocusOrder(2);
@@ -2235,9 +2216,9 @@ private:
         const auto milliseconds=integer(whole,0,INT64_MAX/10000);
         return std::uint64_t(milliseconds)*10000+static_cast<unsigned>(fractional.paddedRight('0',4).getIntValue());
     }
-    ProducerGroupFrame repeatGroup_{"Repeat"},clockGroup_{"Clock Time Looping (Mils)"},musicGroup_{"Music Time Looping"};
-    ProducerCheckBox infinite_{"Infinite"},clock_;
-    ProducerDialogButton reset_{"Reset Loop to Entire Segment"};
+    ProducerGroupFrame repeatGroup_{TRANS("Repeat")},clockGroup_{TRANS("Clock Time Looping (Mils)")},musicGroup_{TRANS("Music Time Looping")};
+    ProducerCheckBox infinite_{TRANS("Infinite")},clock_;
+    ProducerDialogButton reset_{TRANS("Reset Loop to Entire Segment")};
     std::array<juce::Label,2> musicLabels_{juce::Label{"","Loop Start"},juce::Label{"","Loop End"}};
     std::array<juce::Label,2> clockLabels_{juce::Label{"","Start"},juce::Label{"","End"}};
     std::array<juce::Label,4> headings_;
@@ -2267,7 +2248,7 @@ public:
                 &measures_,&resetOrder_,&startGroup_})
             pages_[0].addAndMakeVisible(c);
         for(auto* label:{&nameLabel_,&lengthLabel_,&measures_})label->setFont(juce::FontOptions(11));
-        name_.setTitle("Motif Name");
+        name_.setTitle(TRANS("Motif Name"));
         name_.setFont(juce::FontOptions(11));
         name_.setIndents(3,1);
         name_.setColour(juce::TextEditor::textColourId,juce::Colours::black);
@@ -2318,7 +2299,7 @@ public:
                 const int focusOrder=(row==0?4:row==1?3:7)+static_cast<int>(column);
                 setupNumber(field,page,juce::String(titles[row])+" "+units[column],focusOrder);
                 field.editor.submitOnFocusLoss=false;
-                field.editor.setTooltip("Press Return to apply the position. Escape restores the saved position.");
+                field.editor.setTooltip(TRANS("Press Return to apply the position. Escape restores the saved position."));
                 field.editor.submit=[this,row,column](int delta){
                     if(updating_||!times_[row][column].editor.isEnabled())return;
                     if(!delta&&std::none_of(times_[row].begin(),times_[row].end(),[](const auto& number){
@@ -2343,7 +2324,7 @@ public:
         align_.setExplicitFocusOrder(4);
         cut_.setExplicitFocusOrder(5);
         timing_.setExplicitFocusOrder(6);
-        boundary_.setTitle("Motif Performance Boundary");
+        boundary_.setTitle(TRANS("Motif Performance Boundary"));
         boundary_.addItemList({"Immediate","Grid","Beat","Barline","End of Segment","Align to Beat","Align to Barline","Align to Segment"},1);
         boundary_.onChange=[this]{
             const auto id=boundary_.getSelectedId();
@@ -2404,7 +2385,7 @@ public:
         const bool inherit=(flags&dm::triggerDefault)!=0,aligned=(flags&dm::triggerAlign)!=0&&!inherit;
         boundaryName_.setText(pattern.name,juce::dontSendNotification);
         boundary_.setSelectedId(choice(boundaries,flags&boundaryMask),juce::dontSendNotification);
-        boundary_.setTextWhenNothingSelected("Stored boundary");
+        boundary_.setTextWhenNothingSelected(TRANS("Stored boundary"));
         boundary_.setEnabled(!inherit);
         marker_.setToggleState((flags&dm::triggerMarker)!=0,juce::dontSendNotification);
         markerFallback_.setVisible(marker_.getToggleState());
@@ -2458,19 +2439,19 @@ public:
     }
 private:
     std::array<juce::Component,3> pages_;
-    juce::Label nameLabel_{"","Motif Name:"},lengthLabel_{"","Length:"},measures_{"","Measure(s)"},
+    juce::Label nameLabel_{"",TRANS("Motif Name:")},lengthLabel_{"",TRANS("Length:")},measures_{"",TRANS("Measure(s)")},
         repeatLabel_{"","Repeats:"},boundaryName_,markerFallback_{"","If no markers, start:"};
     ProducerInsetTextEditor name_;
     ProducerDialogButton length_{"1"};
     PropertyNumberField repeats_;
-    ProducerGroupFrame startGroup_{"Start Time"},loopGroup_{"Loop Points"},boundaryGroup_{"Performance Boundary"};
-    ProducerCheckBox resetOrder_{"Reset Variation Order on Play"};
-    ProducerCheckBox infinite_{"Infinite"};
-    ProducerDialogButton resetLoop_{"Reset Loop to Entire Motif"};
+    ProducerGroupFrame startGroup_{TRANS("Start Time")},loopGroup_{TRANS("Loop Points")},boundaryGroup_{TRANS("Performance Boundary")};
+    ProducerCheckBox resetOrder_{TRANS("Reset Variation Order on Play")};
+    ProducerCheckBox infinite_{TRANS("Infinite")};
+    ProducerDialogButton resetLoop_{TRANS("Reset Loop to Entire Motif")};
     std::array<juce::Label,3> timeLabels_;
     std::array<std::array<juce::Label,4>,2> headings_;
     std::array<std::array<PropertyNumberField,4>,3> times_;
-    ProducerCheckBox marker_{"Start at next marker"},inherit_{"Use Segment's Default"};
+    ProducerCheckBox marker_{TRANS("Start at next marker")},inherit_{TRANS("Use Segment's Default")};
     ProducerClassicComboBox boundary_;
     BoundaryRadioGroup align_{"Align Options",true,{"at any Time","on any Grid","on any Beat","on any Barline"},alignExplanation};
     BoundaryRadioGroup cut_{"Cut Off",false,{"Don't Cut Off","Don't Cut Off Secondary Segs","Cut Off (Regenerate 2ndary Segs)"}};
@@ -2693,8 +2674,8 @@ public:
             label->setColour(juce::Label::outlineColourId,juce::Colour(0xff777777));
             label->setColour(juce::Label::backgroundColourId,juce::Colour(0xffeeeeee));
         }
-        root_.setTitle("Chord Root");
-        name_.setTitle("Chord Name");
+        root_.setTitle(TRANS("Chord Root"));
+        name_.setTitle(TRANS("Chord Name"));
         for(unsigned level=0;level<rows_.size();++level) {
             auto& row=rows_[level];
             addAndMakeVisible(row);
@@ -2746,7 +2727,7 @@ public:
         }
         singleGroupHint_.setJustificationType(juce::Justification::topLeft);
         addChildComponent(singleGroup_);
-        singleGroup_.setTitle("Track Group");
+        singleGroup_.setTitle(TRANS("Track Group"));
         for(int group=1;group<=32;++group)singleGroup_.addItem(juce::String(group),group);
         singleGroup_.onChange=[this]{
             const auto group=singleGroup_.getSelectedId();
@@ -2754,7 +2735,7 @@ public:
                 changeGroups(std::uint32_t{1}<<(group-1));
         };
         addChildComponent(activity_);
-        activity_.setTitle("Activity Level");
+        activity_.setTitle(TRANS("Activity Level"));
         activity_.popupStyle=ProducerListComboBox::PopupStyle::compact;
         activity_.addItemList({"High","Medium High","Medium Low","Low","Bypass Activity"},1);
         activity_.onChange=[this]{
@@ -2823,8 +2804,8 @@ public:
                 else updateKey(false);
             }
         };
-        sharps_.setTitle("Key Signature Sharps");
-        flatsChoice_.setTitle("Key Signature Flats");
+        sharps_.setTitle(TRANS("Key Signature Sharps"));
+        flatsChoice_.setTitle(TRANS("Key Signature Flats"));
         sharps_.setRadioGroupId(94);
         flatsChoice_.setRadioGroupId(94);
         sharps_.onClick=[this]{chooseSpelling(false);};
@@ -3045,13 +3026,13 @@ private:
         ProducerCheckBox{"Override Primary"},ProducerCheckBox{"Override All"},ProducerCheckBox{"Fallback"},
         ProducerCheckBox{"Controlling Segment: Override Primary"},ProducerCheckBox{"Controlling Segment: Override Notification"},
         ProducerCheckBox{"Recompose on Play"},ProducerCheckBox{"Recompose on Loop"}};
-    ProducerGroupFrame groupFrame_{"Track Group Assignment"},playbackFrame_{"Playback"},controlFrame_{"Control"},
-        composeFrame_{"Compose"},transitionFrame_{""},activityFrame_{"Activity Level"};
-    juce::Label singleGroupLabel_{"","Track Group:"},
+    ProducerGroupFrame groupFrame_{TRANS("Track Group Assignment")},playbackFrame_{TRANS("Playback")},controlFrame_{TRANS("Control")},
+        composeFrame_{TRANS("Compose")},transitionFrame_{""},activityFrame_{TRANS("Activity Level")};
+    juce::Label singleGroupLabel_{"",TRANS("Track Group:")},
         singleGroupHint_{"","(Signpost Tracks can belong to only a single Track Group at any given\ntime.)"};
     ProducerListComboBox singleGroup_{11,8};
     ProducerListComboBox activity_{11,5};
-    ProducerCheckBox transition_{"Transition: Use settings from"};
+    ProducerCheckBox transition_{TRANS("Transition: Use settings from")};
     std::array<ProducerRadioButton,3> transitionChoices_{ProducerRadioButton{"Start of Source Segment"},
         ProducerRadioButton{"Current in Source Segment"},ProducerRadioButton{"Start of Destination Segment"}};
     juce::Label rootLabel_{"","Key Root"},signatureLabel_{"","Key Signature"},units_;
@@ -3068,13 +3049,11 @@ private:
     bool parameter_=false;
     bool flats_=false;
 };
-class ProducerProperties::FilePanel final : public juce::TabbedComponent {
+class ProducerProperties::FilePanel final : public ProducerPropertyPages {
 public:
-    FilePanel() : TabbedComponent(juce::TabbedButtonBar::TabsAtTop) {
-        setTabBarDepth(24);
-        const auto background=juce::Colour(0xffeeeeee);
-        addTab("Design",background,&design_,false);
-        addTab("Runtime",background,&runtime_,false);
+    FilePanel() {
+        addPropertyPage(TRANS("Design"), design_);
+        addPropertyPage(TRANS("Runtime"), runtime_);
     }
     ~FilePanel() override { clearTabs(); }
     void update(const juce::File& design,const juce::String& runtimePath,const juce::File& runtime,bool reset){
@@ -3138,7 +3117,7 @@ public:
         }
         for(auto* label:{&playbackCaption,&sampleLengthCaption,&sampleLength,&startCaption,&lengthCaption})
             label->setFont(juce::FontOptions(11));
-        sampleLength.setTitle("Sample Length");
+        sampleLength.setTitle(TRANS("Sample Length"));
         sampleLength.setColour(juce::Label::backgroundColourId,juce::Colour(0xffdedede));
         sampleLength.setColour(juce::Label::outlineColourId,juce::Colour(0xffa0a0a0));
         phaseGroup.setup(*this,"Phase Group ID",true,true);
@@ -3165,9 +3144,9 @@ public:
             });
         };
         rootValue.editor.cancel=[this]{if(refresh)refresh();};
-        channel.setTitle("Wave Channel");
-        channel.addItem("Left (or Mono)",1);
-        channel.addItem("Right",2);
+        channel.setTitle(TRANS("Wave Channel"));
+        channel.addItem(TRANS("Left (or Mono)"),1);
+        channel.addItem(TRANS("Right"),2);
         channel.onChange=[this]{
             if(channel.getSelectedId()==1||channel.getSelectedId()==2)
                 changeLink([&](auto& link){link.channel=static_cast<std::uint32_t>(channel.getSelectedId());});
@@ -3189,9 +3168,9 @@ public:
         setupDecimal(tuningValue,"Fine Tune (semitones)",-120,120,[this](double n){
             changeSample([&](auto& sample){sample.fineTune=static_cast<std::int16_t>(std::lround(n*100));});
         });
-        attenuationSlider.setTitle("Attenuation");
+        attenuationSlider.setTitle(TRANS("Attenuation"));
         attenuationSlider.setRange(-24,96,0.01);
-        tuningSlider.setTitle("Fine Tune");
+        tuningSlider.setTitle(TRANS("Fine Tune"));
         tuningSlider.setRange(-120,120,0.01);
         for(auto* slider:{&attenuationSlider,&tuningSlider}){
             slider->setSliderStyle(juce::Slider::LinearHorizontal);
@@ -3366,21 +3345,21 @@ private:
     dm::Region defaults;
     std::size_t frames=0;
     dm::DlsSamplePlayback playback,wavePlayback;
-    ProducerGroupFrame linkFrame{""},overrideFrame{"Override Wave Settings"};
+    ProducerGroupFrame linkFrame{""},overrideFrame{TRANS("Override Wave Settings")};
     ProducerGroupFrame playbackFrame{""};
-    ProducerCheckBox phase{"Phase Group ID"},master{"Master"},multichannel{"Multichannel"},
-        attenuation{"Attenuation"},tuning{"Fine Tune"},root{"Root Note"};
+    ProducerCheckBox phase{TRANS("Phase Group ID")},master{TRANS("Master")},multichannel{TRANS("Multichannel")},
+        attenuation{TRANS("Attenuation")},tuning{TRANS("Fine Tune")},root{TRANS("Root Note")};
     PropertyNumberField phaseGroup,rootValue;
     PropertyNumberField loopStart,loopLength;
-    ProducerCheckBox playbackOverride{"Override Wave Settings"},truncation{"Allow Sample Truncation"},
-        compression{"Allow Sample Compression"},loop{"Loop"};
-    ProducerRadioButton forward{"Forward"},loopAndRelease{"Loop and Release"};
+    ProducerCheckBox playbackOverride{TRANS("Override Wave Settings")},truncation{TRANS("Allow Sample Truncation")},
+        compression{TRANS("Allow Sample Compression")},loop{TRANS("Loop")};
+    ProducerRadioButton forward{TRANS("Forward")},loopAndRelease{TRANS("Loop and Release")};
     ProducerClassicComboBox channel;
     DlsSliderLook sliderLook;
     juce::Slider attenuationSlider,tuningSlider;
     ProducerInsetTextEditor attenuationValue,tuningValue;
-    juce::Label db{{},"dB"},semitones{{},"S/Tones"},playbackCaption{{},"Play Back:"},
-        sampleLengthCaption{{},"Sample Length:"},sampleLength,startCaption{{},"Start:"},lengthCaption{{},"Length:"};
+    juce::Label db{{},"dB"},semitones{{},"S/Tones"},playbackCaption{{},TRANS("Play Back:")},
+        sampleLengthCaption{{},TRANS("Sample Length:")},sampleLength,startCaption{{},TRANS("Start:")},lengthCaption{{},TRANS("Length:")};
 };
 
 class ProducerProperties::DlsWavePanel final : public juce::Component {
@@ -3403,7 +3382,7 @@ public:
         }
         addChildComponent(selectionLabel);
         selectionLabel.setFont(juce::FontOptions(12));
-        selectionLabel.setText("Selection",juce::dontSendNotification);
+        selectionLabel.setText(TRANS("Selection"),juce::dontSendNotification);
         selectionStart.setup(*this,"Selection Start",true,true);
         selectionEnd.setup(*this,"Selection End",true,true);
         selectionLength.setup(*this,"Selection Length",true,true);
@@ -3478,14 +3457,14 @@ public:
         forward.moveSelection=[this](int){release.triggerClick();release.grabKeyboardFocus();};
         release.moveSelection=[this](int){forward.triggerClick();forward.grabKeyboardFocus();};
         addChildComponent(lockLength);
-        lockLength.setTitle("Lock Loop Length");
+        lockLength.setTitle(TRANS("Lock Loop Length"));
         lockLength.onClick=[this]{
             if(!waveEditor)return;
             waveEditor->setLoopLengthLocked(lockLength.getToggleState());
             showLoopRange(sample,false,true,true);
         };
         addChildComponent(lockSelectionLength);
-        lockSelectionLength.setTitle("Lock Selection Length");
+        lockSelectionLength.setTitle(TRANS("Lock Selection Length"));
         lockSelectionLength.onClick=[this]{
             if(!waveEditor)return;
             waveEditor->setSelectionLengthLocked(lockSelectionLength.getToggleState());
@@ -3595,18 +3574,18 @@ private:
     PropertyNumberField attenuation,tuning;
     DlsSliderLook sliderLook;
     juce::Slider attenuationSlider,tuningSlider;
-    juce::Label attenuationLabel{{},"Attenuation"},tuningLabel{{},"Fine Tune"},db{{},"dB"},semitones{{},"S/Tones"};
+    juce::Label attenuationLabel{{},TRANS("Attenuation")},tuningLabel{{},TRANS("Fine Tune")},db{{},"dB"},semitones{{},"S/Tones"};
     PropertyNumberField root,start,end,length;
     PropertyNumberField selectionStart,selectionEnd,selectionLength;
     juce::Label selectionLabel;
     WaveEditor::Selection selection{};
     juce::Component::SafePointer<WaveEditor> waveEditor;
-    juce::Label rootLabel{{},"Root Note"},sampleLength,startLabel{{},"Start"},endLabel{{},"End"},lengthLabel{{},"Length"};
-    ProducerCheckBox loop{"Loop"};
-    ProducerCheckBox lockLength{"Lock"};
-    ProducerCheckBox lockSelectionLength{"Lock"};
-    ProducerCheckBox allowTruncation{"Allow Sample Truncation"},allowCompression{"Allow Sample Compression"};
-    ProducerRadioButton forward{"Forward"},release{"Loop and Release"};
+    juce::Label rootLabel{{},TRANS("Root Note")},sampleLength,startLabel{{},TRANS("Start")},endLabel{{},TRANS("End")},lengthLabel{{},TRANS("Length")};
+    ProducerCheckBox loop{TRANS("Loop")};
+    ProducerCheckBox lockLength{TRANS("Lock")};
+    ProducerCheckBox lockSelectionLength{TRANS("Lock")};
+    ProducerCheckBox allowTruncation{TRANS("Allow Sample Truncation")},allowCompression{TRANS("Allow Sample Compression")};
+    ProducerRadioButton forward{TRANS("Forward")},release{TRANS("Loop and Release")};
     void setSampleOption(std::uint32_t flag,bool allowed){
         if(editOptions)editOptions(sample,allowed?sampleOptions&~flag:sampleOptions|flag);
     }
@@ -3689,13 +3668,13 @@ public:
             field->setFont(juce::FontOptions(12));
             field->setColour(juce::TextEditor::backgroundColourId,segmentPageColour);
         }
-        rate.setTitle("Sample Rate");
-        bits.setTitle("Sample Size");
-        length.setTitle("Length");
+        rate.setTitle(TRANS("Sample Rate"));
+        bits.setTitle(TRANS("Sample Size"));
+        length.setTitle(TRANS("Length"));
         addAndMakeVisible(guid);
     }
     std::function<void(dm::DlsWaveInfoField,const std::string&)> edit;
-    ProducerDialogButton guid{"Edit GUID"};
+    ProducerDialogButton guid{TRANS("Edit GUID")};
     void update(const producer::formats::Chunk& wave,const dm::PcmInfo& pcm,bool preserve){
         for(std::size_t i=0;i<editors.size();++i){
             values[i]=juce::String::fromUTF8(dm::dlsWaveInfo(wave,static_cast<dm::DlsWaveInfoField>(i)).c_str());
@@ -3721,7 +3700,7 @@ private:
     std::array<juce::Label,4> labels;
     std::array<ProducerInsetTextEditor,4> editors;
     std::array<juce::String,4> values;
-    juce::Label rateLabel{{},"Sample Rate:"},bitsLabel{{},"Sample Size:"},lengthLabel{{},"Length:"};
+    juce::Label rateLabel{{},TRANS("Sample Rate:")},bitsLabel{{},TRANS("Sample Size:")},lengthLabel{{},TRANS("Length:")};
     ProducerInsetTextEditor rate,bits,length;
     void apply(std::size_t index){
         const auto value=editors[index].getText();
@@ -3739,15 +3718,15 @@ public:
             &streaming,&noPreroll,&type,&attributes,&size,&ratio,&aheadFrames})
             addAndMakeVisible(item);
         type.addItem("CCITT A-Law",1);
-        attributes.addItem("No valid compression",1);
+        attributes.addItem(TRANS("No valid compression"),1);
         type.setSelectedId(1,juce::dontSendNotification);
         attributes.setSelectedId(1,juce::dontSendNotification);
-        type.setTitle("Type");
-        attributes.setTitle("Attributes");
+        type.setTitle(TRANS("Type"));
+        attributes.setTitle(TRANS("Attributes"));
         for(auto* control:std::initializer_list<juce::Component*>{&compressed,&type,&attributes,&startLabel,
             &startUnits,&streaming,&noPreroll,&aheadLabel,&aheadUnits,&aheadFrames})
             control->setEnabled(false);
-        compressed.setTooltip("No authoring codec available for this Wave.");
+        compressed.setTooltip(TRANS("No authoring codec available for this Wave."));
         start.setup(*this,"Decompressed Start",true,true);
         ahead.setup(*this,"Read Ahead (ms)",true,true);
         start.editor.insetFrame=true;
@@ -3780,9 +3759,9 @@ public:
             value->setColour(juce::Label::backgroundColourId,juce::Colour(0xffe5e5e5));
             value->setColour(juce::Label::outlineColourId,juce::Colour(0xffa0a0a0));
         }
-        size.setTitle("File Size");
-        ratio.setTitle("Compression Ratio");
-        aheadFrames.setTitle("Read Ahead samples");
+        size.setTitle(TRANS("File Size"));
+        ratio.setTitle(TRANS("Compression Ratio"));
+        aheadFrames.setTitle(TRANS("Read Ahead samples"));
     }
     std::function<void(const dm::WaveStreaming&)> edit;
     void update(const dm::PcmInfo& pcm,const dm::WaveStreaming& options,bool standalone,bool editable,bool preserve){
@@ -3827,12 +3806,12 @@ private:
     dm::WaveStreaming settings;
     bool canStream=false;
     ProducerGroupFrame compressionFrame{""},streamingFrame{""};
-    ProducerCheckBox compressed{"Compressed"},streaming{"Streaming"},noPreroll{"Don't pre-roll"};
+    ProducerCheckBox compressed{TRANS("Compressed")},streaming{TRANS("Streaming")},noPreroll{TRANS("Don't pre-roll")};
     ProducerClassicComboBox type,attributes;
     PropertyNumberField start,ahead;
-    juce::Label typeLabel{{},"Type:"},attributesLabel{{},"Attributes:"},sizeLabel{{},"File Size"},
-        ratioLabel{{},"Compression Ratio"},startLabel{{},"Decompressed Start:"},aheadLabel{{},"Read Ahead:"},
-        startUnits{{},"samples"},aheadUnits{{},"ms"},size,ratio,aheadFrames;
+    juce::Label typeLabel{{},TRANS("Type:")},attributesLabel{{},TRANS("Attributes:")},sizeLabel{{},TRANS("File Size")},
+        ratioLabel{{},TRANS("Compression Ratio")},startLabel{{},TRANS("Decompressed Start:")},aheadLabel{{},TRANS("Read Ahead:")},
+        startUnits{{},TRANS("samples")},aheadUnits{{},"ms"},size,ratio,aheadFrames;
 };
 
 namespace {
@@ -3881,7 +3860,7 @@ public:
             label->setBorderSize({});
         }
         groupHint_.setJustificationType(juce::Justification::topLeft);
-        group_.setTitle("Track Group");
+        group_.setTitle(TRANS("Track Group"));
         for(int i=1;i<=32;++i)group_.addItem(juce::String(i),i);
         group_.onChange=[this]{
             const auto id=group_.getSelectedId();
@@ -3894,7 +3873,7 @@ public:
             addChildComponent(check);
         }
         checks_[4].setEnabled(false);
-        checks_[4].setTooltip("The design-only track field has not been identified in the original files.");
+        checks_[4].setTooltip(TRANS("The design-only track field has not been identified in the original files."));
         checks_[10].setEnabled(false);
         checks_[11].setEnabled(false);
         transition_.setEnabled(false);
@@ -3904,7 +3883,7 @@ public:
         }
         details_.onClick=[this]{if(openPart)openPart();};
         partLength_.onClick=[this]{if(openPartLength)openPartLength();};
-        name_.setTitle("Pattern Name");
+        name_.setTitle(TRANS("Pattern Name"));
         name_.setExplicitFocusOrder(1);
         name_.onReturnKey=[this]{commitName();};
         name_.onFocusLost=[this]{
@@ -3930,8 +3909,8 @@ public:
         };
         partChannel_.setup(*this,"PChannel",true,true);
         partChannel_.editor.insetFrame=true;
-        partName_.setTitle("Part Name");
-        channelName_.setTitle("PChannel Name");
+        partName_.setTitle(TRANS("Part Name"));
+        channelName_.setTitle(TRANS("PChannel Name"));
         for(auto* field:std::initializer_list<juce::TextEditor*>{&name_,&partName_,&partChannel_.editor,&channelName_}){
             field->setFont(juce::FontOptions(11.0f));
             field->setIndents(3,1);
@@ -3960,22 +3939,22 @@ public:
             field.editor.cancel=[&field]{field.editor.setText(field.saved,false);};
             field.editor.submit=[this,upper](int delta){submitInversionBoundary(upper,delta);};
         }
-        lock_.setTitle("Variation Lock ID");
+        lock_.setTitle(TRANS("Variation Lock ID"));
         lock_.setExplicitFocusOrder(7);
         lock_.onChange=[this]{applyVariationChoice(lock_,VariationField::lock);};
-        play_.setTitle("Variation Play Order");
+        play_.setTitle(TRANS("Variation Play Order"));
         play_.setExplicitFocusOrder(8);
-        for(const auto& [mode,label]:playChoices_)play_.addItem(label,static_cast<int>(mode)+1);
+        for(const auto& [mode,label]:playChoices_)play_.addItem(TRANS(label),static_cast<int>(mode)+1);
         play_.onChange=[this]{applyVariationChoice(play_,VariationField::play);};
-        defaultMode_.setTitle("Default Play Mode");
+        defaultMode_.setTitle(TRANS("Default Play Mode"));
         defaultMode_.setExplicitFocusOrder(11);
-        for(const auto& [mode,label]:defaultModeChoices_)defaultMode_.addItem(label,static_cast<int>(mode)+1);
+        for(const auto& [mode,label]:defaultModeChoices_)defaultMode_.addItem(TRANS(label),static_cast<int>(mode)+1);
         defaultMode_.onChange=[this]{
             const auto id=defaultMode_.getSelectedId();
             if(partState_&&defaultMode_.isShowing()&&id>0&&id!=partState_->defaultMode+1&&changeDefaultMode)
                 changeDefaultMode(static_cast<std::uint8_t>(id-1));
         };
-        chordLevel_.setTitle("Chord Level");
+        chordLevel_.setTitle(TRANS("Chord Level"));
         chordLevel_.setExplicitFocusOrder(12);
         for(int level=4;level>0;--level)chordLevel_.addItem("Chord Level "+juce::String(level),level);
         chordLevel_.onChange=[this]{
@@ -4073,11 +4052,13 @@ public:
             savedName_=juce::String(pattern->name);
             if(!preserveFocusedText||!name_.hasKeyboardFocus(false))name_.setText(savedName_,false);
             length_.setButtonText(juce::String(pattern->settings.measures));
-            length_.setTitle("Pattern Length: "+length_.getButtonText()+" measures");
+            length_.setTitle(TRANS("Pattern Length: %s measures").replaceFirstOccurrenceOf("%s",length_.getButtonText()));
             patternMeter_=pattern->settings.meter;
             const auto meterText=juce::String(patternMeter_.beats)+"/"+juce::String(patternMeter_.denominator);
             meter_.setButtonText(meterText);
-            meter_.setTitle("Pattern Time Signature and Grid: "+meterText+", "+juce::String(patternMeter_.grids)+" grids per beat");
+            meter_.setTitle(TRANS("Pattern Time Signature and Grid: %s, %s grids per beat")
+                .replaceFirstOccurrenceOf("%s",meterText)
+                .replaceFirstOccurrenceOf("%s",juce::String(patternMeter_.grids)));
             meter_.repaint();
             resetOrder_.setToggleState(pattern->resetVariationOnPlay,juce::dontSendNotification);
         }
@@ -4102,16 +4083,17 @@ public:
             automaticInversion_.setToggleState(state.inversion.automatic,juce::dontSendNotification);
             inversionLow_.show(inversionPitchName(state.inversion.range.low),!state.inversion.automatic,preserveFocusedText);
             inversionHigh_.show(inversionPitchName(state.inversion.range.high),!state.inversion.automatic,preserveFocusedText);
-            partTiming_.setText("Time Sig:  "+juce::String(state.meter.beats)+"/"+juce::String(state.meter.denominator),
-                                juce::dontSendNotification);
-            const auto length="Length: "+juce::String(state.measures)+" Bar(s)";
+            const auto signature=juce::String(state.meter.beats)+"/"+juce::String(state.meter.denominator);
+            partTiming_.setText(TRANS("Time Sig:  %s").replaceFirstOccurrenceOf("%s",signature),juce::dontSendNotification);
+            const auto length=TRANS("Length: %s Bar(s)").replaceFirstOccurrenceOf("%s",juce::String(state.measures));
             partLength_.setButtonText(length);
             partLength_.setTitle(length);
-            partLength_.setTooltip("Pickup "+juce::String(state.extraBars.pickup?1:0)+
-                ", Extension "+juce::String(state.extraBars.extension)+" Bars");
+            partLength_.setTooltip(TRANS("Pickup %s, Extension %s Bars")
+                .replaceFirstOccurrenceOf("%s",juce::String(state.extraBars.pickup?1:0))
+                .replaceFirstOccurrenceOf("%s",juce::String(state.extraBars.extension)));
             if(lockChoicesChanged){
                 lock_.clear(juce::dontSendNotification);
-                lock_.addItem("None",1);
+                lock_.addItem(TRANS("None"),1);
                 bool offeredNewLock=false;
                 for(std::size_t id=1;id<state.usedLocks.size();++id){
                     if(state.usedLocks[id])lock_.addItem(juce::String(static_cast<unsigned>(id)),static_cast<int>(id)+1);
@@ -4132,9 +4114,9 @@ public:
                 chordLevel_.clear(juce::dontSendNotification);
                 chordLevel_.setTitle(fixed?"Fixed reference":"Chord Level");
                 if(fixed){
-                    chordLevel_.addItem("Absolute",1);
-                    chordLevel_.addItem("to Key",2);
-                    chordLevel_.addItem("to Chord Root",3);
+                    chordLevel_.addItem(TRANS("Absolute"),1);
+                    chordLevel_.addItem(TRANS("to Key"),2);
+                    chordLevel_.addItem(TRANS("to Chord Root"),3);
                 }else for(int level=4;level>0;--level)chordLevel_.addItem("Chord Level "+juce::String(level),level);
                 fixedReferenceList_=fixed;
             }
@@ -4249,9 +4231,9 @@ private:
     }
     static constexpr std::array flags_{dm::trackPlayEnabled,dm::trackControlEnabled,dm::trackNotificationEnabled,
         0x40u,0u,0x02u,0x01u,0x04u,0x10000u,0x20000u,0x80u,0x100u};
-    ProducerGroupFrame groupFrame_{"Track Group Assignment"},playbackFrame_{"Playback"},controlFrame_{"Control"},
-        composeFrame_{"Compose"},transitionFrame_{""};
-    juce::Label groupLabel_{"","Track Group:"},groupHint_{"","(Pattern Tracks can belong to only a\nsingle Track Group at any given time.)"},summary_;
+    ProducerGroupFrame groupFrame_{TRANS("Track Group Assignment")},playbackFrame_{TRANS("Playback")},controlFrame_{TRANS("Control")},
+        composeFrame_{TRANS("Compose")},transitionFrame_{""};
+    juce::Label groupLabel_{"",TRANS("Track Group:")},groupHint_{"",TRANS("(Pattern Tracks can belong to only a\nsingle Track Group at any given time.)")},summary_;
     ProducerClassicComboBox group_{14};
     std::array<ProducerCheckBox,12> checks_{
         ProducerCheckBox{"Enable Play"},ProducerCheckBox{"Enable Control"},ProducerCheckBox{"Send Notifications"},
@@ -4259,24 +4241,24 @@ private:
         ProducerCheckBox{"Override Primary"},ProducerCheckBox{"Override All"},ProducerCheckBox{"Fallback"},
         ProducerCheckBox{"Controlling Segment: Override Primary"},ProducerCheckBox{"Controlling Segment: Override Notification"},
         ProducerCheckBox{"Recompose on Play"},ProducerCheckBox{"Recompose on Loop"}};
-    ProducerCheckBox transition_{"Transition: Use settings from"};
+    ProducerCheckBox transition_{TRANS("Transition: Use settings from")};
     std::array<ProducerRadioButton,3> transitionChoices_{ProducerRadioButton{"Start of Source Segment"},
         ProducerRadioButton{"Current in Source Segment"},ProducerRadioButton{"Start of Destination Segment"}};
-    ProducerDialogButton details_{"Part Settings..."};
-    juce::Label nameLabel_{"","Pattern Name:"},lengthLabel_{"","Length:"},measures_{"","Measure(s)"},
+    ProducerDialogButton details_{TRANS("Part Settings...")};
+    juce::Label nameLabel_{"",TRANS("Pattern Name:")},lengthLabel_{"",TRANS("Length:")},measures_{"",TRANS("Measure(s)")},
         meterLabel_{"","Time Signature and Grid:"};
-    juce::Label partNameLabel_{"","Name:"},channelLabel_{"","PChannel:"},partTiming_;
-    ProducerDialogButton partLength_{"Length"};
-    ProducerGroupFrame inversionFrame_{"Inversion Boundaries"};
-    ProducerCheckBox automaticInversion_{"Set automatically based on existing notes"};
-    juce::Label lowLabel_{"","Low:"},highLabel_{"","High:"};
+    juce::Label partNameLabel_{"",TRANS("Name:")},channelLabel_{"","PChannel:"},partTiming_;
+    ProducerDialogButton partLength_{TRANS("Length")};
+    ProducerGroupFrame inversionFrame_{TRANS("Inversion Boundaries")};
+    ProducerCheckBox automaticInversion_{TRANS("Set automatically based on existing notes")};
+    juce::Label lowLabel_{"",TRANS("Low:")},highLabel_{"",TRANS("High:")};
     PropertyNumberField inversionLow_,inversionHigh_;
-    ProducerGroupFrame variationFrame_{"Variations"};
-    juce::Label lockLabel_{"","Lock ID:"},playLabel_{"","Play:"};
+    ProducerGroupFrame variationFrame_{TRANS("Variations")};
+    juce::Label lockLabel_{"",TRANS("Lock ID:")},playLabel_{"",TRANS("Play:")};
     ProducerListComboBox lock_{11,10},play_{11,5};
-    ProducerGroupFrame defaultModeFrame_{"Default Play Mode"};
-    ProducerGroupFrame noteColourFrame_{"Note Color"};
-    ProducerDialogButton unselectedColour_{"Unselected..."},selectedColour_{"Selected..."};
+    ProducerGroupFrame defaultModeFrame_{TRANS("Default Play Mode")};
+    ProducerGroupFrame noteColourFrame_{TRANS("Note Color")};
+    ProducerDialogButton unselectedColour_{TRANS("Unselected...")},selectedColour_{TRANS("Selected...")};
     ProducerListComboBox defaultMode_{11,7},chordLevel_{11,4};
     bool fixedReferenceList_=false;
     static constexpr std::array<std::pair<std::uint8_t,const char*>,7> defaultModeChoices_{{
@@ -4293,7 +4275,7 @@ private:
     PropertyNumberField partChannel_;
     std::optional<PartState> partState_;
     ProducerDialogButton length_{"16"},meter_{"4/4"};
-    ProducerCheckBox resetOrder_{"Reset Variation Order on Play"};
+    ProducerCheckBox resetOrder_{TRANS("Reset Variation Order on Play")};
     juce::String savedName_;
     dm::StyleMeter patternMeter_;
 };
@@ -4311,7 +4293,7 @@ public:
         seed_.setBounds(38,33,113,17);
         ok_.setBounds(227,9,88,21);
         cancel_.setBounds(227,48,88,21);
-        seed_.setTitle("Variation Seed");
+        seed_.setTitle(TRANS("Variation Seed"));
         seed_.setFont(juce::FontOptions(11));
         seed_.setIndents(3,1);
         seed_.setColour(juce::TextEditor::textColourId,juce::Colours::black);
@@ -4383,9 +4365,9 @@ private:
     }
     void closeButtonPressed() override {exitModalState(0);}
     juce::Component body_;
-    ProducerGroupFrame group_{"Variation Seed"};
+    ProducerGroupFrame group_{TRANS("Variation Seed")};
     SeedEditor seed_;
-    ProducerDialogButton ok_{"OK"},cancel_{"Cancel"};
+    ProducerDialogButton ok_{"OK"},cancel_{TRANS("Cancel")};
 };
 
 class ProducerProperties::ParameterCurvePanel final : public juce::Component {
@@ -4418,14 +4400,14 @@ public:
             };
             field.editor.cancel=[this]{if(cancel)cancel();};
         }
-        type_.setTitle("Type");
+        type_.setTitle(TRANS("Type"));
         type_.focusedValueBackground=juce::Colour(0xff0078d7);
         type_.popupSelectionBackground=type_.focusedValueBackground;
-        type_.addItem("Sine",static_cast<int>(music::ParameterShape::sine));
-        type_.addItem("Logarithmic",static_cast<int>(music::ParameterShape::inverseSquare));
-        type_.addItem("Exponential",static_cast<int>(music::ParameterShape::square));
-        type_.addItem("Instant",static_cast<int>(music::ParameterShape::jump));
-        type_.addItem("Linear",static_cast<int>(music::ParameterShape::linear));
+        type_.addItem(TRANS("Sine"),static_cast<int>(music::ParameterShape::sine));
+        type_.addItem(TRANS("Logarithmic"),static_cast<int>(music::ParameterShape::inverseSquare));
+        type_.addItem(TRANS("Exponential"),static_cast<int>(music::ParameterShape::square));
+        type_.addItem(TRANS("Instant"),static_cast<int>(music::ParameterShape::jump));
+        type_.addItem(TRANS("Linear"),static_cast<int>(music::ParameterShape::linear));
         type_.onChange=[this]{if(change&&type_.getSelectedId()>0)change("param.shape",type_.getSelectedId());};
         current_.onClick=[this]{if(change)change("param.flags",current_.getToggleState()?1:0);};
         neutral_.onClick=[this]{if(change)change("param.flags",neutral_.getToggleState()?2:0);};
@@ -4550,7 +4532,7 @@ private:
         }
     }
     void addLabel(juce::Label& label,const char* title){
-        label.setText(title,juce::dontSendNotification);
+        label.setText(TRANS(title),juce::dontSendNotification);
         label.setFont(juce::FontOptions(11));
         label.setBorderSize({});
         addAndMakeVisible(label);
@@ -4584,8 +4566,8 @@ private:
     juce::Label fromLabel_,toLabel_,typeLabel_;
     std::array<PropertyNumberField,endValue+1> fields_;
     ProducerListComboBox type_{11,5};
-    ProducerDialogButton flipVertical_{"Flip Vertical"},flipHorizontal_{"Flip Horizontal"};
-    ProducerCheckBox current_{"Start From Current"},neutral_{"Neutral Value"};
+    ProducerDialogButton flipVertical_{TRANS("Flip Vertical")},flipHorizontal_{TRANS("Flip Horizontal")};
+    ProducerCheckBox current_{TRANS("Start From Current")},neutral_{TRANS("Neutral Value")};
     std::optional<ClockEndDisplay> clockEnd_;
     bool clock_=false,referenceMilliseconds_=false;
 };
@@ -4599,7 +4581,7 @@ public:
             label->setBorderSize({});
             label->setInterceptsMouseClicks(false,false);
         }
-        object_.setTitle("Object");
+        object_.setTitle(TRANS("Object"));
         channel_.setTitle("PChannels");
         object_.setBorderSize({0,2,0,2});
         channel_.setBorderSize({0,2,0,2});
@@ -4627,7 +4609,7 @@ private:
         drawProducerInsetTextFrame(g,channel_.getBounds(),false);
     }
 
-    juce::Label objectLabel_{"","Object:"},channelLabel_{"","PChannels:"},object_,channel_;
+    juce::Label objectLabel_{"",TRANS("Object:")},channelLabel_{"","PChannels:"},object_,channel_;
 };
 
 class ProducerProperties::GroovePanel final : public juce::Component, private juce::ListBoxModel, private juce::KeyListener {
@@ -4660,7 +4642,7 @@ public:
     GroovePanel(){
         for(auto* component:std::initializer_list<juce::Component*>{&embellishment_,&level_,&repeatGroup_,&list_,
                 &customLabel_,&rangeLabel_,&noGroove_,&repeatHint_,&repeat_})addAndMakeVisible(*component);
-        list_.setTitle("Embellishment");
+        list_.setTitle(TRANS("Embellishment"));
         list_.setRowHeight(11);
         list_.setOutlineThickness(2);
         list_.setColour(juce::ListBox::outlineColourId,juce::Colours::white);
@@ -4672,12 +4654,12 @@ public:
             label->setBorderSize({0,0,0,0});
         }
         customLabel_.setEnabled(false);
-        noGroove_.setTitle("No Groove Level");
+        noGroove_.setTitle(TRANS("No Groove Level"));
         noGroove_.onClick=[this]{commit("command.noGroove",noGroove_.getToggleState()?"1":"0");};
-        repeat_.setTitle("Repeat Pattern");
+        repeat_.setTitle(TRANS("Repeat Pattern"));
         repeat_.popupStyle=ProducerListComboBox::PopupStyle::compact;
         repeat_.focusedValueBackground=juce::Colour(selectionBackground);
-        for(const auto repeat:{0,1,2,3,5,4})repeat_.addItem(repeatNames[repeat],repeat+1);
+        for(const auto repeat:{0,1,2,3,5,4})repeat_.addItem(TRANS(repeatNames[repeat]),repeat+1);
         repeat_.onChange=[this]{
             const auto selected=repeat_.getSelectedId();
             if(selected>0)commit("command.repeat",juce::String(selected-1));
@@ -4734,7 +4716,9 @@ private:
     juce::String getNameForRow(int row) override {
         if(row<0||row>=getNumRows())return {};
         if(row==static_cast<int>(names.size()))return "Preserved: "+juce::String(*unknownCommand_);
-        return names[static_cast<std::size_t>(row)];
+        if(commands[static_cast<std::size_t>(row)]==static_cast<int>(dm::StyleCommand::end))
+            return juce::translate("Ending","End");
+        return TRANS(names[static_cast<std::size_t>(row)]);
     }
     void paintListBoxItem(int row,juce::Graphics& g,int width,int height,bool selected) override {
         g.fillAll(selected?juce::Colour(selectionBackground):juce::Colours::white);
@@ -4786,12 +4770,12 @@ private:
     void commit(const char* field,const juce::String& value){
         if(!syncing_&&isShowing()&&change)change(field,value);
     }
-    ProducerGroupFrame embellishment_{"Embellishment"},level_{"Groove Level"},repeatGroup_{"Repeat Pattern"};
+    ProducerGroupFrame embellishment_{TRANS("Embellishment")},level_{TRANS("Groove Level")},repeatGroup_{TRANS("Repeat Pattern")};
     std::optional<int> unknownCommand_;
-    ProducerChoiceList list_{"Embellishment",this};
-    juce::Label customLabel_{"","Custom Embellishment:"},rangeLabel_{"","+/-:"},
-        repeatHint_{"","(If multiple patterns at this groove)"};
-    ProducerCheckBox noGroove_{"None"};
+    ProducerChoiceList list_{TRANS("Embellishment"),this};
+    juce::Label customLabel_{"",TRANS("Custom Embellishment:")},rangeLabel_{"","+/-:"},
+        repeatHint_{"",TRANS("(If multiple patterns at this groove)")};
+    ProducerCheckBox noGroove_{TRANS("None")};
     ProducerListComboBox repeat_{11,6};
     Number groove_,range_,custom_;
     int selected_=noneRow;
@@ -5064,7 +5048,7 @@ ProducerProperties::ProducerProperties() : tabs_(std::make_unique<Tabs>()),
     chordMapLabel_.setFont(juce::FontOptions(11));
     chordMapLabel_.setBorderSize({});
     content_.addChildComponent(chordMapSource_);
-    chordMapSource_.setTitle("Chordmap");
+    chordMapSource_.setTitle(TRANS("Chordmap"));
     chordMapSource_.emptyPopupHeight=79;
     chordMapSource_.keepSelectionOnEscape=true;
     chordMapSource_.onChange=[this]{
@@ -5102,7 +5086,7 @@ ProducerProperties::ProducerProperties() : tabs_(std::make_unique<Tabs>()),
     content_.addChildComponent(styleMeasure_);
     styleMeasure_.setFont(juce::FontOptions(11));
     styleMeasure_.setColour(juce::TextEditor::textColourId,juce::Colours::black);
-    styleMeasure_.setTitle("Measure");
+    styleMeasure_.setTitle(TRANS("Measure"));
     styleMeasure_.setIndents(3,1);
     styleMeasure_.setBounds(88,30,58,16);
     styleMeasure_.setSelectAllWhenFocused(true);
@@ -5120,8 +5104,8 @@ ProducerProperties::ProducerProperties() : tabs_(std::make_unique<Tabs>()),
         spin->setWantsKeyboardFocus(false);
         spin->setMouseClickGrabsKeyboardFocus(false);
     }
-    styleMeasureUp_.setTitle("Increase Style Measure");
-    styleMeasureDown_.setTitle("Decrease Style Measure");
+    styleMeasureUp_.setTitle(TRANS("Increase Style Measure"));
+    styleMeasureDown_.setTitle(TRANS("Decrease Style Measure"));
     styleMeasureUp_.setBounds(130,30,16,8);
     styleMeasureDown_.setBounds(130,38,16,8);
     const auto stepStyleMeasure=[this](int step){
@@ -5140,7 +5124,7 @@ ProducerProperties::ProducerProperties() : tabs_(std::make_unique<Tabs>()),
     styleMeasureDown_.onClick=[stepStyleMeasure]{stepStyleMeasure(-1);};
     content_.addChildComponent(signpostGroup_);
     content_.addChildComponent(signpostCadence_);
-    signpostGroup_.setTitle("Signpost Group");
+    signpostGroup_.setTitle(TRANS("Signpost Group"));
     signpostGroup_.popupStyle=ProducerListComboBox::PopupStyle::compact;
     for(unsigned i=0;i<15;++i){
         const auto group=std::uint32_t{1}<<((i+8)%15);
@@ -5172,7 +5156,7 @@ ProducerProperties::ProducerProperties() : tabs_(std::make_unique<Tabs>()),
         label->setFont(juce::FontOptions(11));
         label->setBorderSize({});
     }
-    singleTrackGroupChoice_.setTitle("Track Group");
+    singleTrackGroupChoice_.setTitle(TRANS("Track Group"));
     for(int group=1;group<=32;++group)singleTrackGroupChoice_.addItem(juce::String(group),group);
     singleTrackGroupChoice_.onChange=[this]{
         const auto group=singleTrackGroupChoice_.getSelectedId();
@@ -5246,7 +5230,7 @@ ProducerProperties::ProducerProperties() : tabs_(std::make_unique<Tabs>()),
     content_.addChildComponent(scriptLanguageLabel_);
     content_.addChildComponent(scriptLanguage_);
     scriptLanguageLabel_.setFont(juce::FontOptions(12));
-    scriptLanguage_.setTitle("Language");
+    scriptLanguage_.setTitle(TRANS("Language"));
     scriptLanguage_.addItem("AudioVBScript",1);
     scriptLanguage_.addItem("VBScript",2);
     scriptLanguage_.applySelectionWhileOpen=true;
@@ -5267,7 +5251,7 @@ ProducerProperties::ProducerProperties() : tabs_(std::make_unique<Tabs>()),
     };
     scriptLoadAll_.onClick=[this,toggleScriptFlag]{toggleScriptFlag("script.load",scriptLoadAll_);};
     scriptDownloadAll_.onClick=[this,toggleScriptFlag]{toggleScriptFlag("script.download",scriptDownloadAll_);};
-    versionLabel_.setText("Version",juce::dontSendNotification);
+    versionLabel_.setText(TRANS("Version"),juce::dontSendNotification);
     versionLabel_.setFont(juce::FontOptions(12));
     content_.addChildComponent(editGuid_);
     editGuid_.onClick=[this]{showGuidDialog();};
@@ -5337,7 +5321,7 @@ ProducerProperties::ProducerProperties() : tabs_(std::make_unique<Tabs>()),
     };
     motifPanel_->failure=[this](const auto& message){if(failure)failure(message);};
     content_.addChildComponent(lengthLabel_);
-    lengthLabel_.setText("Length",juce::dontSendNotification);
+    lengthLabel_.setText(TRANS("Length"),juce::dontSendNotification);
     lengthLabel_.setFont(juce::FontOptions(12));
     content_.addChildComponent(lengthButton_);
     lengthButton_.onClick=[this]{showLengthDialog();};
@@ -5353,17 +5337,17 @@ ProducerProperties::ProducerProperties() : tabs_(std::make_unique<Tabs>()),
         field->setWantsKeyboardFocus(false);
         content_.addChildComponent(*field);
     }
-    partName_.setTitle("Name");
+    partName_.setTitle(TRANS("Name"));
     partChannel_.setTitle("PChannel");
     content_.addChildComponent(extraBarsGroup_);
     content_.addChildComponent(changeExtraBars_);
-    changeExtraBars_.setTitle("Change Extra Bars");
+    changeExtraBars_.setTitle(TRANS("Change Extra Bars"));
     changeExtraBars_.onClick=[this]{showSequenceExtraBarsDialog();};
     content_.addChildComponent(meterLabel_);
     meterLabel_.setFont(juce::FontOptions(10.5f));
     content_.addChildComponent(changeMeter_);
-    changeMeter_.setTitle("Change Time Signature");
-    changeMeter_.setTooltip("Change Time Signature");
+    changeMeter_.setTitle(TRANS("Change Time Signature"));
+    changeMeter_.setTooltip(TRANS("Change Time Signature"));
     changeMeter_.paintLabel=[this](juce::Graphics& g,juce::Rectangle<int> bounds){
         if(const auto ref=timeline_?timeline_->selectedMeter():std::nullopt){
             const auto& meter=ref->meter;
@@ -5371,7 +5355,7 @@ ProducerProperties::ProducerProperties() : tabs_(std::make_unique<Tabs>()),
                 bounds.withTrimmedLeft(5).withWidth(36),juce::Justification::centredLeft);
             drawProducerBeatDivision(g,bounds.withTrimmedLeft(46),meter.grids,meter.denominator,
                                      changeMeter_.isEnabled() ? juce::Colours::black : juce::Colours::grey);
-        }else g.drawText("None",bounds.withTrimmedLeft(5),juce::Justification::centredLeft);
+        }else g.drawText(TRANS("None"),bounds.withTrimmedLeft(5),juce::Justification::centredLeft);
     };
     changeMeter_.onClick=[this]{showMeterDialog();};
     for(auto* c:std::initializer_list<juce::Component*>{&root_,&lowerRoot_,&raiseRoot_,&sharps_,&flatsChoice_,&trackScale_})
@@ -5394,15 +5378,15 @@ ProducerProperties::ProducerProperties() : tabs_(std::make_unique<Tabs>()),
     signpostRoot->submit=[this](int delta){if(delta)transposeChord(delta);};
     content_.addChildComponent(*signpostRoot);
     signpostRoot_=std::move(signpostRoot);
-    lowerRoot_.setTitle("Transpose Chord Down a Semitone");lowerRoot_.onClick=[this]{transposeChord(-1);};
-    raiseRoot_.setTitle("Transpose Chord Up a Semitone");raiseRoot_.onClick=[this]{transposeChord(1);};
+    lowerRoot_.setTitle(TRANS("Transpose Chord Down a Semitone"));lowerRoot_.onClick=[this]{transposeChord(-1);};
+    raiseRoot_.setTitle(TRANS("Transpose Chord Up a Semitone"));raiseRoot_.onClick=[this]{transposeChord(1);};
     sharps_.setRadioGroupId(83);
     flatsChoice_.setRadioGroupId(83);
     sharps_.setToggleState(true,juce::dontSendNotification);
     sharps_.onClick=[this]{flats_=false;if(timeline_)timeline_->setChordFlats(false);refresh();};
     flatsChoice_.onClick=[this]{flats_=true;if(timeline_)timeline_->setChordFlats(true);refresh();};
     content_.addChildComponent(playSignpostChord_);
-    playSignpostChord_.setTitle("Play Signpost Chord");
+    playSignpostChord_.setTitle(TRANS("Play Signpost Chord"));
     playSignpostChord_.paintLabel=[](juce::Graphics& g,juce::Rectangle<int> area){
         const auto centre = area.getCentre();
         desktop::drawControlIcon(g, "play-audition", centre.x - 3, centre.y - 4, juce::Colour(0xff078600));
@@ -5638,7 +5622,7 @@ void ProducerProperties::bind(std::shared_ptr<producer::project::Document> doc,T
                 kind==Timeline::Selection::tempo||kind==Timeline::Selection::meter||kind==Timeline::Selection::chord||
                 kind==Timeline::Selection::patternSwitch||kind==Timeline::Selection::styleRef||
                 kind==Timeline::Selection::chordMapRef||chordMapHeader||signpostGroup||signpostTrack)));
-        if(tabs_->usesSegmentStyle())tabs_->setTitle(mapChord?windowTitle()+" tabs":
+        if(tabs_->usesSegmentStyle())tabs_->setTitle(mapChord?TRANS("%s tabs").replaceFirstOccurrenceOf("%s",windowTitle()):TRANS(
             kind==Timeline::Selection::styleRef?(styleReference?"Style Properties tabs":"Style Track Properties tabs"):
             grooveEvent?"Groove Level Properties tabs":
             markerEvent?"Marker/Enter Switch Point Properties tabs":
@@ -5659,7 +5643,7 @@ void ProducerProperties::bind(std::shared_ptr<producer::project::Document> doc,T
             kind==Timeline::Selection::curve?"Curve Properties tabs":
             kind==Timeline::Selection::patternSwitch?"Var Switch Point Properties tabs":
             patternNote?"Pattern Note Properties tabs":
-            patternTrack?"Pattern Track Properties tabs":sequenceTrack?"Sequence Track Properties tabs":"Segment Properties tabs");
+            patternTrack?"Pattern Track Properties tabs":sequenceTrack?"Sequence Track Properties tabs":"Segment Properties tabs"));
         if(embeddedContainer_||(document_&&document_->kind()==dm::Kind::container))pages_={containerPage,objectInfoPage};
         else if(document_&&document_->kind()==dm::Kind::toolGraph)pages_={toolGraphPage,objectInfoPage};
         else if(document_&&document_->kind()==dm::Kind::script)pages_={scriptPage,objectInfoPage};
@@ -5747,7 +5731,7 @@ void ProducerProperties::bindBand(std::shared_ptr<producer::project::Document> d
         const juce::ScopedValueSetter guard(updating_,true);
         tabs_->clearTabs();
         tabs_->setSegmentStyle(true);
-        tabs_->setTitle("Band Properties tabs");
+        tabs_->setTitle(TRANS("Band Properties tabs"));
         tabs_->addTab("Band",juce::Colour(0xffd4d0c8),-1);
         pages_={bandEventPage};
         page_=bandEventPage;
@@ -5756,7 +5740,7 @@ void ProducerProperties::bindBand(std::shared_ptr<producer::project::Document> d
         const juce::ScopedValueSetter guard(updating_,true);
         tabs_->clearTabs();
         tabs_->setSegmentStyle(true);
-        tabs_->setTitle("PChannel Properties tabs");
+        tabs_->setTitle(TRANS("PChannel Properties tabs"));
         tabs_->addTab("PChannel",juce::Colour(0xffd4d0c8),-1);
         tabs_->addTab("Details",juce::Colour(0xffd4d0c8),-1);
         pages_={pchannelPage,bandDetailsPage};
@@ -5820,7 +5804,7 @@ void ProducerProperties::bindDlsRegion(std::shared_ptr<producer::project::Docume
         const juce::ScopedValueSetter guard(updating_,true);
         tabs_->clearTabs();
         tabs_->setSegmentStyle(true);
-        tabs_->setTitle("Region Properties tabs");
+        tabs_->setTitle(TRANS("Region Properties tabs"));
         tabs_->addTab("Region",juce::Colour(0xffd4d0c8),-1);
         tabs_->addTab("Sample/Playback",juce::Colour(0xffd4d0c8),-1);
         pages_={dlsRegionPage,dlsSamplePage};
@@ -5842,7 +5826,7 @@ void ProducerProperties::setupWaveTabs(){
     const juce::ScopedValueSetter guard(updating_,true);
     tabs_->clearTabs();
     tabs_->setSegmentStyle(true);
-    tabs_->setTitle("Wave Properties tabs");
+    tabs_->setTitle(TRANS("Wave Properties tabs"));
     tabs_->addTab("Wave",juce::Colour(0xffd4d0c8),-1);
     tabs_->addTab("Info",juce::Colour(0xffd4d0c8),-1);
     tabs_->addTab("Compression/Streaming",juce::Colour(0xffd4d0c8),-1);
@@ -5958,76 +5942,80 @@ void ProducerProperties::showPChannelPage() {
 }
 juce::String ProducerProperties::windowTitle() const {
     if(fileTitle_.isNotEmpty())return fileTitle_;
-    if(projectName_.isNotEmpty())return projectName_+" Project Properties";
-    if(!document_)return "Properties";
+    if(projectName_.isNotEmpty())return TRANS("%s Project Properties").replaceFirstOccurrenceOf("%s",projectName_);
+    if(!document_)return TRANS("Properties");
     if(embeddedContainer_)
         if(const auto* content=dm::embeddedContainer(document_->root()))
-            return juce::String(dm::documentName(*content))+" Container Properties";
-    if(showsMapChord())return mapChord_->owner==dm::ChordMapChordOwner::node?"Chord Properties":signpostChordPropertiesTitle;
-    if(timeline_&&signpostGroupTab_)return "Signpost Group Properties";
-    if(standaloneWave_)return "Wave: "+juce::String(document_->name())+" Properties";
-    if(dlsWaveEditor_)return "Wave: "+juce::String(document_->name())+" - "+
-        juce::String(dm::sampleName(dm::dlsWaveAt(document_->root(),dlsWave_)))+" Properties";
+            return TRANS("%s Container Properties").replaceFirstOccurrenceOf("%s",juce::String(dm::documentName(*content)));
+    if(showsMapChord())return mapChord_->owner==dm::ChordMapChordOwner::node?TRANS("Chord Properties"):TRANS(signpostChordPropertiesTitle);
+    if(timeline_&&signpostGroupTab_)return TRANS("Signpost Group Properties");
+    if(standaloneWave_)return TRANS("Wave: %s Properties").replaceFirstOccurrenceOf("%s",juce::String(document_->name()));
+    if(dlsWaveEditor_)return TRANS("Wave: %s Properties").replaceFirstOccurrenceOf("%s",
+        juce::String(document_->name())+" - "+juce::String(dm::sampleName(dm::dlsWaveAt(document_->root(),dlsWave_))));
     if(dlsRegion_)try{
         const auto [instrument,index]=*dlsRegion_;
         const auto view=dm::inspectDls(document_->root());
         const auto found=std::ranges::find_if(view.regions,[&](const auto& r){return r.instrument==instrument&&r.index==index;});
         if(found!=view.regions.end())
-            return "Region: "+juce::String(document_->name())+" - "+juce::String(view.instruments.at(instrument).name)
+            return TRANS("Region: %s Properties").replaceFirstOccurrenceOf("%s",
+                juce::String(document_->name())+" - "+juce::String(view.instruments.at(instrument).name)
                 +" - "+DlsRegionPanel::dlsNote(found->keyLow)+" to "+DlsRegionPanel::dlsNote(found->keyHigh)
-                +" -> "+juce::String(view.waves.at(found->wave).name)+" Properties";
-        return "Region Properties";
-    }catch(const std::exception&){return "Region Properties";}
-    if(motifIndex_)return "Motif: "+juce::String(document_->name())+" - "+motifPanel_->name()+" Properties";
-    if(showsPatternNoteProperties())return patternEditor_?patternEditor_->notePropertiesTitle():"Pattern Note Properties";
-    if(showsPatternTrackProperties())return "Pattern Track Properties";
-    if(bandAddress_&&bandAddress_->segmentEvent()&&bandInstrument_==SIZE_MAX)return "Band Properties";
+                +" -> "+juce::String(view.waves.at(found->wave).name));
+        return TRANS("Region Properties");
+    }catch(const std::exception&){return TRANS("Region Properties");}
+    if(motifIndex_)return TRANS("Motif: %s Properties").replaceFirstOccurrenceOf("%s",juce::String(document_->name())+" - "+motifPanel_->name());
+    if(showsPatternNoteProperties())return patternEditor_?patternEditor_->notePropertiesTitle():TRANS("Pattern Note Properties");
+    if(showsPatternTrackProperties())return TRANS("Pattern Track Properties");
+    if(bandAddress_&&bandAddress_->segmentEvent()&&bandInstrument_==SIZE_MAX)return TRANS("Band Properties");
     if(bandAddress_)try{
         const auto band=dm::inspectBand(dm::bandAt(document_->root(),*bandAddress_));
-        return juce::String(band.name)+(bandInstrument_<band.instruments.size()?": PChannel(s) Properties":" Band Properties");
-    }catch(const std::exception&){return juce::String(document_->name())+" Band Properties";}
+        return TRANS(bandInstrument_<band.instruments.size()?"%s: PChannel(s) Properties":"%s Band Properties")
+            .replaceFirstOccurrenceOf("%s",juce::String(band.name));
+    }catch(const std::exception&){return TRANS("%s Band Properties").replaceFirstOccurrenceOf("%s",juce::String(document_->name()));}
     if(timeline_)switch(lastKind_){
         case Timeline::Selection::band:
         case Timeline::Selection::trackHeader:
             if(const auto header=timeline_->selectedTrackHeader()){
                 for(const auto& track:document_->segment().tracks)if(track.index==*header)
-                    return (track.classId==dm::meterTrackClass?juce::String("TimeSig"):
-                        track.classId==dm::sequenceTrackClass?juce::String("Sequence"):juce::String(track.name))+" Track Properties";
+                    return TRANS("%s Track Properties").replaceFirstOccurrenceOf("%s",
+                        track.classId==dm::meterTrackClass?TRANS("TimeSig"):
+                        TRANS(juce::String(track.name)));
             }
             break;
-        case Timeline::Selection::meter:return "Time Signature Properties";
-        case Timeline::Selection::tempo:return "Tempo Properties";
-        case Timeline::Selection::note:return "Sequence Properties";
-        case Timeline::Selection::chord:return timeline_->selectedChord()?"Chord Properties":"Chord Track Properties";
-        case Timeline::Selection::styleRef:return styleReferenceTab_?"Style Properties":"Style Track Properties";
-        case Timeline::Selection::chordMapRef:return "Chordmap Properties";
-        case Timeline::Selection::chordMapHeader:return "Chordmap Track Properties";
-        case Timeline::Selection::patternSwitch:return "Var Switch Point Properties";
-        case Timeline::Selection::signpost:return "Signpost Track Properties";
+        case Timeline::Selection::meter:return TRANS("Time Signature Properties");
+        case Timeline::Selection::tempo:return TRANS("Tempo Properties");
+        case Timeline::Selection::note:return TRANS("Sequence Properties");
+        case Timeline::Selection::chord:return timeline_->selectedChord()?TRANS("Chord Properties"):TRANS("Chord Track Properties");
+        case Timeline::Selection::styleRef:return styleReferenceTab_?TRANS("Style Properties"):TRANS("Style Track Properties");
+        case Timeline::Selection::chordMapRef:return TRANS("Chordmap Properties");
+        case Timeline::Selection::chordMapHeader:return TRANS("Chordmap Track Properties");
+        case Timeline::Selection::patternSwitch:return TRANS("Var Switch Point Properties");
+        case Timeline::Selection::signpost:return TRANS("Signpost Track Properties");
         case Timeline::Selection::command:
-            return timeline_->selectedCommand()?"Groove Level Properties":"Groove Track Properties";
+            return timeline_->selectedCommand()?TRANS("Groove Level Properties"):TRANS("Groove Track Properties");
         case Timeline::Selection::marker:
             return timeline_->selectedMarker()||timeline_->multipleMarkersSelected()?
-                "Marker/Enter Switch Point Properties":"Marker Track Properties";
+                TRANS("Marker/Enter Switch Point Properties"):TRANS("Marker Track Properties");
         case Timeline::Selection::lyric:
-            return timeline_->selectedLyric()?"Lyric Properties":"Lyric Track Properties";
+            return timeline_->selectedLyric()?TRANS("Lyric Properties"):TRANS("Lyric Track Properties");
         case Timeline::Selection::parameter:
-            if(showsEchoParameterCurveProperties())return parameterCurveName_+" Properties";
-            return showsParameterTrackProperties()?"Parameter Control Track Properties":"Parameter Curve Properties";
+            if(showsEchoParameterCurveProperties())return TRANS("%s Properties").replaceFirstOccurrenceOf("%s",parameterCurveName_);
+            return showsParameterTrackProperties()?TRANS("Parameter Control Track Properties"):TRANS("Parameter Curve Properties");
         case Timeline::Selection::segmentRef:
             return timeline_->selectedSegmentRef()||timeline_->hasEmptySegmentTriggerProperties()
-                ?"Segment/Motif Trigger Properties":"Segment Trigger Track Properties";
+                ?TRANS("Segment/Motif Trigger Properties"):TRANS("Segment Trigger Track Properties");
         case Timeline::Selection::scriptCall:
-            return !scriptTrackTabs_&&timeline_->selectedScriptCall()?"Script Routine Properties":"Script Track Properties";
+            return !scriptTrackTabs_&&timeline_->selectedScriptCall()?TRANS("Script Routine Properties"):TRANS("Script Track Properties");
         case Timeline::Selection::curve:
             if(timeline_->hasPatternCCFocus()&&timeline_->focusedController()==music::Controller{4,1,0})
-                return "1 Mod Wheel Curve Properties";
-            if(const auto curve=timeline_->selectedCurve())return Timeline::controllerName(curve->curve.controller)+" Curve Properties";
-            if(const auto controller=timeline_->focusedController())return Timeline::controllerName(*controller)+" Curve Properties";
-            return "Curve Properties";
+                return TRANS("1 Mod Wheel Curve Properties");
+            if(const auto curve=timeline_->selectedCurve())return TRANS("%s Curve Properties").replaceFirstOccurrenceOf("%s",Timeline::controllerName(curve->curve.controller));
+            if(const auto controller=timeline_->focusedController())return TRANS("%s Curve Properties").replaceFirstOccurrenceOf("%s",Timeline::controllerName(*controller));
+            return TRANS("Curve Properties");
         default:break;
     }
-    return juce::String(document_->name())+" "+juce::String(dm::kindName(document_->kind()))+" Properties";
+    return TRANS("%s Properties").replaceFirstOccurrenceOf("%s",
+        juce::String(document_->name())+" "+TRANS(juce::String(dm::kindName(document_->kind()))));
 }
 void ProducerProperties::revealViewportBounds(juce::Rectangle<int> bounds) {
     const auto area=viewport_.getViewArea();
@@ -6037,7 +6025,7 @@ void ProducerProperties::revealViewportBounds(juce::Rectangle<int> bounds) {
         viewport_.setViewPosition(area.getX(),bounds.getBottom()-area.getHeight());
 }
 void ProducerProperties::resized(){
-    filePanel_->setBounds(getLocalBounds().reduced(6));
+    filePanel_->setBounds(getLocalBounds());
     refresh(true);
     if(boundaryPanel_->isShowing()){
         const auto* focused=juce::Component::getCurrentlyFocusedComponent();
@@ -6047,17 +6035,8 @@ void ProducerProperties::resized(){
     }
 }
 void ProducerProperties::paint(juce::Graphics& g) {
-    const bool classicTabs = tabs_->isVisible() && tabs_->usesClassicStyle();
-    g.fillAll(classicTabs || (page_==2&&notePanel_->isVisible()) ? segmentPageColour : juce::Colour(0xffc0c0c0));
-    if (classicTabs) {
-        auto frame = getLocalBounds().reduced(tabs_->getX(), 4).withTop(tabs_->getBottom() - 1);
-        if(motifIndex_)frame.setRight(getWidth()-3);
-        g.setColour(juce::Colours::white);
-        g.fillRect(frame.withWidth(1));
-        g.setColour(juce::Colour(0xffa0a0a0));
-        g.fillRect(frame.withLeft(frame.getRight() - 1));
-        g.fillRect(frame.withTop(frame.getBottom() - 1));
-    }
+    if (tabs_->isVisible()) drawProducerPropertyPage(g, *tabs_, getHeight() - 4);
+    else if (page_==2&&notePanel_->isVisible()) g.fillAll(segmentPageColour);
 }
 std::size_t ProducerProperties::propertyTrack() const {
     if(!timeline_)return SIZE_MAX;
@@ -6104,7 +6083,7 @@ void ProducerProperties::refresh(bool preserveFocusedText) {
     if(showsWaveProperties()&&document_){
         tabs_->setVisible(true);
         tabs_->setBounds(7,4,std::max(0,getWidth()-14),23);
-        const auto area=getLocalBounds().withTrimmedTop(29).reduced(10,1);
+        const auto area=getLocalBounds().withTrimmedTop(29).withTrimmedBottom(4).reduced(10,1);
         if(waveBound){
             const auto& wave=standaloneWave_?document_->root():dm::dlsWaveAt(document_->root(),dlsWave_);
             dm::PcmInfo pcm;
@@ -6136,7 +6115,7 @@ void ProducerProperties::refresh(bool preserveFocusedText) {
     if(dlsRegion_&&document_){
         tabs_->setVisible(true);
         tabs_->setBounds(7,4,std::max(0,getWidth()-14),23);
-        dlsRegionPanel_->setBounds(getLocalBounds().withTrimmedTop(29).reduced(10,1));
+        dlsRegionPanel_->setBounds(getLocalBounds().withTrimmedTop(29).withTrimmedBottom(4).reduced(10,1));
         try{
             const auto [instrument,index]=*dlsRegion_;
             const auto view=dm::inspectDls(document_->root());
@@ -6181,14 +6160,12 @@ void ProducerProperties::refresh(bool preserveFocusedText) {
     const bool signpostChord=mapChord&&mapChord_->owner==dm::ChordMapChordOwner::signpost;
     tabs_->setVisible((segment&&(!bandAddress_||bandEvent))||showsPChannelProperties()||
         showsPatternNoteProperties()||motifIndex_.has_value()||container||toolGraph||script||mapChord);
-    const bool classicTabs = tabs_->isVisible() && tabs_->usesClassicStyle();
-    if (classicTabs)
-        tabs_->setBounds(7, 9, std::max(0, getWidth() - 14), 23);
-    else
-        tabs_->setBounds(3, 3, std::max(0, getWidth() - 6), 26);
-    viewport_.setWantsKeyboardFocus(!classicTabs);
-    const int bodyTop=tabs_->isVisible()?32:3;
-    const int bodyInset = motifIndex_||patternTrack ? 7 : classicTabs ? 11 : 3;
+    const bool hasTabs = tabs_->isVisible();
+    tabs_->setBounds(7, 9, std::max(0, getWidth() - 14), 23);
+    const bool arrowNavigation = hasTabs && tabs_->usesArrowNavigation();
+    viewport_.setWantsKeyboardFocus(!arrowNavigation);
+    const int bodyTop = hasTabs ? tabs_->getBottom() : 3;
+    const int bodyInset = motifIndex_||patternTrack ? 7 : arrowNavigation ? 11 : hasTabs ? 8 : 3;
     const bool trackPropertiesPage=usesTrackPropertiesPanel();
     const bool compactEventPage=groove||lyric||showsMarkerProperties()||showsSequencePropertiesAfterTriggerDrag();
     const bool parameterTrackObject=showsParameterTrackProperties()&&page_==paramObjectPage;
@@ -6196,10 +6173,11 @@ void ProducerProperties::refresh(bool preserveFocusedText) {
     const bool echoParameterCurve=showsEchoParameterCurveProperties();
     const int bodyBottom=motifIndex_||patternTrack||chordEventTabs_||trackPropertiesPage||mapChord||compactEventPage||
         parameterTrackObject||echoParameterCurve?2:
-        classicTabs&&(page_==1||page_==patternSwitchPage)?4:bodyInset;
+        arrowNavigation&&(page_==1||page_==patternSwitchPage)?4:bodyInset;
     viewport_.setScrollBarsShown(!trackPropertiesPage&&!compactEventPage&&!echoParameterCurve,false,
         (trackPropertiesPage&&!parameterTrackFlags)||compactEventPage||echoParameterCurve);
-    viewport_.setBounds(bodyInset,bodyTop,std::max(0,getWidth()-2*bodyInset),std::max(1,getHeight()-bodyTop-bodyBottom));
+    const int viewportBottom = hasTabs ? std::max(bodyBottom, 5) : bodyBottom;
+    viewport_.setBounds(bodyInset,bodyTop,std::max(0,getWidth()-2*bodyInset),std::max(1,getHeight()-bodyTop-viewportBottom));
     const auto width=std::max(80,viewport_.getWidth()-18);
     const auto add=[&](const std::string& id,const juce::String& title,const juce::String& value,Choices options=Choices{},bool enabled=true) {
         auto& row=*rows_.at(count++);row.configure(id,title,value,std::move(options),enabled,preserveFocusedText);
@@ -6296,7 +6274,7 @@ void ProducerProperties::refresh(bool preserveFocusedText) {
             signpostRoot_->setBounds(24,rowY,27,19);
         }else{
             root_.setText(rootText,juce::dontSendNotification);
-            root_.setTitle("Chord Root");
+            root_.setTitle(TRANS("Chord Root"));
             root_.setBounds(24,rowY,27,19);
         }
         const auto canTranspose=[&](int semitones){
@@ -6415,7 +6393,7 @@ void ProducerProperties::refresh(bool preserveFocusedText) {
                     channel,std::move(channelName),numeric&&bool(timeline_->renamePChannel),ref.variationLock,
                     ref.variationMode,part.playMode,ref.subChordLevel,locks,part.inversion,part.extraBars};
             }else{
-                detail="Select a Pattern Part.";
+                detail=TRANS("Select a Pattern Part.");
             }
         }catch(const std::exception& e){detail=e.what();}
         std::uint32_t flags=0;
@@ -6733,7 +6711,7 @@ void ProducerProperties::refresh(bool preserveFocusedText) {
         } else if(page_==groovePage) {
             const auto* track=timeline_?timeline_->selectedCommandTrack():nullptr;
             if(track&&!track->issue.empty())notice=juce::String(track->issue);
-            else if(!groove)notice="Choose an empty measure in Grooves to insert a Command.";
+            else if(!groove)notice=TRANS("Choose an empty measure in Grooves to insert a Command.");
             else {
                 groovePanel_->setBounds(0,0,viewport_.getWidth(),GroovePanel::height);
                 groovePanel_->update(*groove,preserveFocusedText);
@@ -7275,7 +7253,7 @@ void ProducerProperties::showMotifLengthDialog() {
     window->setLookAndFeel(&getLookAndFeel());
     window->addTextEditor("length",juce::String(motifPanel_->length()),"Measure(s)");
     auto* field=window->getTextEditor("length");
-    field->setTitle("Motif Length in Measures");
+    field->setTitle(TRANS("Motif Length in Measures"));
     field->setInputRestrictions(3,"0123456789");
     window->addButton("OK",1,juce::KeyPress(juce::KeyPress::returnKey));
     window->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey));

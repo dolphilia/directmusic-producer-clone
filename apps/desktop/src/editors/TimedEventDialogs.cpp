@@ -10,7 +10,6 @@ namespace desktop {
 namespace {
 namespace music=producer::music;
 using music::Tick;
-constexpr auto surface=0xffd4d0c8;
 constexpr auto propertySurface=0xffefefef;
 constexpr int noMotifItem=std::numeric_limits<int>::max();
 
@@ -23,36 +22,16 @@ std::unique_ptr<ProducerClassicComboBox> makeTriggerReferenceChoice(bool modeles
     return choice;
 }
 
-class TriggerTabLook final : public juce::LookAndFeel_V2 {
-    int getTabButtonOverlap(int) override {return 0;}
-    int getTabButtonBestWidth(juce::TabBarButton&,int) override {return 61;}
-    void drawTabButton(juce::TabBarButton& tab,juce::Graphics& g,bool,bool) override {
-        const auto area=tab.getLocalBounds().withTrimmedTop(tab.isFrontTab()?0:2);
-        g.setColour(juce::Colour(propertySurface));
-        g.fillRect(area);
-        g.setColour(juce::Colour(0xff999999));
-        g.drawRect(area);
-        if(tab.isFrontTab()){
-            g.setColour(juce::Colour(propertySurface));
-            g.fillRect(area.reduced(1,0).removeFromBottom(1));
-        }
-        g.setColour(juce::Colours::black);
-        g.setFont(juce::FontOptions(11.0f));
-        g.drawText(tab.getButtonText(),area,juce::Justification::centred);
-        if(tab.hasKeyboardFocus(false))drawProducerFocusDots(g,area.reduced(3));
-    }
-};
-
 void label(juce::Component& parent,juce::Label& field,const juce::String& text,juce::Rectangle<int> bounds) {
     parent.addAndMakeVisible(field);
-    field.setText(text,juce::dontSendNotification);
+    field.setText(TRANS(text),juce::dontSendNotification);
     field.setBounds(bounds);
 }
 void combo(juce::Component& parent,juce::ComboBox& field,const char* name,juce::Rectangle<int> bounds) {
     parent.addAndMakeVisible(field);
-    field.setTitle(name);
+    field.setTitle(TRANS(name));
     field.setBounds(bounds);
-    field.setTextWhenNothingSelected("<None>");
+    field.setTextWhenNothingSelected(TRANS("<None>"));
 }
 
 class Positions final : public juce::Component {
@@ -223,9 +202,10 @@ constexpr std::array deliveryFlags{dm::scriptPrepare,dm::scriptQueue,dm::scriptA
 
 template<std::size_t N> void selectFlags(juce::ComboBox& box,const juce::StringArray& names,
     const std::array<std::uint32_t,N>& options,std::uint32_t value) {
-    box.addItemList(names,1);
+    for(int index=0;index<names.size();++index)
+        box.addItem(TRANS(names[index]),index+1);
     const auto match=std::find(options.begin(),options.end(),value);
-    if(match==options.end())box.addItem("Keep Saved Combination",static_cast<int>(N)+1);
+    if(match==options.end())box.addItem(TRANS("Keep Saved Combination"),static_cast<int>(N)+1);
     box.setSelectedId(static_cast<int>(match-options.begin())+1,juce::dontSendNotification);
 }
 void replaceFlags(std::uint32_t& flags,std::uint32_t mask,std::uint32_t value) {
@@ -233,22 +213,18 @@ void replaceFlags(std::uint32_t& flags,std::uint32_t mask,std::uint32_t value) {
 }
 }
 
-class SegmentTriggerDialog::Form final : public juce::TabbedComponent {
+class SegmentTriggerDialog::Form final : public ProducerPropertyPages {
 public:
     Form(SegmentTriggerDialog* window,dm::SegmentTrigger original,music::MeterMap meter,
         std::vector<TriggerSource> segments,std::vector<TriggerSource> styles)
-        : TabbedComponent(juce::TabbedButtonBar::TabsAtTop),window_(window),original_(std::move(original)),
+        : window_(window),original_(std::move(original)),
           segments_(std::move(segments)),styles_(std::move(styles)),
           positions_(std::move(meter),original_.time,original_.logical,"Bar",window==nullptr),
           style_(makeTriggerReferenceChoice(window==nullptr)),
           motif_(makeTriggerReferenceChoice(window==nullptr)) {
-        if(window_)setSize(430,287);
+        if(window_)setSize(440,295);
         else {
             setSize(391,172);
-            setTabBarDepth(23);
-            setIndent(4);
-            setColour(juce::TabbedComponent::backgroundColourId,juce::Colour(propertySurface));
-            getTabbedButtonBar().setLookAndFeel(&tabLook_);
             getTabbedButtonBar().setTitle("Segment/Motif Trigger Properties tabs");
         }
         const bool motif=original_.itemFlags&dm::triggerMotif;
@@ -271,9 +247,8 @@ public:
                 if(!names.contains(original_.motif))names.add(original_.motif);
             }
         }
-        const auto bg=juce::Colour(window_?surface:propertySurface);
-        addTab("Segment",bg,&segmentPage_,false);
-        addTab("Boundary",bg,&boundaryPage_,false);
+        addPropertyPage(TRANS("Segment"), segmentPage_);
+        addPropertyPage(TRANS("Boundary"), boundaryPage_);
         for(auto* button:{&segmentType_,&motifType_}){
             segmentPage_.addAndMakeVisible(button);
             button->setRadioGroupId(1);
@@ -325,12 +300,13 @@ public:
             configureModelessLayout();
             configurePerformanceBoundary();
         }
-        path_.addItemList({"Inherit","Use Target AudioPath"},1);
+        path_.addItem(TRANS("Inherit"),1);
+        path_.addItem(TRANS("Use Target AudioPath"),2);
         path_.setSelectedId(original_.playFlags&dm::triggerUseAudioPath?2:1,juce::dontSendNotification);
         path_.onChange=[this]{commitValue();};
         updateSource();updateRole(false);
     }
-    ~Form() override {positions_.committed={};clearTabs();getTabbedButtonBar().setLookAndFeel(nullptr);}
+    ~Form() override {positions_.committed={};clearTabs();}
 
     void showEmptySelection() {
         segmentPage_.setEnabled(false);
@@ -398,30 +374,29 @@ public:
     std::function<void(const juce::String&)> failure;
 private:
     SegmentTriggerDialog* window_;
-    TriggerTabLook tabLook_;
     dm::SegmentTrigger original_;
     std::vector<TriggerSource> segments_,styles_;
     juce::Component segmentPage_,boundaryPage_;
     Positions positions_;
     std::array<juce::Label,6> labels_;
-    ProducerRadioButton segmentType_{"Segment"},motifType_{"Motif"};
-    ProducerRadioButton primary_{"Primary"},secondary_{"Secondary"};
-    ProducerCheckBox control_{"Controlling Segment"};
+    ProducerRadioButton segmentType_{TRANS("Segment")},motifType_{TRANS("Motif")};
+    ProducerRadioButton primary_{TRANS("Primary")},secondary_{TRANS("Secondary")};
+    ProducerCheckBox control_{TRANS("Controlling Segment")};
     ProducerClassicComboBox segment_;
     std::unique_ptr<ProducerClassicComboBox> style_,motif_;
     juce::ComboBox boundary_,entry_,invalidation_,path_;
-    ProducerGroupFrame sourcesFrame_{""},roleFrame_{"Type"};
+    ProducerGroupFrame sourcesFrame_{""},roleFrame_{TRANS("Type")};
     juce::Label segmentLabel_,motifLabel_;
     juce::Label boundaryName_,alignMessage_;
-    ProducerGroupFrame performanceFrame_{"Performance Boundary"},alignFrame_{"Align Options"},timingFrame_{"Timing"};
+    ProducerGroupFrame performanceFrame_{TRANS("Performance Boundary")},alignFrame_{TRANS("Align Options")},timingFrame_{TRANS("Timing")};
     ProducerListComboBox performance_{11,static_cast<int>(performanceBoundaries.size())+1};
-    ProducerCheckBox marker_{"Start at next marker"};
-    std::array<ProducerRadioButton,4> alignChoices_{ProducerRadioButton("at any Time"),ProducerRadioButton("on any Grid"),
-        ProducerRadioButton("on any Beat"),ProducerRadioButton("on any Barline")};
-    std::array<ProducerRadioButton,3> cutChoices_{ProducerRadioButton("Cut Off (Regenerate Secondary Segs)"),
-        ProducerRadioButton("Don't Cut Off"),ProducerRadioButton("Don't Cut Off Secondary Segs")};
-    std::array<ProducerRadioButton,2> timingChoices_{ProducerRadioButton("Quick Response"),
-        ProducerRadioButton("After Prepare Time")};
+    ProducerCheckBox marker_{TRANS("Start at next marker")};
+    std::array<ProducerRadioButton,4> alignChoices_{ProducerRadioButton(TRANS("at any Time")),ProducerRadioButton(TRANS("on any Grid")),
+        ProducerRadioButton(TRANS("on any Beat")),ProducerRadioButton(TRANS("on any Barline"))};
+    std::array<ProducerRadioButton,3> cutChoices_{ProducerRadioButton(TRANS("Cut Off (Regenerate Secondary Segs)")),
+        ProducerRadioButton(TRANS("Don't Cut Off")),ProducerRadioButton(TRANS("Don't Cut Off Secondary Segs"))};
+    std::array<ProducerRadioButton,2> timingChoices_{ProducerRadioButton(TRANS("Quick Response")),
+        ProducerRadioButton(TRANS("After Prepare Time"))};
     int initialSource_=0;
 
     void currentTabChanged(int index,const juce::String&) override {
@@ -611,15 +586,15 @@ private:
             marker_.setEnabled(!aligned&&!(mode&dm::triggerQueue));
             alignMessage_.setColour(juce::Label::textColourId,aligned?juce::Colours::black:juce::Colours::grey);
             for(auto& choice:alignChoices_)choice.setEnabled(aligned);
-            cutChoices_.front().setButtonText(mode==dm::triggerDefault?
-                "Use Target Boundary Invalidation":"Cut Off (Regenerate Secondary Segs)");
+            cutChoices_.front().setButtonText(TRANS(mode==dm::triggerDefault?
+                "Use Target Boundary Invalidation":"Cut Off (Regenerate Secondary Segs)"));
             return;
         }
         const auto i=static_cast<std::size_t>(boundary_.getSelectedId()-1);
         entry_.setEnabled(i<boundaries.size()&&(boundaries[i]&dm::triggerAlign));
         invalidation_.setEnabled(primary_.getToggleState()||control_.getToggleState());
-        invalidation_.changeItemText(1,i<boundaries.size()&&boundaries[i]==dm::triggerDefault?
-            "Use Target Boundary Invalidation":"Cut Off (Regenerate Secondary Segs)");
+        invalidation_.changeItemText(1,TRANS(i<boundaries.size()&&boundaries[i]==dm::triggerDefault?
+            "Use Target Boundary Invalidation":"Cut Off (Regenerate Secondary Segs)"));
     }
     void updateRole(bool changed) {
         const bool primary=primary_.getToggleState();
@@ -636,10 +611,11 @@ private:
 
 SegmentTriggerDialog::SegmentTriggerDialog(juce::Component& owner,dm::SegmentTrigger event,music::MeterMap meter,
     std::vector<TriggerSource> segments,std::vector<TriggerSource> styles,juce::String title)
-    : AlertWindow(title,{},juce::MessageBoxIconType::NoIcon,&owner) {
+    : AlertWindow(TRANS(title),{},juce::MessageBoxIconType::NoIcon,&owner) {
     setLookAndFeel(&owner.getLookAndFeel());
+    setColour(juce::AlertWindow::backgroundColourId, ProducerPropertyTabLook::windowColour());
     addButton("OK",1,juce::KeyPress(juce::KeyPress::returnKey));
-    addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey));
+    addButton(TRANS("Cancel"),0,juce::KeyPress(juce::KeyPress::escapeKey));
     form_=std::make_unique<Form>(this,std::move(event),std::move(meter),std::move(segments),std::move(styles));
     addCustomComponent(form_.get());
 }

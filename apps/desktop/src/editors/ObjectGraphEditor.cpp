@@ -1,5 +1,6 @@
 #include "ObjectGraphEditor.h"
 #include "FilePropertyDetails.h"
+#include "../appearance/ProducerLook.h"
 
 #include <producer/formats/container.h>
 #include <producer/project/container_resolver.h>
@@ -27,14 +28,12 @@ juce::String containedName(const dm::ContainedObject& item) {
     return item.alias.empty()?juce::String("(unnamed)"):juce::String(item.alias);
 }
 
-class ContainerObjectPages final : public juce::TabbedComponent {
+class ContainerObjectPages final : public ProducerPropertyPages {
 public:
-    ContainerObjectPages(const dm::ContainedObject& item,bool script)
-        : TabbedComponent(juce::TabbedButtonBar::TabsAtTop) {
-        const auto background=juce::Colour(0xffd4d0c8);
-        addTab("Design",background,&design_,false);
-        addTab("Runtime",background,&runtime_,false);
-        addTab("Cache",background,&cache_,false);
+    ContainerObjectPages(const dm::ContainedObject& item,bool script) {
+        addPropertyPage(TRANS("Design"), design_);
+        addPropertyPage(TRANS("Runtime"), runtime_);
+        addPropertyPage(TRANS("Cache"), cache_);
         design_.addAndMakeVisible(name_);
         design_.addAndMakeVisible(source_);
         design_.addAndMakeVisible(aliasLabel_);
@@ -43,15 +42,15 @@ public:
         cache_.addAndMakeVisible(keep_);
         cache_.addAndMakeVisible(cacheNote_);
         name_.setText(containedName(item)+" ("+juce::String(dm::kindName(item.type))+")",juce::dontSendNotification);
-        source_.setText(item.payload?"Stored in this document":juce::String(item.reference->filename),juce::dontSendNotification);
+        source_.setText(item.payload?TRANS("Stored in this document"):juce::String(item.reference->filename),juce::dontSendNotification);
         source_.setTooltip(source_.getText());
-        membership_.setText(item.referenceAtRuntime?"Reference Runtime":"Embed Runtime",juce::dontSendNotification);
-        aliasLabel_.setText(script?"Content Identifier":"Alias",juce::dontSendNotification);
+        membership_.setText(TRANS(item.referenceAtRuntime?"Reference Runtime":"Embed Runtime"),juce::dontSendNotification);
+        aliasLabel_.setText(TRANS(script?"Content Identifier":"Alias"),juce::dontSendNotification);
         alias_.setTitle(aliasLabel_.getText());
         alias_.setText(item.alias,false);
         alias_.setReadOnly(script);
         keep_.setToggleState(item.flags&dm::containedKeep,juce::dontSendNotification);
-        cacheNote_.setText("Saved in the runtime file. Mac resolves objects when needed.",juce::dontSendNotification);
+        cacheNote_.setText(TRANS("Saved in the runtime file. Mac resolves objects when needed."),juce::dontSendNotification);
         cacheNote_.setFont(juce::FontOptions(12));
         setSize(440,146);
     }
@@ -69,7 +68,7 @@ public:
         setCurrentTabIndex(tab,juce::dontSendNotification);
     }
     void resized() override {
-        TabbedComponent::resized();
+        ProducerPropertyPages::resized();
         file_.setBounds(design_.getLocalBounds());
         auto body=design_.getLocalBounds().reduced(8);
         name_.setBounds(body.removeFromTop(25));source_.setBounds(body.removeFromTop(25));
@@ -86,7 +85,7 @@ private:
     juce::Label name_,source_,aliasLabel_,membership_,cacheNote_;
     juce::TextEditor alias_;
     producer::desktop::FilePropertyDetails file_;
-    juce::ToggleButton keep_{"Keep cached after release of container"};
+    juce::ToggleButton keep_{TRANS("Keep cached after release of container")};
 };
 
 class ContainerFiles final : public juce::Component {
@@ -332,7 +331,7 @@ ObjectGraphEditor::ObjectGraphEditor(std::shared_ptr<project::Document> source,L
 ObjectGraphEditor::~ObjectGraphEditor(){list_.setModel(nullptr);}
 std::string ObjectGraphEditor::title() const {
     if(isRootEditor())return DocumentEditor::title();
-    return "Container: "+document->name();
+    return (TRANS("Container")+": "+document->name()).toStdString();
 }
 const ObjectGraphEditor::Chunk* ObjectGraphEditor::content(const Chunk& root) const {
     return isRootEditor()?&root:dm::embeddedContainer(root);
@@ -503,8 +502,9 @@ std::unique_ptr<juce::TabbedComponent> ObjectGraphEditor::modelessReferencePrope
     const project::Document& owner,const dm::ContainedObject& item,const juce::File& designFile,
     int tab,std::function<void(bool)> update) {
     auto pages=std::make_unique<ContainerObjectPages>(item,false);
-    pages->setName("Container: "+juce::String(owner.name())+" - '"+containedName(item)+"' "+
-        juce::String(dm::kindName(item.type))+" Properties");
+    const auto caption=TRANS("Container")+": "+juce::String(owner.name())+" - '"+containedName(item)+"' "+
+        TRANS(juce::String(dm::kindName(item.type)));
+    pages->setName(TRANS("%s Properties").replaceFirstOccurrenceOf("%s",caption));
     if(item.reference)pages->showDesignFile(juce::String(item.reference->filename),designFile);
     pages->enableLiveCache(tab,std::move(update));
     return pages;
@@ -533,7 +533,10 @@ void ObjectGraphEditor::properties() {
     const auto item=dm::inspectContainer(*root).objects.at(index);
     const bool script=location==Location::scriptContainer;
     auto pages=std::make_shared<ContainerObjectPages>(item,script);
-    show("Container Reference Properties",{},[&](auto& dialog){dialog.addCustomComponent(pages.get());},
+    show(TRANS("Container Reference Properties"),{},[&](auto& dialog){
+        dialog.setColour(juce::AlertWindow::backgroundColourId, ProducerPropertyTabLook::windowColour());
+        dialog.addCustomComponent(pages.get());
+    },
         [index,pages,revision=document->revision(),runtime=item.referenceAtRuntime,
          script,oldAlias=item.alias](auto& self,const auto&){
             if(self.document->revision()!=revision)throw std::runtime_error("The Container changed");

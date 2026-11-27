@@ -9,82 +9,10 @@
 namespace desktop {
 namespace {
 using namespace producer;
-constexpr std::size_t maximumAssignments=64;
 constexpr unsigned maximumBlock=8192;
-constexpr std::size_t maximumStateBytes=16*1024*1024;
-using Specs=std::map<std::uint32_t,PluginAssignment>;
-using Formats=std::shared_ptr<juce::AudioPluginFormatManager>;
-
-formats::Bytes encode(const Specs& assignments){
-    if(assignments.empty())return {};
-    juce::XmlElement root("PluginInstruments");
-    root.setAttribute("version",1);
-    for(const auto& [channel,entry]:assignments){
-        auto* element=root.createNewChildElement("Assignment");
-        element->setAttribute("pchannel",juce::String(channel));
-        element->addChildElement(entry.description.createXml().release());
-        if(entry.state.getSize()){
-            auto* state=element->createNewChildElement("State");
-            state->addTextElement(entry.state.toBase64Encoding());
-        }
-    }
-    const auto text=root.toString(juce::XmlElement::TextFormat{}.singleLine()).toStdString();
-    if(text.size()>maximumStateBytes)throw std::runtime_error("Plug-in state exceeds the Project size limit");
-    return {text.begin(),text.end()};
-}
-Specs decode(formats::ByteView bytes){
-    Specs result;
-    if(bytes.empty())return result;
-    if(bytes.size()>maximumStateBytes)throw std::runtime_error("Plug-in state exceeds the Project size limit");
-    const auto root=juce::parseXML(juce::String::fromUTF8(reinterpret_cast<const char*>(bytes.data()),static_cast<int>(bytes.size())));
-    if(!root||!root->hasTagName("PluginInstruments")||root->getIntAttribute("version")!=1)
-        throw std::runtime_error("Invalid Project plug-in assignments");
-    for(const auto* element:root->getChildWithTagNameIterator("Assignment")){
-        const auto number=element->getStringAttribute("pchannel");
-        const auto channel=number.containsOnly("0123456789")&&number.isNotEmpty()?number.getLargeIntValue():-1;
-        const auto* description=element->getChildByName("PLUGIN");
-        PluginAssignment entry{};
-        if(channel<0||channel>=0xfffffffcu||!description||!entry.description.loadFromXml(*description)||
-            !entry.description.isInstrument||result.size()>=maximumAssignments)
-            throw std::runtime_error("Invalid Project plug-in assignment");
-        entry.pchannel=static_cast<std::uint32_t>(channel);
-        if(const auto* state=element->getChildByName("State"))
-            if(!entry.state.fromBase64Encoding(state->getAllSubText()))
-                throw std::runtime_error("Invalid Project plug-in state");
-        if(!result.emplace(entry.pchannel,std::move(entry)).second)
-            throw std::runtime_error("Duplicate plug-in PChannel");
-    }
-    return result;
-}
-
-using Loaded=std::function<void(std::shared_ptr<HostedInstrument>,std::string)>;
-void loadVoice(const Formats& factory,PluginAssignment assignment,double rate,int frames,bool offline,Loaded done){
-    auto description=assignment.description;
-    if(description.pluginFormatName=="VST3"){
-        const auto path=description.fileOrIdentifier;
-        if(!juce::File::isAbsolutePath(path)||
-            !juce::VST3PluginFormat{}.getDefaultLocationsToSearch().isFileInPath(juce::File(path),true)){
-            done({},"The VST3 is outside the installed plug-in folders");
-            return;
-        }
-    }
-    if(description.pluginFormatName=="AudioUnit"&&!description.fileOrIdentifier.startsWith("AudioUnit:Synths/aumu,")){
-        done({},"The Audio Unit instrument is not registered with macOS");
-        return;
-    }
-    factory->createPluginInstanceAsync(description,rate,frames,
-        [factory,assignment=std::move(assignment),offline,done=std::move(done)](auto instance,const auto& error) mutable{
-            if(!instance){done({},error.toStdString());return;}
-            std::shared_ptr<HostedInstrument> voice;
-            try{
-                voice=std::make_shared<HostedInstrument>(std::move(instance),offline);
-                if(assignment.state.getSize())voice->processor().setStateInformation(assignment.state.getData(),
-                    static_cast<int>(assignment.state.getSize()));
-            }catch(const std::exception& e){done({},e.what());return;}
-            catch(...){done({},"The instrument failed to initialise");return;}
-            done(std::move(voice),{});
-        });
-}
+using Specs=PluginAssignments;
+using Formats=PluginFormats;
+using Loaded=PluginLoaded;
 
 struct AssignmentRow {std::uint32_t pchannel;juce::String text;};
 
@@ -209,7 +137,7 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
     std::function<bool()> canEdit;
     std::function<void(formats::Bytes)> save;
     std::function<void(std::string)> report;
-    Formats factory=std::make_shared<juce::AudioPluginFormatManager>();
+    Formats factory=makePluginFormats();
     Specs assignments;
     PluginRack::Voices voices;
     std::shared_ptr<PluginRack> rack;
@@ -225,10 +153,7 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
 
     Impl(juce::Component& parent,engine::AudioPlayer& player,std::function<bool()> editable,
         std::function<void(formats::Bytes)> store,std::function<void(std::string)> notice)
-        :owner(parent),audio(player),canEdit(std::move(editable)),save(std::move(store)),report(std::move(notice)){
-        factory->addFormat(std::make_unique<juce::VST3PluginFormat>());
-        factory->addFormat(std::make_unique<juce::AudioUnitPluginFormat>());
-    }
+        :owner(parent),audio(player),canEdit(std::move(editable)),save(std::move(store)),report(std::move(notice)){}
     ~Impl(){
         editors.clear();
         audio.setInstrumentRack(nullptr);
@@ -269,34 +194,7 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
     void scan(){
         if(!canEdit()||loading||editing)return;
         try{
-            choices.clear();
-            for(auto* format:factory->getFormats()){
-                const auto candidates=format->searchPathsForPlugins(format->getDefaultLocationsToSearch(),true,true);
-                for(const auto& candidate:candidates){
-                    if(format->getName()=="AudioUnit"){
-                        // Registered AU identifiers already carry their type.
-                        // Loading an AUv3 to scan its metadata would block the message thread.
-                        if(candidate.startsWith("AudioUnit:Synths/aumu,")){
-                            juce::PluginDescription description;
-                            description.fileOrIdentifier=candidate;
-                            description.pluginFormatName=format->getName();
-                            description.name=format->getNameOfPluginFromIdentifier(candidate);
-                            description.isInstrument=true;
-                            choices.push_back(std::move(description));
-                        }
-                        continue;
-                    }
-                    juce::OwnedArray<juce::PluginDescription> found;
-                    format->findAllTypesForFile(found,candidate);
-                    for(const auto* item:found)if(item->isInstrument)
-                        if(std::none_of(choices.begin(),choices.end(),[item](const auto& prior){return prior.isDuplicateOf(*item);}))
-                            choices.push_back(*item);
-                }
-            }
-            std::sort(choices.begin(),choices.end(),[](const auto& a,const auto& b){
-                const auto name=a.name.compareIgnoreCase(b.name);
-                return name?name<0:a.pluginFormatName<b.pluginFormatName;
-            });
+            scanInstalledInstruments(factory, choices);
             dialog->setPlugins(choices);
             status=juce::String(choices.size())+" instruments found";
             refreshNeeded=true;refresh();
@@ -311,7 +209,7 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
         const auto stats=audio.stats();
         const auto sampleRate=rate>0?rate:stats.sampleRate>0?stats.sampleRate:48000;
         const auto block=offline?maximumBlock:std::max(1u,stats.bufferFrames);
-        loadVoice(factory,std::move(assignment),sampleRate,static_cast<int>(block),offline,std::move(done));
+        loadPluginVoice(factory,std::move(assignment),sampleRate,static_cast<int>(block),offline,std::move(done));
     }
     void restore(formats::ByteView bytes){
         ++project;
@@ -321,7 +219,7 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
         voices.clear();assignments.clear();unavailable.clear();status.clear();
         loading=editing=waitingToAttach=invalid=false;
         refreshNeeded=true;
-        try{assignments=decode(bytes);}
+        try{assignments=decodePluginAssignments(bytes);}
         catch(const std::exception& e){invalid=true;notice(e.what());return;}
         if(!assignments.empty()){
             loading=true;
@@ -378,11 +276,11 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
         if(invalid||loading||editing||assignments.empty())return;
         auto snapshot=assignments;
         capture(snapshot);
-        save(encode(snapshot));
+        save(encodePluginAssignments(snapshot));
         assignments=std::move(snapshot);
     }
     void apply(Specs next,PluginRack::Voices nextVoices,std::uint32_t channel){
-        const auto data=encode(next);
+        const auto data=encodePluginAssignments(next);
         const auto previous=voices;
         attach(nextVoices);
         try{save(data);}
@@ -397,7 +295,7 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
         if(number<1||number>0xfffffffcu){notice("Enter a valid PChannel number");return;}
         if(!juce::isPositiveAndBelow(index,static_cast<int>(choices.size()))){notice("Choose an instrument");return;}
         const auto channel=static_cast<std::uint32_t>(number-1);
-        if(assignments.size()==maximumAssignments&&!assignments.contains(channel)){
+        if(assignments.size()==maximumPluginAssignments&&!assignments.contains(channel)){
             notice("This Project already has 64 plug-in instruments");return;
         }
         const auto revision=project;
@@ -465,7 +363,7 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
             auto spec=std::move(queue.back());queue.pop_back();
             const auto channel=spec.pchannel;
             const auto name=spec.description.name.toStdString();
-            loadVoice(formats,std::move(spec),rate,maximumBlock,true,[self=shared_from_this(),channel,name](auto voice,auto error){
+            loadPluginVoice(formats,std::move(spec),rate,maximumBlock,true,[self=shared_from_this(),channel,name](auto voice,auto error){
                 if(!voice){self->done({},name+": "+error);return;}
                 self->voices.emplace(channel,std::move(voice));
                 self->next();

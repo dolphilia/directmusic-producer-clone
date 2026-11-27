@@ -9,6 +9,7 @@
 #include <producer/engine/midi_take.h>
 
 #include "appearance/ProducerLook.h"
+#include "appearance/ApplicationSettings.h"
 #include "appearance/IconAssets.h"
 #include "appearance/SecondaryToolbar.h"
 #include "appearance/OutputStatusToolbar.h"
@@ -522,7 +523,7 @@ public:
         if(!showProperties&&!populateMenu)return false;
         juce::PopupMenu menu;
         if(populateMenu)populateMenu(menu);
-        if(showProperties)menu.addItem("Properties",showProperties);
+        if(showProperties)menu.addItem(TRANS("Properties"),showProperties);
         if(menu.getNumItems()==0||getOwnerView()==nullptr)return false;
         static ProducerMenuLook look{0,ProducerMenuLook::Scope::popupAndSubmenus,12.0f,
             ProducerMenuLook::SubmenuArrow::triangle,1,ProducerMenuLook::Density::compact};
@@ -534,10 +535,10 @@ public:
         return true;
     }
     void addOpenItem(juce::PopupMenu& menu) const {
-        if(open_)menu.addItem("Open",open_);
+        if(open_)menu.addItem(TRANS("Open"),open_);
     }
     void useOpenMenu() {
-        if(open_)populateMenu=[open=open_](auto& menu){menu.addItem("Open",open);};
+        if(open_)populateMenu=[open=open_](auto& menu){menu.addItem(TRANS("Open"),open);};
     }
     void itemSelectionChanged(bool selected) override {if(selected&&select_)select_();}
     std::shared_ptr<ProducerDocument> motifOwner;
@@ -1221,7 +1222,7 @@ class PropertiesWindow final : public juce::DocumentWindow {
 public:
     enum class Layout { normal,pchannel,dlsRegion,dlsWave,standaloneWave,motif,patternTrack,patternCurve,patternSwitch,patternNote,chord,chordConnection,chordMap,styleTrack,styleReference,signpostGroup,segmentLoop,groove,marker,lyric,parameterTrack,parameterCurve,embeddedAudioPath,segmentTrigger,scriptRoutine,scriptTrack };
     PropertiesWindow(juce::Component& owner,ProducerProperties& sheet)
-        : DocumentWindow("Properties",juce::Colour(0xffc0c0c0),closeButton,false) {
+        : DocumentWindow(TRANS("Properties"),ProducerPropertyTabLook::windowColour(),closeButton,false) {
         setAssociatedComponent(&owner);
         setLookAndFeel(&owner.getLookAndFeel());
         setUsingNativeTitleBar(true);
@@ -1229,7 +1230,7 @@ public:
         empty_.setFont(juce::FontOptions(12.0f));
         empty_.setColour(juce::Label::backgroundColourId,juce::Colour(0xfff0f0f0));
         empty_.setBorderSize({24,58,0,0});
-        empty_.setText("No properties available",juce::dontSendNotification);
+        empty_.setText(TRANS("No properties available"),juce::dontSendNotification);
         setContentNonOwned(&sheet,false);
         setResizable(true,false);
         setResizeLimits(320,200,780,900);
@@ -1310,7 +1311,7 @@ private:
 class WaveItemPropertiesWindow final : public juce::DialogWindow {
 public:
     explicit WaveItemPropertiesWindow(juce::Component& owner)
-        : DialogWindow("Wave Properties",juce::Colour(0xffefefef),true,false) {
+        : DialogWindow(TRANS("Wave Properties"),ProducerPropertyTabLook::windowColour(),true,false) {
         setUsingNativeTitleBar(true);
         setAssociatedComponent(&owner);
         setLookAndFeel(&owner.getLookAndFeel());
@@ -1670,7 +1671,7 @@ enum Command { newFile=100,openFile,saveFile,saveAs,undo,redo,play,fromStart,sto
     playSecondary,stopSecondary,transition,composeSegmentChords,showStylePlayer,assignAudioPath,defaultAudioPath,
     standardToolbar,bookmarksToolbar,statusBar,transportControls,transportOptions,outputStatus,secondaryToolbar,
     synthStatus,exportToolbar,dlsConditions,tileVertically,minimiseChild,resizeChild,stopBoundary,showScriptMessages,helpContents,insertProjectFiles,runtimeSaveAs,importWaveFile,workspaceToolbar,sequenceToolbar,showPluginInstruments,
-    closeChild,nextChild };
+    closeChild,nextChild,openSettings };
 constexpr juce::CommandID firstSecondaryShortcut=250;
 bool isSecondaryShortcut(juce::CommandID id) {
     return id>=firstSecondaryShortcut&&id<firstSecondaryShortcut+desktop::SecondaryToolbar::shortcutRows;
@@ -2058,6 +2059,10 @@ public:
         return std::exchange(childWindowGlyph, glyph) != glyph;
     }
 
+    juce::Font getMenuBarFont(juce::MenuBarComponent&,int,const juce::String& text) override {
+        return juce::Font(juce::FontOptions(producerJapaneseTextHeight(text,12.0f,10.0f)));
+    }
+
     int getMenuBarItemWidth(juce::MenuBarComponent& bar, int index, const juce::String& text) override {
         return text == childWindowMenuTitle ? childWindowMenuWidth : ProducerLook::getMenuBarItemWidth(bar, index, text);
     }
@@ -2100,16 +2105,26 @@ class Main final : public juce::Component, public juce::DragAndDropContainer,
 public:
     explicit Main(const juce::File& settingsFile)
         : viewSettings(openViewSettings(settingsFile)),
+          applicationSettings(desktop::loadApplicationSettings(*viewSettings)),
+          japaneseUI(desktop::configureApplicationLanguage(applicationSettings.language)),
           workspace(viewSettings->getBoolValue("maximise-child-windows")) {
         transitionRequests.reserve(engine::Renderer::primaryQueueCapacity+2);
         recentProjects.setMaxNumberOfItems(4);
         recentProjects.restoreFromString(viewSettings->getValue("recent-projects"));
         setLookAndFeel(&look); commands.registerAllCommandsForTarget(this);commands.setFirstCommandTarget(this);
+        for(auto* popupLook:{&fileMenuLook,&editMenuLook,&viewMenuLook,&chordMapMenuLook,&windowMenuLook,
+                            &addInsMenuLook,&helpMenuLook,&childWindowMenuLook})
+            popupLook->useJapaneseTextSize=japaneseUI;
         addKeyListener(commands.getKeyMappings()); setApplicationCommandManagerToWatch(&commands);
         inWindowMenuModel.setApplicationCommandManagerToWatch(&commands);
         menu.setModel(&inWindowMenuModel);
         menu.setColour(juce::PopupMenu::highlightedBackgroundColourId,juce::Colour(0xff2d91e8));
-        juce::MenuBarModel::setMacMainMenu(this);
+#if JUCE_MAC
+        juce::PopupMenu applicationMenu;
+        applicationMenu.addCommandItem(&commands,openSettings);
+        applicationMenu.addSeparator();
+        juce::MenuBarModel::setMacMainMenu(this,&applicationMenu);
+#endif
         tree.canTransfer=[this](const auto& source,const auto& folder,bool copy){
             return canTransferTreePath(source,folder,copy);
         };
@@ -2221,7 +2236,7 @@ public:
             commands.commandStatusChanged();
         };
         addAndMakeVisible(transportTransition);
-        transportTransition.setTooltip("Transition. Right-click or Shift+F10 to set options.");
+        transportTransition.setTooltip(ui("Transition. Right-click or Shift+F10 to set options."));
         transportTransition.setWantsKeyboardFocus(true);
         transportTransition.activateWithSpace=true;
         transportTransition.setPrimaryActionAvailable(false);
@@ -2233,14 +2248,14 @@ public:
         currentTempoBox.addAndMakeVisible(currentTempo);
         currentTempoBox.addAndMakeVisible(currentTempoUp);
         currentTempoBox.addAndMakeVisible(currentTempoDown);
-        tempoModifierButton.setTitle("Tempo Modifier");
-        tempoModifierButton.setTooltip("Tempo Modifier. Right-click to change.");
+        tempoModifierButton.setTitle(ui("Tempo Modifier"));
+        tempoModifierButton.setTooltip(ui("Tempo Modifier. Right-click to change."));
         tempoModifierButton.setClickingTogglesState(true);
         tempoModifierButton.setWantsKeyboardFocus(true);
         tempoModifierButton.activateWithSpace=true;
         tempoModifierButton.activate=[this]{applyTempoModifier(tempoModifier.factor,tempoModifierButton.getToggleState());};
         tempoModifierButton.options=[this]{showAlternateTempo();};
-        currentTempo.setTitle("Current Tempo");currentTempo.setTooltip("Current Tempo (BPM)");currentTempo.setInputRestrictions(9,"0123456789.");
+        currentTempo.setTitle(ui("Current Tempo"));currentTempo.setTooltip(ui("Current Tempo (BPM)"));currentTempo.setInputRestrictions(9,"0123456789.");
         currentTempo.setFont(juce::FontOptions(12.0f));
         currentTempo.setSelectAllWhenFocused(true);
         currentTempo.onReturnKey=[this]{commitCurrentTempo();};
@@ -2288,17 +2303,19 @@ public:
                     perform(InvocationInfo(id));
                 };
                 const char* help=id==fromStart?"Play From Start":id==play?"Play / Stop [Space]":id==stop?"Stop Immediately":id==stopBeat?"Stop at Next Beat":id==stopMeasure?"Stop at Next Measure":id==recordMidi?"Record MIDI into the playing Segment":"Panic (All Notes Off)";
-                button.setTooltip(help);
+                button.setTooltip(ui(help));
             }else button.setCommandToTrigger(&commands,id,true);
             addChildComponent(button);
         }
         verticalSegmentButton.setToggleable(true);
-        verticalSegmentButton.setTooltip("Switch between horizontal and vertical Segment");
+        verticalSegmentButton.setButtonText(ui("Vertical"));
+        verticalSegmentButton.setTooltip(ui("Switch between horizontal and vertical Segment"));
         verticalSegmentButton.onClick=[this]{toggleVerticalSegment();};
-        verticalPlayback.setTitle("Vertical Segment Playback Display");
-        verticalPlayback.setTooltip("Vertical Segment Playback Display");
-        verticalPlayback.addItem("Keyboard Follow",1);
-        verticalPlayback.addItem("Page Turn",2);
+        verticalPlayback.setTitle(ui("Vertical Segment Playback Display"));
+        verticalPlayback.setTooltip(ui("Vertical Segment Playback Display"));
+        verticalPlayback.useJapaneseTextSize=japaneseUI;
+        verticalPlayback.addItem(ui("Keyboard Follow"),1);
+        verticalPlayback.addItem(ui("Page Turn"),2);
         verticalPlayback.onChange=[this]{
             if(auto* view=currentView();view&&view->isVertical()){
                 view->setVerticalPages(verticalPlayback.getSelectedId()==2);
@@ -2306,11 +2323,16 @@ public:
             }
         };
         updateVerticalSegmentToolbar();
-        insertFilesButton.setTooltip("Insert Files (Ctrl+I)");
+        insertFilesButton.setTooltip(ui("Insert Files (Ctrl+I)"));
         propertiesButton.setToggleable(true);
+        settingsButton.setTitle(ui("Settings"));
+        settingsButton.setCommandToTrigger(&commands,openSettings,true);
         treeButton.setToggleable(true);
-        zoomInButton.setTitle("Zoom In");zoomOutButton.setTitle("Zoom Out");treeButton.setTitle("Project Tree");
-        stopBeatButton.setTitle("Stop at Next Beat");stopMeasureButton.setTitle("Stop at Next Measure");
+        zoomInButton.setTitle(ui("Zoom In"));zoomOutButton.setTitle(ui("Zoom Out"));treeButton.setTitle(ui("Project Tree"));
+        stopBeatButton.setTitle(ui("Stop at Next Beat"));stopMeasureButton.setTitle(ui("Stop at Next Measure"));
+        stopBeatButton.setButtonText(ui(juce::String::fromUTF8("Beat ■")));
+        stopMeasureButton.setButtonText(ui(juce::String::fromUTF8("Bar ■")));
+        panicButton.setButtonText(ui("Panic"));
         initialiseToolbarDocks();
         addChildComponent(exportProgress);exportProgress.setName("Audio export progress");
         addChildComponent(cancelExport);cancelExport.onClick=[this]{if(exportJob)exportJob->cancel();};
@@ -2476,13 +2498,17 @@ public:
         }
         if(propertiesWindow&&propertiesWindow->isVisible())rememberPropertiesBounds();
         propertiesWindow.reset();
+        if(settingsWindow)rememberSettingsWindowState();
+        settingsWindow.reset();
         projectTreeWindow.reset();
         for(auto& toolbarWindow:toolbarWindows)toolbarWindow.reset();
         metronomeOptionsWindow.reset();
         alternateTempoWindow.reset();
         messageWindow.reset();
         helpWindow.reset();
+#if JUCE_MAC
         juce::MenuBarModel::setMacMainMenu(nullptr);
+#endif
         inWindowMenuModel.setApplicationCommandManagerToWatch(nullptr);
         setApplicationCommandManagerToWatch(nullptr);
         removeKeyListener(commands.getKeyMappings());
@@ -2607,6 +2633,7 @@ public:
         catch (const std::exception& e) { error(e.what()); return false; }
     }
     void restoreLastProject() {
+        if(!applicationSettings.reopenLastProject)return;
         const auto path=viewSettings->getValue("last-project");
         if(path.isEmpty())return;
         try {
@@ -2766,9 +2793,9 @@ public:
             const auto timeline=view->viewState();
             output.setProperty("timelineLeft",static_cast<juce::int64>(timeline.left));
             output.setProperty("timelineZoom",timeline.zoom);
-            output.setProperty("verticalSegment",timeline.verticalView);
+            output.setProperty("verticalSegment",view->isVertical());
             output.setProperty("verticalPlaybackPages",timeline.verticalPages);
-            if(timeline.verticalView){
+            if(view->isVertical()){
                 output.setProperty("verticalOrigin",static_cast<juce::int64>(timeline.verticalOrigin));
                 output.setProperty("verticalZoom",timeline.verticalZoom);
                 if(const auto tick=view->playhead())
@@ -2864,36 +2891,36 @@ public:
         },ProjectAction::quit);
     }
     juce::StringArray getMenuBarNames() override {
-        juce::StringArray names{"File","Edit","View","Add-Ins"};
-        if(dynamic_cast<ChordMapEditor*>(workspace.getActiveDocument()))names.insert(3,"Chordmap");
-        if(workspace.getNumDocuments()>0)names.add("Window");
-        names.add("Help");
+        juce::StringArray names{ui("File"),ui("Edit"),ui("View"),ui("Add-Ins")};
+        if(dynamic_cast<ChordMapEditor*>(workspace.getActiveDocument()))names.insert(3,ui("Chordmap"));
+        if(workspace.getNumDocuments()>0)names.add(ui("Window"));
+        names.add(ui("Help"));
         return names;
     }
     juce::PopupMenu getMenuForIndex(int,const juce::String& name) override {
         juce::PopupMenu result;
         const auto add = [&](int id) { result.addCommandItem(&commands,id); };
-        if(name=="File") {
+        if(name==ui("File")) {
             result.setLookAndFeel(&fileMenuLook);
             const auto document=saveTarget();
             const auto addImport=[&]{
                 juce::PopupMenu formats;
-                formats.addCommandItem(&commands,importMidiFile,"MIDI File as Segment...");
-                formats.addCommandItem(&commands,importWaveFile,"Wave File as Wave Document...");
-                result.addSubMenu("Import",std::move(formats));
+                formats.addCommandItem(&commands,importMidiFile,ui("MIDI File as Segment..."));
+                formats.addCommandItem(&commands,importWaveFile,ui("Wave File as Wave Document..."));
+                result.addSubMenu(ui("Import"),std::move(formats));
             };
             const auto addSaveDocument=[&]{
                 if(document){
                     const auto file=documentFileName(*document);
-                    result.addCommandItem(&commands,saveFile,"Save "+file);
-                    result.addCommandItem(&commands,saveAs,"Save "+file+" As...");
+                    result.addCommandItem(&commands,saveFile,ui("Save %s",file));
+                    result.addCommandItem(&commands,saveAs,ui("Save %s As...",file));
                 }else{
                     add(saveFile);add(saveAs);
                 }
             };
             const auto addSaveProject=[&]{
                 if(projectOpen)
-                    result.addCommandItem(&commands,saveProject,"Save Project "+juce::String(projectSession->name()));
+                    result.addCommandItem(&commands,saveProject,ui("Save Project %s",juce::String(projectSession->name())));
                 else
                     add(saveProject);
             };
@@ -2929,9 +2956,9 @@ public:
             }
             result.addSeparator();
             const auto safe=juce::Component::SafePointer<Main>(this);
-            result.addItem("Open Reference Project...",[safe]{if(safe)safe->chooseReferenceProject();});
+            result.addItem(ui("Open Reference Project..."),[safe]{if(safe)safe->chooseReferenceProject();});
             for(const auto& reference:projectSession->referenceProjects())
-                result.addItem("Close Reference Project "+juce::String(reference->name()),[safe,reference]{
+                result.addItem(ui("Close Reference Project %s",juce::String(reference->name())),[safe,reference]{
                     if(safe)safe->confirmReferenceProjectClose(reference);
                 });
             juce::Array<juce::File> available;
@@ -2956,51 +2983,58 @@ public:
             }
             add(quit);
         }
-        if(name=="Edit") {
+        if(name==ui("Edit")) {
             result.setLookAndFeel(&editMenuLook);
+            const auto addSettings=[&]{result.addSeparator();add(openSettings);};
             add(undo);add(redo);result.addSeparator();
             if(treeHasEditFocus()){
                 for(int id:{editCut,editCopy,editPaste,editDelete})add(id);
+                addSettings();
                 return result;
             }
             if(const auto* pattern=dynamic_cast<PatternEditor*>(workspace.getActiveDocument());
                pattern&&pattern->isVariationChoices()){
                 add(editCopy);add(editPaste);
+                addSettings();
                 return result;
             }
             if(dynamic_cast<WaveEditor*>(workspace.getActiveDocument())){
                 for(int id:{editCut,editCopy,editPaste,editDelete,editSelectAll})add(id);
+                addSettings();
                 return result;
             }
             add(editCut);add(editCopy);
             if(workspace.getActiveDocument()==nullptr){
                 add(editPaste);add(editDelete);
+                addSettings();
                 return result;
             }
             if(currentView()&&!currentView()->selectedWavePart()){
                 juce::PopupMenu modes;
-                modes.addCommandItem(&commands,editPaste,"Merge");
-                modes.addCommandItem(&commands,editPasteOverwrite,"Overwrite");
+                modes.addCommandItem(&commands,editPaste,ui("Merge"));
+                modes.addCommandItem(&commands,editPasteOverwrite,ui("Overwrite"));
                 const bool canPaste=modes.containsAnyActiveItems();
-                result.addSubMenu("Paste",std::move(modes),canPaste);
+                result.addSubMenu(ui("Paste"),std::move(modes),canPaste);
             }else {add(editPaste);add(editPasteOverwrite);}
             add(editSelectAll);
             result.addSeparator();juce::PopupMenu insert;
             for(int id:{editInsertNote,editInsertTempo,editInsertMeter,editInsertCurve,editInsertChord,editInsertSignpost,editInsertCommand,editInsertMarker,editInsertLyric,editInsertMute,editInsertParam,editInsertSegmentRef,editInsertStyleRef,editInsertScriptCall})insert.addCommandItem(&commands,id);
             juce::PopupMenu tracks;for(int id:{editAddSequence,editAddTempo,editAddMeter,editAddBands,editAddChord,editAddSignpost,editAddCommand,editAddMarker,editAddLyric,editAddMute,editAddParam,editAddSegmentRef,editAddStyleTrack,editAddScriptTrack})tracks.addCommandItem(&commands,id);
             const bool canInsertTrack=tracks.containsAnyActiveItems();
-            insert.addSubMenu("Track",std::move(tracks),canInsertTrack);
+            insert.addSubMenu(ui("Track"),std::move(tracks),canInsertTrack);
             const bool canInsert=insert.containsAnyActiveItems();
-            result.addSubMenu("Insert",std::move(insert),canInsert);add(editDelete);
+            result.addSubMenu(ui("Insert"),std::move(insert),canInsert);add(editDelete);
             result.addSeparator();
             add(editAddTracks);add(editAddSequencePart);
             result.addSeparator();add(editQuantizeNotes);add(editQuantize);add(editVelocity);
             add(composeSegmentChords);
             add(assignAudioPath);
+            addSettings();
         }
-        if(name=="View") {
+        if(name==ui("View")) {
             result.setLookAndFeel(&viewMenuLook);
             for(const auto& view : viewCommands) {
+                if(!viewFeatureEnabled(view.id))continue;
                 if(view.id==showPropertySheet)result.addSeparator();
                 add(view.id);
             }
@@ -3009,9 +3043,10 @@ public:
             if(workspace.getNumDocuments()>0){add(zoomIn);add(zoomOut);}
             const auto* timeline=currentView();
             const bool segmentActive=timeline&&timeline->document->kind()==dm::Kind::segment;
-            result.addItem("Vertical Segment (Experimental)",segmentActive,
-                segmentActive&&timeline->isVertical(),
-                [safe=juce::Component::SafePointer<Main>(this)]{if(safe)safe->toggleVerticalSegment();});
+            if(applicationSettings.verticalEnabled)
+                result.addItem(ui("Vertical Segment (Experimental)"),segmentActive,
+                    segmentActive&&timeline->isVertical(),
+                    [safe=juce::Component::SafePointer<Main>(this)]{if(safe)safe->toggleVerticalSegment();});
             juce::PopupMenu transport;
             for(int id:{fromStart,play,stop,stopBoundary,stopBeat,stopMeasure,panic,recordMidi,midiOptions,playSecondary,stopSecondary,transition,defaultAudioPath})
                 transport.addCommandItem(&commands,id);
@@ -3022,23 +3057,23 @@ public:
                         if (safe) safe->changeWaveVariation(choice);
                     });
             };
-            addVariation(autoWaveVariation, "Auto");
+            addVariation(autoWaveVariation,ui("Auto"));
             for (int choice = 1; choice <= 32; ++choice) addVariation(choice, juce::String(choice));
-            transport.addSubMenu("Wave Variation", std::move(variations), transitionRequests.empty());
-            result.addSubMenu("Transport", std::move(transport));
+            transport.addSubMenu(ui("Wave Variation"),std::move(variations),transitionRequests.empty());
+            result.addSubMenu(ui("Transport"),std::move(transport));
         }
-        if(name=="Chordmap"){
+        if(name==ui("Chordmap")){
             if(auto* view=dynamic_cast<ChordMapEditor*>(workspace.getActiveDocument())){
                 auto menu=view->chordMapMenu();
                 menu.setLookAndFeel(&chordMapMenuLook);
                 return menu;
             }
         }
-        if(name=="Add-Ins"){
+        if(name==ui("Add-Ins")){
             result.setLookAndFeel(&addInsMenuLook);
             add(showScriptMessages);add(showStylePlayer);add(showPluginInstruments);
         }
-        if(name=="Window") {
+        if(name==ui("Window")) {
             result.setLookAndFeel(&windowMenuLook);
             add(cascade);add(tile);add(tileVertically);result.addSeparator();
             add(closeAll);result.addSeparator();
@@ -3046,7 +3081,7 @@ public:
             for (auto* editor : workspace.documentsFrontToBack()) {
                 auto label = juce::String(number++) + " " + editor->getName();
                 if (workspace.isMinimised(editor))
-                    label += " (Minimised)";
+                    label += ui(" (Minimised)");
                 result.addItem(label, true, editor == workspace.getActiveDocument(),
                     [safe = juce::Component::SafePointer<Main>(this), target = juce::Component::SafePointer<juce::Component>(editor)] {
                         if (safe && target)
@@ -3055,7 +3090,7 @@ public:
             }
             result.addSeparator();add(minimiseChild);add(resizeChild);
         }
-        if(name=="Help"){
+        if(name==ui("Help")){
             result.setLookAndFeel(&helpMenuLook);
             add(helpContents);result.addSeparator();add(about);
         }
@@ -3093,13 +3128,14 @@ public:
         list.add(insertProjectFiles);
         list.add(importWaveFile);
         list.add(runtimeSaveAs);
+        list.add(openSettings);
         for(const auto& view : viewCommands)list.add(view.id);
         for(int row=0;row<desktop::SecondaryToolbar::shortcutRows;++row)list.add(firstSecondaryShortcut+row);
     }
     void getCommandInfo(juce::CommandID id,juce::ApplicationCommandInfo& info) override {
         if(isSecondaryShortcut(id)){
             const auto row=static_cast<std::size_t>(id-firstSecondaryShortcut);
-            const auto title="Play / Stop Secondary "+juce::String(static_cast<int>(row)+1);
+            const auto title=ui("Play / Stop Secondary %s",juce::String(static_cast<int>(row)+1));
             info.setInfo(title,title,"Transport",0);
             const auto slot=secondaryEngineSlot(row);
             info.setActive(secondaryTools.isShowing()&&row<static_cast<std::size_t>(secondaryTools.rowCount())&&
@@ -3108,8 +3144,9 @@ public:
             return;
         }
         if(const auto* view=findViewCommand(id)){
-            info.setInfo(view->label,view->label,"View",0);
-            info.setActive(view->preference!=nullptr);
+            const auto label=ui(view->label);
+            info.setInfo(label,label,"View",0);
+            info.setActive(view->preference!=nullptr&&viewFeatureEnabled(view->id));
             info.setTicked(id==showPropertySheet?propertiesVisible():viewVisible(*view));
             if(id==showPropertySheet)info.addDefaultKeypress(juce::KeyPress::F11Key,0);
             if(id==treeToggle)info.addDefaultKeypress(juce::KeyPress::F11Key,juce::ModifierKeys::shiftModifier);
@@ -3127,7 +3164,8 @@ public:
                 if(id==editCopy)name="Copy Row(s)";
                 if(id==editPaste)name="Paste Row(s)";
             }
-            info.setInfo(name,name,"Sequence",0);
+            const auto label=ui(name);
+            info.setInfo(label,label,"Sequence",0);
             if(id==editCut)info.addDefaultKeypress('x',juce::ModifierKeys::commandModifier);
             if(id==editCopy)info.addDefaultKeypress('c',juce::ModifierKeys::commandModifier);
             if(id==editPaste)info.addDefaultKeypress('v',juce::ModifierKeys::commandModifier);
@@ -3155,7 +3193,7 @@ public:
             case newProject:title="New Project...";info.addDefaultKeypress('n',juce::ModifierKeys::commandModifier|juce::ModifierKeys::shiftModifier);break;
             case openProject:title="Open Project...";break;
             case saveProject:title="Save Project";info.addDefaultKeypress('s',juce::ModifierKeys::commandModifier|juce::ModifierKeys::shiftModifier);break;
-            case closeProject:title=projectOpen?"Close Project "+juce::String(projectSession->name()):"Close Project";break;
+            case closeProject:title=projectOpen?ui("Close Project %s",juce::String(projectSession->name())):ui("Close Project");break;
             case cascade:title="Cascade";break;
             case tile:title="Tile Horizontally";break;
             case tileVertically:title="Tile Vertically";break;
@@ -3185,12 +3223,14 @@ public:
             case saveAs:title="Save As...";info.addDefaultKeypress('s',juce::ModifierKeys::commandModifier|juce::ModifierKeys::altModifier);break;
             case runtimeSaveAs:title="Runtime Save As...";break;
             case undo:
-                title="Undo";if(historyDocument&&!historyDocument->undoLabel().empty())title+=" "+juce::String(historyDocument->undoLabel());
+                title=historyDocument&&!historyDocument->undoLabel().empty()
+                    ?ui("Undo %s",juce::String(historyDocument->undoLabel())):ui("Undo");
                 info.addDefaultKeypress('z',juce::ModifierKeys::commandModifier);
                 info.addDefaultKeypress('z',juce::ModifierKeys::ctrlModifier);
                 break;
             case redo:
-                title="Redo";if(historyDocument&&!historyDocument->redoLabel().empty())title+=" "+juce::String(historyDocument->redoLabel());
+                title=historyDocument&&!historyDocument->redoLabel().empty()
+                    ?ui("Redo %s",juce::String(historyDocument->redoLabel())):ui("Redo");
                 info.addDefaultKeypress('z',juce::ModifierKeys::commandModifier|juce::ModifierKeys::shiftModifier);
                 info.addDefaultKeypress('y',juce::ModifierKeys::ctrlModifier);
                 break;
@@ -3210,6 +3250,10 @@ public:
             case assignAudioPath:title="Assign AudioPath...";break;
             case defaultAudioPath:title="Default AudioPath...";break;
             case midiOptions:title="MIDI/Performance Options...";break;
+            case openSettings:
+                title="Settings...";
+                info.addDefaultKeypress(',',juce::ModifierKeys::commandModifier);
+                break;
             case recordMidi:title="Record MIDI";info.addDefaultKeypress('r',juce::ModifierKeys::ctrlModifier);break;
             case panic:title="Panic (All Notes Off)";info.addDefaultKeypress(juce::KeyPress::escapeKey,0);break;
             case zoomIn:title="Zoom In";break;
@@ -3224,7 +3268,8 @@ public:
         // Flashing the Edit menu would take keyboard focus from the PChannel Group list.
         const auto flags=graphHistory&&graphHistory->hasPChannelGroupFocus()
             ?juce::ApplicationCommandInfo::dontTriggerVisualFeedback:0;
-        info.setInfo(title,title,"Producer",flags);
+        const auto label=ui(title);
+        info.setInfo(label,label,"Producer",flags);
         if(id==saveProject||id==closeProject||id==insertProjectFiles)info.setActive(projectOpen);
         if(id==saveFile||id==saveAs) info.setActive(saveTarget()!=nullptr);
         if(id==closeDocument)info.setActive(workspace.getActiveDocument()!=nullptr||propertiesHasFocus()||messagesHaveFocus()||helpHasFocus());
@@ -3268,13 +3313,17 @@ public:
         if(id==cascade||id==tile||id==tileVertically||id==closeAll)info.setActive(workspace.getNumDocuments()>0);
     }
     bool perform(const InvocationInfo& invocation) override {
+        if(invocation.commandID==openSettings){
+            showApplicationSettings();
+            return true;
+        }
         commitLoopComposition();
         if(isSecondaryShortcut(invocation.commandID)){
             toggleSecondaryRow(static_cast<std::size_t>(invocation.commandID-firstSecondaryShortcut),false);
             return true;
         }
         if(const auto* view=findViewCommand(invocation.commandID)){
-            if(!view->preference)return false;
+            if(!view->preference||!viewFeatureEnabled(view->id))return false;
             if(view->id==showPropertySheet){
                 const bool visible=propertiesVisible();
                 if(!visible){
@@ -3457,7 +3506,7 @@ public:
 #if JUCE_MAC
         if(key==juce::KeyPress('E',juce::ModifierKeys::commandModifier,0)&&getCurrentlyModalComponent()==nullptr&&
             dynamic_cast<juce::TextEditor*>(getCurrentlyFocusedComponent())==nullptr){
-            menu.showMenu(inWindowMenuModel.getMenuBarNames().indexOf("Edit"));
+            menu.showMenu(inWindowMenuModel.getMenuBarNames().indexOf(ui("Edit")));
             return true;
         }
 #endif
@@ -3490,21 +3539,21 @@ public:
             item.commandManager = &commands;
             popup.addItem(std::move(item));
         };
-        addCommand(Item{"Restore"}.setID(resizeChild)
+        addCommand(Item{ui("Restore")}.setID(resizeChild)
             .setImage(ProducerLook::createWindowControlIcon(Window::maximiseButton, true)));
-        popup.addItem(1, "Move", false);
-        popup.addItem(2, "Size", false);
-        addCommand(Item{"Minimise"}.setID(minimiseChild)
+        popup.addItem(1,ui("Move"),false);
+        popup.addItem(2,ui("Size"),false);
+        addCommand(Item{ui("Minimise")}.setID(minimiseChild)
             .setImage(ProducerLook::createWindowControlIcon(Window::minimiseButton)));
-        popup.addItem(Item{"Maximise"}.setID(3).setEnabled(false)
+        popup.addItem(Item{ui("Maximise")}.setID(3).setEnabled(false)
             .setImage(ProducerLook::createWindowControlIcon(Window::maximiseButton, false, false)));
         popup.addSeparator();
-        auto close = Item{"Close"}.setID(closeChild)
+        auto close = Item{ui("Close")}.setID(closeChild)
             .setImage(ProducerLook::createWindowControlIcon(Window::closeButton));
         close.shortcutKeyDescription = "Ctrl+F4";
         addCommand(std::move(close));
         popup.addSeparator();
-        auto next = Item{"Next Window"}.setID(nextChild);
+        auto next = Item{ui("Next Window")}.setID(nextChild);
         next.shortcutKeyDescription = "Ctrl+F6";
         addCommand(std::move(next));
         return popup;
@@ -3581,10 +3630,13 @@ public:
         int y=menu.getBottom();
         toolbarRows.clear();
         constexpr int iconWidth=20;
+        const bool verticalEnabled=applicationSettings.verticalEnabled;
         standardDock.layoutControls({{newButton,iconWidth},{openButton,iconWidth},{insertFilesButton,iconWidth},
             {saveAsButton,iconWidth,6,true},{saveButton,iconWidth},{treeButton,iconWidth,6,true},
             {tileWindows,iconWidth,6,true},{tileVerticalWindows,iconWidth},
-            {verticalSegmentButton,62,6,true},{verticalPlayback,108,2,false,ProducerToolbarComboBox::height}});
+            {verticalSegmentButton,verticalEnabled?62:0,6,true},
+            {verticalPlayback,verticalEnabled?108:0,2,false,ProducerToolbarComboBox::height},
+            {settingsButton,iconWidth,6,true}});
         const int boundaryStopWidth=projectOpen?38:0;
         workspaceDock.layoutControls({{propertiesButton,iconWidth},{cascadeWindows,iconWidth,6,true},
             {zoomInButton,iconWidth},{zoomOutButton,iconWidth},
@@ -3670,7 +3722,8 @@ public:
         const bool waveView=(dls&&dls->openedPoolWave())||wave;
         const bool showDocumentStatus=statusVisible&&!projectWasClosed&&!workspaceIsIdle();
         if(!projectWasClosed){
-            constexpr int positionWidth=166;
+            const int positionWidth=japaneseUI?std::max(166,juce::GlyphArrangement::getStringWidthInt(
+                offsetStatus.getFont(),ui("Offset %s","-00:00:00.000"))+10):166;
             constexpr int preferredNoteWidth=118;
             constexpr int minimumStatusWidth=120;
             constexpr int fieldGap=2;
@@ -3695,7 +3748,55 @@ public:
     }
 private:
     std::unique_ptr<juce::PropertiesFile> viewSettings;
+    desktop::ApplicationSettings applicationSettings;
+    const bool japaneseUI;
+    std::unique_ptr<desktop::ApplicationSettingsWindow> settingsWindow;
+    juce::Component::SafePointer<juce::Component> settingsReturnFocus;
     juce::RecentlyOpenedFilesList recentProjects;
+
+    juce::String ui(juce::StringRef english) const { return desktop::applicationText(japaneseUI,english); }
+    juce::String ui(juce::StringRef english,const juce::String& value) const {
+        return ui(english).replaceFirstOccurrenceOf("%s",value);
+    }
+    void rememberSettingsWindowState() {
+        viewSettings->setValue("application-settings-window",settingsWindow->getWindowStateAsString());
+    }
+    void showApplicationSettings() {
+        if(!settingsWindow){
+            settingsWindow=std::make_unique<desktop::ApplicationSettingsWindow>(
+                *this,commands,midiOptions,applicationSettings,japaneseUI);
+            if(const auto state=viewSettings->getValue("application-settings-window");state.isNotEmpty()){
+                // Restore placement while allowing for the title bar used by this build.
+                const auto size=settingsWindow->getLocalBounds();
+                settingsWindow->restoreWindowStateFromString(state);
+                settingsWindow->setSize(size.getWidth(),size.getHeight());
+            }
+            settingsWindow->onClose=[this]{
+                rememberSettingsWindowState();
+                restoreMenuFocus(std::exchange(settingsReturnFocus,nullptr));
+            };
+            settingsWindow->onChange=[this](const auto& next){
+                const bool verticalChanged=applicationSettings.verticalEnabled!=next.verticalEnabled;
+                const bool toolbarsChanged=applicationSettings.workspaceToolbarEnabled!=next.workspaceToolbarEnabled
+                    ||applicationSettings.sequenceToolbarEnabled!=next.sequenceToolbarEnabled;
+                applicationSettings=next;
+                desktop::saveApplicationSettings(*viewSettings,applicationSettings);
+                if(!verticalChanged&&!toolbarsChanged)return;
+                if(verticalChanged){
+                    for(auto* document:workspace.documentsFrontToBack())
+                        if(auto* timeline=dynamic_cast<Timeline*>(document))
+                            timeline->setVerticalAvailable(next.verticalEnabled);
+                    updateVerticalSegmentToolbar();
+                }
+                commands.commandStatusChanged();
+                menuItemsChanged();
+                inWindowMenuModel.menuItemsChanged();
+                resized();
+            };
+        }
+        if(!settingsWindow->isVisible())settingsReturnFocus=focusBeforeMenu();
+        settingsWindow->show();
+    }
     int maximumTreeWidth() const {
         constexpr int minimumWorkspaceWidth = 34;
         return std::max(ProjectTreeDivider::minimumWidth, getWidth() - minimumWorkspaceWidth);
@@ -3803,8 +3904,16 @@ private:
         }
         owner->setName(title);
     }
+    bool viewFeatureEnabled(Command id) const {
+        switch(id){
+            case workspaceToolbar:return applicationSettings.workspaceToolbarEnabled;
+            case sequenceToolbar:return applicationSettings.sequenceToolbarEnabled;
+            default:return true;
+        }
+    }
     bool viewVisible(const ViewCommand& view) const {
-        return view.preference && viewSettings->getBoolValue(view.preference,view.initiallyVisible);
+        return view.preference && viewFeatureEnabled(view.id)
+            && viewSettings->getBoolValue(view.preference,view.initiallyVisible);
     }
     bool viewVisible(Command id) const {return viewVisible(*findViewCommand(id));}
     void setViewVisible(Command id,bool visible,bool activate=true) {
@@ -4086,11 +4195,11 @@ private:
         propertiesWindow->display(content,noProperties);
         if(!triggerView)triggerProperties.view=nullptr;
         propertiesWindow->setName(containerReference?content.getName()
-            :connectionEditor?"Connection Properties"
-            :chordMap?juce::String(chordMap->name())+" Chordmap Properties"
-            :embeddedAudioPath?juce::String(dm::documentName(*embeddedAudioPath))+" Audiopath Properties"
-            :scriptView?"Script Routine Properties"
-            :noProperties?"Properties":propertySheet.windowTitle());
+            :connectionEditor?TRANS("Connection Properties")
+            :chordMap?ui("%s Chordmap Properties",juce::String(chordMap->name()))
+            :embeddedAudioPath?ui("%s Audiopath Properties",juce::String(dm::documentName(*embeddedAudioPath)))
+            :scriptView?TRANS("Script Routine Properties")
+            :noProperties?TRANS("Properties"):propertySheet.windowTitle());
         if(!propertiesWindow->isVisible()){
             propertiesWindow->setVisible(true);
             commands.commandStatusChanged();
@@ -4336,6 +4445,13 @@ private:
         }
         if(state.channel)xml.setAttribute("channel",juce::String(static_cast<juce::int64>(*state.channel)));
         if(state.chordFlats)xml.setAttribute("chordFlats",true);
+        const auto writeControllerLaneHeights=[](juce::XmlElement& part,const std::map<int,int>& heights){
+            for(const auto& [controller,height]:heights){
+                auto* lane=part.createNewChildElement("ControllerLane");
+                lane->setAttribute("controller",controller);
+                lane->setAttribute("height",height);
+            }
+        };
         for(const auto& part:state.parts){
             auto* element=xml.createNewChildElement("Part");
             element->setAttribute("track",part.track);
@@ -4345,6 +4461,8 @@ private:
             element->setAttribute("controller",part.controller);
             element->setAttribute("ccExpanded",part.ccExpanded);
             element->setAttribute("keyHeight",part.keyHeight);
+            if(part.pianoHeight)element->setAttribute("pianoHeight",*part.pianoHeight);
+            writeControllerLaneHeights(*element,part.controllerLaneHeights);
         }
         for(const auto& part:state.waveParts){
             auto* element=xml.createNewChildElement("WavePart");
@@ -4355,6 +4473,14 @@ private:
             element->setAttribute("firstLayer",juce::String(part.firstLayer));
             element->setAttribute("expanded",part.expanded);
             if(part.layerHeight)element->setAttribute("layerHeight",*part.layerHeight);
+        }
+        for(const auto& part:state.patternParts){
+            auto* element=xml.createNewChildElement("PatternPart");
+            element->setAttribute("track",part.track);
+            element->setAttribute("reference",part.reference);
+            element->setAttribute("display",part.display);
+            element->setAttribute("pianoHeight",part.pianoHeight);
+            writeControllerLaneHeights(*element,part.controllerLaneHeights);
         }
         for(const auto& track:state.muteTracks){
             auto* element=xml.createNewChildElement("MuteTrack");
@@ -4438,10 +4564,21 @@ private:
             return static_cast<std::uint32_t>(value);
         };
         state.channel=readChannel(*xml);
-        for(const auto* part:xml->getChildWithTagNameIterator("Part"))
-            if(const auto channel=readChannel(*part))state.parts.push_back({part->getIntAttribute("track",-1),*channel,
+        const auto readControllerLaneHeights=[](const juce::XmlElement& part){
+            std::map<int,int> laneHeights;
+            for(const auto* lane:part.getChildWithTagNameIterator("ControllerLane")){
+                const auto controller=lane->getIntAttribute("controller"),height=lane->getIntAttribute("height");
+                if(controller>0&&height>0)laneHeights.emplace(controller,height);
+            }
+            return laneHeights;
+        };
+        for(const auto* part:xml->getChildWithTagNameIterator("Part"))if(const auto channel=readChannel(*part)){
+            const auto pianoHeight=part->getIntAttribute("pianoHeight");
+            state.parts.push_back({part->getIntAttribute("track",-1),*channel,
                 part->getBoolAttribute("expanded"),part->getIntAttribute("pitch",84),part->getIntAttribute("controller",1),
-                part->getBoolAttribute("ccExpanded",true),part->getIntAttribute("keyHeight",11)});
+                part->getBoolAttribute("ccExpanded",true),part->getIntAttribute("keyHeight",11),
+                pianoHeight>0?std::optional(pianoHeight):std::nullopt,readControllerLaneHeights(*part)});
+        }
         for(const auto* part:xml->getChildWithTagNameIterator("WavePart"))if(const auto channel=readChannel(*part)){
             const auto index=part->getStringAttribute("index","0").getLargeIntValue();
             if(index<0||index>UINT32_MAX)continue;
@@ -4452,6 +4589,11 @@ private:
             state.waveParts.push_back({part->getIntAttribute("track",-1),*channel,static_cast<std::uint32_t>(index),
                 legacyVisible,static_cast<std::uint32_t>(std::max(0,part->getIntAttribute("firstLayer",0))),
                 part->getBoolAttribute("expanded"),layerHeight>0?std::optional(layerHeight):std::nullopt});
+        }
+        for(const auto* part:xml->getChildWithTagNameIterator("PatternPart")){
+            const auto height=part->getIntAttribute("pianoHeight");
+            if(height>0)state.patternParts.push_back({part->getIntAttribute("track",-1),
+                part->getIntAttribute("reference",-1),part->getIntAttribute("display",-1),height,readControllerLaneHeights(*part)});
         }
         for(const auto* track:xml->getChildWithTagNameIterator("MuteTrack"))
             if(const auto channel=readChannel(*track))state.muteTracks.push_back({
@@ -4915,6 +5057,7 @@ private:
         stopButton{"Stop Immediately",ToolbarIcon::stop},recordButton{"Record MIDI",ToolbarIcon::record};
     ProducerToolbarButton propertiesButton{"Properties",ToolbarIcon::properties},zoomInButton{"Zoom In",ToolbarIcon::zoomIn},
         zoomOutButton{"Zoom Out",ToolbarIcon::zoomOut},treeButton{"Project Tree",ToolbarIcon::projectTree};
+    ProducerToolbarButton settingsButton{"Settings",ToolbarIcon::settings};
     ProducerToolbarButton stopBeatButton{juce::String::fromUTF8("Beat ■")},
         stopMeasureButton{juce::String::fromUTF8("Bar ■")},panicButton{"Panic"};
     static constexpr int noAudioPath=1,dry3dAudioPath=2,monoAudioPath=3,stereoReverbAudioPath=5,firstProjectAudioPath=6;
@@ -5224,7 +5367,7 @@ private:
     void updatePrimaryCaption(){
         const bool blankSelection = projectWasClosed || workspaceIsIdle();
         primary.setTextWhenNothingSelected(unresolvedBookmarkPrimary ? missingBookmarkLabel(*unresolvedBookmarkPrimary)
-            : blankSelection ? juce::String{} : juce::String("No primary"));
+            : blankSelection ? juce::String{} : ui("No primary"));
         if(primaryStyle){
             primary.setText(documentFileName(*primaryStyle->owner)+": "+primaryStyle->name,juce::dontSendNotification);
             return;
@@ -5441,7 +5584,8 @@ private:
         }
         const auto& document=*decisions->pending[decisions->next];
         const auto kind=document.kind()==dm::Kind::audioPath?"Audiopath":dm::kindName(document.kind());
-        const auto message="The "+juce::String(kind)+" '"+documentFileName(document)+"' has been modified. Save changes?";
+        const auto message=ui("The %s '%s' has been modified. Save changes?",ui(juce::String(kind)))
+            .replaceFirstOccurrenceOf("%s",documentFileName(document));
         askToSaveChanges(message,true,
             [safe=juce::Component::SafePointer<Main>(this),decisions](DocumentCloseChoice choice){
                 if(!safe)return;
@@ -5910,6 +6054,7 @@ private:
         workspace.fitWindows();
         const auto scriptCall=!closed.empty()&&closed.mapped().revision==document->revision()
             ?closed.mapped().scriptCall:std::nullopt;
+        view->setVerticalAvailable(applicationSettings.verticalEnabled);
         if(const auto state=readTimelineView(*document))view->restoreViewState(*state,scriptCall);
         workspace.setActiveDocument(view);activeChanged();
         recoverSegmentTriggers(document,view);
@@ -6195,28 +6340,31 @@ private:
         });
         parent.showProperties=properties;
         parent.populateMenu=[addFiles,safe=Safe(this),owner,rename=parent.rename](auto& menu){
-            menu.addItem("Add/Remove Files...",addFiles);
-            if(owner->kind()==dm::Kind::container)menu.addItem("Export Runtime...",[safe,owner]{
+            menu.addItem(TRANS("Add/Remove Files..."),addFiles);
+            if(owner->kind()==dm::Kind::container)menu.addItem(TRANS("Export Runtime..."),[safe,owner]{
                 if(safe)safe->exportRuntimeContainer(owner);
             });
             if(rename){
                 menu.addSeparator();
-                menu.addItem("Rename...",rename);
+                menu.addItem(TRANS("Rename..."),rename);
             }
             menu.addSeparator();
         };
         std::array<ProjectItem*,2> folders{};
         for(const bool reference:{false,true}){
-            auto* folder=new ProjectItem(reference?"Reference Runtime":"Embed Runtime");
+            const auto* key=reference?"Reference Runtime":"Embed Runtime";
+            const auto folderName=japaneseUI?ui(reference?"External References":"Embedded Files"):
+                juce::String(key);
+            auto* folder=new ProjectItem(folderName,{},{},key);
             folder->setGlyph(ProjectItem::Glyph::objectFolder);
             parent.addSubItem(folder);
             folders[reference]=folder;
             folder->unavailable=reference&&location==ObjectGraphEditor::Location::segmentContainer;
             if(folder->unavailable)continue;
             folder->populateMenu=[addFiles](auto& menu){
-                menu.addItem("Add/Remove Files...",addFiles);
+                menu.addItem(TRANS("Add/Remove Files..."),addFiles);
                 menu.addSeparator();
-                menu.addItem("Paste",false,false,{});
+                menu.addItem(TRANS("Paste"),false,false,{});
                 menu.addSeparator();
             };
             folder->showProperties=properties;
@@ -6294,12 +6442,12 @@ private:
                     else edit(true);
                 };
                 item->populateMenu=[safe,owner,open,i,revision,remove=item->deleteReference](auto& menu){
-                    menu.addItem("Locate in Tree",[safe,owner,i,revision]{
+                    menu.addItem(TRANS("Locate in Tree"),[safe,owner,i,revision]{
                         if(safe&&owner->revision()==revision)safe->locateContainerObject(owner,i);
                     });
                     menu.addSeparator();
-                    if(remove)menu.addItem("Delete",remove);
-                    if(owner->kind()==dm::Kind::script)menu.addItem("Change Content Identifier...",[open,i,revision,owner]{
+                    if(remove)menu.addItem(TRANS("Delete"),remove);
+                    if(owner->kind()==dm::Kind::script)menu.addItem(TRANS("Change Content Identifier..."),[open,i,revision,owner]{
                         if(owner->revision()!=revision)return;
                         if(auto* editor=open()){
                             editor->selectContainerObject(i);
@@ -6530,7 +6678,7 @@ private:
             return safe&&owner->revision()==revision&&std::ranges::find(safe->documents,owner)!=safe->documents.end();
         };
         if(!hasBand){
-            menu.addItem("New Band",[safe,owner,index,current]{
+            menu.addItem(TRANS("New Band"),[safe,owner,index,current]{
                 if(!current())return;
                 try{
                     const auto address=dm::BandAddress::motifBand(index);
@@ -6554,7 +6702,7 @@ private:
         addEdit("Paste",editPaste);
         menu.addSeparator();
         addEdit("Delete",editDelete);
-        menu.addItem("Rename...",[safe,owner,index,current]{
+        menu.addItem(TRANS("Rename..."),[safe,owner,index,current]{
             if(!current())return;
             try{safe->renameTreeMotif(owner,index);}
             catch(const std::exception& e){safe->error(e.what());}
@@ -7281,8 +7429,8 @@ private:
         }catch(const std::exception& e){error(e.what());}
     }
     void addDlsTreeItems(ProjectItem& item,const std::shared_ptr<ProducerDocument>& document){
-        auto* instruments=new ProjectItem("Instruments");
-        auto* waves=new ProjectItem("Waves");
+        auto* instruments=new ProjectItem(ui("Instruments"),{},{},"Instruments");
+        auto* waves=new ProjectItem(ui("Waves"),{},{},"Waves");
         instruments->setGlyph(ProjectItem::Glyph::folder);
         waves->setGlyph(ProjectItem::Glyph::folder);
         instruments->producerPopupWidth=187;
@@ -7290,16 +7438,16 @@ private:
         item.addSubItem(instruments);
         item.addSubItem(waves);
         item.populateMenu=[rename=item.rename](auto& menu){
-            menu.addItem("Rename...",rename);
-            menu.addItem("Verify DLS1 Compatibility",false,false,{});
+            menu.addItem(TRANS("Rename..."),rename);
+            menu.addItem(TRANS("Verify DLS1 Compatibility"),false,false,{});
             menu.addSeparator();
-            menu.addItem("Export Configurations",false,false,{});
-            menu.addItem("Import Configurations",false,false,{});
+            menu.addItem(TRANS("Export Configurations"),false,false,{});
+            menu.addItem(TRANS("Import Configurations"),false,false,{});
             menu.addSeparator();
         };
         const juce::Component::SafePointer<Main> safe(this);
         instruments->populateMenu=[safe,document](auto& menu){
-            menu.addItem("Insert Instrument",[safe,document]{
+            menu.addItem(TRANS("Insert Instrument"),[safe,document]{
                 if(!safe||std::ranges::find(safe->documents,document)==safe->documents.end())return;
                 try{
                     if(dm::inspectDlsCatalog(document->root()).waves.empty()){
@@ -7325,7 +7473,7 @@ private:
                 }
             });
             menu.addSeparator();
-            menu.addItem("Paste",false,false,{});
+            menu.addItem(TRANS("Paste"),false,false,{});
         };
         const auto insertWave=[safe,document](const auto& source,const auto& name){
             if(!safe||std::ranges::find(safe->documents,document)==safe->documents.end())return;
@@ -7339,7 +7487,7 @@ private:
             }catch(const std::exception& e){safe->error(e.what());}
         };
         waves->populateMenu=[safe,insertWave](auto& menu){
-            menu.addItem("Insert Wave...",[safe,insertWave]{
+            menu.addItem(TRANS("Insert Wave..."),[safe,insertWave]{
                 if(!safe)return;
                 safe->chooseDlsWaveFile(insertWave);
             });
@@ -7385,30 +7533,30 @@ private:
                         });
                 },document->revision());
                 instrumentItem->populateMenu=[instrumentProperties,removeInstrument,rename=instrumentItem->rename](auto& menu){
-                    menu.addItem("Open",instrumentProperties);
-                    menu.addItem("Insert Articulation List",false,false,{});
+                    menu.addItem(TRANS("Open"),instrumentProperties);
+                    menu.addItem(TRANS("Insert Articulation List"),false,false,{});
                     menu.addSeparator();
-                    menu.addItem("Cut",false,false,{});
-                    menu.addItem("Copy",false,false,{});
+                    menu.addItem(TRANS("Cut"),false,false,{});
+                    menu.addItem(TRANS("Copy"),false,false,{});
                     menu.addSeparator();
-                    menu.addItem("Delete",removeInstrument);
-                    menu.addItem("Rename...",rename);
+                    menu.addItem(TRANS("Delete"),removeInstrument);
+                    menu.addItem(TRANS("Rename..."),rename);
                     menu.addSeparator();
                 };
-                auto* articulation=new ProjectItem("Articulation");
+                auto* articulation=new ProjectItem(ui("Articulation"),{},{},"Articulation");
                 articulation->setGlyph(ProjectItem::Glyph::objectFolder);
                 articulation->allowHorizontalScroll=true;
                 articulation->populateMenu=[](auto& menu){
-                    menu.addItem("Insert Articulation",false,false,{});
+                    menu.addItem(TRANS("Insert Articulation"),false,false,{});
                     menu.addSeparator();
                 };
                 articulation->showProperties=instrumentProperties;
                 instrumentItem->addSubItem(articulation);
-                auto* regions=new ProjectItem("Regions");
+                auto* regions=new ProjectItem(ui("Regions"),{},{},"Regions");
                 regions->setGlyph(ProjectItem::Glyph::objectFolder);
                 regions->allowHorizontalScroll=true;
                 regions->populateMenu=[this,document,index,canInsert=!entries.waves.empty()](auto& menu){
-                    menu.addItem("Insert Region",canInsert,false,documentMenuAction(document,[document,index](Main& main){
+                    menu.addItem(TRANS("Insert Region"),canInsert,false,documentMenuAction(document,[document,index](Main& main){
                         try{
                             std::size_t region=0;
                             if(document->apply("Add DLS Region",[&](auto& root){region=dm::appendDlsRegion(root,index,0);}))
@@ -7438,9 +7586,9 @@ private:
                     },document->revision());
                     child->populateMenu=[this,child,document,index,region](auto& menu){
                         child->addOpenItem(menu);
-                        menu.addItem("Insert Articulation List",false,false,{});
+                        menu.addItem(TRANS("Insert Articulation List"),false,false,{});
                         menu.addSeparator();
-                        menu.addItem("Delete",documentMenuAction(document,[document,index,region](Main& main){
+                        menu.addItem(TRANS("Delete"),documentMenuAction(document,[document,index,region](Main& main){
                             try{
                                 if(document->apply("Delete DLS Region",[&](auto& root){dm::removeDlsRegion(root,index,region);}))
                                     main.refresh();
@@ -7465,13 +7613,13 @@ private:
                 },false);
                 wave->populateMenu=[this,wave,document,index,name=juce::String(label),rename=wave->rename](auto& menu){
                     wave->addOpenItem(menu);
-                    menu.addItem("Save As...",documentMenuAction(document,[document,index,name](Main& main){
+                    menu.addItem(TRANS("Save As..."),documentMenuAction(document,[document,index,name](Main& main){
                         main.saveTreeDlsWave(document,index,name);
                     },document->revision()));
                     menu.addSeparator();
-                    menu.addItem("Delete",false,false,{});
-                    menu.addItem("Rename...",rename);
-                    menu.addItem("Replace...",false,false,{});
+                    menu.addItem(TRANS("Delete"),false,false,{});
+                    menu.addItem(TRANS("Rename..."),rename);
+                    menu.addItem(TRANS("Replace..."),false,false,{});
                     menu.addSeparator();
                 };
                 wave->showProperties=documentMenuAction(document,[document,index](Main& main){
@@ -7701,7 +7849,7 @@ private:
             waveItemWindow->closeRequested=[this]{setViewVisible(showPropertySheet,false);};
             waveItemWindow->addKeyListener(commands.getKeyMappings());
         }
-        waveItemWindow->setName(caption);
+        waveItemWindow->setName(ui(caption));
         waveItemWindow->setContentNonOwned(&content,true);
         if(initial){
             const auto bounds=getScreenBounds();
@@ -8066,7 +8214,7 @@ private:
         const auto populate=std::move(item.populateMenu);
         item.populateMenu=[populate,rename=item.rename](auto& menu){
             if(populate)populate(menu);
-            menu.addItem("Rename...",rename);
+            menu.addItem(TRANS("Rename..."),rename);
             menu.addSeparator();
         };
     }
@@ -8097,42 +8245,42 @@ private:
                 if(main.flushScripts())main.saveDocumentFromCommand(document,as);
             });
         };
-        menu.addItem(loaded?"Save "+documentFileName(*document):juce::String("Save"),loaded,false,save(false));
-        menu.addItem("Save As...",loaded&&!coordinated,false,save(true));
-        menu.addItem("Revert to Saved",loaded&&path!=juce::File{}&&!coordinated,false,
+        menu.addItem(loaded?ui("Save %s",documentFileName(*document)):TRANS("Save"),loaded,false,save(false));
+        menu.addItem(TRANS("Save As..."),loaded&&!coordinated,false,save(true));
+        menu.addItem(TRANS("Revert to Saved"),loaded&&path!=juce::File{}&&!coordinated,false,
             documentMenuAction(document,[document](Main& main){
                 if(main.flushScripts())main.confirmTreeRevert(document);
             }));
         menu.addSeparator();
-        menu.addItem("Runtime Save As...",loaded&&canExportRuntime(document),false,
+        menu.addItem(TRANS("Runtime Save As..."),loaded&&canExportRuntime(document),false,
             documentMenuAction(document,[document](Main& main){main.exportRuntimeDocument(document);}));
         menu.addSeparator();
-        menu.addItem("Cut",canCut,false,documentMenuAction(document,[source](Main& main){main.copyTreePath(source,true);}));
-        menu.addItem("Copy",documentMenuAction(document,[source](Main& main){main.copyTreePath(source,false);}));
+        menu.addItem(TRANS("Cut"),canCut,false,documentMenuAction(document,[source](Main& main){main.copyTreePath(source,true);}));
+        menu.addItem(TRANS("Copy"),documentMenuAction(document,[source](Main& main){main.copyTreePath(source,false);}));
         addTreePasteItem(menu,folder);
         menu.addSeparator();
-        menu.addItem("Delete",path!=juce::File{},false,documentMenuAction(document,[path](Main& main){main.confirmTreeDelete(path);}));
-        menu.addItem("Rename...",canRename,false,
+        menu.addItem(TRANS("Delete"),path!=juce::File{},false,documentMenuAction(document,[path](Main& main){main.confirmTreeDelete(path);}));
+        menu.addItem(TRANS("Rename..."),canRename,false,
             documentMenuAction(document,[document](Main& main){main.beginTreeRename(document,true);}));
         menu.addSeparator();
     }
     void addProjectCreationItems(juce::PopupMenu& menu,const juce::File& folder) {
-        menu.addItem("New...",projectMenuAction([folder](Main& main){main.showNewFiles(folder);}));
-        menu.addItem("Insert Files...",projectMenuAction([folder](Main& main){main.chooseInsertProjectFiles(folder);}));
+        menu.addItem(TRANS("New..."),projectMenuAction([folder](Main& main){main.showNewFiles(folder);}));
+        menu.addItem(TRANS("Insert Files..."),projectMenuAction([folder](Main& main){main.chooseInsertProjectFiles(folder);}));
         menu.addSeparator();
-        menu.addItem("New Folder",projectMenuAction([folder](Main& main){main.createProjectFolder(folder);}));
+        menu.addItem(TRANS("New Folder"),projectMenuAction([folder](Main& main){main.createProjectFolder(folder);}));
         menu.addSeparator();
         juce::PopupMenu imports;
-        imports.addItem("MIDI File(s) as Segment(s)...",projectMenuAction([folder](Main& main){main.chooseProjectImport(ProjectImport::midi,folder);}));
-        imports.addItem("Wave File(s) as Segment(s)...",projectMenuAction([folder](Main& main){main.chooseProjectImport(ProjectImport::wave,folder);}));
-        imports.addItem("Wave File(s) as Segment Variation(s)...",projectMenuAction([folder](Main& main){main.chooseProjectImport(ProjectImport::variations,folder);}));
-        imports.addItem("IMA Section File as Segment...",false,false,{});
-        menu.addSubMenu("Import",imports);
+        imports.addItem(TRANS("MIDI File(s) as Segment(s)..."),projectMenuAction([folder](Main& main){main.chooseProjectImport(ProjectImport::midi,folder);}));
+        imports.addItem(TRANS("Wave File(s) as Segment(s)..."),projectMenuAction([folder](Main& main){main.chooseProjectImport(ProjectImport::wave,folder);}));
+        imports.addItem(TRANS("Wave File(s) as Segment Variation(s)..."),projectMenuAction([folder](Main& main){main.chooseProjectImport(ProjectImport::variations,folder);}));
+        imports.addItem(TRANS("IMA Section File as Segment..."),false,false,{});
+        menu.addSubMenu(TRANS("Import"),imports);
     }
     void addProjectSortAndProperties(juce::PopupMenu& menu) {
         juce::PopupMenu sort;
         const auto addSort=[&,current=projectTreeSort()](const char* label,ProjectTreeSort order,const char* key){
-            sort.addItem(label,true,current==order,projectMenuAction([key](Main& main){
+            sort.addItem(TRANS(label),true,current==order,projectMenuAction([key](Main& main){
                 main.viewSettings->setValue("project-tree-sort",key);
                 main.refreshTree();
             }));
@@ -8140,9 +8288,9 @@ private:
         addSort("by Filename",ProjectTreeSort::filename,"name");
         addSort("by File Type",ProjectTreeSort::fileType,"type");
         addSort("by File Size",ProjectTreeSort::fileSize,"size");
-        menu.addSubMenu("Sort Tree",sort);
+        menu.addSubMenu(TRANS("Sort Tree"),sort);
         menu.addSeparator();
-        menu.addItem("Properties",projectMenuAction([](Main& main){
+        menu.addItem(TRANS("Properties"),projectMenuAction([](Main& main){
             main.useProjectProperties();
             main.setViewVisible(showPropertySheet,true);
         }));
@@ -8151,14 +8299,14 @@ private:
         const auto name=juce::String(projectSession->name());
         addProjectCreationItems(menu,{});
         menu.addSeparator();
-        menu.addItem("Save "+name,projectMenuAction([](Main& main){main.saveProjectFromCommand();}));
-        menu.addItem("Duplicate "+name+"...",projectMenuAction([](Main& main){main.chooseDuplicateProject();}));
-        menu.addItem("Close "+name,projectMenuAction([](Main& main){main.confirmProjectClose([&main]{main.replaceProject(nullptr);},ProjectAction::close);}));
+        menu.addItem(ui("Save %s",name),projectMenuAction([](Main& main){main.saveProjectFromCommand();}));
+        menu.addItem(ui("Duplicate %s...",name),projectMenuAction([](Main& main){main.chooseDuplicateProject();}));
+        menu.addItem(ui("Close %s",name),projectMenuAction([](Main& main){main.confirmProjectClose([&main]{main.replaceProject(nullptr);},ProjectAction::close);}));
         menu.addSeparator();
         addTreePasteItem(menu,{});
         menu.addSeparator();
-        menu.addItem("Delete",projectMenuAction([](Main& main){main.confirmProjectDelete();}));
-        menu.addItem("Rename...",projectMenuAction([](Main& main){main.beginProjectRename();}));
+        menu.addItem(TRANS("Delete"),projectMenuAction([](Main& main){main.confirmProjectDelete();}));
+        menu.addItem(TRANS("Rename..."),projectMenuAction([](Main& main){main.beginProjectRename();}));
         menu.addSeparator();
         addProjectSortAndProperties(menu);
     }
@@ -8166,13 +8314,13 @@ private:
         addProjectCreationItems(menu,folder);
         menu.addSeparator();
         const auto source=juce::var(new ProjectFolderDrag(folder));
-        menu.addItem("Cut",canCutTreePath(source),false,
+        menu.addItem(TRANS("Cut"),canCutTreePath(source),false,
             projectMenuAction([source](Main& main){main.copyTreePath(source,true);}));
-        menu.addItem("Copy",projectMenuAction([source](Main& main){main.copyTreePath(source,false);}));
+        menu.addItem(TRANS("Copy"),projectMenuAction([source](Main& main){main.copyTreePath(source,false);}));
         addTreePasteItem(menu,folder);
         menu.addSeparator();
-        menu.addItem("Delete",projectMenuAction([folder](Main& main){main.confirmTreeDelete(folder);}));
-        menu.addItem("Rename...",projectMenuAction([folder](Main& main){main.beginFolderRename(folder);}));
+        menu.addItem(TRANS("Delete"),projectMenuAction([folder](Main& main){main.confirmTreeDelete(folder);}));
+        menu.addItem(TRANS("Rename..."),projectMenuAction([folder](Main& main){main.beginFolderRename(folder);}));
         menu.addSeparator();
         addProjectSortAndProperties(menu);
     }
@@ -8335,7 +8483,7 @@ private:
                 (isSegment||path.isAChildOf(directory));
             if(canRename)file->rename=documentMenuAction(document,[document](Main& main){main.beginTreeRename(document,true);});
             item->rename=documentMenuAction(document,[document](Main& main){main.beginTreeRename(document,false);});
-            item->populateMenu=[rename=item->rename](auto& menu){menu.addItem("Rename...",rename);};
+            item->populateMenu=[rename=item->rename](auto& menu){menu.addItem(TRANS("Rename..."),rename);};
             file->showProperties=documentMenuAction(document,[document](Main& main){
                 main.setPropertyDocument(document,true);
                 main.fileProperties=document;
@@ -8369,7 +8517,7 @@ private:
                 }
                 for(const auto& track:document->segment().tracks)if(track.classId==dm::waveTrackClass){
                     const auto at=track.index;
-                    auto* wave=new ProjectItem("Wave Track "+juce::String(at+1),
+                    auto* wave=new ProjectItem(ui("Wave Track")+" "+juce::String(at+1),
                         [this,document,at]{openWaveTrack(document,at);},{},"wave-track-"+juce::String(at));
                     wave->setGlyph(ProjectItem::Glyph::wave);
                     wave->useOpenMenu();
@@ -8492,13 +8640,13 @@ private:
                         }catch(const std::exception& e){safe->error(e.what());}
                     });
                     newToolItem(create,GraphLocation::segment,"ToolGraph",!hasGraph);
-                    menu.addSubMenu("New",create,!hasAudioPath||!hasContainer||!hasGraph);
+                    menu.addSubMenu(TRANS("New"),create,!hasAudioPath||!hasContainer||!hasGraph);
                     menu.addSeparator();
-                    menu.addItem("Rename...",[safe,document]{if(safe)safe->beginTreeRename(document,false);});
+                    menu.addItem(TRANS("Rename..."),[safe,document]{if(safe)safe->beginTreeRename(document,false);});
                     menu.addSeparator();
                 };
                 if(const auto* path=document->root().find("RIFF","DMAP")){
-                    auto* pathItem=new ProjectItem("AudioPath",[this,document]{openAudioPath(document,true);},[this,document]{
+                    auto* pathItem=new ProjectItem(ui("AudioPath"),[this,document]{openAudioPath(document,true);},[this,document]{
                         if(updating)return;
                         setEmbeddedAudioPathProperties(document);
                         refreshProperties();commands.commandStatusChanged();
@@ -8525,7 +8673,7 @@ private:
                 item->populateMenu=[newToolItem,hasGraph,rename=item->rename](auto& menu){
                     newToolItem(menu,GraphLocation::audioPath,"New ToolGraph",!hasGraph);
                     menu.addSeparator();
-                    menu.addItem("Rename...",rename);
+                    menu.addItem(TRANS("Rename..."),rename);
                     menu.addSeparator();
                 };
             }
@@ -8546,10 +8694,10 @@ private:
                         primaryStyle->tempo=view.settings.tempo;
                     }else primaryStyle.reset();
                 }
-                auto* bands=new ProjectItem("Bands");
-                auto* motifs=new ProjectItem("Motifs");
+                auto* bands=new ProjectItem(ui("Bands"),{},{},"Bands");
+                auto* motifs=new ProjectItem(ui("Motifs"),{},{},"Motifs");
                 motifs->motifOwner=document;
-                auto* patterns=new ProjectItem("Patterns");
+                auto* patterns=new ProjectItem(ui("Patterns"),{},{},"Patterns");
                 for(auto* folder:{bands,motifs,patterns}){
                     folder->setGlyph(ProjectItem::Glyph::folder);
                     item->addSubItem(folder);
@@ -8565,16 +8713,16 @@ private:
                     });
                 };
                 bands->populateMenu=[newBand](auto& menu){
-                    menu.addItem("New Band",newBand);
+                    menu.addItem(TRANS("New Band"),newBand);
                     menu.addSeparator();
-                    menu.addItem("Paste",false,false,{});
+                    menu.addItem(TRANS("Paste"),false,false,{});
                     menu.addSeparator();
                 };
                 motifs->populateMenu=[this,document,add=newPattern(true)](auto& menu){
-                    menu.addItem("New Motif...",add);
-                    menu.addItem("Import MIDI File as Motif...",false,false,{});
+                    menu.addItem(TRANS("New Motif..."),add);
+                    menu.addItem(TRANS("Import MIDI File as Motif..."),false,false,{});
                     menu.addSeparator();
-                    menu.addItem("Paste",canEditTreeMotif(editPaste,{}),false,
+                    menu.addItem(TRANS("Paste"),canEditTreeMotif(editPaste,{}),false,
                         documentMenuAction(document,[document](Main& main){
                             try{main.editTreeMotif(editPaste,document,{});}
                             catch(const std::exception& e){main.error(e.what());}
@@ -8582,10 +8730,10 @@ private:
                     menu.addSeparator();
                 };
                 patterns->populateMenu=[add=newPattern(false)](auto& menu){
-                    menu.addItem("New Pattern...",add);
-                    menu.addItem("Import MIDI File as Pattern...",false,false,{});
+                    menu.addItem(TRANS("New Pattern..."),add);
+                    menu.addItem(TRANS("Import MIDI File as Pattern..."),false,false,{});
                     menu.addSeparator();
-                    menu.addItem("Paste",false,false,{});
+                    menu.addItem(TRANS("Paste"),false,false,{});
                     menu.addSeparator();
                 };
                 const auto renameStyle=item->rename;
@@ -8594,11 +8742,11 @@ private:
                     create.addItem("Band",newBand);
                     create.addItem("Motif...",motif);
                     create.addItem("Pattern...",pattern);
-                    create.addItem("Import MIDI File as Motif...",false,false,{});
-                    create.addItem("Import MIDI File as Pattern...",false,false,{});
-                    menu.addSubMenu("New",create);
+                    create.addItem(TRANS("Import MIDI File as Motif..."),false,false,{});
+                    create.addItem(TRANS("Import MIDI File as Pattern..."),false,false,{});
+                    menu.addSubMenu(TRANS("New"),create);
                     menu.addSeparator();
-                    menu.addItem("Rename...",renameStyle);
+                    menu.addItem(TRANS("Rename..."),renameStyle);
                     menu.addSeparator();
                 };
                 for(auto* folder:{bands,motifs,patterns})
@@ -8670,7 +8818,7 @@ private:
                 branch->setGlyph(ProjectItem::Glyph::project);
                 branch->tooltip="Reference Project "+key;
                 branch->populateMenu=[safe=juce::Component::SafePointer<Main>(this),reference](auto& menu){
-                    menu.addItem("Close Reference Project",[safe,reference]{if(safe)safe->confirmReferenceProjectClose(reference);});
+                    menu.addItem(TRANS("Close Reference Project"),[safe,reference]{if(safe)safe->confirmReferenceProjectClose(reference);});
                 };
                 for(const auto& entry:reference->entries())if(entry.document&&entry.document->kind()==dm::Kind::segment){
                     auto open=[safe=juce::Component::SafePointer<Main>(this),reference,document=entry.document]{
@@ -8714,7 +8862,7 @@ private:
                 }
         primary.dismissList();
         primary.clear(juce::dontSendNotification);
-        if(!projectWasClosed)primary.addItem("No primary",1);
+        if(!projectWasClosed)primary.addItem(TRANS("No primary"),1);
         primary.setTooltip(unresolvedBookmarkPrimary?missingBookmarkLabel(*unresolvedBookmarkPrimary):juce::String("Select Transport"));
         for(std::size_t i=0;i<documents.size();++i)if(documents[i]->kind()==dm::Kind::segment){
             primary.addItem(segmentChoiceName(*documents[i]),static_cast<int>(i)+2);
@@ -8793,7 +8941,10 @@ private:
         if(sequenceDock.isVisible()!=toolbarVisible(sequenceDockIndex))resized();
     }
     void toggleVerticalSegment(){
+        if(!applicationSettings.verticalEnabled)return;
         if(auto* view=currentView();view&&view->document->kind()==dm::Kind::segment){
+            if(!view->hasVerticalLayout())
+                view->setVerticalPages(applicationSettings.verticalPlayback==desktop::VerticalPlaybackDisplay::pageTurn);
             view->setVertical(!view->isVertical());
             updateVerticalSegmentToolbar();
             view->focusEditor();
@@ -8801,7 +8952,7 @@ private:
     }
     void updateVerticalSegmentToolbar(){
         const auto* view=currentView();
-        const bool isSegment=view&&view->document->kind()==dm::Kind::segment;
+        const bool isSegment=applicationSettings.verticalEnabled&&view&&view->document->kind()==dm::Kind::segment;
         verticalSegmentButton.setEnabled(isSegment);
         verticalSegmentButton.setToggleState(isSegment&&view->isVertical(),juce::dontSendNotification);
         verticalPlayback.setEnabled(isSegment&&view->isVertical());
@@ -9108,7 +9259,7 @@ private:
         const auto selection=selectedBookmark();
         const auto name=bookmarkList.getText();
         juce::PopupMenu menu;
-        menu.addItem(1,"Update Bookmark with Current Settings",selection.has_value());
+        menu.addItem(1,TRANS("Update Bookmark with Current Settings"),selection.has_value());
         menu.showMenuAsync(juce::PopupMenu::Options{}.withTargetComponent(&bookmarkList),
             [safe=juce::Component::SafePointer<Main>(this),session=projectSession,name](int result){
                 if(result==1&&safe&&safe->projectSession==session&&safe->bookmarkList.getText()==name)
@@ -9676,27 +9827,31 @@ private:
         const auto source=transportDocument();
         const auto name=diagnosticPrimaryName();
         std::vector<std::shared_ptr<ProducerDocument>> targets,bridges;
-        juce::StringArray targetNames,bridgeNames{"Direct"};
+        juce::StringArray targetNames,bridgeNames{ui("Direct")};
         int targetId=0;
         for(const auto& document:documents)if(document->kind()==dm::Kind::segment){
             bridges.push_back(document);bridgeNames.add(document->name());
             targets.push_back(document);targetNames.add(document->name());
             if(document!=source&&(targetId==0||document==primaryDocument))targetId=targetNames.size();
         }
-        entryDialog=std::make_unique<juce::AlertWindow>("Transition",
-            "Switch at a musical boundary or append to the Primary Queue. An optional bridge Segment plays once before the destination.",
+        entryDialog=std::make_unique<juce::AlertWindow>(ui("Transition"),
+            ui("Switch at a musical boundary or append to the Primary Queue. An optional bridge Segment plays once before the destination."),
             juce::MessageBoxIconType::NoIcon,this);
         entryDialog->setLookAndFeel(&look);
-        entryDialog->addComboBox("target",targetNames,"Destination");
+        entryDialog->addComboBox("target",targetNames,ui("Destination"));
         entryDialog->getComboBoxComponent("target")->setSelectedId(std::max(1,targetId),juce::dontSendNotification);
-        entryDialog->addComboBox("boundary",launchChoices,"Start");
+        juce::StringArray choices;
+        for(const auto& label:launchChoices)choices.add(ui(label));
+        entryDialog->addComboBox("boundary",choices,ui("Start"));
         entryDialog->getComboBoxComponent("boundary")->setSelectedId(targetId&&transitionRequests.empty()?3:primaryQueueChoice,juce::dontSendNotification);
-        entryDialog->addComboBox("bridge",bridgeNames,"Bridge");
+        entryDialog->addComboBox("bridge",bridgeNames,ui("Bridge"));
         entryDialog->getComboBoxComponent("bridge")->setSelectedId(1,juce::dontSendNotification);
-        entryDialog->addComboBox("invalidation",invalidationChoices,"Invalidation");
+        choices.clear();
+        for(const auto& label:invalidationChoices)choices.add(ui(label));
+        entryDialog->addComboBox("invalidation",choices,ui("Invalidation"));
         entryDialog->getComboBoxComponent("invalidation")->setSelectedId(1,juce::dontSendNotification);
-        entryDialog->addButton("Queue",1,juce::KeyPress(juce::KeyPress::returnKey));
-        entryDialog->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey));
+        entryDialog->addButton(ui("Queue"),1,juce::KeyPress(juce::KeyPress::returnKey));
+        entryDialog->addButton(ui("Cancel"),0,juce::KeyPress(juce::KeyPress::escapeKey));
         entryDialog->enterModalState(true,juce::ModalCallbackFunction::create(
             [safe=juce::Component::SafePointer<Main>(this),dialog=juce::Component::SafePointer<juce::AlertWindow>(entryDialog.get()),source,name,targets,bridges](int result){
                 if(dialog)dialog->setVisible(false);
@@ -9863,7 +10018,7 @@ private:
         if(!document.path().empty())design=juce::File(document.path().string());
         if(document.kind()==dm::Kind::container){
             runtime=runtimeDestination(document,projectSession->runtimeName(document));
-            propertySheet.bindFile(documentFileName(document)+" Container File Properties",design,
+            propertySheet.bindFile(ui("%s Container File Properties",documentFileName(document)),design,
                                    runtime.getFullPathName(),runtime);
             return;
         }
@@ -9891,8 +10046,9 @@ private:
                 }
             }
         }
-        propertySheet.bindFile(documentFileName(document)+" "+dm::kindName(document.kind())+" File Properties",
-                               design,runtimePath,runtime);
+        const auto kind=ui(juce::String(dm::kindName(document.kind())));
+        const auto label=documentFileName(document)+(japaneseUI?TRANS("(%s)").replaceFirstOccurrenceOf("%s",kind):" "+kind);
+        propertySheet.bindFile(ui("%s File Properties",label),design,runtimePath,runtime);
     }
     void refreshProperties(){
         const auto document=target();
@@ -10423,7 +10579,7 @@ private:
                     return juce::String(left.name).compareNatural(juce::String(right.name))<0;
                 });
                 bands.clear(juce::dontSendNotification);
-                if(styleBands.empty())bands.addItem("Default Band",1);
+                if(styleBands.empty())bands.addItem(TRANS("Default Band"),1);
                 // The default and an explicit selection of the first Band share a row in the menu.
                 const int firstBandId=value.band==0?2:1;
                 for(const auto& band:styleBands){
@@ -11001,7 +11157,7 @@ private:
         commands.commandStatusChanged();
     }
     void addTreePasteItem(juce::PopupMenu& menu,const juce::File& folder) {
-        menu.addItem("Paste",canPasteTreePath(folder),false,
+        menu.addItem(TRANS("Paste"),canPasteTreePath(folder),false,
             projectMenuAction([folder](Main& main){main.pasteTreePath(folder);}));
     }
     void pasteTreePath(const juce::File& folder) {
@@ -11347,12 +11503,12 @@ private:
         if(fileOutputStartFailed)return;
         juce::PopupMenu menu;
         constexpr int cancelCapture=4;
-        if(waveCapture)menu.addItem(cancelCapture,"Cancel WAV Capture");
+        if(waveCapture)menu.addItem(cancelCapture,TRANS("Cancel WAV Capture"));
         else{
             menu.addSectionHeader("WAV Capture Source");
-            menu.addItem(1,"Automatic",true,waveCaptureSource==WaveCaptureSource::automatic);
-            menu.addItem(2,"Mix Output",true,waveCaptureSource==WaveCaptureSource::mix);
-            menu.addItem(3,"AudioPath FileOutput",true,waveCaptureSource==WaveCaptureSource::fileOutput);
+            menu.addItem(1,TRANS("Automatic"),true,waveCaptureSource==WaveCaptureSource::automatic);
+            menu.addItem(2,TRANS("Mix Output"),true,waveCaptureSource==WaveCaptureSource::mix);
+            menu.addItem(3,TRANS("AudioPath FileOutput"),true,waveCaptureSource==WaveCaptureSource::fileOutput);
         }
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(waveCaptureButton),
             [safe=juce::Component::SafePointer<Main>(this)](int choice){
@@ -11884,10 +12040,10 @@ private:
         const auto milliseconds=live?std::llround(magnitude):static_cast<juce::int64>(magnitude);
         return (seconds<0?"-":"")+formatTransportMilliseconds(milliseconds);
     }
-    static juce::String formatEventTime(const char* label,double seconds){
+    static juce::String formatEventTime(const juce::String& label,double seconds){
         const auto milliseconds=static_cast<juce::int64>(std::abs(seconds)*1000);
         const auto digits=[](juce::int64 value,int width){return juce::String(value).paddedLeft('0',width);};
-        return juce::String(label)+(seconds<0?" -":" ")+digits(milliseconds/60000,2)+":"+
+        return label+(seconds<0?" -":" ")+digits(milliseconds/60000,2)+":"+
             digits(milliseconds/1000%60,2)+"."+digits(milliseconds%1000,3);
     }
     void updateTransportButtons(bool playing){
@@ -11902,13 +12058,13 @@ private:
         const bool wavePlaying=waveTransportAuditioning();
         const bool showStop=playing||wavePlaying||showClosedProjectStop;
         fromStartButton.setIcon(showStop?ToolbarIcon::stop:ToolbarIcon::fromStart);
-        fromStartButton.setButtonText(showStop?"Stop Immediately":"Play From Start");
-        fromStartButton.setTooltip(playing?"Stop Immediately. Ctrl+click to stop Primary only.":
-            showStop?"Stop Immediately":"Play From Start");
+        fromStartButton.setButtonText(ui(showStop?"Stop Immediately":"Play From Start"));
+        fromStartButton.setTooltip(ui(playing?"Stop Immediately. Ctrl+click to stop Primary only.":
+            showStop?"Stop Immediately":"Play From Start"));
         fromStartButton.setEnabled(playing||showClosedProjectStop||(hasPlayableTransportTarget()&&!recordTake));
         playButton.setIcon(showStop?ToolbarIcon::stopAtBoundary:ToolbarIcon::play);
-        playButton.setButtonText(showStop?"Stop at Boundary":"Play");
-        playButton.setTooltip(showStop?"Stop at Boundary":"Play (Space)");
+        playButton.setButtonText(ui(showStop?"Stop at Boundary":"Play"));
+        playButton.setTooltip(ui(showStop?"Stop at Boundary":"Play (Space)"));
         playButton.setEnabled(playing||hasPlayableTransportTarget());
         const bool auxiliary=!playing&&!wavePlaying&&(audio.auditioning()||hasSecondaries()||pendingScriptPrimary.has_value());
         // The toolbar hides its children as a group. Panic's local visibility follows the Project.
@@ -11972,7 +12128,7 @@ private:
         const auto source=playing?sounding:chordMap||primaryStyle?nullptr:primaryDocument;
         const bool idleWorkspace = workspaceIsIdle();
         juce::String label=projectWasClosed?juce::String{}:chordMap?"Stopped    "+juce::String(chordMap->name())
-            :primaryStyle?"Stopped    "+primaryStyle->name:idleWorkspace?"For Help, press F1":"No primary";
+            :primaryStyle?ui("Stopped")+"    "+primaryStyle->name:idleWorkspace?ui("For Help, press F1"):ui("No primary");
         const bool showLiveTime=playing&&(showCursor||!source);
         const auto* activeTimeline=currentView();
         const bool editorPosition=directSegment&&source&&activeTimeline&&activeTimeline->document!=source;
@@ -11997,8 +12153,8 @@ private:
         const auto offset=cancelledCountIn?-timing.cancelledCountInRemaining
             :displayedPosition?displayedPosition->offset:livePosition?timing.offset:
             positionSource?scoreTempo(positionSource).seconds(transitionOffset.value_or(editPosition)):0;
-        elapsedStatus.setText("Elapsed "+formatTransportTime(elapsed),juce::dontSendNotification);
-        offsetStatus.setText("Offset "+formatTransportOffset(offset,livePosition||cancelledCountIn),juce::dontSendNotification);
+        elapsedStatus.setText(ui("Elapsed")+" "+formatTransportTime(elapsed),juce::dontSendNotification);
+        offsetStatus.setText(ui("Offset %s",formatTransportOffset(offset,livePosition||cancelledCountIn)),juce::dontSendNotification);
         const auto* activeBand=dynamic_cast<BandEditor*>(workspace.getActiveDocument());
         const auto* dls=dynamic_cast<DlsEditor*>(workspace.getActiveDocument());
         if(dls&&dls->openedPoolWave()){
@@ -12018,14 +12174,14 @@ private:
         if(auto* view=currentView()){
             eventStatus=view->curveDrawStatus();
             if(eventStatus.isEmpty()){
-                if(const auto note=view->noteStatusTime())eventStatus=formatEventTime("Note",scoreTempo(view->document).seconds(*note));
-                else if(const auto curve=view->selectedCurve())eventStatus=formatEventTime("Curve",scoreTempo(view->document).seconds(curve->curve.time));
+                if(const auto note=view->noteStatusTime())eventStatus=formatEventTime(ui("Note"),scoreTempo(view->document).seconds(*note));
+                else if(const auto curve=view->selectedCurve())eventStatus=formatEventTime(ui("Curve"),scoreTempo(view->document).seconds(curve->curve.time));
                 else if(const auto point=view->patternSwitchStatusTime())
-                    eventStatus=formatEventTime("Switch Pt",scoreTempo(view->document).seconds(*point));
+                    eventStatus=formatEventTime(ui("Switch Pt"),scoreTempo(view->document).seconds(*point));
                 else if(const auto wave=view->selectedWave()){
                     const auto seconds=wave->clockTime?wave->placement.time/10000000.0:
                         scoreTempo(view->document).seconds(wave->placement.time);
-                    eventStatus=formatEventTime("Wave",seconds);
+                    eventStatus=formatEventTime(ui("Wave"),seconds);
                 }
             }
         }
@@ -12035,16 +12191,16 @@ private:
         const auto* currentScript=displayedScriptPrimary(direct);
         if(source||(playing&&(ref||currentScript||playingStyle))){
             const auto name=playing?diagnosticPrimaryName():juce::String(source->name());
-            label=(playing?(timing.phase==engine::TransportPhase::countingIn?"Count-in    ":"Playing    "):"Stopped    ")+name;
+            label=ui(playing?(timing.phase==engine::TransportPhase::countingIn?"Count-in":"Playing"):"Stopped")+"    "+name;
             if(!editorPosition){
                 const auto p=livePosition?audio.musicalPosition():producer::music::MeterMap(source->segment().meters).position(editPosition);
                 label+="    "+juce::String(static_cast<juce::int64>(p.measure))+":"+juce::String(p.beat)+":"+juce::String(static_cast<juce::int64>(p.tick));
             }
-            if(stats.loops)label+="    Loop "+juce::String(static_cast<juce::int64>(stats.loops));
+            if(stats.loops)label+="    "+ui("Loop %s",juce::String(static_cast<juce::int64>(stats.loops)));
             const bool selectedScriptSegment=currentScript&&primaryDocument&&!ref&&!currentScript->sourceKey.empty()&&
                 currentScript->sourceKey==desktop::playbackDocumentKey(primaryDocument->root(),primaryDocument->path());
             if(playing&&sounding!=primaryDocument&&!selectedScriptSegment&&!playingStyle)
-                label+="    Next: "+(primaryDocument?juce::String(primaryDocument->name()):"No primary");
+                label+="    "+ui("Next: %s",primaryDocument?juce::String(primaryDocument->name()):ui("No primary"));
         }
         if(stats.triggeredSegments)label+="    SegmentRef x"+juce::String(stats.triggeredSegments);
         if(playing&&audio.controlSecondary())label+="    Control Secondary";
@@ -12106,7 +12262,7 @@ private:
         if(midi.received||midi.sent)label+="    MIDI In "+juce::String(static_cast<juce::int64>(midi.received))+" / Out "+juce::String(static_cast<juce::int64>(midi.sent));
         if(midi.unrouted)label+="    Unrouted "+juce::String(static_cast<juce::int64>(midi.unrouted));
         if(exportResult.isNotEmpty())label+="    "+exportResult;
-        if(waveCapture)label+="    WAV Capture "+formatTransportTime(waveCapture->frames()/waveCaptureRate);
+        if(waveCapture)label+="    "+ui("WAV Capture")+" "+formatTransportTime(waveCapture->frames()/waveCaptureRate);
         else if(waveCaptureResult.isNotEmpty())label+="    "+waveCaptureResult;
         if(midiCapture){
             using Stage=desktop::MidiPerformanceCapture::Stage;
@@ -12123,8 +12279,8 @@ private:
         else if(midiCaptureBrowse.isVisible()&&midiCaptureBrowse.isMouseOver())label=midiCaptureBrowse.getTooltip();
         status.setText(label,juce::dontSendNotification);
         recordButton.setIcon(recordTake?ToolbarIcon::stopRecording:ToolbarIcon::record);
-        recordButton.setButtonText(recordTake?"Stop MIDI Recording":"Record MIDI");
-        recordButton.setTooltip(recordTake?"Stop MIDI Recording (Ctrl+R)":"Toggle MIDI Recording (Ctrl+R)");
+        recordButton.setButtonText(ui(recordTake?"Stop MIDI Recording":"Record MIDI"));
+        recordButton.setTooltip(ui(recordTake?"Stop MIDI Recording (Ctrl+R)":"Toggle MIDI Recording (Ctrl+R)"));
         recordButton.setEnabled(recordTake||(!primaryStyle&&waveTransport.document.expired()&&chordMapTransport.expired()&&
             transitionRequests.empty()&&transportDocument()&&midi.enabled&&midi.inputConnected));
         updateTransportButtons(playing);

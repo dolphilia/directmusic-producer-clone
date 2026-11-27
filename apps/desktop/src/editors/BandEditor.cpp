@@ -215,7 +215,9 @@ BandEditor::BandEditor(std::shared_ptr<producer::project::Document> source,dm::B
 BandEditor::~BandEditor(){list_->setModel(nullptr);viewport_.setViewedComponent(nullptr,false);}
 std::string BandEditor::title() const {
     const auto owner=address.standalone()?std::string{}:document->name()+" - ";
-    return "Band: "+owner+(motifName_.empty()?std::string{}:motifName_+" - ")+(band_.name.empty()?"Band":band_.name);
+    const auto kind=TRANS("Band");
+    return (kind+": "+owner+(motifName_.empty()?std::string{}:motifName_+" - ")
+        +(band_.name.empty()?kind:juce::String(band_.name))).toStdString();
 }
 void BandEditor::refreshDocument() {
     const auto prior=selected_<band_.instruments.size()?std::optional(band_.instruments[selected_].pchannel):std::nullopt;
@@ -346,11 +348,11 @@ void BandEditor::showChannelMenu(juce::Point<int> screenPosition){
     static ProducerMenuLook look{200,ProducerMenuLook::Scope::popupAndSubmenus};
     juce::PopupMenu menu;
     menu.setLookAndFeel(&look);
-    menu.addItem(1,"Insert PChannel",valid_);
-    menu.addItem(2,"Add/Remove PChannels",valid_);
-    menu.addItem(3,"Delete PChannel(s)",valid_&&getNumRows()>0);
+    menu.addItem(1,TRANS("Insert PChannel"),valid_);
+    menu.addItem(2,TRANS("Add/Remove PChannels"),valid_);
+    menu.addItem(3,TRANS("Delete PChannel(s)"),valid_&&getNumRows()>0);
     menu.addSeparator();
-    menu.addItem(4,"Properties",valid_&&getNumRows()>0);
+    menu.addItem(4,TRANS("Properties"),valid_&&getNumRows()>0);
     const auto options=juce::PopupMenu::Options().withTargetComponent(list_.get())
         .withTargetScreenArea({screenPosition.x,screenPosition.y,1,1})
         .withParentComponent(getTopLevelComponent()).withMaximumNumColumns(1);

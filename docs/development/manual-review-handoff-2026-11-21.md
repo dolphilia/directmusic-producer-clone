@@ -4,19 +4,59 @@ Windows追加調査 `9ceedcdd` の計画はWGUI-17-01で統合受入済み。こ
 
 ## 次に使うビルド
 
-**通常モードのSequenceで音色ボタンの表示と有効状態を揃えたmacOS arm64 Release**。[Sequence Instrument Review.app](</Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/sequence-instrument-state/Sequence Instrument Review.app>)
+**通常モードのPatternでCC行の高さを変更できるmacOS arm64 Release**。[Pattern CC Height Review.app](</Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/pattern-cc-height/Pattern CC Height Review.app>)
 
-- 確認用アプリの実行ファイルのSHA-256は `0d930517bfe5134f68fc83fc2feb9989e639ff67621504c342e49f5d1e3c588c`。
-- `Instrument State` を通常モードで開き、PChannel 1の `Piano 1` と、PChannel 2のグレー表示の `No Instrument` を同時に確認できる位置に止めた。ルーラーの位置を変えると各Bandの前後を確認できる。[確認素材](</Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/sequence-instrument-state/live/project/Instrument State.pro>) · [確認画面](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/sequence-instrument-state/live/ready.png)
+- 確認用アプリの実行ファイルのSHA-256は `9781bb95cced2c75918d8257adda4c6fd1f080b10b7349f6c76f7e05a508e95f`。
+- 調査用 `Track Survey` の作業コピーにPBendとExpressionを追加し、PatternとCC行を展開した。各CC行の下端を上下にドラッグできる。[確認素材](</Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/pattern-cc-height/live/Producer Research/Producer Research.pro>) · [確認画面](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/pattern-cc-height/live/ready.png)
 
 ```sh
-review_dir='/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/sequence-instrument-state'
-"$review_dir/Sequence Instrument Review.app/Contents/MacOS/DirectMusic Producer" \
+review_dir='/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/pattern-cc-height'
+"$review_dir/Pattern CC Height Review.app/Contents/MacOS/DirectMusic Producer" \
   --ui-settings "$review_dir/live/View.settings" \
-  --open "$review_dir/live/project/Instrument State.pro"
+  --open "$review_dir/live/Producer Research/Producer Research.pro"
 ```
 
+## PatternのCC行の高さ調整
+
+通常モードで展開したPatternのCC行に、Sequenceと同じ上下リサイズカーソルとドラッグ操作を追加した。下端をつかんだ行だけが伸縮し、後続の行が追従する。高さはPatternの表示とコントローラーごとの設定に保存し、既存の設定では82 ptを初期値とする。
+
+時間領域からPBendを82 → 126 pt、名前欄側からExpressionを82 → 54 ptに調整した。境界のカーソル、最小22 pt、CCの折りたたみからの復元と別プロセスでの復元を確認した。54 ptのExpression行に描いたカーブは開始97、終了31で保存され、既存のカーブ2本も残った。高さだけを変更した段階ではSGPのバイト列は一致した。Release CTestは158件成功した。[操作記録](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/pattern-cc-height/verification.log) · [ドラッグ中の画面](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/pattern-cc-height/verification/during.png) · [CTest](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/pattern-cc-height/ctest.log)
+
+## Patternの楽器欄と縦ズーム
+
+この項の検証に使った `Pattern Header Review.app` の実行ファイルのSHA-256は `e8a14970c1961fc05e2121578dff6a515aa5959692fc0b1994da1ecce8c70370`。[Pattern Header Review.app](</Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/pattern-piano-header/Pattern Header Review.app>) · [調査用Project](</Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/pattern-piano-header/live-survey/Producer Research/Producer Research.pro>) · [確認画面](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/pattern-piano-header/live-survey/ready.png)
+
+添付したSequenceとCrossOverの画面を参照し、展開したPatternにSequenceと同じ楽器名ボタンと鍵盤アイコンを配置した。有効なBandのInstrumentがある場合は楽器名ボタンから音色を変更でき、未割り当ての場合は鍵盤アイコンから `Insert New Instrument` を使える。16 pt四方の縦ズームボタンと、幅16 ptのクラシックなピッチ用スクロールバーを同じ列に揃えた。通常の楽器の鍵盤にはオクターブを表示する。Variationの32ボタンは2段に配置する。
+
+確認用SegmentでPatternのPChannel 1とSequenceのPChannel 3のボタンの座標を照合した。未割り当てから `Piano 1` の追加、カーソルを先のBandへ移したときの `Overdrive Gt.`、`Piano 2` への変更とUndoを確認した。スクロールの下矢印、ズーム上限の無効状態と縮小も操作した。Release CTestは158件成功した。[見出しの画面比較](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/pattern-piano-header/header-comparison.png) · [操作記録](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/pattern-piano-header/final-verification.log) · [CTest](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/pattern-piano-header/ctest.log)
+
+## Patternの高さとVar Switch Pointの罫線
+
+この項の検証に使った `Pattern Roll Height Review.app` の実行ファイルのSHA-256は `98a5aba37c7ee242d16a2bbcddb0b51c7a7e38724b88235263b7e25671c84e1c`。[Pattern Roll Height Review.app](</Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/pattern-roll-height/Pattern Roll Height Review.app>) · [確認素材](</Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/pattern-roll-height/live/Producer Research/Producer Research.pro>) · [確認画面](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/pattern-roll-height/live/ready.png)
+
+添付のCrossOver画面を参照し、展開したPatternのピアノロール下端に、時間領域を横切る2 ptの黒線を追加した。名前欄のVar Switch PointとCCの間は黒線を外し、時間領域では2 ptの線を維持した。ピアノロールの下端を上下にドラッグすると、鍵盤とロールの高さがその場で変わる。高さはPatternの表示ごとにmacOSの表示設定へ保存する。
+
+macOS arm64 Releaseで時間領域と鍵盤側のカーソル切り替えを確認し、高さを170 → 228 → 139 ptに調整した。折りたたみからの再展開と別プロセスで高さが復元した。二つのPatternを展開した素材では各高さを個別に変更できた。罫線を画素で確認し、Sequenceの区切りの高さ調整も再試験した。高さの変更前後で確認素材のSGPはバイト一致し、Release CTestは157件成功した。[画面比較](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/pattern-roll-height/border-comparison.png) · [画素の照合](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/pattern-roll-height/pixels.log) · [操作記録](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/pattern-roll-height/verification.log) · [二つのPattern](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/pattern-roll-height/multiple.log) · [CTest](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/pattern-roll-height/ctest.log)
+
+## SequenceのCC行の高さ調整
+
+この項の検証に使った `CC Height Review.app` の実行ファイルのSHA-256は `90e0aae607d548be1220076546868bc4ff0e31f72b82c99fb0a2ccc4136b3c3a`。確認素材ではPBendとExpressionのCC行を展開した。[CC Height Review.app](</Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/sequence-cc-height/CC Height Review.app>) · [確認素材](</Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/sequence-cc-height/live/project/CC Height.pro>) · [確認画面](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/sequence-cc-height/live/ready.png)
+
+通常モードで、展開したCC行の下端に上下リサイズカーソルを設定した。ドラッグ中に対象のCC行のみが伸縮し、後続の行が追従する。行の高さはPart内のコントローラーごとに表示設定へ保存する。設定がない場合はSGP内の行高を使い、行高がなければ従来の82 ptを使う。[原版ファイルに保存された行高の測定](../../legacy/windows/docs/analysis/original-gui/seg-08-cc-drag-selection-height.md#保存値の高さだけを変えた対照)
+
+macOS arm64 Releaseで、時間領域からPBendを82 → 126 pt、見出し側からExpressionを82 → 52 ptに調整した。連続するCC間の境界、最後のCC行の下端、カーソルの切り替え、最小22 pt、CCとSequenceの折りたたみと再展開、別プロセスでの復元を確認した。ピアノロールの仕切りも別に操作できた。ProjectとSGPは確認前後でバイト一致し、Release CTestは157件成功した。[操作記録](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/sequence-cc-height/verification.log) · [ドラッグ中の画面](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/sequence-cc-height/verification/during-bend-resize.png) · [CTest](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/sequence-cc-height/ctest.log)
+
+## Sequenceトラックの高さ調整
+
+この項の検証に使った `Sequence Height Review.app` の実行ファイルのSHA-256は `bb6a988c5fb12afd2b6fa11beb0d4dc52e484e618a2040893fde8013c34f80d6`。[Sequence Height Review.app](</Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/sequence-track-height/Sequence Height Review.app>) · [確認素材](</Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/sequence-track-height/live/project/Sequence Height.pro>) · [確認画面](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/sequence-track-height/live/ready.png)
+
+展開したSequenceとそのCC行の境界に、上下方向のリサイズカーソルとドラッグ操作を追加した。高さはPartごとの表示設定に保存する。鍵盤とピアノロールの領域が伸縮し、CC行の高さと音高のズームは維持する。
+
+通常モードのmacOS arm64 Releaseで、境界の内外でカーソルが切り替わることを確認した。上段を61 pt広げ、鍵盤側から下段を39 pt縮めた。ドラッグ中に境界が追従し、別のPartの高さは変わらなかった。CCの展開前後、最小の48 pt、Sequenceの折りたたみと再展開、別プロセスでの復元を確認した。ProjectとSGPは元のバイト列と一致した。Release CTestは157件成功した。[カーソルの照合](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/sequence-track-height/hover.log) · [操作記録](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/sequence-track-height/verification.log) · [ドラッグ中の画面](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/sequence-track-height/verification/during-first-resize.png) · [CTest](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/sequence-track-height/ctest.log)
+
 ## Sequenceの音色ボタンの有効状態
+
+この項の検証に使った `Sequence Instrument Review.app` の実行ファイルのSHA-256は `0d930517bfe5134f68fc83fc2feb9989e639ff67621504c342e49f5d1e3c588c`。確認素材ではPChannel 1の `Piano 1` とPChannel 2の `No Instrument` を表示した。[Sequence Instrument Review.app](</Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/sequence-instrument-state/Sequence Instrument Review.app>) · [確認素材](</Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/sequence-instrument-state/live/project/Instrument State.pro>) · [確認画面](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/manual-review/sequence-instrument-state/live/ready.png)
 
 原版資料で、最初のBandより手前では楽器欄が薄い表示になり、Bandの位置で `Piano 1` に切り替わることを照合した。通常モードでは、現在位置までに対象PChannelに適用される有効なInstrumentがあれば音色名を表示し、ボタンを有効にする。未割り当ての場合は `No Instrument` をグレー表示して無効にする。右の鍵盤アイコンからは `Insert New Instrument` を使える。[原版のBand前後の記録](../../legacy/windows/docs/analysis/original-gui/seg-09-band-editor.md#イベント選択時刻と親からの入口) · [原版の楽器メニュー](../../legacy/windows/docs/analysis/original-gui/seg-06-sequence-parts.md#楽器メニューから-band0-へ)
 

@@ -209,4 +209,10 @@ GeneralUser GS 2.0.3を既定の音源として同梱し、任意のSF2へ切り
 
 VST3とAudio Unitのプラグイン音源をPChannelごとに割り当て、プロジェクトに音色設定を保存できるようにした。既存のGUI受入と区別してReleaseの動作、保存・別起動、WAVを照合した。[プラグイン音源の実装と検証](../development/plugin-instruments-2026-11-22.md)
 
+無償のHALion Sonic 7とNovel Pianoを実機のVST3で調査した。3音色の状態呼び出し、2チャンネルの独立発音、MIDI CCと音色のパラメーター操作をプロトタイプで確認した。既存ReleaseのCore Audioで発音した。範囲WAVの読み込み待ち、MediaBayの全件取得と任意スロットへの読み込みは引き続き検証対象とする。[HALion Sonicのホスト接続試験](../development/halion-sonic-novel-piano-2026-11-24.md)
+
+HALion 7体験版は、出力33バスを有効にした試験ReleaseでCore Audio再生を確認した。独立した試験ホストでは、Program TableをスロットのVST3パラメーターで切り替え、状態の保存・復元とA1/A2の独立発音を確認した。製品への出力互換対応、範囲WAVの準備待ちと複数MIDIポート配線は未実装。[HALion 7体験版のホスト接続試験](../development/halion-7-host-2026-11-24.md)
+
+HALion 7の追加試験で、Program Table切り替え後の発音、保持音、音色固有のオートメーション、補助バスの個別PCMを照合した。処理とメッセージ配送を先行した試験Releaseで、GeneralUser GSと混在する範囲WAVの先頭欠けを解消した。[HALion 7の追加試験](../development/halion-7-followup-2026-11-24.md)
+
 Sequence Partの音色名と右のBand操作を分離した。左右のクリック、DLS取消し、GM／DLS割当、保存・別起動、900 pt幅とCore AudioをReleaseで照合した。[音色ボタンの修正記録](../development/sequence-part-instrument-buttons-2026-11-22.md)

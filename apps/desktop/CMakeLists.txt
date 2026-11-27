@@ -12,6 +12,7 @@ target_sources(producer_desktop PRIVATE src/editors/BandInstruments.cpp)
 target_sources(producer_desktop PRIVATE src/appearance/Workspace.cpp src/appearance/SecondaryToolbar.cpp src/appearance/OutputStatusToolbar.cpp src/appearance/HelpWindow.cpp)
 target_sources(producer_desktop PRIVATE src/appearance/TransportOptions.cpp src/appearance/DlsConditionsToolbar.cpp)
 target_sources(producer_desktop PRIVATE src/appearance/FloatingStatusWindow.cpp)
+target_sources(producer_desktop PRIVATE src/appearance/ApplicationSettings.cpp)
 target_sources(producer_desktop PRIVATE src/appearance/IconAssets.cpp)
 target_sources(producer_desktop PRIVATE src/playback/WaveCapture.cpp src/playback/MidiPerformanceCapture.cpp)
 target_link_libraries(producer_desktop PRIVATE producer_project producer_engine
@@ -22,6 +23,10 @@ target_compile_definitions(producer_desktop PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_
 
 target_sources(producer_desktop PRIVATE src/playback/SoundFontPlayback.cpp src/playback/PluginRack.cpp src/appearance/PluginInstruments.cpp)
 include(${PROJECT_SOURCE_DIR}/cmake/GeneralUserGS.cmake)
+producer_generaluser_gs_assets(producer_soundfont producer_soundfont_license)
+set_source_files_properties("${producer_soundfont}" "${producer_soundfont_license}"
+  PROPERTIES HEADER_FILE_ONLY TRUE MACOSX_PACKAGE_LOCATION "Resources/SoundFonts")
+target_sources(producer_desktop PRIVATE "${producer_soundfont}" "${producer_soundfont_license}")
 
 if(APPLE)
   target_sources(producer_desktop PRIVATE src/editors/ProjectFiles_mac.mm src/appearance/DragCursor_mac.mm)

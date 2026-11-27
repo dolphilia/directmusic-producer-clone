@@ -26,12 +26,15 @@
 #include <span>
 #include <tuple>
 #include <utility>
+#include <variant>
 
 namespace dm=producer::formats::directmusic;
 namespace music=producer::music;
 using Tick=music::Tick;
 namespace {
-constexpr int defaultTrackHeaderWidth=86,pitchRail=16,muteHeight=12,paramHeight=46,ccHeight=82,ccSummaryHeight=22;
+constexpr int defaultTrackHeaderWidth=86,pitchRail=PatternRoll::timelinePitchRailWidth;
+constexpr int muteHeight=12,paramHeight=46,ccHeight=82,ccSummaryHeight=22;
+constexpr int minimumControllerLaneHeight=ccSummaryHeight,maximumControllerLaneHeight=4096;
 constexpr int trackSelectorWidth=8;
 constexpr int trackHeaderLeft=trackSelectorWidth+desktop::timelineRuleWidth;
 using desktop::timelineGridColour;
@@ -45,6 +48,7 @@ constexpr juce::uint32 stripCaptionColour=0xffe1e1ff;
 constexpr int collapsedPartHeaderHeight=22;
 using dm::echoParameterMaximum;
 constexpr int defaultKeyHeight=11,defaultVisibleKeys=15,pianoStripHeight=defaultVisibleKeys*defaultKeyHeight;
+constexpr int minimumPianoStripHeight=3*pitchRail;
 constexpr std::size_t muteVisibleRows=4;
 constexpr int muteChannelColumnWidth=18;
 constexpr std::uint32_t pchannelLimit=0xfffffffcu;
@@ -453,6 +457,7 @@ private:
 };
 
 constexpr int instrumentHeight=pitchRail,bandActionsWidth=19;
+constexpr int expandedPianoHeaderHeight=pitchRail+timelineRuleWidth/2;
 constexpr int sequenceToggleWidth=17,sequenceToggleHeight=16,sequenceToggleRightInset=5;
 constexpr int eventTrackHeight=22,markerLaneHeight=eventTrackHeight/2;
 constexpr int waveHeaderHeight=22,waveVariationCell=16,waveVariationRow=16;
@@ -682,8 +687,8 @@ class SequenceToolbarControls final : public juce::Component {
 public:
     SequenceToolbarControls() {
         for (auto* field : {&part, &snap, &channel}) addAndMakeVisible(*field);
-        part.setTitle("Sequence Part");
-        snap.setTitle("Snap");
+        part.setTitle(TRANS("Sequence Part"));
+        snap.setTitle(TRANS("Snap"));
         channel.setTitle("PChannel");
     }
 
@@ -789,7 +794,8 @@ juce::String grooveLabel(const dm::CommandEvent& event) {
     juce::String label;
     if(event.command!=dm::StyleCommand::groove){
         const auto* name=dm::commandName(event.command);
-        label=name?juce::String(name):"Type "+juce::String(static_cast<unsigned>(event.command));
+        label=name?TRANS(name):TRANS("Type")+" "+juce::String(static_cast<unsigned>(event.command));
+        if(event.command==dm::StyleCommand::end)label=juce::translate("Ending","End");
     }
     if(event.groove){
         if(label.isNotEmpty())label+=" ";
@@ -798,7 +804,7 @@ juce::String grooveLabel(const dm::CommandEvent& event) {
             label+="("+juce::String(low)+"-"+juce::String(high)+")";
         }else label+=juce::String(event.groove);
     }
-    if(label.isEmpty())label="None";
+    if(label.isEmpty())label=TRANS("None");
     constexpr const char* repeat[]{""," [Rep]"," [Seq]"," [Seq Rnd]"," [No Rep]"," [Shuffle]"};
     if(event.repeat<std::size(repeat))label+=repeat[event.repeat];
     return label;
@@ -837,6 +843,12 @@ juce::String timelineDrumKeyLabel(int pitch) {
     const auto octave="C"+juce::String(pitch/12);
     return name.isEmpty()?octave:octave+": "+name;
 }
+juce::String timelinePianoKeyLabel(int pitch,bool percussion,const desktop::BandDlsPatchDisplay& patch) {
+    if(percussion)return timelineDrumKeyLabel(pitch);
+    auto name=music::contains(patch.keys,static_cast<unsigned>(pitch))?patch.name:juce::String{};
+    if(pitch%12==0)return "C"+juce::String(pitch/12)+(name.isNotEmpty()?": "+name:juce::String{});
+    return name;
+}
 music::Controller controllerForChoice(int id) {
     const std::uint8_t data[]{7,10,11,64};
     if(id==5)return {3,0,0};
@@ -862,23 +874,34 @@ int choiceForController(const music::Controller& controller) {
         default:return 100+controller.data;
     }
 }
+std::map<int,int> restoredControllerLaneHeights(std::span<const music::Controller> controllers,
+                                               const std::map<int,int>& saved) {
+    std::map<int,int> heights;
+    for(const auto controller:controllers){
+        const auto choice=choiceForController(controller);
+        const auto height=saved.find(choice);
+        if(height!=saved.end())
+            heights.emplace(choice,std::clamp(height->second,minimumControllerLaneHeight,maximumControllerLaneHeight));
+    }
+    return heights;
+}
 
 }
 
 juce::String Timeline::controllerName(music::Controller c,bool abbreviated) {
     switch(c.type){
-        case 3:return abbreviated?"PB":"PBend";
-        case 5:return "Mono AT";
-        case 6:return "Poly AT";
+        case 3:return abbreviated?"PB":TRANS("PBend");
+        case 5:return TRANS("Mono AT");
+        case 6:return TRANS("Poly AT");
         case 7:case 8:return juce::String(c.type==7?"RPN ":"NRPN ")+juce::String((c.parameter>>8)*128+(c.parameter&127));
         default:break;
     }
     switch(c.data){
-        case 1:return abbreviated?"Mod":"1 Modulation";
-        case 7:return abbreviated?"Vol":"7 Volume";
-        case 10:return abbreviated?"Pan":"10 Pan";
-        case 11:return abbreviated?"Expr":"11 Expression Controller";
-        case 64:return abbreviated?"Sus":"64 Sustain";
+        case 1:return abbreviated?"Mod":TRANS("1 Modulation");
+        case 7:return abbreviated?"Vol":TRANS("7 Volume");
+        case 10:return abbreviated?"Pan":TRANS("10 Pan");
+        case 11:return abbreviated?"Expr":TRANS("11 Expression Controller");
+        case 64:return abbreviated?"Sus":TRANS("64 Sustain");
         default:return "CC "+juce::String(c.data);
     }
 }
@@ -910,6 +933,38 @@ class Timeline::Canvas final : public juce::Component,public juce::DragAndDropTa
 
         Canvas& canvas;
         std::optional<int> startWidth;
+    };
+    class TrackHeightDivider final : public juce::Component {
+    public:
+        TrackHeightDivider(std::function<int()> readHeight,std::function<void(int)> changeHeight)
+            : readHeight(std::move(readHeight)),changeHeight(std::move(changeHeight)) {
+            setMouseCursor(juce::MouseCursor::UpDownResizeCursor);
+            setViewportIgnoreDragFlag(true);
+            setAlwaysOnTop(true);
+        }
+        void positionAt(int y,juce::Rectangle<int> visibleTracks,bool expanded) {
+            constexpr int margin=2;
+            const juce::Rectangle<int> bounds{trackSelectorWidth,y-margin,
+                std::max(0,visibleTracks.getRight()-trackSelectorWidth),2*margin};
+            const auto clipped=bounds.getIntersection(visibleTracks);
+            setBounds(clipped);
+            setVisible(expanded&&!clipped.isEmpty());
+        }
+
+    private:
+        void mouseDown(const juce::MouseEvent& event) override {
+            if(event.mods.isLeftButtonDown()&&!event.mods.isPopupMenu())
+                drag=Drag{event.getScreenY(),readHeight()};
+        }
+        void mouseDrag(const juce::MouseEvent& event) override {
+            if(drag)changeHeight(drag->height+event.getScreenY()-drag->screenY);
+        }
+        void mouseUp(const juce::MouseEvent&) override {drag.reset();}
+
+        struct Drag {int screenY,height;};
+        std::function<int()> readHeight;
+        std::function<void(int)> changeHeight;
+        std::optional<Drag> drag;
     };
     class RulerButton final : public juce::TextButton {
     public:
@@ -1077,6 +1132,37 @@ class Timeline::Canvas final : public juce::Component,public juce::DragAndDropTa
             return TextButton::keyPressed(key);
         }
     };
+    struct PianoHeaderControls {
+        InstrumentButton instrument,bandActions{true};
+        ProducerZoomButton zoomIn{true,ProducerZoomButton::Face::scrollBar},
+                           zoomOut{false,ProducerZoomButton::Face::scrollBar};
+
+        void addTo(juce::Component& parent) {
+            for(auto* control:std::initializer_list<juce::Component*>{&instrument,&bandActions,&zoomIn,&zoomOut})
+                parent.addChildComponent(*control);
+        }
+        void position(int pitchX,int instrumentTop,juce::Rectangle<int> clip,bool expanded) {
+            const auto place=[&](juce::Component& control,juce::Rectangle<int> bounds){
+                control.setVisible(expanded&&clip.contains(bounds));
+                control.setBounds(bounds);
+            };
+            juce::Rectangle<int> instruments{trackHeaderLeft+1,instrumentTop,pitchX-trackHeaderLeft-2,instrumentHeight};
+            place(bandActions,instruments.removeFromRight(bandActionsWidth));
+            place(instrument,instruments);
+            // Leave the top half of the track rule above the pitch controls.
+            place(zoomIn,{pitchX,instrumentTop-pitchRail,pitchRail,pitchRail});
+            place(zoomOut,{pitchX,instrumentTop,pitchRail,pitchRail});
+        }
+        void showInstrument(const juce::String& target,const juce::String& name,bool enabled) {
+            const auto title=target+": "+name;
+            if(instrument.getButtonText()!=name||instrument.getTitle()!=title||instrument.isEnabled()!=enabled){
+                instrument.setButtonText(name);
+                instrument.setTitle(title);
+                instrument.setTooltip(enabled?TRANS("Choose Instrument")+" · "+name:name);
+            }
+            instrument.setEnabled(enabled);
+        }
+    };
     class SequenceHeader final : public juce::TextButton {
     public:
         std::function<void()> onDoubleClick;
@@ -1095,15 +1181,18 @@ class Timeline::Canvas final : public juce::Component,public juce::DragAndDropTa
         }
     };
     struct Part {
-        explicit Part(const dm::SequencePart& source) : info(source),expanded(source.initiallyExpanded.value_or(false)),
+        Part(Canvas& canvas,const dm::SequencePart& source) : info(source),expanded(source.initiallyExpanded.value_or(false)),
             ccExpanded(source.nativeControllerLanesExpanded.value_or(false)),
-            percussion(source.channel%16==9) {
+            percussion(source.channel%16==9),
+            heightDivider([this]{return visiblePianoHeight();},
+                [this,&canvas](int height){canvas.setSequencePianoHeight(*this,height);}) {
+            heightDivider.setTitle("Sequence track height, PChannel "+juce::String(source.channel+1));
             if(percussion)cursorPitch=36;
             showAroundPitch(cursorPitch);
         }
         dm::SequencePart info;
         Tick begin=0,eventEnd=0;
-        int y=0,pianoHeight=0,topPitch=0,cursorPitch=60,keyHeight=defaultKeyHeight;
+        int y=0,preferredPianoHeight=pianoStripHeight,topPitch=0,cursorPitch=60,keyHeight=defaultKeyHeight;
         bool expanded=false,ccExpanded=false;
         bool percussion;
         desktop::BandDlsPatchDisplay dlsPatch;
@@ -1111,16 +1200,19 @@ class Timeline::Canvas final : public juce::Component,public juce::DragAndDropTa
         music::Controller selectedController;
         std::optional<music::Controller> armedController;
         SequenceHeader header;
-        InstrumentButton instrument,bandActions{true};
+        PianoHeaderControls controls;
         SequenceDisclosureButton toggle;
         SequenceDisclosureButton ccToggle{"CC Tracks"};
-        ProducerZoomButton zoomIn{true, ProducerZoomButton::Face::scrollBar},
-                           zoomOut{false, ProducerZoomButton::Face::scrollBar};
         ProducerScrollBar pitch{true};
-        int headerHeight() const {return expanded?pitchRail+timelineRuleWidth/2:collapsedPartHeaderHeight;}
+        TrackHeightDivider heightDivider;
+        std::vector<std::unique_ptr<TrackHeightDivider>> controllerDividers;
+        std::map<int,int> controllerLaneHeights;
+        int headerHeight() const {return expanded?expandedPianoHeaderHeight:collapsedPartHeaderHeight;}
         int instrumentTop() const {return y+headerHeight();}
         int pianoTop() const {return instrumentTop()+(expanded?instrumentHeight:0);}
-        int pianoBottom() const {return pianoTop()+pianoHeight;}
+        int maximumPianoHeight() const {return 128*keyHeight-(pianoTop()-y);}
+        int visiblePianoHeight() const {return expanded?std::min(preferredPianoHeight,maximumPianoHeight()):0;}
+        int pianoBottom() const {return pianoTop()+visiblePianoHeight();}
         void showAroundPitch(int note) {topPitch=std::clamp(note+defaultVisibleKeys/2,defaultVisibleKeys-1,127);}
         int pitchY(int pitch) const {return pianoTop()+(topPitch-pitch)*keyHeight;}
         int pitchAt(int position) const {
@@ -1132,11 +1224,14 @@ class Timeline::Canvas final : public juce::Component,public juce::DragAndDropTa
         int rollTopPitch() const {return pitchAt(y);}
         void setRollTopPitch(int pitch) {topPitch+=pitch-rollTopPitch();}
         bool lanesOpen() const {return expanded&&ccExpanded&&!info.controllers.empty();}
-        int laneHeight(std::size_t lane) const {
-            for(const auto& [controller,height]:info.controllerHeights)
-                if(controller==info.controllers[lane])return height;
+        int controllerHeight(music::Controller controller) const {
+            const auto custom=controllerLaneHeights.find(choiceForController(controller));
+            if(custom!=controllerLaneHeights.end())return custom->second;
+            for(const auto& [native,height]:info.controllerHeights)
+                if(native==controller)return height;
             return ccHeight;
         }
+        int laneHeight(std::size_t lane) const {return controllerHeight(info.controllers[lane]);}
         int ccAreaHeight() const {return lanesOpen()?laneTop(info.controllers.size())-pianoBottom():ccSummaryHeight;}
         int bottom() const {return pianoBottom()+(expanded?ccAreaHeight():0);}
         std::optional<std::size_t> laneAt(int y) const {
@@ -1162,6 +1257,11 @@ class Timeline::Canvas final : public juce::Component,public juce::DragAndDropTa
         std::size_t track,reference,display=0;
         auto operator<=>(const PatternKey&) const=default;
     };
+    using InstrumentPartKey=std::variant<PartKey,PatternKey>;
+    struct InstrumentTarget {
+        std::uint32_t groups,channel;
+        PianoHeaderControls& controls;
+    };
     struct PatternCC {
         PatternKey key;
         music::Controller controller;
@@ -1180,32 +1280,52 @@ class Timeline::Canvas final : public juce::Component,public juce::DragAndDropTa
         Tick previousCursor, clickedCursor;
     };
     struct PatternLane {
-        static constexpr int collapsedHeight=22,variationHeight=32,pianoHeight=170,switchHeight=18;
+        static constexpr int defaultPianoHeight=170,switchHeight=18;
+        static constexpr int maximumPianoHeight=128*PatternRoll::minimumPitchRowHeight;
+        explicit PatternLane(Canvas& canvas)
+            : heightDivider([this]{return pianoHeight;},
+                  [this,&canvas](int height){canvas.setPatternPianoHeight(*this,height);}) {}
         juce::String name,instrumentName;
+        desktop::BandDlsPatchDisplay dlsPatch;
         const dm::BandInstrument* displayedInstrument=nullptr;
         std::shared_ptr<const dm::StylePart> part;
         std::shared_ptr<const music::HarmonyTimeline> harmony;
         unsigned level=0;
         std::uint32_t channel=0,groups=0;
+        bool percussion=false;
         dm::StyleNoteColours noteColours;
         std::uint32_t visibleVariations=UINT32_MAX,beforeSolo=UINT32_MAX,usedVariations=0;
         Tick patternLength=0;
-        int y=0;
+        int y=0,pianoHeight=defaultPianoHeight;
+        TrackHeightDivider heightDivider;
         SequenceDisclosureButton toggle;
         juce::Component expandedClip;
         std::unique_ptr<PatternRoll> roll;
         std::array<StripVariationButton,32> variations;
         StripVariationButton all;
         ProducerDialogButton variationChoices{""};
-        ProducerZoomButton zoomIn{true},zoomOut{false};
-        juce::Label switchCaption{"","Var Switch Point"},ccSummary;
+        PianoHeaderControls controls;
+        juce::Label switchCaption{"",TRANS("Var Switch Point")},ccSummary;
         SequenceDisclosureButton ccToggle{"Pattern CC Tracks"};
         std::vector<music::Controller> controllers;
         std::vector<std::unique_ptr<SequenceDisclosureButton>> extraCCToggles;
+        std::vector<std::unique_ptr<TrackHeightDivider>> controllerDividers;
+        std::map<int,int> controllerLaneHeights;
         bool expanded=false,linked=false,ccExpanded=false;
         bool ccOpen() const {return ccExpanded&&!controllers.empty();}
-        int ccAreaHeight() const {return ccOpen()?ccHeight*static_cast<int>(controllers.size()):ccSummaryHeight;}
-        int headerHeight() const {return expanded?variationHeight:collapsedHeight;}
+        int controllerHeight(music::Controller controller) const {
+            const auto custom=controllerLaneHeights.find(choiceForController(controller));
+            return custom!=controllerLaneHeights.end()?custom->second:ccHeight;
+        }
+        int laneHeight(std::size_t lane) const {return controllerHeight(controllers[lane]);}
+        int laneTop(std::size_t lane) const {
+            int top=ccTop();
+            for(std::size_t i=0;i<lane;++i)top+=laneHeight(i);
+            return top;
+        }
+        int ccAreaHeight() const {return ccOpen()?laneTop(controllers.size())-ccTop():ccSummaryHeight;}
+        int headerHeight() const {return expanded?expandedPianoHeaderHeight+instrumentHeight:collapsedPartHeaderHeight;}
+        int instrumentTop() const {return y+expandedPianoHeaderHeight;}
         int height() const {return headerHeight()+(expanded?pianoHeight+switchHeight+ccAreaHeight():0);}
         int switchTop() const {return y+headerHeight()+pianoHeight;}
         int ccTop() const {return switchTop()+switchHeight;}
@@ -1224,23 +1344,23 @@ public:
         measureRuler.onClick=[this]{toggleRuler(measureRuler,clockRuler);};
         for(auto* control:std::initializer_list<juce::Component*>{&horizontal,&timeIn,&timeOut})
             editor.addAndMakeVisible(control);
-        horizontal.setTitle("Timeline position");
+        horizontal.setTitle(TRANS("Timeline position"));
         horizontal.setAutoHide(false);
         horizontal.addListener(this);
-        timeIn.setTitle("Zoom Timeline In");timeIn.setTooltip("Zoom Timeline In");
-        timeOut.setTitle("Zoom Timeline Out");timeOut.setTooltip("Zoom Timeline Out");
+        timeIn.setTitle(TRANS("Zoom Timeline In"));timeIn.setTooltip(TRANS("Zoom Timeline In"));
+        timeOut.setTitle(TRANS("Zoom Timeline Out"));timeOut.setTooltip(TRANS("Zoom Timeline Out"));
         timeIn.onClick=[this]{zoomTime(true);};
         timeOut.onClick=[this]{zoomTime(false);};
         for(const auto& choice:snapChoices)
-            sequenceToolbar.snap.addItem(juce::String("Snap: ")+choice.label,choice.id);
+            sequenceToolbar.snap.addItem(TRANS("Snap: %s").replaceFirstOccurrenceOf("%s", TRANS(choice.label)),choice.id);
         selectSnap(2);
-        sequenceToolbar.snap.setTooltip("Snap");
+        sequenceToolbar.snap.setTooltip(TRANS("Snap"));
         sequenceToolbar.snap.onChange=[this]{selectSnap(sequenceToolbar.snap.getSelectedId());};
         sequenceToolbar.snap.onChoose=[this](int choice){
             selectSnap(choice);
             if(editor.kind_==Selection::note&&!ccFocus&&isShowing())grabKeyboardFocus();
         };
-        sequenceToolbar.part.setTooltip("Sequence Part and track group mask");
+        sequenceToolbar.part.setTooltip(TRANS("Sequence Part and track group mask"));
         sequenceToolbar.part.onChange=[this]{
             const auto i=sequenceToolbar.part.getSelectedId()-1;
             if(i>=0&&i<static_cast<int>(partOrder.size()))selectPart(partOrder[static_cast<std::size_t>(i)],true);
@@ -1249,7 +1369,7 @@ public:
         channel.setEditableText(true);
         for(int i=1;i<=16;++i)channel.addItem("PChannel "+juce::String(i),i);
         channel.setSelectedId(1,juce::dontSendNotification);
-        channel.setTooltip("PChannel for new events in the current Sequence track");
+        channel.setTooltip(TRANS("PChannel for new events in the current Sequence track"));
         channel.onChange=[this]{
             const auto n=sequenceToolbar.channel.getText().retainCharacters("0123456789").getLargeIntValue();
             if(n<1||n>0xfffffffcu){
@@ -1299,6 +1419,7 @@ public:
         const auto previousExpanded=previous&&previous->expanded;
         const auto previousPitch=previous?previous->topPitch:60+defaultVisibleKeys/2;
         const auto previousKeyHeight=previous?previous->keyHeight:defaultKeyHeight;
+        const auto previousPianoHeight=previous?previous->preferredPianoHeight:pianoStripHeight;
         const auto previousController=previous?previous->selectedController:music::Controller{};
         const auto previousCCExpanded=previous&&previous->ccExpanded;
         const auto& view=editor.document->segment();
@@ -1324,7 +1445,7 @@ public:
             partOrder.push_back(key);
             auto& row=parts[key];
             if(!row){
-                row=std::make_unique<Part>(info);
+                row=std::make_unique<Part>(*this,info);
                 const auto note=std::find_if(view.notes.begin(),view.notes.end(),[&](const auto& entry){
                     return entry.track==info.track&&entry.note.channel==info.channel;
                 });
@@ -1333,20 +1454,34 @@ public:
                 row->pitch.setTitle(name+" pitch scroll");
                 row->pitch.setSingleStepSize(1);
                 row->pitch.addListener(this);
-                row->zoomIn.setTitle("Zoom Pitch In, "+name);row->zoomIn.setTooltip("Zoom Pitch In");
-                row->zoomOut.setTitle("Zoom Pitch Out, "+name);row->zoomOut.setTooltip("Zoom Pitch Out");
-                row->zoomIn.onClick=[this,key]{zoomPitch(*parts.at(key),true);};
-                row->zoomOut.onClick=[this,key]{zoomPitch(*parts.at(key),false);};
+                row->controls.zoomIn.setTitle(TRANS("Zoom Pitch In")+", "+name);row->controls.zoomIn.setTooltip(TRANS("Zoom Pitch In"));
+                row->controls.zoomOut.setTitle(TRANS("Zoom Pitch Out")+", "+name);row->controls.zoomOut.setTooltip(TRANS("Zoom Pitch Out"));
+                row->controls.zoomIn.onClick=[this,key]{zoomPitch(*parts.at(key),true);};
+                row->controls.zoomOut.onClick=[this,key]{zoomPitch(*parts.at(key),false);};
                 row->header.onClick=[this,key]{selectPart(key,false);};
                 row->header.onDoubleClick=[this,key]{togglePart(key);};
-                row->instrument.onClick=[this,key]{showPartPatchMenu(key);};
-                row->bandActions.onClick=[this,key]{showPartInstruments(key);};
-                row->bandActions.setTitle("Band actions, "+name);
-                row->bandActions.setTooltip("Band actions");
+                row->controls.instrument.onClick=[this,key]{showPartPatchMenu(key);};
+                row->controls.bandActions.onClick=[this,key]{showPartInstruments(key);};
+                row->controls.bandActions.setTitle(TRANS("Band actions")+", "+name);
+                row->controls.bandActions.setTooltip(TRANS("Band actions"));
                 row->toggle.onClick=[this,key]{togglePart(key);};
                 row->ccToggle.onClick=[this,key]{toggleCC(*parts.at(key));};
-                for(auto* control:std::array<juce::Component*,8>{&row->header,&row->instrument,&row->bandActions,&row->toggle,&row->pitch,&row->ccToggle,&row->zoomIn,&row->zoomOut})
+                for(auto* control:std::array<juce::Component*,4>{&row->header,&row->toggle,&row->pitch,&row->ccToggle})
                     addChildComponent(*control);
+                row->controls.addTo(*this);
+                addChildComponent(row->heightDivider);
+            }
+            if(row->controllerDividers.size()!=info.controllers.size()||row->info.controllers!=info.controllers){
+                row->controllerDividers.clear();
+                for(const auto controller:info.controllers){
+                    auto divider=std::make_unique<TrackHeightDivider>(
+                        [part=row.get(),controller]{return part->controllerHeight(controller);},
+                        [this,part=row.get(),controller](int height){setSequenceControllerHeight(*part,controller,height);});
+                    divider->setTitle("CC track height, "+Timeline::controllerName(controller)+
+                        ", PChannel "+juce::String(key.second+1));
+                    addChildComponent(*divider);
+                    row->controllerDividers.push_back(std::move(divider));
+                }
             }
             if(info.nativeControllerLanesExpanded&&row->info.nativeControllerLanesExpanded!=info.nativeControllerLanesExpanded)
                 row->ccExpanded=*info.nativeControllerLanesExpanded;
@@ -1358,7 +1493,7 @@ public:
             if(row->armedController&&!selectedContains(info.controllers,*row->armedController))row->armedController.reset();
             const auto pchannel=juce::String(info.channel+1);
             const auto ordinal=juce::String(static_cast<int>(partOrder.size()));
-            part.addItem("Part "+ordinal+" ["+juce::String::toHexString(static_cast<int>(info.groups))+"] / PChannel "+pchannel,
+            part.addItem(TRANS("Part")+" "+ordinal+" ["+juce::String::toHexString(static_cast<int>(info.groups))+"] / PChannel "+pchannel,
                 static_cast<int>(partOrder.size()));
         }
         refreshPChannelNames();
@@ -1372,6 +1507,7 @@ public:
                     auto& row=*parts.at(*candidate);
                     row.expanded=true;row.topPitch=previousPitch;
                     row.keyHeight=previousKeyHeight;
+                    row.preferredPianoHeight=previousPianoHeight;
                     row.ccExpanded=row.info.nativeControllerLanesExpanded.value_or(previousCCExpanded);
                     row.selectController(previousController);
                 }
@@ -1407,7 +1543,7 @@ public:
             auto& row=*parts.at(key);
             const auto channel=juce::String(static_cast<juce::int64>(key.second)+1);
             const auto name=editor.pchannelName?editor.pchannelName(key.second):juce::String{};
-            const auto partName=row.info.name.empty()?juce::String("Sequence"):juce::String(row.info.name);
+            const auto partName=TRANS(row.info.name.empty()?juce::String("Sequence"):juce::String(row.info.name));
             const auto caption=groupLabel(row.info.groups)+": "+channel+" ("+(name.isEmpty()?channel:name)+"): "+partName;
             row.header.setButtonText(caption);
             row.header.setDescription(caption);
@@ -1515,10 +1651,11 @@ public:
             live.insert(key);
             auto& lane=patternLanes[key];
             if(!lane){
-                lane=std::make_unique<PatternLane>();
+                lane=std::make_unique<PatternLane>(*this);
                 lane->expandedClip.setInterceptsMouseClicks(false,true);
                 addChildComponent(lane->expandedClip);
                 addChildComponent(lane->toggle);
+                addChildComponent(lane->heightDivider);
                 lane->toggle.onClick=[this,key]{togglePattern(key);};
             }
             const auto identity=lane->part?std::optional(lane->part->identity):std::nullopt;
@@ -1540,17 +1677,22 @@ public:
             lane->harmony=std::move(harmony);
             lane->level=level;
             lane->channel=channel;
+            lane->heightDivider.setTitle("Pattern piano roll height, PChannel "+juce::String(channel+1));
+            lane->controls.bandActions.setTitle("Pattern Band actions, PChannel "+juce::String(channel+1));
             lane->groups=groups;
             lane->linked=linked;
             lane->patternLength=patternLength;
             lane->noteColours=display?display->noteColours:dm::StyleNoteColours{};
             lane->usedVariations=0;
             if(lane->part)for(const auto& note:lane->part->notes)lane->usedVariations|=note.variations;
-            lane->controllers=lane->part?lane->part->controllers:std::vector<music::Controller>{};
+            auto controllers=lane->part?lane->part->controllers:std::vector<music::Controller>{};
             if(display)for(const auto controller:display->controllerLanes)
-                if(std::ranges::find(lane->controllers,controller)==lane->controllers.end())
-                    lane->controllers.push_back(controller);
-            std::ranges::sort(lane->controllers,{},[](const auto& c){return std::tuple{c.type==4,c.type,c.data,c.parameter};});
+                if(std::ranges::find(controllers,controller)==controllers.end())controllers.push_back(controller);
+            std::ranges::sort(controllers,{},[](const auto& c){return std::tuple{c.type==4,c.type,c.data,c.parameter};});
+            if(lane->controllers!=controllers){
+                lane->controllerDividers.clear();
+                lane->controllers=std::move(controllers);
+            }
             lane->ccSummary.setText(patternControllerSummary(*lane),juce::dontSendNotification);
             if(lane->expanded&&!lane->roll)initializePatternRoll(key,*lane);
             if(lane->roll)updatePatternCCControls(key,*lane);
@@ -1680,8 +1822,8 @@ public:
         static ProducerMenuLook look{132,ProducerMenuLook::Scope::popupAndSubmenus,11.0f};
         juce::PopupMenu menu;
         menu.setLookAndFeel(&look);
-        menu.addItem(1,"Enable");
-        menu.addItem(2,"Disable");
+        menu.addItem(1,TRANS("Enable"));
+        menu.addItem(2,TRANS("Disable"));
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&button)
             .withTargetScreenArea({point.x,point.y,1,1})
             .withParentComponent(getTopLevelComponent()).withMaximumNumColumns(1),
@@ -1703,12 +1845,17 @@ public:
             });
     }
     void initializePatternRoll(PatternKey key,PatternLane& lane) {
-        lane.roll=std::make_unique<PatternRoll>();
+        lane.roll=std::make_unique<PatternRoll>(true);
         lane.roll->setGridSnap(editor.snap_==-1);
         lane.roll->setInstrumentName(lane.instrumentName);
+        lane.roll->pianoKeyLabel=[&lane](int pitch){return timelinePianoKeyLabel(pitch,lane.percussion,lane.dlsPatch);};
         for(auto* component:std::initializer_list<juce::Component*>{lane.roll.get(),&lane.all,&lane.variationChoices,
-                &lane.zoomIn,&lane.zoomOut,&lane.switchCaption,&lane.ccSummary,&lane.ccToggle})
+                &lane.switchCaption,&lane.ccSummary,&lane.ccToggle})
             lane.expandedClip.addAndMakeVisible(*component);
+        lane.controls.addTo(lane.expandedClip);
+        lane.controls.instrument.onClick=[this,key]{showPartPatchMenu(key);};
+        lane.controls.bandActions.onClick=[this,key]{showPartInstruments(key);};
+        lane.controls.bandActions.setTooltip("Band actions");
         for(std::size_t i=0;i<lane.variations.size();++i){
             auto& button=lane.variations[i];
             button.pattern=true;
@@ -1743,8 +1890,9 @@ public:
         lane.switchCaption.setInterceptsMouseClicks(false,false);
         initializePatternCCButton(key,lane.ccToggle);
         for(const auto in:{true,false}){
-            auto& button=in?lane.zoomIn:lane.zoomOut;
+            auto& button=in?lane.controls.zoomIn:lane.controls.zoomOut;
             button.setTitle(in?"Zoom Pattern Pitch In":"Zoom Pattern Pitch Out");
+            button.setTooltip(in?"Zoom Pitch In":"Zoom Pitch Out");
             button.onClick=[this,key,in]{
                 patternLanes.at(key)->roll->zoomPitch(in);
                 positionControls();
@@ -1853,6 +2001,16 @@ public:
             lane.extraCCToggles.push_back(std::move(button));
         }
         const auto location=", PChannel "+juce::String(lane.channel+1)+", Display "+juce::String(key.display+1);
+        while(lane.controllerDividers.size()<lane.controllers.size()){
+            const auto controller=lane.controllers[lane.controllerDividers.size()];
+            auto divider=std::make_unique<TrackHeightDivider>(
+                [&lane,controller]{return lane.controllerHeight(controller);},
+                [this,&lane,controller](int height){setPatternControllerHeight(lane,controller,height);});
+            addChildComponent(*divider);
+            lane.controllerDividers.push_back(std::move(divider));
+        }
+        for(std::size_t i=0;i<lane.controllerDividers.size();++i)
+            lane.controllerDividers[i]->setTitle("Pattern CC track height, "+patternControllerName(lane.controllers[i])+location);
         const auto title=lane.controllers.empty()?"No Pattern CC Tracks":lane.ccOpen()?"Collapse Pattern CC Tracks":"Expand Pattern CC Tracks";
         lane.ccToggle.setTitle(title+location);
         lane.ccToggle.setDescription(lane.ccOpen()?patternControllerName(lane.controllers.front()):lane.ccSummary.getText());
@@ -1922,13 +2080,17 @@ public:
     }
     std::optional<PatternCC> patternCCAt(juce::Point<int> point) const {
         for(const auto& [key,lane]:patternLanes){
-            if(!lane->expanded||!lane->ccOpen()||point.y<lane->ccTop()||point.y>=lane->ccTop()+lane->ccAreaHeight())continue;
-            return PatternCC{key,lane->controllers[static_cast<std::size_t>((point.y-lane->ccTop())/ccHeight)],{}};
+            if(!lane->expanded||!lane->ccOpen()||point.y<lane->ccTop())continue;
+            auto bottom=lane->ccTop();
+            for(const auto controller:lane->controllers){
+                bottom+=lane->controllerHeight(controller);
+                if(point.y<bottom)return PatternCC{key,controller,{}};
+            }
         }
         return {};
     }
     int patternControllerTop(const PatternLane& lane,music::Controller controller) const {
-        return lane.ccTop()+ccHeight*static_cast<int>(std::ranges::find(lane.controllers,controller)-lane.controllers.begin());
+        return lane.laneTop(static_cast<std::size_t>(std::ranges::find(lane.controllers,controller)-lane.controllers.begin()));
     }
     bool canDrawPatternCurve() const {
         const auto* lane=focusedPatternCC();
@@ -1947,7 +2109,7 @@ public:
         juce::PopupMenu menu;
         menu.setLookAndFeel(&look);
         const auto add=[&](int id,const char* text,const char* shortcut,bool enabled=false){
-            juce::PopupMenu::Item item(text);
+            juce::PopupMenu::Item item(TRANS(text));
             item.itemID=id;item.shortcutKeyDescription=shortcut;item.isEnabled=enabled;
             menu.addItem(std::move(item));
         };
@@ -1980,6 +2142,7 @@ public:
         editor.kind_=Selection::curve;
         const auto& lane=*patternLanes.at(target.key);
         const auto top=patternControllerTop(lane,target.controller);
+        const auto height=lane.controllerHeight(target.controller);
         const auto length=editor.document->segment().length;
         const auto tick=time(e.position.x);
         const bool inScore=e.x>=headerWidth()&&tick>=0&&tick<length;
@@ -1994,8 +2157,9 @@ public:
                 originalCurve.shape=4;
                 originalCurve.flags=1;
                 originalCurve.reset=0;
-                originalCurve.start=originalCurve.end=static_cast<std::int16_t>(curveValueAt(top,target.controller,e.position.y));
+                originalCurve.start=originalCurve.end=static_cast<std::int16_t>(curveValueAt(top,target.controller,e.position.y,height));
                 curveTop=top;
+                curveLaneHeight=height;
                 gesture=Gesture::drawPatternCurve;
                 patternCurveArmed=true;
             }else{
@@ -2006,8 +2170,8 @@ public:
                     if(curve.controller!=target.controller||!(item.variations&lane.visibleVariations)||
                         e.position.x<x(curve.time)-2||e.position.x>x(curve.time+curve.duration)+2)continue;
                     const auto fraction=curve.duration>0?(tick-curve.time)/static_cast<double>(curve.duration):1.0;
-                    const auto value=curveY(top,target.controller,juce::roundToInt(music::curveValue(curve,fraction)));
-                    const auto zero=curveY(top,target.controller,0);
+                    const auto value=curveY(top,target.controller,juce::roundToInt(music::curveValue(curve,fraction)),height);
+                    const auto zero=curveY(top,target.controller,0,height);
                     if(e.position.y<std::min(value,zero)-3||e.position.y>std::max(value,zero)+3)continue;
                     patternCC->curve=i-1;
                     break;
@@ -2127,7 +2291,7 @@ public:
         menu.setLookAndFeel(&look);
         insert.setLookAndFeel(&insertLook);
         const auto add=[](juce::PopupMenu& target,int id,const char* title,bool enabled,const char* shortcut=""){
-            juce::PopupMenu::Item item(title);
+            juce::PopupMenu::Item item(TRANS(title));
             item.itemID=id;item.isEnabled=enabled;item.shortcutKeyDescription=shortcut;target.addItem(std::move(item));
         };
         constexpr const char* choices[]{"Enter and Exit","Enter","Exit",
@@ -2136,7 +2300,7 @@ public:
         add(menu,9,"Cut",false,"Ctrl+X");add(menu,10,"Copy",false,"Ctrl+C");add(menu,11,"Paste",false,"Ctrl+V");
         add(menu,12,"Select All",canSelectAllPatternSwitches(),"Ctrl+A");
         menu.addSeparator();
-        menu.addSubMenu("Insert Switch Point",insert,canInsertPatternSwitch());
+        menu.addSubMenu(TRANS("Insert Switch Point"),insert,canInsertPatternSwitch());
         add(menu,7,"Delete Switch Point(s)",patternSwitchStatusTime().has_value(),"Del");
         menu.addSeparator();
         add(menu,13,"Mark All",false);add(menu,14,"Mark Range",false);
@@ -2360,7 +2524,7 @@ public:
         juce::PopupMenu menu;
         menu.setLookAndFeel(&look);
         const auto add=[&](int id,const char* label,const char* shortcut,bool enabled=true){
-            juce::PopupMenu::Item item(label);
+            juce::PopupMenu::Item item(TRANS(label));
             item.itemID=id;
             item.isEnabled=enabled;
             item.shortcutKeyDescription=shortcut;
@@ -2378,13 +2542,13 @@ public:
         add(editVelocity,"Edit Velocity...","Ctrl+L",editable);
         juce::PopupMenu snapMenu;
         for(const auto& choice:snapChoices)if(choice.shortcut)
-            snapMenu.addItem(snapBase+choice.id,choice.label,true,choice.id==snapChoice());
-        menu.addSubMenu("Snap To",snapMenu);
+            snapMenu.addItem(snapBase+choice.id,TRANS(choice.label),true,choice.id==snapChoice());
+        menu.addSubMenu(TRANS("Snap To"),snapMenu);
         add(merge,"Merge Variations","",editable&&std::popcount(lane.visibleVariations)>1);
         menu.addSeparator();
         juce::PopupMenu views;
-        views.addItem(expanded,"Expanded",editable,lane.expanded);
-        views.addItem(collapsed,"Collapsed",editable,!lane.expanded);
+        views.addItem(expanded,TRANS("Expanded"),editable,lane.expanded);
+        views.addItem(collapsed,TRANS("Collapsed"),editable,!lane.expanded);
         auto viewsItem=juce::PopupMenu::Item("Views");
         viewsItem.subMenu=std::make_unique<juce::PopupMenu>(std::move(views));
         viewsItem.shortcutKeyDescription="H";
@@ -2461,7 +2625,8 @@ public:
         if(editor.document->kind()!=dm::Kind::segment)return;
         const auto at=editor.playhead_.value_or(editor.cursor);
         const auto revision=editor.document->revision();
-        if(bandDisplayRevision==revision&&bandDisplayTime==at)return;
+        const bool revisionChanged=bandDisplayRevision!=revision;
+        if(!revisionChanged&&bandDisplayTime==at)return;
         bandDisplayRevision=revision;bandDisplayTime=at;
         const auto& bands=editor.document->segment().bands;
         const auto instrumentAt=[&](std::uint32_t groups,std::uint32_t channel)->const dm::BandInstrument*{
@@ -2475,10 +2640,10 @@ public:
         };
         for(const auto& [key,row]:parts){
             const auto* instrument=instrumentAt(row->info.groups,key.second);
-            juce::String name="No Instrument";
+            auto name=TRANS("No Instrument");
             auto percussion=key.second%16==9;
             if(instrument){
-                if(row->displayedInstrument!=instrument){
+                if(revisionChanged||row->displayedInstrument!=instrument){
                     row->dlsPatch=dlsPatch(*instrument);
                     row->displayedInstrument=instrument;
                 }
@@ -2489,24 +2654,20 @@ public:
                 row->dlsPatch={};
             }
             row->percussion=percussion;
-            const bool enabled=instrument!=nullptr;
-            if(row->instrument.getButtonText()!=name||row->instrument.isEnabled()!=enabled){
-                row->instrument.setButtonText(name);
-                row->instrument.setTitle("Choose Instrument, PChannel "+juce::String(key.second+1)+": "+name);
-                row->instrument.setTooltip(enabled?"Choose Instrument · "+name:name);
-            }
-            row->instrument.setEnabled(enabled);
+            row->controls.showInstrument(TRANS("Choose Instrument")+", PChannel "+juce::String(key.second+1),name,instrument!=nullptr);
         }
         for(auto& [key,lane]:patternLanes){
             const auto* instrument=lane->part?instrumentAt(lane->groups,lane->channel):nullptr;
-            if(lane->displayedInstrument!=instrument){
+            if(revisionChanged||lane->displayedInstrument!=instrument){
                 lane->displayedInstrument=instrument;
-                lane->instrumentName={};
-                if(instrument){
-                    auto patch=dlsPatch(*instrument);
-                    lane->instrumentName=patch.name.isNotEmpty()?std::move(patch.name):desktop::bandPatchName(*instrument);
-                }
+                lane->dlsPatch=instrument?dlsPatch(*instrument):desktop::BandDlsPatchDisplay{};
+                lane->instrumentName=instrument
+                    ?(lane->dlsPatch.name.isNotEmpty()?lane->dlsPatch.name:desktop::bandPatchName(*instrument))
+                    :juce::String{};
+                lane->percussion=instrument?(instrument->patch&0x80000000u)!=0:lane->channel%16==9;
             }
+            lane->controls.showInstrument(TRANS("Choose Pattern Instrument")+", PChannel "+juce::String(lane->channel+1),
+                instrument?lane->instrumentName:TRANS("No Instrument"),instrument!=nullptr);
             if(lane->roll)lane->roll->setInstrumentName(lane->instrumentName);
         }
     }
@@ -2518,15 +2679,29 @@ public:
             lane->instrumentName={};
         }
     }
-    void showPartPatchMenu(PartKey key,std::optional<juce::Point<int>> anchor={}){
-        const auto found=parts.find(key);
-        if(found==parts.end())return;
-        auto& row=*found->second;
+    std::optional<InstrumentTarget> instrumentTarget(const InstrumentPartKey& key) {
+        if(const auto* sequence=std::get_if<PartKey>(&key)){
+            const auto found=parts.find(*sequence);
+            if(found==parts.end())return {};
+            return InstrumentTarget{found->second->info.groups,sequence->second,found->second->controls};
+        }
+        const auto found=patternLanes.find(std::get<PatternKey>(key));
+        if(found==patternLanes.end()||!found->second->part)return {};
+        return InstrumentTarget{found->second->groups,found->second->channel,found->second->controls};
+    }
+    void selectInstrumentPart(const InstrumentPartKey& key) {
+        if(const auto* sequence=std::get_if<PartKey>(&key))selectPart(*sequence,false);
+        else selectPatternHeader(std::get<PatternKey>(key));
+    }
+    void showPartPatchMenu(InstrumentPartKey key,std::optional<juce::Point<int>> anchor={}){
+        const auto target=instrumentTarget(key);
+        if(!target)return;
+        const auto channel=target->channel;
         const auto at=editor.playhead_.value_or(editor.cursor);
         const auto revision=editor.document->revision();
-        const auto* band=dm::activeBand(editor.document->segment().bands,at,row.info.groups,key.second);
-        const bool defaultPercussion=key.second%16==9;
-        const auto patch=band?std::ranges::find(band->band.instruments,key.second,&dm::BandInstrument::pchannel)->patch
+        const auto* band=dm::activeBand(editor.document->segment().bands,at,target->groups,channel);
+        const bool defaultPercussion=channel%16==9;
+        const auto patch=band?std::ranges::find(band->band.instruments,channel,&dm::BandInstrument::pchannel)->patch
             :defaultPercussion?0x80000000u:0u;
         const bool percussion=(patch&0x80000000u)!=0;
         std::vector<std::uint32_t> patches;
@@ -2534,17 +2709,19 @@ public:
         static ProducerMenuLook melodicLook{168,ProducerMenuLook::Scope::popupAndSubmenus};
         static ProducerMenuLook drumLook{160,ProducerMenuLook::Scope::popupAndSubmenus};
         menu.setLookAndFeel(percussion?&drumLook:&melodicLook);
-        auto options=juce::PopupMenu::Options().withTargetComponent(&row.instrument)
+        auto options=juce::PopupMenu::Options().withTargetComponent(&target->controls.instrument)
             .withParentComponent(getTopLevelComponent()).withMaximumNumColumns(1);
         if(anchor)options=options.withTargetScreenArea({anchor->x,anchor->y,1,1});
         const auto apply=[safe=juce::Component::SafePointer<Canvas>(this),key,at,revision](const char* label,
                 const auto& assign){
-            if(!safe||!safe->parts.contains(key))return;
+            if(!safe)return;
+            const auto target=safe->instrumentTarget(key);
+            if(!target)return;
             safe->safely([&]{
                 if(safe->editor.document->revision()!=revision)
                     throw std::runtime_error("The Segment changed. Reopen the instrument menu.");
-                safe->selectPart(key,false);
-                safe->editPartInstrument(key,at,label,assign);
+                safe->selectInstrumentPart(key);
+                safe->editPartInstrument(target->groups,target->channel,at,label,assign);
             });
         };
         menu.showMenuAsync(options,[safe=juce::Component::SafePointer<Canvas>(this),apply,patch,patches=std::move(patches)](int id){
@@ -2568,55 +2745,54 @@ public:
             });
         });
     }
-    void showPartInstruments(PartKey key,std::optional<juce::Point<int>> anchor={}){
-        const auto found=parts.find(key);
-        if(found==parts.end())return;
-        auto& row=*found->second;
+    void showPartInstruments(InstrumentPartKey key,std::optional<juce::Point<int>> anchor={}){
+        const auto target=instrumentTarget(key);
+        if(!target)return;
         const auto& bands=editor.document->segment().bands;
-        const auto* event=dm::activeBand(bands,editor.playhead_.value_or(editor.cursor),row.info.groups,key.second);
+        const auto* event=dm::activeBand(bands,editor.playhead_.value_or(editor.cursor),target->groups,target->channel);
         const auto address=event?std::optional(event->address):std::nullopt;
         static ProducerMenuLook look{214,ProducerMenuLook::Scope::popupAndSubmenus};
         juce::PopupMenu menu;
         menu.setLookAndFeel(&look);
-        menu.addItem(1,"Open Band Editor",address.has_value());
-        menu.addItem(2,"Insert New Instrument",editor.document->segment().length>0);
-        menu.addItem(3,"Locate Band",address.has_value());
-        auto options=juce::PopupMenu::Options().withTargetComponent(&row.bandActions)
+        menu.addItem(1,TRANS("Open Band Editor"),address.has_value());
+        menu.addItem(2,TRANS("Insert New Instrument"),editor.document->segment().length>0);
+        menu.addItem(3,TRANS("Locate Band"),address.has_value());
+        auto options=juce::PopupMenu::Options().withTargetComponent(&target->controls.bandActions)
             .withParentComponent(getTopLevelComponent())
             .withMaximumNumColumns(1);
         if(anchor)options=options.withTargetScreenArea({anchor->x,anchor->y,1,1});
         menu.showMenuAsync(options,
             [safe=juce::Component::SafePointer<Canvas>(this),key,address](int id){
-                if(!safe||!id||!safe->parts.contains(key))return;
+                if(!safe||!id)return;
+                const auto target=safe->instrumentTarget(key);
+                if(!target)return;
                 safe->safely([&]{
-                    safe->selectPart(key,false);
-                    if(id==1&&address&&safe->editor.openBand)safe->editor.openBand(*address,key.second);
-                    else if(id==2)safe->insertPartInstrument(key);
+                    safe->selectInstrumentPart(key);
+                    if(id==1&&address&&safe->editor.openBand)safe->editor.openBand(*address,target->channel);
+                    else if(id==2)safe->insertPartInstrument(target->groups,target->channel);
                     else if(id==3&&address)safe->locateBand(*address);
                 });
             });
     }
-    void insertPartInstrument(PartKey key){
-        const auto groups=parts.at(key)->info.groups;
+    void insertPartInstrument(std::uint32_t groups,std::uint32_t channel){
         const auto& view=editor.document->segment();
         if(view.length<=0)return;
         const auto at=std::clamp<Tick>(editor.cursor,0,view.length-1);
-        if(const auto* event=dm::activeBand(view.bands,at,groups,key.second)){
-            if(editor.openBand)editor.openBand(event->address,key.second);
+        if(const auto* event=dm::activeBand(view.bands,at,groups,channel)){
+            if(editor.openBand)editor.openBand(event->address,channel);
             return;
         }
-        const auto address=editPartInstrument(key,at,"Insert New Instrument",[](auto& band,std::size_t row){
+        const auto address=editPartInstrument(groups,channel,at,"Insert New Instrument",[](auto& band,std::size_t row){
             auto value=dm::inspectBand(band).instruments.at(row);
             value.flags|=3u;
             dm::changeBandInstrument(band,row,value);
         });
-        if(address&&editor.openBand)editor.openBand(*address,key.second);
+        if(address&&editor.openBand)editor.openBand(*address,channel);
     }
-    std::optional<dm::BandAddress> editPartInstrument(PartKey key,Tick at,const char* label,
+    std::optional<dm::BandAddress> editPartInstrument(std::uint32_t groups,std::uint32_t channel,Tick at,const char* label,
             const std::function<void(producer::formats::Chunk&,std::size_t)>& assign){
-        const auto groups=parts.at(key)->info.groups;
         const auto& view=editor.document->segment();
-        const auto* existing=dm::activeBand(view.bands,at,groups,key.second);
+        const auto* existing=dm::activeBand(view.bands,at,groups,channel);
         if(!existing&&view.length<=0)return {};
         const auto position=std::clamp<Tick>(at,0,std::max<Tick>(0,view.length-1));
         if(!existing)existing=dm::activeBand(view.bands,position,groups);
@@ -2633,12 +2809,12 @@ public:
             auto local=createBand?std::optional(dm::newBand(name.toStdString(),false)):std::nullopt;
             auto& band=local?*local:dm::bandAt(root,address);
             const auto instruments=dm::inspectBand(band).instruments;
-            const auto found=std::ranges::find(instruments,key.second,&dm::BandInstrument::pchannel);
+            const auto found=std::ranges::find(instruments,channel,&dm::BandInstrument::pchannel);
             auto row=static_cast<std::size_t>(found-instruments.begin());
             if(found==instruments.end()){
                 dm::BandInstrument instrument;
-                instrument.pchannel=key.second;
-                instrument.patch=key.second%16==9?0x80000000u:0u;
+                instrument.pchannel=channel;
+                instrument.patch=channel%16==9?0x80000000u:0u;
                 instrument.volume=64;
                 instrument.flags=0x1163;
                 row=dm::insertBandInstrument(band,instrument);
@@ -2705,7 +2881,7 @@ public:
         juce::PopupMenu menu;
         menu.setLookAndFeel(&look);
         const auto add=[&](int id,const char* title,juce::String shortcut,bool enabled){
-            juce::PopupMenu::Item item(title);
+            juce::PopupMenu::Item item(TRANS(title));
             item.itemID=id;
             item.shortcutKeyDescription=std::move(shortcut);
             item.isEnabled=enabled;
@@ -2722,7 +2898,7 @@ public:
         add(insert,"Insert","Ins",choices.empty()&&begin>=0&&begin<view.length);
         add(editDelete,"Delete","Del",selected.has_value());
         menu.addSeparator();
-        menu.addItem(cycle,"Cycle Bands",choices.size()>1);
+        menu.addItem(cycle,TRANS("Cycle Bands"),choices.size()>1);
         menu.addSeparator();
         add(editAddTracks,"Add Track(s)...","Ctrl+Ins",bool(editor.invokeCommand));
         add(deleteTracks,"Delete Track(s)","Ctrl+Del",false);
@@ -2886,8 +3062,14 @@ public:
         for(const auto& key:partOrder){
             const auto& row=*parts.at(key);
             state.parts.push_back({static_cast<int>(key.first),key.second,row.expanded,row.topPitch,
-                choiceForController(row.selectedController),row.ccExpanded,row.keyHeight});
+                choiceForController(row.selectedController),row.ccExpanded,row.keyHeight,
+                row.preferredPianoHeight==pianoStripHeight?std::nullopt:std::optional(row.preferredPianoHeight),
+                row.controllerLaneHeights});
         }
+        for(const auto& [key,lane]:patternLanes)
+            if(lane->pianoHeight!=PatternLane::defaultPianoHeight||!lane->controllerLaneHeights.empty())
+                state.patternParts.push_back({static_cast<int>(key.track),static_cast<int>(key.reference),
+                    static_cast<int>(key.display),lane->pianoHeight,lane->controllerLaneHeights});
         for(const auto& lane:waveLanes)if(lane.toggle)
             state.waveParts.push_back({static_cast<int>(lane.info.address.track),lane.info.settings.pchannel,
                 lane.info.index,lane.legacyVisible,lane.info.clockTime?lane.firstLayer:0,lane.expanded,
@@ -2919,8 +3101,21 @@ public:
             row.selectController(controllerForChoice(saved.controller));
             row.ccExpanded=row.info.nativeControllerLanesExpanded.value_or(saved.ccExpanded);
             if(selectedContains(std::span(keyHeights),saved.keyHeight))row.keyHeight=saved.keyHeight;
+            row.preferredPianoHeight=std::clamp(saved.pianoHeight.value_or(pianoStripHeight),
+                minimumPianoStripHeight,128*keyHeights[std::size(keyHeights)-1]);
+            row.controllerLaneHeights=restoredControllerLaneHeights(row.info.controllers,saved.controllerLaneHeights);
         }
         if(const auto* row=activePart())editor.controller_=row->selectedController;
+        for(const auto& saved:state.patternParts){
+            if(saved.track<0||saved.reference<0||saved.display<0)continue;
+            const auto found=patternLanes.find({static_cast<std::size_t>(saved.track),
+                static_cast<std::size_t>(saved.reference),static_cast<std::size_t>(saved.display)});
+            if(found!=patternLanes.end()){
+                found->second->pianoHeight=std::clamp(saved.pianoHeight,minimumPianoStripHeight,PatternLane::maximumPianoHeight);
+                found->second->controllerLaneHeights=restoredControllerLaneHeights(
+                    found->second->controllers,saved.controllerLaneHeights);
+            }
+        }
         for(auto& lane:waveLanes)if(lane.toggle){
             const auto saved=std::find_if(state.waveParts.begin(),state.waveParts.end(),[&](const auto& entry){
                 return entry.track==static_cast<int>(lane.info.address.track)&&entry.channel==lane.info.settings.pchannel&&entry.index==lane.info.index;
@@ -3385,8 +3580,8 @@ public:
             for(const auto& lane:signposts){
                 auto& button=composeButtons[lane.index];
                 if(!button){
-                    button=std::make_unique<ProducerDialogButton>("Compose Chords");
-                    button->setTooltip("Compose Chords");
+                    button=std::make_unique<ProducerDialogButton>(TRANS("Compose Chords"));
+                    button->setTooltip(TRANS("Compose Chords"));
                     button->paintLabel=drawComposeChordsIcon;
                     button->onClick=[this,track=lane.index]{if(editor.composeChords)editor.composeChords(track);};
                     addChildComponent(*button);
@@ -3396,7 +3591,8 @@ public:
                 button->setBounds(trackHeaderRight()-21,y+2,19,19);
             }
         }
-        positionPatternControls(top+trackAreaTop(),bottom,trackToggleX);
+        const juce::Rectangle<int> visibleTracks{0,top+trackAreaTop(),width,bottom-top-trackAreaTop()};
+        positionPatternControls(visibleTracks,trackToggleX);
         int ordinal=0;
         for(const auto& key:partOrder){
             ++ordinal;
@@ -3409,26 +3605,12 @@ public:
             row.toggle.setBounds(trackToggleX,
                 row.y+(row.headerHeight()-sequenceToggleHeight)/2,sequenceToggleWidth,sequenceToggleHeight);
             row.toggle.setToggleState(row.expanded,juce::dontSendNotification);
-            row.toggle.setTitle(juce::String(row.expanded?"Collapse Part ":"Expand Part ")+
-                juce::String(ordinal)+", PChannel "+juce::String(key.second+1));
-            const auto instrumentTop=row.instrumentTop();
-            const bool instrumentsVisible=row.expanded&&instrumentTop>=top+trackAreaTop()&&row.pianoTop()<=bottom;
-            row.instrument.setVisible(instrumentsVisible);
-            row.bandActions.setVisible(instrumentsVisible);
-            auto instruments=juce::Rectangle<int>(trackHeaderLeft+1,instrumentTop,
-                trackHeaderRight()-pitchRail-trackHeaderLeft-2,instrumentHeight);
-            row.bandActions.setBounds(instruments.removeFromRight(bandActionsWidth));
-            row.instrument.setBounds(instruments);
+            row.toggle.setTitle(TRANS(row.expanded?"Collapse Part %s":"Expand Part %s")
+                .replaceFirstOccurrenceOf("%s",juce::String(ordinal))+", PChannel "+juce::String(key.second+1));
             const auto pitchX=trackHeaderRight()-pitchRail;
-            const auto placeZoom=[&](ProducerZoomButton& button,int y){
-                button.setVisible(row.expanded&&y>=top+trackAreaTop()&&y+pitchRail<=bottom);
-                button.setBounds(pitchX,y,pitchRail,pitchRail);
-            };
-            // The track rule straddles the top of the header.
-            placeZoom(row.zoomIn,instrumentTop-pitchRail);
-            placeZoom(row.zoomOut,instrumentTop);
-            row.zoomIn.setEnabled(row.keyHeight<keyHeights[std::size(keyHeights)-1]);
-            row.zoomOut.setEnabled(row.keyHeight>keyHeights[0]);
+            row.controls.position(pitchX,row.instrumentTop(),visibleTracks,row.expanded);
+            row.controls.zoomIn.setEnabled(row.keyHeight<keyHeights[std::size(keyHeights)-1]);
+            row.controls.zoomOut.setEnabled(row.keyHeight>keyHeights[0]);
             const int pitchTop=std::max(row.pianoTop(),top+trackAreaTop());
             const int pitchBottom=std::min(row.pianoBottom(),bottom);
             row.pitch.setVisible(row.expanded&&pitchTop<pitchBottom);
@@ -3445,8 +3627,14 @@ public:
             row.ccToggle.setEnabled(hasCCTracks);
             row.ccToggle.setToggleState(row.lanesOpen(),juce::dontSendNotification);
             const auto ccTitle=!hasCCTracks?"No CC Tracks":row.lanesOpen()?"Collapse CC Tracks":"Expand CC Tracks";
-            row.ccToggle.setTitle(juce::String(ccTitle)+", PChannel "+juce::String(key.second+1));
+            row.ccToggle.setTitle(TRANS(ccTitle)+", PChannel "+juce::String(key.second+1));
             row.ccToggle.setBounds(ccBounds);
+            row.heightDivider.positionAt(row.pianoBottom(),visibleTracks,row.expanded);
+            auto laneBottom=row.pianoBottom();
+            for(std::size_t lane=0;lane<row.controllerDividers.size();++lane){
+                laneBottom+=row.laneHeight(lane);
+                row.controllerDividers[lane]->positionAt(laneBottom,visibleTracks,row.lanesOpen());
+            }
         }
         for(std::size_t i=0;i<waveLanes.size();++i){
             auto& lane=waveLanes[i];
@@ -3521,22 +3709,29 @@ public:
         updateWaveLayerSelection();
         repaint();
     }
-    void positionPatternControls(int top,int bottom,int toggleX){
+    void positionPatternControls(juce::Rectangle<int> visibleTracks,int toggleX){
         if(patternLanes.empty())return;
-        constexpr int cellWidth=17,cellHeight=15,barWidth=7;
+        constexpr int cellWidth=17,cellHeight=pitchRail,barWidth=7;
         const auto width=getWidth();
+        const auto top=visibleTracks.getY(),bottom=visibleTracks.getBottom();
         for(auto& [key,lane]:patternLanes){
             const auto y=lane->y;
             lane->toggle.setVisible(bool(lane->part)&&y>=top&&y+sequenceToggleHeight<=bottom);
             lane->toggle.setBounds(toggleX,y+1,sequenceToggleWidth,sequenceToggleHeight);
             lane->toggle.setToggleState(lane->expanded,juce::dontSendNotification);
-            lane->toggle.setTitle(juce::String(lane->expanded?"Collapse ":"Expand ")+"Pattern Track, PChannel "+
+            lane->toggle.setTitle(TRANS(lane->expanded?"Collapse Pattern Track":"Expand Pattern Track")+", PChannel "+
                 juce::String(static_cast<juce::int64>(lane->channel)+1));
             lane->toggle.setDescription(lane->linked?"L"+juce::String(static_cast<juce::int64>(lane->channel)+1)+
                 " "+lane->name:lane->name);
+            lane->heightDivider.positionAt(lane->switchTop(),visibleTracks,lane->expanded&&lane->roll!=nullptr);
+            auto laneBottom=lane->ccTop();
+            for(std::size_t i=0;i<lane->controllerDividers.size();++i){
+                laneBottom+=lane->laneHeight(i);
+                lane->controllerDividers[i]->positionAt(laneBottom,visibleTracks,lane->expanded&&lane->ccOpen());
+            }
             if(!lane->roll)continue;
             const juce::Rectangle<int> panel(0,y,width,lane->height());
-            const auto clip=panel.getIntersection({0,top,width,bottom-top});
+            const auto clip=panel.getIntersection(visibleTracks);
             lane->expandedClip.setVisible(lane->expanded&&!clip.isEmpty());
             lane->expandedClip.setBounds(clip);
             if(!lane->expanded)continue;
@@ -3546,27 +3741,30 @@ public:
                 lane->variations[static_cast<std::size_t>(i)].setBounds(headerWidth()+barWidth+i%16*cellWidth,
                     dy+1+i/16*cellHeight,cellWidth,cellHeight);
             lane->variationChoices.setBounds(headerWidth()+barWidth+16*cellWidth+1,dy+1,27,2*cellHeight);
-            lane->zoomIn.setBounds(trackHeaderRight()-pitchRail,dy,pitchRail,cellHeight);
-            lane->zoomOut.setBounds(trackHeaderRight()-pitchRail,dy+cellHeight,pitchRail,cellHeight);
-            lane->zoomIn.setEnabled(lane->roll->canZoomPitch(true));
-            lane->zoomOut.setEnabled(lane->roll->canZoomPitch(false));
+            lane->controls.position(trackHeaderRight()-pitchRail,lane->instrumentTop()-clip.getY(),
+                lane->expandedClip.getLocalBounds(),lane->expanded);
+            lane->controls.zoomIn.setEnabled(lane->roll->canZoomPitch(true));
+            lane->controls.zoomOut.setEnabled(lane->roll->canZoomPitch(false));
             const auto length=editor.document->segment().length;
             const auto extension=lane->part?dm::stylePatternLength(lane->part->meter,1)*lane->part->extraBars.extension:0;
             const auto rollEnd=std::clamp(gridX(length+extension),headerWidth(),width);
-            lane->roll->setBounds(trackHeaderLeft,dy+PatternLane::variationHeight,rollEnd-trackHeaderLeft,PatternLane::pianoHeight);
+            lane->roll->setBounds(trackHeaderLeft,dy+lane->headerHeight(),rollEnd-trackHeaderLeft,lane->pianoHeight);
             lane->roll->followTimeline(editor.left_,ticksPerPixel(),headerWidth()-trackHeaderLeft,length,lane->patternLength);
             lane->switchCaption.setBounds(trackHeaderLeft,lane->switchTop()-clip.getY(),
                 trackHeaderRight()-trackHeaderLeft,stripCaptionHeight);
             lane->ccSummary.setVisible(!lane->ccOpen());
             lane->ccSummary.setBounds(headerWidth()+2,lane->ccTop()-clip.getY(),std::max(0,toggleX-headerWidth()-2),stripCaptionHeight);
-            const auto placeCC=[&](SequenceDisclosureButton& button,int row,bool visible){
-                const auto y=lane->ccTop()+row*ccHeight+2;
+            const auto placeCC=[&](SequenceDisclosureButton& button,int laneTop,bool visible){
+                const auto y=laneTop+2;
                 button.setVisible(visible&&y>=top&&y+sequenceToggleHeight<=bottom);
                 button.setBounds(toggleX,y-clip.getY(),sequenceToggleWidth,sequenceToggleHeight);
             };
-            placeCC(lane->ccToggle,0,true);
-            for(std::size_t i=0;i<lane->extraCCToggles.size();++i)
-                placeCC(*lane->extraCCToggles[i],static_cast<int>(i+1),lane->ccOpen());
+            auto ccTop=lane->ccTop();
+            placeCC(lane->ccToggle,ccTop,true);
+            for(std::size_t i=0;i<lane->extraCCToggles.size();++i){
+                ccTop+=lane->laneHeight(i);
+                placeCC(*lane->extraCCToggles[i],ccTop,lane->ccOpen());
+            }
         }
     }
     void positionTrackSelectors(int top,int bottom) {
@@ -3591,29 +3789,29 @@ public:
             const auto visibleBottom=std::min(y+height-1,bottom);
             button->setBounds(0,visibleTop,trackSelectorWidth,std::max(0,visibleBottom-visibleTop));
             button->setVisible(visibleTop<visibleBottom);
-            button->setTitle(juce::String("Select track: ")+title);
+            button->setTitle(TRANS("Select track: %s").replaceFirstOccurrenceOf("%s",title));
             button->setToggleState(editor.selectedStrips_.contains(track),juce::dontSendNotification);
         };
         for(const auto& track:view.tracks){
             const auto type=track.classId;
             if(type==dm::muteTrackClass){
                 if(const auto lane=muteLanes.find(track.index);lane!=muteLanes.end())
-                    place(track.index,0,rowY(track.index,type),lane->second.height(),groupLabel(track.groups)+": Mute");
+                    place(track.index,0,rowY(track.index,type),lane->second.height(),groupLabel(track.groups)+": "+TRANS("Mute"));
             }else if(type==tempoTrackClass||type==dm::meterTrackClass||type==dm::bandTrackClass||
                 std::ranges::any_of(timedStrips,[&](const auto& strip){return strip.type==type;})){
-                const auto name=type==dm::meterTrackClass?juce::String("TimeSig"):juce::String(track.name);
+                const auto name=TRANS(type==dm::meterTrackClass?juce::String("TimeSig"):juce::String(track.name));
                 place(track.index,0,rowY(track.index,type),rowHeight(type),groupLabel(track.groups)+": "+name);
             }
         }
         for(std::size_t i=0;i<partOrder.size();++i){
             const auto& row=*parts.at(partOrder[i]);
             place(row.info.track,static_cast<int>(i),row.y,row.bottom()-row.y,
-                "Sequence, PChannel "+juce::String(static_cast<juce::int64>(row.info.channel)+1));
+                TRANS("Sequence")+", PChannel "+juce::String(static_cast<juce::int64>(row.info.channel)+1));
         }
         for(std::size_t i=0;i<patternDisplayOrder.size();++i){
             const auto& key=patternDisplayOrder[i];
             const auto& lane=*patternLanes.at(key);
-            place(key.track,static_cast<int>(i),lane.y,lane.height(),"Pattern, "+lane.name);
+            place(key.track,static_cast<int>(i),lane.y,lane.height(),TRANS("Pattern")+", "+lane.name);
         }
         for(std::size_t i=0;i<waveLanes.size();++i){
             const auto& lane=waveLanes[i];
@@ -3632,7 +3830,7 @@ public:
             button->setToggleState(editor.selectedStrips_.contains(key.first),juce::dontSendNotification);
     }
     static juce::String patternControllerSummary(const PatternLane& lane) {
-        if(lane.controllers.empty())return lane.part&&lane.part->hasCurves?"CC Tracks":"No CC Tracks";
+        if(lane.controllers.empty())return TRANS(lane.part&&lane.part->hasCurves?"CC Tracks":"No CC Tracks");
         juce::StringArray labels;
         for(const auto& c:lane.controllers){
             if(c.type==5)labels.add("AT(M)");
@@ -3828,6 +4026,7 @@ public:
         });
     }
     void paintOverChildren(juce::Graphics& g) override {
+        paintPatternRollBorders(g);
         if(samplingPositionBackground)return;
         if(editor.document->kind()==dm::Kind::segment)paintPosition(g);
         if(!waveDropPointer_)return;
@@ -3835,6 +4034,18 @@ public:
         const auto position=visible.reduced(8).getConstrainedPoint(waveDropPointer_->translated(9,14)).toFloat();
         desktop::drawControlIcon(g, waveDrop_ ? "wave-drop-allowed" : "wave-drop-blocked",
                                  position.x - 7, position.y - 7);
+    }
+    void paintPatternRollBorders(juce::Graphics& g) const {
+        if(patternLanes.empty())return;
+        // The border covers the bottom of the child piano roll on the timeline side.
+        const auto left=headerWidth(),width=getWidth()-left;
+        const auto visibleScore=juce::Rectangle<int>{left,editor.getViewPositionY()+trackAreaTop(),
+            width,std::max(0,editor.getViewHeight()-trackAreaTop()-scrollHeight)};
+        g.setColour(juce::Colours::black);
+        for(const auto& [key,lane]:patternLanes)if(lane->expanded){
+            const juce::Rectangle<int> border{left,lane->switchTop()-timelineRuleWidth,width,timelineRuleWidth};
+            g.fillRect(border.getIntersection(visibleScore));
+        }
     }
     void paintPosition(juce::Graphics& g) {
         const auto column=editor.playhead_?gridX(*editor.playhead_):editCursorColumn();
@@ -3933,7 +4144,6 @@ public:
                     for(const auto& key:partOrder)if(key.first==track->index){
                         auto& row=*parts.at(key);
                         row.y=trackBottom;
-                        row.pianoHeight=row.expanded?pianoStripHeight:0;
                         trackBottom=row.bottom();
                     }
                     break;
@@ -4609,7 +4819,7 @@ public:
         juce::PopupMenu menu;
         menu.setLookAndFeel(lyric?&lyricLook:tempo?&tempoLook:&look);
         const auto add=[&](int id,const char* text,const char* shortcut,bool enabled=true){
-            juce::PopupMenu::Item item(text);
+            juce::PopupMenu::Item item(TRANS(text));
             item.itemID=id;
             item.shortcutKeyDescription=shortcut;
             item.isEnabled=enabled;
@@ -4626,7 +4836,7 @@ public:
         add(editDelete,"Delete","Del",editor.canCommand(editDelete,empty));
         if(hasCycleItem){
             menu.addSeparator();
-            menu.addItem(cycle,lyric?"Cycle Lyrics":"Cycle Tempos",
+            menu.addItem(cycle,TRANS(lyric?"Cycle Lyrics":"Cycle Tempos"),
                 lyric?selectedLyricChoices().size()>1:hasMultipleTempos());
         }
         menu.addSeparator();
@@ -4670,7 +4880,7 @@ public:
         juce::PopupMenu menu;
         menu.setLookAndFeel(kind==Selection::command?&grooveLook:&look);
         const auto add=[&](int id,const char* label,const char* shortcut,bool enabled){
-            juce::PopupMenu::Item item(label);
+            juce::PopupMenu::Item item(TRANS(label));
             item.itemID=id;
             item.isEnabled=enabled;
             item.shortcutKeyDescription=shortcut;
@@ -4722,7 +4932,7 @@ public:
         juce::PopupMenu menu;
         menu.setLookAndFeel(&look);
         const auto add=[&](int id,const char* label,const char* shortcut,bool enabled){
-            juce::PopupMenu::Item item(label);
+            juce::PopupMenu::Item item(TRANS(label));
             item.itemID=id;
             item.shortcutKeyDescription=shortcut;
             item.isEnabled=enabled;
@@ -4736,7 +4946,7 @@ public:
         add(editInsertSegmentRef,"Insert","Ins",!selected&&editor.canCommand(editInsertSegmentRef,empty));
         add(editDelete,"Delete","Del",editor.invokeCommand&&editor.canCommand(editDelete,data));
         menu.addSeparator();
-        menu.addItem(cycle,"Cycle Items",choices.size()>1);
+        menu.addItem(cycle,TRANS("Cycle Items"),choices.size()>1);
         menu.addSeparator();
         add(editAddTracks,"Add Track(s)...","Ctrl+Ins",bool(editor.invokeCommand));
         add(deleteTrack,"Delete Track(s)","Ctrl+Del",true);
@@ -4798,7 +5008,7 @@ public:
         juce::PopupMenu menu;
         menu.setLookAndFeel(&look);
         const auto add=[&](int id,const char* label,const char* shortcut,bool enabled){
-            juce::PopupMenu::Item item(label);
+            juce::PopupMenu::Item item(TRANS(label));
             item.itemID=id;
             item.shortcutKeyDescription=shortcut;
             item.isEnabled=enabled;
@@ -4815,9 +5025,9 @@ public:
         add(editDelete,"Delete","Del",selected!=nullptr);
         menu.addSeparator();
         add(call,"Call Routine(s)","Ctrl+R",canCall);
-        menu.addItem(cycle,"Cycle Routines",editable&&choices.size()>1);
+        menu.addItem(cycle,TRANS("Cycle Routines"),editable&&choices.size()>1);
         menu.addSeparator();
-        menu.addItem(properties,"Properties",editable&&(multiple?bool(editor.requestProperties):selected!=nullptr));
+        menu.addItem(properties,TRANS("Properties"),editable&&(multiple?bool(editor.requestProperties):selected!=nullptr));
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this)
             .withTargetScreenArea({point.x,point.y,1,1})
             .withParentComponent(getTopLevelComponent()).withMaximumNumColumns(1),
@@ -4882,7 +5092,7 @@ public:
         juce::PopupMenu menu;
         menu.setLookAndFeel(&look);
         const auto add=[&](int id,const char* text,const juce::String& shortcut,bool enabled){
-            juce::PopupMenu::Item item(text);
+            juce::PopupMenu::Item item(TRANS(text));
             item.itemID=id;
             item.shortcutKeyDescription=shortcut;
             item.isEnabled=enabled;
@@ -4906,10 +5116,10 @@ public:
         for(int operation=0;operation<4;++operation){
             juce::PopupMenu units;
             for(int unit=0;unit<3;++unit)units.addItem(firstBulk+operation*3+unit,labels[unit]);
-            menu.addSubMenu(operations[operation],units,editable);
+            menu.addSubMenu(TRANS(operations[operation]),units,editable);
         }
         menu.addSeparator();
-        menu.addItem(cycle,"Cycle Markers",choices.size()>1);
+        menu.addItem(cycle,TRANS("Cycle Markers"),choices.size()>1);
         menu.addSeparator();
         add(editAddTracks,"Add Track(s)...","Ctrl+Ins",bool(editor.invokeCommand));
         add(deleteTracks,"Delete Track(s)","Ctrl+Del",false);
@@ -5024,13 +5234,13 @@ public:
         juce::PopupMenu menu;
         juce::PopupMenu::Options options;
         const auto add=[&](int id,const char* title,const char* shortcut,bool enabled){
-            juce::PopupMenu::Item item(title);
+            juce::PopupMenu::Item item(TRANS(title));
             item.itemID=id;
             item.shortcutKeyDescription=shortcut;
             item.isEnabled=enabled;
             menu.addItem(std::move(item));
         };
-        menu.addItem(channels,"Add/Remove PChannels...",track->channelIssue.empty());
+        menu.addItem(channels,TRANS("Add/Remove PChannels..."),track->channelIssue.empty());
         if(onCell){
             static ProducerMenuLook look{277,ProducerMenuLook::Scope::popupAndSubmenus,12.0f,
                 ProducerMenuLook::SubmenuArrow::chevron,3};
@@ -5047,18 +5257,18 @@ public:
             add(editDelete,"Delete","Del",editable&&event&&event->time==editor.cursor&&editor.invokeCommand);
             menu.addSeparator();
         }
-        menu.addItem(remap,"Remap PChannel...",editable);
-        menu.addItem(clearRemap,"Clear Remap",editable&&remapStart.has_value());
+        menu.addItem(remap,TRANS("Remap PChannel..."),editable);
+        menu.addItem(clearRemap,TRANS("Clear Remap"),editable&&remapStart.has_value());
         menu.addSeparator();
-        menu.addItem(mute,"Mute"+label,editable);
-        menu.addItem(unmute,"Unmute"+label,editable);
-        menu.addItem(clear,"Clear"+label,editable);
+        menu.addItem(mute,TRANS("Mute %s").replaceFirstOccurrenceOf("%s",label.trim()),editable);
+        menu.addItem(unmute,TRANS("Unmute %s").replaceFirstOccurrenceOf("%s",label.trim()),editable);
+        menu.addItem(clear,TRANS("Clear %s").replaceFirstOccurrenceOf("%s",label.trim()),editable);
         menu.addSeparator();
         if(onCell){
             add(editAddTracks,"Add Track(s)...","Ctrl+Ins",bool(editor.invokeCommand));
             add(deleteTracks,"Delete Track(s)","Ctrl+Del",false);
         }else{
-            menu.addItem(properties,"Properties",bool(editor.requestProperties));
+            menu.addItem(properties,TRANS("Properties"),bool(editor.requestProperties));
         }
         menu.showMenuAsync(options,[safe=juce::Component::SafePointer<Canvas>(this),index,channel,remapTime,remapStart,clickTime](int id){
             if(!safe||!id)return;
@@ -5249,7 +5459,7 @@ public:
         juce::PopupMenu menu;
         menu.setLookAndFeel(&look);
         const auto add=[&](int id,const char* label,const char* shortcut,bool enabled){
-            juce::PopupMenu::Item item(label);
+            juce::PopupMenu::Item item(TRANS(label));
             item.itemID=id;
             item.shortcutKeyDescription=shortcut;
             item.isEnabled=enabled;
@@ -5260,17 +5470,17 @@ public:
         editor.addPasteMenu(menu,EditorClipboard{},"Ctrl+V");
         add(editSelectAll,"Select All","Ctrl+A",bool(editor.invokeCommand)&&canSelectAllParamCurves());
         menu.addSeparator();
-        menu.addItem(addParameter,"Add New Parameter...",editable&&bool(editor.addParameter));
-        menu.addItem(deleteParameters,"Delete Parameter(s)",editable&&lane);
+        menu.addItem(addParameter,TRANS("Add New Parameter..."),editable&&bool(editor.addParameter));
+        menu.addItem(deleteParameters,TRANS("Delete Parameter(s)"),editable&&lane);
         menu.addSeparator();
         add(drawCurve,"Draw Curve","Ins",draw);
         add(editDelete,"Delete","Del",(editor.selectedParamCurve()||editor.hasParamCurveGroup())&&bool(editor.invokeCommand));
         menu.addSeparator();
         juce::PopupMenu snap;
         for(const auto& choice:snapChoices){
-            if(choice.shortcut) snap.addItem(snapBase+choice.id,choice.label,true,choice.id==snapChoice());
+            if(choice.shortcut) snap.addItem(snapBase+choice.id,TRANS(choice.label),true,choice.id==snapChoice());
         }
-        menu.addSubMenu("Snap To",snap);
+        menu.addSubMenu(TRANS("Snap To"),snap);
         menu.addSeparator();
         add(editAddTracks,"Add Track(s)...","Ctrl+Ins",bool(editor.invokeCommand));
         add(deleteTrack,"Delete Track(s)","Ctrl+Del",track!=nullptr);
@@ -5474,7 +5684,7 @@ public:
         }
         const auto info=std::ranges::find(view.tracks,row.address.track,&dm::TrackInfo::index);
         const auto group=info==view.tracks.end()?juce::String{}:groupLabel(info->groups)+": ";
-        if(!row.echo)return group+"Parameter Control Track";
+        if(!row.echo)return group+TRANS("Parameter Control Track");
         auto header=group+juce::String(row.echo->target.channel+1)+": "+row.echo->name;
         if(row.expanded){
             if(row.echo->name.isNotEmpty())header+=":";
@@ -5723,7 +5933,7 @@ public:
             if(found==view.mutes.end())continue;
             const auto& track=*found;
             const auto info=std::find_if(view.tracks.begin(),view.tracks.end(),[&](const auto& item){return item.index==index;});
-            const auto title=info==view.tracks.end()?juce::String("Mute"):groupLabel(info->groups)+": Mute";
+            const auto title=info==view.tracks.end()?TRANS("Mute"):groupLabel(info->groups)+": "+TRANS("Mute");
             juce::Graphics::ScopedSaveState laneState(g);
             const auto height=lane.height()-1;
             const auto bodyBottom=top+height;
@@ -5886,8 +6096,8 @@ public:
         static ProducerMenuLook look{175,ProducerMenuLook::Scope::popupAndSubmenus};
         juce::PopupMenu menu;
         menu.setLookAndFeel(&look);
-        menu.addItem(1,"Insert Layer",lane.info.layers<dm::waveLayerLimit);
-        menu.addItem(2,"Delete Layer(s)",false);
+        menu.addItem(1,TRANS("Insert Layer"),lane.info.layers<dm::waveLayerLimit);
+        menu.addItem(2,TRANS("Delete Layer(s)"),false);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this)
             .withTargetScreenArea({point.x,point.y,1,1})
             .withParentComponent(getTopLevelComponent()).withMaximumNumColumns(1),
@@ -5910,8 +6120,8 @@ public:
             const auto row=safe->laneIndices.find({address.track,address.part});
             if(row!=safe->laneIndices.end())safe->setWaveVisibility(safe->waveLanes[row->second],mask);
         };
-        menu.addItem("Show All Variations",visible!=enabled,false,[apply,enabled]{apply(enabled);});
-        menu.addItem("Hide All Variations",visible!=0,false,[apply]{apply(0);});
+        menu.addItem(TRANS("Show All Variations"),visible!=enabled,false,[apply,enabled]{apply(enabled);});
+        menu.addItem(TRANS("Hide All Variations"),visible!=0,false,[apply]{apply(0);});
         menu.addSeparator();
         for(unsigned i=0;i<32;++i){
             const auto bit=std::uint32_t{1}<<i;
@@ -5939,7 +6149,7 @@ public:
         juce::PopupMenu menu;
         menu.setLookAndFeel(&look);
         const auto add=[&](int id,const char* name,const char* shortcut,bool enabled){
-            juce::PopupMenu::Item entry(name);
+            juce::PopupMenu::Item entry(TRANS(name));
             entry.itemID=id;
             entry.shortcutKeyDescription=shortcut;
             entry.isEnabled=enabled;
@@ -5965,9 +6175,9 @@ public:
             entry.isTicked=choice.id==snapChoice();
             snap.addItem(std::move(entry));
         }
-        menu.addSubMenu("Snap To",snap);
-        if(editor.isVertical()&&at.part!=SIZE_MAX)menu.addSubMenu("Wave Variations",waveVariationMenu(lane));
-        menu.addItem(merge,"Merge Variations",canMerge);
+        menu.addSubMenu(TRANS("Snap To"),snap);
+        if(editor.isVertical()&&at.part!=SIZE_MAX)menu.addSubMenu(TRANS("Wave Variations"),waveVariationMenu(lane));
+        menu.addItem(merge,TRANS("Merge Variations"),canMerge);
         menu.addSeparator();
         add(zoomIn,"Zoom In","A",lane.expanded&&lane.layerHeight()<maximumWaveLayerHeight);
         add(zoomOut,"Zoom Out","Z",lane.expanded&&lane.layerHeight()>minimumWaveLayerHeight);
@@ -5982,8 +6192,8 @@ public:
         add(editAddTracks,"Add Track(s)...","Ctrl+Ins",bool(editor.invokeCommand));
         add(deleteTracks,"Delete Track(s)","Ctrl+Del",false);
         if((editor.isVertical()||lane.info.clockTime)&&header&&layer&&(*layer==lane.info.layers||lane.info.eventCount))
-            menu.addItem(insertLayer,"Insert Layer",lane.info.layers<dm::waveLayerLimit);
-        if(selected&&selected->hasSource())menu.addItem(openSource,"Open Wave",bool(editor.openWaveSource));
+            menu.addItem(insertLayer,TRANS("Insert Layer"),lane.info.layers<dm::waveLayerLimit);
+        if(selected&&selected->hasSource())menu.addItem(openSource,TRANS("Open Wave"),bool(editor.openWaveSource));
         menu.addSeparator();
         add(properties,"Properties","F11",at.part!=SIZE_MAX&&bool(editor.requestProperties));
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this)
@@ -6304,7 +6514,7 @@ public:
             if(name.isNotEmpty())label+=" ("+name+")";
             label+=": ";
         }
-        return label+(lane.info.name.empty()?juce::String("Wave"):juce::String(lane.info.name));
+        return label+(lane.info.name.empty()?TRANS("Wave"):juce::String(lane.info.name));
     }
     void paintPartBackground(juce::Graphics& g,const Part& row,int begin,int end,int bodyBegin,int bodyEnd) const {
         const auto width=end-begin;
@@ -6352,11 +6562,7 @@ public:
                 g.fillRect(key.withTop(key.getBottom()-1));
             }
             if(height>=7&&(namedKeys||pc==0)){
-                auto name=row.percussion?timelineDrumKeyLabel(pitch):juce::String{};
-                if(!row.percussion){
-                    if(producer::music::contains(row.dlsPatch.keys,static_cast<unsigned>(pitch)))name=row.dlsPatch.name;
-                    if(pc==0)name="C"+juce::String(pitch/12)+(name.isNotEmpty()?": "+name:juce::String{});
-                }
+                const auto name=timelinePianoKeyLabel(pitch,row.percussion,row.dlsPatch);
                 juce::Graphics::ScopedSaveState saved(g);
                 if(g.reduceClipRegion(key)){
                     g.setColour(black&&!pressed?juce::Colours::white:juce::Colours::black);
@@ -6456,7 +6662,7 @@ public:
             juce::Graphics::ScopedSaveState saved(g);
             g.setFont(juce::FontOptions(11.0f));
             const auto labelX=std::max(headerWidth(),gridX(row.begin))+4;
-            g.drawText(labels.isEmpty()?"No CC Tracks":labels.joinIntoString(", "),labelX,row.pianoBottom(),
+            g.drawText(labels.isEmpty()?TRANS("No CC Tracks"):labels.joinIntoString(", "),labelX,row.pianoBottom(),
                 std::max(0,getWidth()-labelX-4),stripCaptionHeight,juce::Justification::centredLeft);
             return;
         }
@@ -6579,7 +6785,8 @@ public:
         const auto y=lane.y;
         const bool selected=activePatternHeader==key&&editor.header_==track.index;
         const bool rollActive=lane.expanded&&isPatternRollActive(key);
-        paintStripHeader(g,{0,y,headerWidth()-1,lane.headerHeight()-1},selected||rollActive);
+        const auto captionHeight=lane.expanded?expandedPianoHeaderHeight:lane.headerHeight();
+        paintStripHeader(g,{0,y,headerWidth()-1,captionHeight-1},selected||rollActive);
         auto label=groupLabel(track.groups)+": ";
         if(lane.part){
             const auto number=juce::String(static_cast<juce::int64>(lane.channel)+1);
@@ -6592,19 +6799,11 @@ public:
         {
             juce::Graphics::ScopedSaveState saved(g);
             g.reduceClipRegion(trackHeaderLeft,y,trackHeaderRight()-trackHeaderLeft-(lane.expanded?pitchRail:0),
-                lane.headerHeight());
+                captionHeight);
             const auto caption=label+lane.name;
             const auto textWidth=juce::GlyphArrangement::getStringWidthInt(g.getCurrentFont(),caption)+2;
             g.drawText(caption,trackSelectorWidth+4,y,textWidth,stripCaptionHeight,
                 juce::Justification::centredLeft,false);
-            if(lane.expanded){
-                const auto hasInstrument=lane.instrumentName.isNotEmpty();
-                g.setColour(juce::Colours::white);
-                g.fillRect(1,y+16,headerWidth()-pitchRail-2,15);
-                g.setColour(hasInstrument?juce::Colours::black:juce::Colour(0xff777777));
-                g.drawText(hasInstrument?lane.instrumentName:"No In...",trackSelectorWidth+3,y+16,headerWidth()-pitchRail-trackSelectorWidth-5,15,
-                    juce::Justification::centredLeft,true);
-            }
         }
         g.setColour(juce::Colours::white);
         g.fillRect(headerWidth(),y,getWidth()-headerWidth(),lane.headerHeight());
@@ -6620,13 +6819,15 @@ public:
         const auto trackHeight=lane.expanded?PatternLane::switchHeight:lane.headerHeight();
         const bool switchActive=lane.expanded&&focusedPatternSwitch()==&lane;
         if(lane.expanded){
-            paintStripHeader(g,{0,trackTop,headerWidth()-1,trackHeight-1},switchActive);
+            paintStripHeader(g,{0,trackTop,headerWidth()-1,trackHeight},switchActive);
             if(lane.ccOpen()){
+                auto nextTop=lane.ccTop();
                 for(std::size_t i=0;i<lane.controllers.size();++i){
-                    const auto top=lane.ccTop()+static_cast<int>(i)*ccHeight;
+                    const auto top=nextTop,height=lane.laneHeight(i);
+                    nextTop+=height;
                     const bool active=patternCC&&patternCC->key==key&&patternCC->controller==lane.controllers[i];
-                    paintStripHeader(g,{0,top,headerWidth()-1,ccHeight-1},active);
-                    paintTimelineRowBackground(g,{begin,top,end-begin,ccHeight-1},active);
+                    paintStripHeader(g,{0,top,headerWidth()-1,height-1},active);
+                    paintTimelineRowBackground(g,{begin,top,end-begin,height-1},active);
                     g.setColour(juce::Colours::black);
                     g.drawText("CC: "+patternControllerName(lane.controllers[i]),trackHeaderLeft+2,top,
                         trackHeaderRight()-trackHeaderLeft-3,stripCaptionHeight,
@@ -6743,22 +6944,24 @@ public:
         const auto* focused=focusedPatternCC();
         const auto selected=focused&&(key==patternCC->key||showsSamePatternPart(key,lane,patternCC->key,*focused))?
             patternCC->curve:std::nullopt;
+        auto nextTop=lane.ccTop();
         for(std::size_t i=0;i<lane.controllers.size();++i){
             const auto controller=lane.controllers[i];
-            const auto top=lane.ccTop()+static_cast<int>(i)*ccHeight;
+            const auto top=nextTop,height=lane.laneHeight(i);
+            nextTop+=height;
             juce::Graphics::ScopedSaveState clip(g);
-            if(!g.reduceClipRegion(headerWidth(),top,getWidth()-headerWidth(),ccHeight-1))continue;
-            const auto zero=curveY(top,controller,0);
+            if(!g.reduceClipRegion(headerWidth(),top,getWidth()-headerWidth(),height-1))continue;
+            const auto zero=curveY(top,controller,0,height);
             if(controller.type==3){
                 g.setColour(juce::Colours::black);
                 g.drawHorizontalLine(juce::roundToInt(zero),0,static_cast<float>(getWidth()));
             }
             const auto drawCurve=[&](const music::Curve& curve,bool picked){
                 const auto supported=music::supportedCurve(curve);
-                if(picked)paintCurve(g,top,curve,true,supported,false);
+                if(picked)paintCurve(g,top,curve,true,supported,false,height);
                 else if(curve.duration<=ticksPerPixel()){
                     const auto base=juce::roundToInt(zero);
-                    const auto value=juce::roundToInt(curveY(top,controller,curve.shape==1?curve.end:curve.start));
+                    const auto value=juce::roundToInt(curveY(top,controller,curve.shape==1?curve.end:curve.start,height));
                     const auto column=gridX(curve.time);
                     const auto extent=std::abs(base-value);
                     const auto cap=std::clamp(extent,1,4);
@@ -6773,7 +6976,7 @@ public:
                     }
                     g.setColour(juce::Colour(0xff44454b));
                     g.fillRect(column,value<base?value:value-cap+1,1,cap);
-                }else paintCurve(g,top,curve,false,supported,false);
+                }else paintCurve(g,top,curve,false,supported,false,height);
             };
             for(std::size_t index=0;index<lane.part->curves.size();++index){
                 const auto& item=lane.part->curves[index];
@@ -6788,7 +6991,7 @@ public:
                 });
             }
             if(focused==&lane&&gesture==Gesture::drawPatternCurve&&previewCurve&&previewCurve->controller==controller)
-                paintCurve(g,top,*previewCurve,true,true,true);
+                paintCurve(g,top,*previewCurve,true,true,true,height);
         }
     }
     void paintTrackRules(juce::Graphics& g,int top,int bottom,int segmentEnd) const {
@@ -6819,9 +7022,14 @@ public:
         for(const auto& [key,lane]:patternLanes){
             edge(lane->y+lane->height());
             if(!lane->expanded)continue;
-            edge(lane->ccTop());
-            if(lane->ccOpen())for(std::size_t i=1;i<lane->controllers.size();++i)
-                edge(lane->ccTop()+static_cast<int>(i)*ccHeight);
+            edge(lane->ccTop(),trackHeaderRight());
+            if(lane->ccOpen()){
+                auto boundary=lane->ccTop();
+                for(std::size_t i=0;i+1<lane->controllers.size();++i){
+                    boundary+=lane->laneHeight(i);
+                    edge(boundary);
+                }
+            }
         }
         for(const auto& lane:waveLanes)
             if(lane.y!=rowY(lane.info.address.track,dm::waveTrackClass))edge(lane.y,trackHeaderRight());
@@ -6858,7 +7066,7 @@ public:
             paintTrackBackground(g,y,timingTrackHeight-1,segmentBeginX,segmentEndX,selected);
             g.setColour(juce::Colours::black);
             g.setFont(timingTrackFont());
-            g.drawText(groupLabel(t.groups)+": "+(type==dm::meterTrackClass?"TimeSig":"Tempo"),
+            g.drawText(groupLabel(t.groups)+": "+TRANS(type==dm::meterTrackClass?"TimeSig":"Tempo"),
                 trackSelectorWidth+4,y,headerWidth()-trackSelectorWidth-8,stripCaptionHeight,juce::Justification::centredLeft);
             paintStripRange(g,t.index,strip);
         }
@@ -6893,8 +7101,9 @@ public:
                     }
                 }}catch(const std::exception&){}
                 const auto prefix=patternChord?(editor.chordFunctionality_.contains(track.index)?": (F) ":": (M) "):": ";
-                const auto name=styled?groupLabel(track.groups)+prefix+strip.name:
-                    multiple?juce::String(strip.name)+" "+juce::String(ordinal):juce::String(strip.name);
+                const auto stripName=TRANS(strip.name);
+                const auto name=styled?groupLabel(track.groups)+prefix+stripName:
+                    multiple?stripName+" "+juce::String(ordinal):stripName;
                 const auto previousFont=g.getCurrentFont();
                 if(styled)g.setFont(timingTrackFont());
                 if(strip.kind==Selection::chord&&!patternChord){
@@ -6926,7 +7135,7 @@ public:
             paintTrackBackground(g,y,bandTrackHeight-1,segmentBeginX,segmentEndX,active);
             g.setColour(juce::Colours::black);
             g.setFont(timingTrackFont());
-            g.drawText(groupLabel(track.groups)+": Bands",trackSelectorWidth+4,y,headerWidth()-trackSelectorWidth-8,
+            g.drawText(groupLabel(track.groups)+": "+TRANS("Bands"),trackSelectorWidth+4,y,headerWidth()-trackSelectorWidth-8,
                 stripCaptionHeight,juce::Justification::centredLeft);
             paintStripRange(g,track.index,{segmentBeginX,y,bodyWidth,bandTrackHeight-1});
         }
@@ -7821,7 +8030,7 @@ public:
         juce::PopupMenu menu;
         menu.setLookAndFeel(&look);
         const auto item=[&](int id,const char* label,const char* shortcut,bool enabled){
-            juce::PopupMenu::Item entry(label);
+            juce::PopupMenu::Item entry(TRANS(label));
             entry.itemID=id;entry.isEnabled=enabled;entry.shortcutKeyDescription=shortcut;
             menu.addItem(std::move(entry));
         };
@@ -7830,8 +8039,8 @@ public:
         editor.addPasteMenu(menu,data,"Ctrl+V");
         item(editSelectAll,"Select All","Ctrl+A",laneOpen);
         menu.addSeparator();
-        menu.addItem(addLane,"Add New CC Track...");
-        menu.addItem(deleteLane,"Delete CC Track",laneOpen&&dm::canDeleteEmptySequenceControllerLane(
+        menu.addItem(addLane,TRANS("Add New CC Track..."));
+        menu.addItem(deleteLane,TRANS("Delete CC Track"),laneOpen&&dm::canDeleteEmptySequenceControllerLane(
             editor.document->root(),editor.document->segment(),key.first,key.second,controller));
         menu.addSeparator();
 #if JUCE_MAC
@@ -7840,7 +8049,7 @@ public:
         item(draw,"Draw Curve","Ins",laneOpen);
 #endif
         item(editDelete,"Delete","Del",laneOpen&&editor.canCommand(editDelete,data));
-        menu.addItem(convert,"Convert to Single Curve",false);
+        menu.addItem(convert,TRANS("Convert to Single Curve"),false);
         menu.addSeparator();
         item(properties,"Properties","F11",laneOpen&&bool(editor.requestProperties));
         auto options=juce::PopupMenu::Options().withTargetComponent(this)
@@ -9088,8 +9297,7 @@ public:
             const auto draggedTicks=editor.snap_==0||gesture==Gesture::drawPatternCurve?time(e.position.x)-c.time:
                 static_cast<Tick>(std::llround((e.position.x-start.x)*ticksPerPixel()))+editor.left_-startLeft;
             c.duration=std::clamp<Tick>(draggedTicks,1,std::min<Tick>(INT32_MAX,length-c.time));
-            c.end=static_cast<std::int16_t>(curveValueAt(curveTop,c.controller,e.position.y,
-                gesture==Gesture::drawPatternCurve?ccHeight:curveLaneHeight));
+            c.end=static_cast<std::int16_t>(curveValueAt(curveTop,c.controller,e.position.y,curveLaneHeight));
             c.resetDuration=std::clamp<Tick>(length-c.time-(c.controller.type==3?0:c.duration),0,INT32_MAX);
             previewCurve=c;
         } else if(gesture==Gesture::curve) {
@@ -9751,8 +9959,39 @@ private:
         preferredHeaderWidth=constrained;
         sync();
     }
+    void setSequencePianoHeight(Part& row,int height) {
+        height=std::clamp(height,minimumPianoStripHeight,row.maximumPianoHeight());
+        if(height==row.visiblePianoHeight())return;
+        row.preferredPianoHeight=height;
+        relayoutTrackHeights();
+    }
+    void setSequenceControllerHeight(Part& row,music::Controller controller,int height) {
+        height=std::clamp(height,minimumControllerLaneHeight,maximumControllerLaneHeight);
+        if(height==row.controllerHeight(controller))return;
+        row.controllerLaneHeights[choiceForController(controller)]=height;
+        relayoutTrackHeights();
+    }
+    void setPatternPianoHeight(PatternLane& lane,int height) {
+        height=std::clamp(height,minimumPianoStripHeight,PatternLane::maximumPianoHeight);
+        if(height==lane.pianoHeight)return;
+        lane.pianoHeight=height;
+        relayoutTrackHeights();
+    }
+    void setPatternControllerHeight(PatternLane& lane,music::Controller controller,int height) {
+        height=std::clamp(height,minimumControllerLaneHeight,maximumControllerLaneHeight);
+        if(height==lane.controllerHeight(controller))return;
+        lane.controllerLaneHeights[choiceForController(controller)]=height;
+        relayoutTrackHeights();
+    }
+    void relayoutTrackHeights() {
+        layoutTracks();
+        setSize(getWidth(),std::max(minimumHeight(),editor.getMaximumVisibleHeight()));
+        positionControls();
+        editor.layoutVerticalScrollBar();
+        repaint();
+    }
     juce::Rectangle<int> keyboardArea(const Part& row) const {
-        return {trackHeaderLeft,row.pianoTop(),trackHeaderRight()-pitchRail-trackHeaderLeft,row.pianoHeight};
+        return {trackHeaderLeft,row.pianoTop(),trackHeaderRight()-pitchRail-trackHeaderLeft,row.visiblePianoHeight()};
     }
     juce::Rectangle<int> pianoNoteArea(const Part& row,int viewportWidth) const {
         return {headerWidth(),row.y,std::max(0,viewportWidth-headerWidth()),row.pianoBottom()-row.y};
@@ -11741,7 +11980,17 @@ void Timeline::focusEditor(){
     else canvas_->grabKeyboardFocus();
 }
 void Timeline::setVertical(bool enabled){
-    if(enabled==vertical_||document->kind()!=dm::Kind::segment)return;
+    if(document->kind()!=dm::Kind::segment)return;
+    verticalRequested_=enabled;
+    updateVerticalView();
+}
+void Timeline::setVerticalAvailable(bool available){
+    verticalAvailable_=available;
+    updateVerticalView();
+}
+void Timeline::updateVerticalView(){
+    const bool enabled=verticalRequested_&&verticalAvailable_;
+    if(enabled==vertical_)return;
     const bool firstOpen=!verticalCanvas_;
     if(firstOpen){
         verticalCanvas_=std::make_unique<VerticalCanvas>(*this);
@@ -11767,7 +12016,7 @@ Timeline::ViewState Timeline::viewState() const {
     state.snap=canvas_->snapChoice();state.vertical=getViewPositionY();
     state.chordFunctionality=chordFunctionality_;
     state.chordFlats=chordFlats_;
-    state.verticalView=vertical_;state.verticalPages=verticalPages_;
+    state.verticalView=verticalRequested_;state.verticalPages=verticalPages_;
     if(verticalCanvas_)verticalCanvas_->saveState(state);
     canvas_->saveParts(state);
     return state;
@@ -11861,10 +12110,10 @@ void Timeline::showAddSequenceParts() {
 }
 void Timeline::addPasteMenu(juce::PopupMenu& menu,const EditorClipboard& data,const juce::String& shortcut) const {
     const bool merge=canCommand(editPaste,data),overwrite=canCommand(editPasteOverwrite,data);
-    juce::PopupMenu::Item paste("Paste");
+    juce::PopupMenu::Item paste(TRANS("Paste"));
     paste.subMenu=std::make_unique<juce::PopupMenu>();
-    paste.subMenu->addItem(editPaste,"Merge",merge);
-    paste.subMenu->addItem(editPasteOverwrite,"Overwrite",overwrite);
+    paste.subMenu->addItem(editPaste,TRANS("Merge"),merge);
+    paste.subMenu->addItem(editPasteOverwrite,TRANS("Overwrite"),overwrite);
     paste.isEnabled=merge||overwrite;
     paste.shortcutKeyDescription=shortcut;
     menu.addItem(std::move(paste));
@@ -11885,12 +12134,12 @@ void Timeline::showChordMenu(juce::Point<int> position){
     const bool functional=chordFunctionality_.contains(track);
     juce::PopupMenu choices;
     choices.setLookAndFeel(&choicesLook);
-    choices.addItem(midiNotes,"MIDI Notes (M)",true,!functional);
-    choices.addItem(functionality,"Functionality (F)",true,functional);
+    choices.addItem(midiNotes,TRANS("MIDI Notes (M)"),true,!functional);
+    choices.addItem(functionality,TRANS("Functionality (F)"),true,functional);
     juce::PopupMenu menu;
     menu.setLookAndFeel(&look);
     const auto entry=[&](int id,const juce::String& label,bool enabled,const juce::String& shortcut={},bool checked=false){
-        juce::PopupMenu::Item item(label);
+        juce::PopupMenu::Item item(TRANS(label));
         item.itemID=id;
         item.isEnabled=enabled;
         item.isTicked=checked;
@@ -11899,10 +12148,10 @@ void Timeline::showChordMenu(juce::Point<int> position){
     };
     entry(editCut,"Cut",false,"Ctrl+X");
     entry(editCopy,"Copy",false,"Ctrl+C");
-    juce::PopupMenu::Item paste("Paste");
+    juce::PopupMenu::Item paste(TRANS("Paste"));
     paste.subMenu=std::make_unique<juce::PopupMenu>();
-    paste.subMenu->addItem(editPaste,"Merge",false);
-    paste.subMenu->addItem(editPasteOverwrite,"Overwrite",false);
+    paste.subMenu->addItem(editPaste,TRANS("Merge"),false);
+    paste.subMenu->addItem(editPasteOverwrite,TRANS("Overwrite"),false);
     paste.isEnabled=false;
     paste.shortcutKeyDescription="Ctrl+V";
     menu.addItem(std::move(paste));
@@ -11913,7 +12162,7 @@ void Timeline::showChordMenu(juce::Point<int> position){
     entry(hideRhythm,"Hide from Chord Rhythm",occupied,{},event&&event->hiddenFromChordRhythm);
     menu.addSeparator();
     if(patternChord){
-        menu.addSubMenu("Keep Constant",choices);
+        menu.addSubMenu(TRANS("Keep Constant"),choices);
         menu.addSeparator();
     }
     entry(editAddTracks,"Add Track(s)...",true,"Ctrl+Ins");
@@ -11963,7 +12212,7 @@ void Timeline::contextMenu(std::optional<juce::Point<int>> position,ContextMenuT
         return juce::KeyPress(key,juce::ModifierKeys::commandModifier,0).getTextDescriptionWithIcons();
     };
     const auto addItem=[&](int id,const char* name,bool enabled,const juce::String& shortcut={}){
-        juce::PopupMenu::Item item(name);
+        juce::PopupMenu::Item item(TRANS(name));
         item.itemID=id;
         item.isEnabled=enabled;
         if(position)item.shortcutKeyDescription=shortcut;
@@ -12003,7 +12252,7 @@ void Timeline::contextMenu(std::optional<juce::Point<int>> position,ContextMenuT
             if(piano)item.shortcutKeyDescription=juce::String("Ctrl+")+juce::String::charToString(choice.shortcut);
             snapMenu.addItem(std::move(item));
         }
-        menu.addSubMenu("Snap To",snapMenu);
+        menu.addSubMenu(TRANS("Snap To"),snapMenu);
         menu.addSeparator();
         if(!piano){
             const std::pair<int,const char*> items[]{{editInsertTempo,"Insert Tempo"},{editInsertMeter,"Insert Time Signature"},
@@ -12014,8 +12263,8 @@ void Timeline::contextMenu(std::optional<juce::Point<int>> position,ContextMenuT
             for(const auto& [id,text]:items)add(id,text);
             menu.addSeparator();
         }
-        menu.addItem(zoomIn,"Zoom In",zoom<maximumZoom);
-        menu.addItem(zoomOut,"Zoom Out",zoom>minimumZoom);
+        menu.addItem(zoomIn,TRANS("Zoom In"),zoom<maximumZoom);
+        menu.addItem(zoomOut,TRANS("Zoom Out"),zoom>minimumZoom);
         menu.addSeparator();
         addItem(editAddSequencePart,"Add Sequence Part(s)...",true,"Ctrl+Shift+Ins");
         if(piano)menu.addSeparator();
@@ -12023,7 +12272,7 @@ void Timeline::contextMenu(std::optional<juce::Point<int>> position,ContextMenuT
     }
     menu.addSeparator();
     const auto wave=selectedWave();
-    if(wavePart_)menu.addItem(waveSource,"Open Wave",wave&&wave->hasSource()&&bool(openWaveSource));
+    if(wavePart_)menu.addItem(waveSource,TRANS("Open Wave"),wave&&wave->hasSource()&&bool(openWaveSource));
     addItem(properties,"Properties",bool(requestProperties),"F11");
     menu.showMenuAsync(options,
         [safe=juce::Component::SafePointer<Timeline>(this),wave,afterSequenceEnd](int id){

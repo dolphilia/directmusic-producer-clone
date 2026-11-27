@@ -8,11 +8,11 @@ class FilePropertyDetails final : public juce::Component {
 public:
     FilePropertyDetails() {
         for(std::size_t i=0;i<captions.size();++i){
-            captions[i].setText(labels[i],juce::dontSendNotification);
+            captions[i].setText(TRANS(labels[i]),juce::dontSendNotification);
             captions[i].setFont(juce::FontOptions(12.0f));
             addAndMakeVisible(captions[i]);
         }
-        path.setTitle("File");
+        path.setTitle(TRANS("File"));
         path.setReadOnly(true);
         path.setFont(juce::FontOptions(12.0f));
         path.setColour(juce::TextEditor::textColourId,juce::Colours::black);
@@ -24,7 +24,7 @@ public:
     }
     void update(const juce::String& filePath,const juce::File& file) {
         const bool exists=file.existsAsFile();
-        const auto unknown=juce::String("<Unknown>");
+        const auto unknown=TRANS("<Unknown>");
         const auto date=[&](juce::Time time){return exists&&time.toMilliseconds()!=0?time.toString(true,true,true):unknown;};
         path.setText(filePath.isEmpty()?unknown:filePath,false);
         path.setTooltip(filePath);

@@ -792,7 +792,7 @@ class SegmentTrackForm final : public juce::Component, private juce::ListBoxMode
 public:
     SegmentTrackForm() {
         setSize(310, 266);
-        list_.setTitle("Track types");
+        list_.setTitle(TRANS("Track types"));
         list_.setRowHeight(12);
         list_.setOutlineThickness(1);
         list_.setMultipleSelectionEnabled(true);
@@ -836,14 +836,15 @@ private:
         list_.repaint();
     }
     juce::String getNameForRow(int row) override {
-        return juce::String(trackChoices[row].name) + (available(row) ? "" : " (Unavailable)");
+        const auto name = TRANS(trackChoices[row].name);
+        return available(row) ? name : name + " (" + TRANS("Unavailable") + ")";
     }
     void paintListBoxItem(int row, juce::Graphics& g, int width, int height, bool selected) override {
         const auto enabled = available(row);
         if (selected && enabled) g.fillAll(juce::Colour(0xff0066b8));
         g.setColour(enabled ? (selected ? juce::Colours::white : juce::Colours::black) : juce::Colours::grey);
         g.setFont(juce::FontOptions(11.0f));
-        g.drawText(trackChoices[row].name, 2, 0, width - 4, height, juce::Justification::centredLeft);
+        g.drawText(getNameForRow(row), 2, 0, width - 4, height, juce::Justification::centredLeft);
     }
 
     using juce::Component::keyPressed;
@@ -878,14 +879,15 @@ private:
     };
     std::optional<KeyboardRange> keyboardRange_;
     bool selectingRange_ = false;
-    ProducerDialogButton ok_{"OK"}, cancel_{"Cancel"};
-    ProducerChoiceList list_{"Track types", this};
+    ProducerDialogButton ok_{"OK"}, cancel_{TRANS("Cancel")};
+    ProducerChoiceList list_{TRANS("Track types"), this};
 };
 
 class SegmentTracksWindow final : public juce::DialogWindow {
 public:
     SegmentTracksWindow(juce::Component& owner, const juce::String& name)
-        : DialogWindow(name + " - Add New Tracks", juce::Colour(0xffefefef), false, false) {
+        : DialogWindow(TRANS("%s - Add New Tracks").replaceFirstOccurrenceOf("%s", name),
+                       juce::Colour(0xffefefef), false, false) {
         setAssociatedComponent(&owner);
         setLookAndFeel(&owner.getLookAndFeel());
         setUsingNativeTitleBar(true);

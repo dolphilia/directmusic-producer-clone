@@ -13,11 +13,11 @@ constexpr int minRate=8000, maxRate=384000;
 }
 
 DlsConditionsToolbar::DlsConditionsToolbar(juce::PropertiesFile& settings) : settings_(settings) {
-    target_.setTitle("DLS audition target");
-    target_.setTooltip("Select DLS Conditions (Audition)");
+    target_.setTitle(TRANS("DLS audition target"));
+    target_.setTooltip(TRANS("Select DLS Conditions (Audition)"));
     const auto setup=[this](ProducerToolbarButton& button,const char* tooltip){
-        button.setTitle(button.getButtonText());
-        button.setTooltip(tooltip);
+        button.setTitle(TRANS(button.getButtonText()));
+        button.setTooltip(TRANS(tooltip));
         addAndMakeVisible(button);
     };
     addAndMakeVisible(target_);
@@ -74,7 +74,7 @@ dm::DlsQueries DlsConditionsToolbar::queries(std::uint32_t outputRate) const {
 void DlsConditionsToolbar::updateTargets(int selected) {
     target_.dismissList();
     target_.clear(notify);
-    target_.addItem(softwareName,1);
+    target_.addItem(TRANS(softwareName),1);
     for(std::size_t i=0;i<profiles_.size();++i)target_.addItem(profiles_[i].name,static_cast<int>(i)+2);
     target_.setSelectedId(selected,notify);
     remove_.setEnabled(selected>1);
@@ -86,7 +86,7 @@ void DlsConditionsToolbar::saveSelection() {
     remove_.setEnabled(selected>1);
     edit_.setEnabled(selected>1);
     juce::XmlElement xml("DLSAudition");
-    xml.setAttribute("selected",target_.getText());
+    xml.setAttribute("selected",selected==1?juce::String(softwareName):target_.getText());
     for(const auto& profile:profiles_){
         auto* child=xml.createNewChildElement("Target");
         child->setAttribute("name",profile.name);
@@ -109,19 +109,19 @@ void DlsConditionsToolbar::editProfile(bool create) {
     const int index=create?-1:target_.getSelectedId()-2;
     if(!create&&(index<0||index>=static_cast<int>(profiles_.size())))return;
     const auto profile=create?Profile{}:profiles_[static_cast<std::size_t>(index)];
-    dialog_=std::make_unique<juce::AlertWindow>(create?"Add DLS Audition Target":"Edit DLS Audition Target",
-        "Set the capabilities to use when evaluating DLS conditions.",juce::MessageBoxIconType::NoIcon,this);
+    dialog_=std::make_unique<juce::AlertWindow>(TRANS(create?"Add DLS Audition Target":"Edit DLS Audition Target"),
+        TRANS("Set the capabilities to use when evaluating DLS conditions."),juce::MessageBoxIconType::NoIcon,this);
     dialog_->setLookAndFeel(&getLookAndFeel());
-    dialog_->addTextEditor("name",profile.name,"Name");
-    dialog_->addTextEditor("rate",juce::String(profile.rate),"Playback rate (Hz)");
-    dialog_->addComboBox("level",{"None","Level 1","Level 2"},"DLS support");
-    dialog_->getTextEditor("name")->setTitle("Name");
-    dialog_->getTextEditor("rate")->setTitle("Playback rate (Hz)");
+    dialog_->addTextEditor("name",profile.name,TRANS("Name"));
+    dialog_->addTextEditor("rate",juce::String(profile.rate),TRANS("Playback rate (Hz)"));
+    dialog_->addComboBox("level",{TRANS("None"),TRANS("Level 1"),TRANS("Level 2")},TRANS("DLS support"));
+    dialog_->getTextEditor("name")->setTitle(TRANS("Name"));
+    dialog_->getTextEditor("rate")->setTitle(TRANS("Playback rate (Hz)"));
     auto* level=dialog_->getComboBoxComponent("level");
-    level->setTitle("DLS support");
+    level->setTitle(TRANS("DLS support"));
     level->setSelectedId(profile.level+1,notify);
     dialog_->addButton("OK",1,juce::KeyPress(juce::KeyPress::returnKey));
-    dialog_->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey));
+    dialog_->addButton(TRANS("Cancel"),0,juce::KeyPress(juce::KeyPress::escapeKey));
     dialog_->enterModalState(true,juce::ModalCallbackFunction::create(
         [safe=juce::Component::SafePointer<DlsConditionsToolbar>(this),index,create,
          dialog=juce::Component::SafePointer<juce::AlertWindow>(dialog_.get())](int result){

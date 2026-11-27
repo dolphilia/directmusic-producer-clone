@@ -283,12 +283,12 @@ private:
         static ProducerMenuLook look{210,ProducerMenuLook::Scope::popupAndSubmenus};
         juce::PopupMenu menu;
         menu.setLookAndFeel(&look);
-        menu.addItem(copy,"Copy");
-        menu.addItem(paste,"Paste",clipboard_.has_value());
-        menu.addItem(insert,"Insert into Chordmap");
-        menu.addItem(remove,"Delete Chord");
+        menu.addItem(copy,TRANS("Copy"));
+        menu.addItem(paste,TRANS("Paste"),clipboard_.has_value());
+        menu.addItem(insert,TRANS("Insert into Chordmap"));
+        menu.addItem(remove,TRANS("Delete Chord"));
         menu.addSeparator();
-        menu.addItem(properties,"Properties");
+        menu.addItem(properties,TRANS("Properties"));
         const auto options=juce::PopupMenu::Options{}.withTargetComponent(this)
             .withTargetScreenArea({screenPosition.x,screenPosition.y,1,1})
             .withParentComponent(getTopLevelComponent()).withMaximumNumColumns(1);
@@ -826,7 +826,7 @@ private:
         juce::PopupMenu menu;
         menu.setLookAndFeel(&look);
         const auto item=[&](int id,const char* label,bool enabled,const juce::String& shortcut={}){
-            juce::PopupMenu::Item entry(label);
+            juce::PopupMenu::Item entry(TRANS(label));
             entry.itemID=id;
             entry.isEnabled=enabled;
             entry.shortcutKeyDescription=shortcut;
@@ -1029,7 +1029,7 @@ void ChordMapEditor::insertSignpostPair(std::size_t signpost) {
 juce::PopupMenu ChordMapEditor::chordMapMenu() {
     juce::PopupMenu menu;
     const auto safe=juce::Component::SafePointer(this);
-    menu.addItem("Chord Path and Signposts",true,!detailsVisible_,[safe]{
+    menu.addItem(TRANS("Chord Path and Signposts"),true,!detailsVisible_,[safe]{
         if(safe){safe->detailsVisible_=false;safe->configure();}
     });
     menu.addSeparator();
@@ -1037,14 +1037,14 @@ juce::PopupMenu ChordMapEditor::chordMapMenu() {
         const auto selected=detailsVisible_&&page_.getSelectedId()==page;
         menu.addItem(label,true,selected,[safe,page]{if(safe)safe->showDetails(page);});
     };
-    menu.addItem("Chordmap Properties",[safe]{if(safe&&safe->showMapProperties)safe->showMapProperties();});
+    menu.addItem(TRANS("Chordmap Properties"),[safe]{if(safe&&safe->showMapProperties)safe->showMapProperties();});
     addPage(mapPage,"Map Details");
     addPage(chordPage,"Chord Properties");
     addPage(connectionsPage,"Connections");
     addPage(signpostsPage,"Signposts");
     addPage(palettePage,"Palette");
     menu.addSeparator();
-    menu.addItem("Add Chord",[safe]{if(safe)safe->addPathChord();});
+    menu.addItem(TRANS("Add Chord"),[safe]{if(safe)safe->addPathChord();});
     return menu;
 }
 void ChordMapEditor::configure() {
@@ -1065,7 +1065,7 @@ void ChordMapEditor::configure() {
     record_.clear(juce::dontSendNotification);destination_.clear(juce::dontSendNotification);cadence_.clear(juce::dontSendNotification);
     record_.setTitle(connecting?"Connection":"SignPost");
     if(connecting&&node) {
-        destination_.addItem("End",1);
+        destination_.addItem(TRANS("End"),1);
         for(const auto& entry:view_.nodes)if(entry.id)destination_.addItem(nodeLabel(entry),entry.id+2);
         int targetId=1;
         for(const auto& entry:view_.nodes)if(entry.id&&entry.id!=node->id){targetId=entry.id+2;break;}

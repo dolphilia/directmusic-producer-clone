@@ -261,7 +261,7 @@ private:
         menu.addItem(motifs_?"New Motif":"New Pattern",[safe,motifs=motifs_]{if(safe)safe->addPattern(motifs);});
         if(index){
             menu.addSeparator();
-            menu.addItem("Duplicate",[safe,index]{if(safe&&safe->selectedPattern()==index)safe->duplicatePattern();});
+            menu.addItem(TRANS("Duplicate"),[safe,index]{if(safe&&safe->selectedPattern()==index)safe->duplicatePattern();});
             menu.addItem(motifs_?"Delete Motif":"Delete Pattern",[safe,index]{if(safe&&safe->selectedPattern()==index)safe->removePattern();});
         }
         menu.showMenuAsync(juce::PopupMenu::Options{}.withTargetScreenArea(anchor).withParentComponent(getTopLevelComponent()));
@@ -340,7 +340,7 @@ StyleEditor::StyleEditor(std::shared_ptr<producer::project::Document> source,std
     setSize(760,550);refreshDocument();
 }
 StyleEditor::~StyleEditor()=default;
-std::string StyleEditor::title() const {return "Style: "+displayName_().toStdString();}
+std::string StyleEditor::title() const {return (TRANS("Style")+": "+displayName_()).toStdString();}
 bool StyleEditor::hasCommittedTempoFocus() const {
     return tempo_.hasKeyboardFocus(false)&&tempo_.getText()==juce::String(view_.settings.tempo,2);
 }
@@ -381,11 +381,11 @@ void StyleEditor::showBandActions(juce::Rectangle<int> anchor) {
     const auto selected=bands_.getSelectedId();
     const juce::Component::SafePointer safe(this);
     juce::PopupMenu menu;
-    menu.addItem("New Band",[safe]{if(safe)safe->addBand();});
+    menu.addItem(TRANS("New Band"),[safe]{if(safe)safe->addBand();});
     if(selected>0){
         const auto address=bandValues_.at(static_cast<std::size_t>(selected-1)).address;
-        menu.addItem("Open Band",[safe,address]{if(safe&&safe->openBand)safe->openBand(address);});
-        menu.addItem("Delete Band",[safe,selected]{if(safe&&safe->bands_.getSelectedId()==selected)safe->removeBand();});
+        menu.addItem(TRANS("Open Band"),[safe,address]{if(safe&&safe->openBand)safe->openBand(address);});
+        menu.addItem(TRANS("Delete Band"),[safe,selected]{if(safe&&safe->bands_.getSelectedId()==selected)safe->removeBand();});
     }
     menu.showMenuAsync(juce::PopupMenu::Options{}.withTargetScreenArea(anchor).withParentComponent(getTopLevelComponent()));
 }
@@ -1004,16 +1004,16 @@ private:
         static ProducerMenuLook look{163,ProducerMenuLook::Scope::popupAndSubmenus,11.0f};
         juce::PopupMenu menu;
         menu.setLookAndFeel(&look);
-        menu.addItem(enableRow,"Enable",hasSelection);
-        menu.addItem(disableRow,"Disable",hasSelection);
+        menu.addItem(enableRow,TRANS("Enable"),hasSelection);
+        menu.addItem(disableRow,TRANS("Disable"),hasSelection);
         menu.addSeparator();
-        menu.addItem(copyRows,"Copy Row(s)",canCommand(editCopy));
-        menu.addItem(pasteRows,"Paste Row(s)",canCommand(editPaste));
+        menu.addItem(copyRows,TRANS("Copy Row(s)"),canCommand(editCopy));
+        menu.addItem(pasteRows,TRANS("Paste Row(s)"),canCommand(editPaste));
         menu.addSeparator();
         menu.addItem(ima,"IMA",selectedRows_!=0,selectedModeIs(imaMode));
         menu.addItem(directMusic,"DirectMusic",selectedRows_!=0,selectedModeIs(directMusicMode));
         menu.addSeparator();
-        menu.addItem(properties,"Properties",false);
+        menu.addItem(properties,TRANS("Properties"),false);
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&selectors_[row]).withTargetScreenArea(anchor)
             .withParentComponent(getTopLevelComponent()).withMaximumNumColumns(1),
             [safe=juce::Component::SafePointer<EmbeddedVariationChoices>(this),revision=revision_](int command){
@@ -1052,7 +1052,7 @@ PatternEditor::PatternEditor(std::shared_ptr<producer::project::Document> source
     for(auto* c:std::initializer_list<juce::Component*>{&page_,&part_,&note_,&viewport_,&status_,&apply_,&unique_,&addNote_,&cloneNote_,&deleteNote_,&assignBand_,&editBand_,&motifProperties_,&audition_,&stop_,&visibleVariation_,&previewVariation_,&previewBand_,&boundary_,&loop_,&roll_,variationTable_.get(),&noteProperties_,&zoomIn_,&zoomOut_,&allowAll_,&disableVariation_,&convertChoices_,&membershipLabel_})addAndMakeVisible(c);
     page_.setTitle("Pattern property page");page_.addItemList({"Pattern","Part","Note","Motif Band","Variation","Piano Roll"},1);page_.setSelectedId(rollPage,juce::dontSendNotification);
     if(embeddedTrack){
-        page_.addItem("Track Group Assignment",groupPage);page_.addItem("Flags",flagsPage);
+        page_.addItem(TRANS("Track Group Assignment"),groupPage);page_.addItem(TRANS("Flags"),flagsPage);
         for(auto* toggle:{&resetVariation_,&enablePlay_,&notifications_})addChildComponent(*toggle);
         resetVariation_.onClick=[this]{
             commit("Pattern Variation Order",[this](auto& root){dm::setStyleVariationReset(root,pattern,resetVariation_.getToggleState());});
@@ -1072,7 +1072,7 @@ PatternEditor::PatternEditor(std::shared_ptr<producer::project::Document> source
     viewport_.setViewedComponent(&form_,false);form_.apply=[this]{apply();};form_.cancel=[this]{configure();};apply_.onClick=form_.apply;
     unique_.onClick=[this]{commit("Make Part Unique",[&](auto& root){dm::unshareStylePart(root,pattern,reference_);});};
     addNote_.onClick=[this]{notes(0);};cloneNote_.onClick=[this]{notes(1);};deleteNote_.onClick=[this]{notes(2);};
-    visibleVariation_.setTitle("Visible Note Variation");visibleVariation_.addItem("All Note Variations",1);
+    visibleVariation_.setTitle("Visible Note Variation");visibleVariation_.addItem(TRANS("All Note Variations"),1);
     for(int i=1;i<=32;++i)visibleVariation_.addItem("Show Variation "+juce::String(i),i+1);
     visibleVariation_.setSelectedId(1,juce::dontSendNotification);visibleVariation_.onChange=[this]{configure();};
     noteProperties_.onClick=[this]{openNoteProperties();};zoomIn_.onClick=[this]{zoomRoll(1.5);};
@@ -1159,7 +1159,7 @@ PatternEditor::PatternEditor(std::shared_ptr<producer::project::Document> source
     }
     assignBand_.onClick=[this]{if(chooseMotifBand)chooseMotifBand();};editBand_.onClick=[this]{if(openBand)openBand(dm::BandAddress::motifBand(pattern));};
     motifProperties_.onClick=[this]{if(requestMotifProperties)requestMotifProperties();};
-    previewVariation_.setTitle("Audition Variation");previewVariation_.addItem("Variation Auto",1);
+    previewVariation_.setTitle("Audition Variation");previewVariation_.addItem(TRANS("Variation Auto"),1);
     for(int i=1;i<=32;++i)previewVariation_.addItem("Variation "+juce::String(i),i+1);
     previewVariation_.setSelectedId(1,juce::dontSendNotification);
     previewBand_.setTitle("Audition Band");boundary_.setTitle("Motif start boundary");
@@ -1201,17 +1201,18 @@ bool PatternEditor::isMotif() const noexcept {
 }
 std::string PatternEditor::title() const{
     if(embeddedChoices_){
-        if(pattern>=view_.patterns.size())return "Variation Choices";
+        if(pattern>=view_.patterns.size())return TRANS("Variation Choices").toStdString();
         const auto& settings=view_.patterns[pattern];
-        auto title="Variation Choices: "+document->name()+" - "+settings.name;
+        auto title=(TRANS("Variation Choices")+": "+document->name()+" - "+settings.name).toStdString();
         if(reference_<settings.parts.size()){
             const auto& ref=settings.parts[reference_];
             title+=" ("+ref.name.value_or(view_.parts[ref.part].name)+")";
         }
         return title;
     }
-    if(pattern>=view_.patterns.size())return embeddedTrack?"Pattern Track":"Pattern";
-    return (embeddedTrack?"Pattern Track: ":view_.patterns[pattern].isMotif()?"Motif: ":"Pattern: ")+document->name()+" - "+view_.patterns[pattern].name;
+    if(pattern>=view_.patterns.size())return TRANS(embeddedTrack?"Pattern Track":"Pattern").toStdString();
+    const auto kind=TRANS(embeddedTrack?"Pattern Track":view_.patterns[pattern].isMotif()?"Motif":"Pattern");
+    return (kind+": "+document->name()+" - "+view_.patterns[pattern].name).toStdString();
 }
 const producer::formats::Chunk& PatternEditor::content() const {
     return embeddedTrack?dm::patternTrackAt(document->root(),*embeddedTrack):document->root();
@@ -1227,7 +1228,7 @@ void PatternEditor::refreshDocument(){
     }
     setEnabled(true);
     const auto old=previewBand_.getSelectedId();previewBands_.clear();previewBand_.clear(juce::dontSendNotification);
-    previewBand_.addItem("Default Band",1);
+    previewBand_.addItem(TRANS("Default Band"),1);
     if(!embeddedTrack)for(const auto& band:dm::inspectStyleBands(document->root()))if(band.address.scope==dm::BandScope::style){
         previewBands_.push_back(band.address);
         previewBand_.addItem(band.name,static_cast<int>(previewBands_.size())+1);

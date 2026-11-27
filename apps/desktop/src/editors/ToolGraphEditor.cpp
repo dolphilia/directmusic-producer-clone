@@ -382,7 +382,8 @@ const ToolGraphEditor::Chunk* ToolGraphEditor::graph(const Chunk& root) const {
 }
 std::string ToolGraphEditor::title() const {
     if(isRootEditor())return DocumentEditor::title();
-    return "ToolGraph: "+(graphName_.empty()?std::string("ToolGraph"):graphName_);
+    const auto kind=TRANS("ToolGraph");
+    return (kind+": "+(graphName_.empty()?kind:juce::String(graphName_))).toStdString();
 }
 void ToolGraphEditor::refreshDocument() {
     valid_=false;
@@ -630,11 +631,11 @@ void ToolGraphEditor::toolMenu(std::optional<std::size_t> column){
     if(!valid_)return;
     selectTool(column);
     juce::PopupMenu menu;
-    menu.addItem(1,"Insert Velocity Tool");
-    menu.addItem(2,"Edit Tool Properties",tool_.has_value());
-    menu.addItem(3,"Move Earlier",earlier_.isEnabled());
-    menu.addItem(4,"Move Later",later_.isEnabled());
-    menu.addItem(5,"Remove Tool",tool_.has_value());
+    menu.addItem(1,TRANS("Insert Velocity Tool"));
+    menu.addItem(2,TRANS("Edit Tool Properties"),tool_.has_value());
+    menu.addItem(3,TRANS("Move Earlier"),earlier_.isEnabled());
+    menu.addItem(4,TRANS("Move Later"),later_.isEnabled());
+    menu.addItem(5,TRANS("Remove Tool"),tool_.has_value());
     menu.showMenuAsync({},[safe=juce::Component::SafePointer<ToolGraphEditor>(this),column,revision=document->revision()](int choice){
         if(!safe||safe->document->revision()!=revision)return;
         safe->selectTool(column);
@@ -692,7 +693,7 @@ void ToolGraphEditor::showToolProperties(){
     const auto index=*tool_;
     const auto& item=tools_[index];
     const auto supported=editable(item);
-    toolDialog_=std::make_unique<juce::AlertWindow>("Tool Properties",supported?names_[static_cast<int>(index)]:
+    toolDialog_=std::make_unique<juce::AlertWindow>(TRANS("Tool Properties"),supported?names_[static_cast<int>(index)]:
         juce::String("Unsupported Tool. The stored class and data are retained."),juce::MessageBoxIconType::NoIcon,this);
     auto* dialog=toolDialog_.get();
     dialog->setLookAndFeel(&getLookAndFeel());

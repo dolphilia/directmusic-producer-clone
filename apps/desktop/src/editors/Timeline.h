@@ -206,11 +206,22 @@ public:
     void focusEditor();
     bool isVertical() const noexcept { return vertical_; }
     bool verticalPages() const noexcept { return verticalPages_; }
+    bool hasVerticalLayout() const noexcept { return verticalCanvas_!=nullptr; }
     void setVertical(bool);
+    void setVerticalAvailable(bool);
     void setVerticalPages(bool);
     static constexpr double ticksPerZoomPoint=768.0/64.0;
     struct ViewState {
-        struct Part {int track;std::uint32_t channel;bool expanded;int pitch,controller;bool ccExpanded=false;int keyHeight=11;};
+        struct Part {
+            int track;
+            std::uint32_t channel;
+            bool expanded;
+            int pitch,controller;
+            bool ccExpanded=false;
+            int keyHeight=11;
+            std::optional<int> pianoHeight;
+            std::map<int,int> controllerLaneHeights;
+        };
         struct WavePart {
             int track;
             std::uint32_t channel,index;
@@ -220,11 +231,16 @@ public:
             std::optional<int> layerHeight;
         };
         struct MuteTrack {int track;std::uint32_t firstChannel;bool expanded;};
+        struct PatternPart {
+            int track,reference,display,pianoHeight;
+            std::map<int,int> controllerLaneHeights;
+        };
         producer::music::Tick left=0,cursor=0;
         double zoom=0.375;
         int topPitch=84,track=-1,snap=2,controller=1,vertical=0;
         std::optional<std::uint32_t> channel;
         std::vector<Part> parts;
+        std::vector<PatternPart> patternParts;
         std::vector<WavePart> waveParts;
         std::vector<MuteTrack> muteTracks;
         std::set<std::size_t> chordFunctionality;
@@ -251,7 +267,8 @@ private:
     Canvas* canvas_;
     class VerticalCanvas;
     std::unique_ptr<VerticalCanvas> verticalCanvas_;
-    bool vertical_=false, verticalPages_=false;
+    void updateVerticalView();
+    bool vertical_=false, verticalPages_=false, verticalRequested_=false, verticalAvailable_=true;
     Selection kind_=Selection::segment;
     std::size_t track_=SIZE_MAX;
     std::optional<std::size_t> header_;

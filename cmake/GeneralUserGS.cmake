@@ -1,3 +1,4 @@
+include_guard(GLOBAL)
 include(FetchContent)
 
 if(POLICY CMP0135)
@@ -8,10 +9,9 @@ FetchContent_Declare(producer_generaluser_gs
   URL_HASH SHA256=197207fffaf7bad496a1d5d9a44b0edd16efe97d53db42afb6c73cdbdefb4484
   TLS_VERIFY TRUE
 )
-FetchContent_MakeAvailable(producer_generaluser_gs)
+function(producer_generaluser_gs_assets bank license)
+  FetchContent_MakeAvailable(producer_generaluser_gs)
 
-set(producer_soundfont "${producer_generaluser_gs_SOURCE_DIR}/GeneralUser-GS.sf2")
-set(producer_soundfont_license "${producer_generaluser_gs_SOURCE_DIR}/documentation/LICENSE.txt")
-set_source_files_properties("${producer_soundfont}" "${producer_soundfont_license}"
-  PROPERTIES HEADER_FILE_ONLY TRUE MACOSX_PACKAGE_LOCATION "Resources/SoundFonts")
-target_sources(producer_desktop PRIVATE "${producer_soundfont}" "${producer_soundfont_license}")
+  set(${bank} "${producer_generaluser_gs_SOURCE_DIR}/GeneralUser-GS.sf2" PARENT_SCOPE)
+  set(${license} "${producer_generaluser_gs_SOURCE_DIR}/documentation/LICENSE.txt" PARENT_SCOPE)
+endfunction()

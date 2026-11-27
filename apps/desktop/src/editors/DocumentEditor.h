@@ -1,6 +1,7 @@
 #pragma once
 #include <producer/formats/project.h>
 #include <producer/project/document.h>
+#include <juce_core/juce_core.h>
 #include <functional>
 #include <memory>
 
@@ -22,6 +23,9 @@ public:
     std::function<void()> changed,selectionChanged;
     std::function<void(const std::string&)> failure;
     virtual void refreshDocument()=0;
-    virtual std::string title() const{return producer::formats::directmusic::kindName(document->kind())+": "+document->name();}
+    virtual std::string title() const {
+        const auto kind = juce::String(producer::formats::directmusic::kindName(document->kind()));
+        return (TRANS(kind) + ": " + document->name()).toStdString();
+    }
     virtual bool isRootEditor() const noexcept{return true;}
 };

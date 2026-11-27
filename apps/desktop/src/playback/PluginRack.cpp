@@ -9,11 +9,127 @@ namespace desktop {
 using namespace producer;
 namespace {
 constexpr std::size_t maximumEvents=8192,maximumHeldNotes=1024;
+constexpr std::size_t maximumStateBytes=16*1024*1024;
 void send(juce::MidiBuffer& midi,std::uint8_t status,std::uint8_t a,std::uint8_t b,int offset) noexcept{
     const std::uint8_t bytes[]{status,a,b};
     midi.addEvent(bytes,status==0xc0||status==0xd0?2:3,offset);
 }
 }
+PluginFormats makePluginFormats() {
+    auto factory = std::make_shared<juce::AudioPluginFormatManager>();
+    factory->addFormat(std::make_unique<juce::VST3PluginFormat>());
+    factory->addFormat(std::make_unique<juce::AudioUnitPluginFormat>());
+    return factory;
+}
+
+void scanInstalledInstruments(const PluginFormats& factory, std::vector<juce::PluginDescription>& choices) {
+    choices.clear();
+    for(auto* format:factory->getFormats()){
+        const auto candidates=format->searchPathsForPlugins(format->getDefaultLocationsToSearch(),true,true);
+        for(const auto& candidate:candidates){
+            if(format->getName()=="AudioUnit"){
+                // Registered AU identifiers already carry their type.
+                // Loading an AUv3 to scan its metadata would block the message thread.
+                if(candidate.startsWith("AudioUnit:Synths/aumu,")){
+                    juce::PluginDescription description;
+                    description.fileOrIdentifier=candidate;
+                    description.pluginFormatName=format->getName();
+                    description.name=format->getNameOfPluginFromIdentifier(candidate);
+                    description.isInstrument=true;
+                    choices.push_back(std::move(description));
+                }
+                continue;
+            }
+            juce::OwnedArray<juce::PluginDescription> found;
+            format->findAllTypesForFile(found,candidate);
+            for(const auto* item:found)if(item->isInstrument)
+                if(std::none_of(choices.begin(),choices.end(),[item](const auto& prior){return prior.isDuplicateOf(*item);}))
+                    choices.push_back(*item);
+        }
+    }
+    std::sort(choices.begin(),choices.end(),[](const auto& a,const auto& b){
+        const auto name=a.name.compareIgnoreCase(b.name);
+        return name?name<0:a.pluginFormatName<b.pluginFormatName;
+    });
+}
+
+formats::Bytes encodePluginAssignments(const PluginAssignments& assignments){
+    if(assignments.empty())return {};
+    juce::XmlElement root("PluginInstruments");
+    root.setAttribute("version",1);
+    for(const auto& [channel,entry]:assignments){
+        auto* element=root.createNewChildElement("Assignment");
+        element->setAttribute("pchannel",juce::String(channel));
+        element->addChildElement(entry.description.createXml().release());
+        if(entry.state.getSize()){
+            auto* state=element->createNewChildElement("State");
+            state->addTextElement(entry.state.toBase64Encoding());
+        }
+    }
+    const auto text=root.toString(juce::XmlElement::TextFormat{}.singleLine()).toStdString();
+    if(text.size()>maximumStateBytes)throw std::runtime_error("Plug-in state exceeds the Project size limit");
+    return {text.begin(),text.end()};
+}
+PluginAssignments decodePluginAssignments(formats::ByteView bytes){
+    PluginAssignments result;
+    if(bytes.empty())return result;
+    if(bytes.size()>maximumStateBytes)throw std::runtime_error("Plug-in state exceeds the Project size limit");
+    const auto root=juce::parseXML(juce::String::fromUTF8(reinterpret_cast<const char*>(bytes.data()),static_cast<int>(bytes.size())));
+    if(!root||!root->hasTagName("PluginInstruments")||root->getIntAttribute("version")!=1)
+        throw std::runtime_error("Invalid Project plug-in assignments");
+    for(const auto* element:root->getChildWithTagNameIterator("Assignment")){
+        const auto number=element->getStringAttribute("pchannel");
+        const auto channel=number.containsOnly("0123456789")&&number.isNotEmpty()?number.getLargeIntValue():-1;
+        const auto* description=element->getChildByName("PLUGIN");
+        PluginAssignment entry{};
+        if(channel<0||channel>=0xfffffffcu||!description||!entry.description.loadFromXml(*description)||
+            !entry.description.isInstrument||result.size()>=maximumPluginAssignments)
+            throw std::runtime_error("Invalid Project plug-in assignment");
+        entry.pchannel=static_cast<std::uint32_t>(channel);
+        if(const auto* state=element->getChildByName("State"))
+            if(!entry.state.fromBase64Encoding(state->getAllSubText()))
+                throw std::runtime_error("Invalid Project plug-in state");
+        if(!result.emplace(entry.pchannel,std::move(entry)).second)
+            throw std::runtime_error("Duplicate plug-in PChannel");
+    }
+    return result;
+}
+
+void loadPluginVoice(const PluginFormats& factory,PluginAssignment assignment,double rate,int frames,bool offline,
+                     PluginLoaded done,bool synchronous){
+    auto description=assignment.description;
+    if(description.pluginFormatName=="VST3"){
+        const auto path=description.fileOrIdentifier;
+        if(!juce::File::isAbsolutePath(path)||
+            !juce::VST3PluginFormat{}.getDefaultLocationsToSearch().isFileInPath(juce::File(path),true)){
+            done({},"The VST3 is outside the installed plug-in folders");
+            return;
+        }
+    }
+    if(description.pluginFormatName=="AudioUnit"&&!description.fileOrIdentifier.startsWith("AudioUnit:Synths/aumu,")){
+        done({},"The Audio Unit instrument is not registered with macOS");
+        return;
+    }
+    auto complete = [factory,assignment=std::move(assignment),offline,done=std::move(done)](auto instance,const auto& error) mutable{
+            if(!instance){done({},error.toStdString());return;}
+            std::shared_ptr<HostedInstrument> voice;
+            try{
+                voice=std::make_shared<HostedInstrument>(std::move(instance),offline);
+                if(assignment.state.getSize())voice->processor().setStateInformation(assignment.state.getData(),
+                    static_cast<int>(assignment.state.getSize()));
+            }catch(const std::exception& e){done({},e.what());return;}
+            catch(...){done({},"The instrument failed to initialise");return;}
+            done(std::move(voice),{});
+    };
+    if (synchronous) {
+        juce::String error;
+        auto instance = factory->createPluginInstance(description, rate, frames, error);
+        complete(std::move(instance), error);
+    } else {
+        factory->createPluginInstanceAsync(description, rate, frames, std::move(complete));
+    }
+}
+
 HostedInstrument::HostedInstrument(std::unique_ptr<juce::AudioPluginInstance> processor,bool offline)
     :processor_(std::move(processor)){
     processor_->setNonRealtime(offline);

@@ -353,7 +353,7 @@ private:
                     lane != source.muteLanes.end() && !lane->second.channels.empty()) {
                     for (const auto channel : lane->second.channels)
                         columns.push_back({track.index,track.classId,channel,{},
-                            group + "Mute " + juce::String(channel + 1),meter,76});
+                            group + TRANS("Mute") + " " + juce::String(channel + 1),meter,76});
                     return;
                 }
             if (track.classId == dm::patternTrackClass) {
@@ -382,7 +382,7 @@ private:
                 if (!columns.empty() && columns.back().track == track.index) return;
             }
             columns.push_back({track.index, track.classId, {}, {},
-                group + juce::String(track.name), meter, 92});
+                group + TRANS(juce::String(track.name)), meter, 92});
         };
         for (const auto& row : source.trackRows)
             if (const auto track = std::ranges::find(segment.tracks, row.index, &dm::TrackInfo::index);
@@ -1052,7 +1052,7 @@ private:
             source.entireRulerSelected(editor.document->segment().length));
         g.setColour(juce::Colours::black);
         g.setFont(juce::FontOptions(11.f));
-        g.drawText(browse ? "Follow" : showClock ? (showMusic ? "Bar / Sec" : "Sec") : "Bar",
+        g.drawText(TRANS(browse ? "Follow" : showClock ? (showMusic ? "Bar / Sec" : "Sec") : "Bar"),
             4, selectorHeight, rulerWidth - 8, headerHeight, juce::Justification::centredLeft);
         const auto drawPosition = [&](Tick tick, juce::Colour colour) {
             const auto y = timeY(tick);
@@ -1325,10 +1325,10 @@ private:
         static ProducerMenuLook look{220,ProducerMenuLook::Scope::popupAndSubmenus};
         juce::PopupMenu menu;
         menu.setLookAndFeel(&look);
-        menu.addItem(1,"Add New CC Track...");
+        menu.addItem(1,TRANS("Add New CC Track..."));
         menu.addItem(2,foldedControllers.contains(key) ? "Show CC Tracks" : "Hide CC Tracks",!part->second->info.controllers.empty());
         menu.addSeparator();
-        menu.addItem(3,"Properties",bool(editor.requestProperties));
+        menu.addItem(3,TRANS("Properties"),bool(editor.requestProperties));
         menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this)
             .withTargetScreenArea({position.x,position.y,1,1}),
             [safe = juce::Component::SafePointer<VerticalCanvas>(this),key](int action) {
@@ -1822,8 +1822,8 @@ private:
         }
         g.setColour(juce::Colours::black);
         g.setFont(juce::FontOptions(11.f));
-        const auto name = part->second->instrument.getButtonText();
-        g.drawText(name.isEmpty() ? "No Instrument" : name,area.reduced(3,0),juce::Justification::centredLeft);
+        const auto name = part->second->controls.instrument.getButtonText();
+        g.drawText(name.isEmpty() ? TRANS("No Instrument") : name,area.reduced(3,0),juce::Justification::centredLeft);
         desktop::drawControlIcon(g,"instrument-keyboard",actions.getCentreX() - 6,actions.getCentreY() - 6);
     }
 
@@ -1851,7 +1851,7 @@ private:
                 if (event.x >= area.getRight() - 19) tooltip = "Band actions";
                 else if (const auto part = source.parts.find({columns[*i].track,*columns[*i].channel});
                          part != source.parts.end())
-                    tooltip = part->second->instrument.getTooltip();
+                    tooltip = part->second->controls.instrument.getTooltip();
             }
         }
         if (event.x < rulerWidth && inHeader)
@@ -1981,8 +1981,8 @@ private:
                 }
                 if (event.mods.isPopupMenu()) {
                     juce::PopupMenu options;
-                    options.addItem(1, "Music Time", true, showMusic);
-                    options.addItem(2, "Clock Time", true, showClock);
+                    options.addItem(1, TRANS("Music Time"), true, showMusic);
+                    options.addItem(2, TRANS("Clock Time"), true, showClock);
                     options.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(
                         {event.getScreenX(), event.getScreenY(), 1, 1}),
                         [safe = juce::Component::SafePointer<VerticalCanvas>(this)](int item) {

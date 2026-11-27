@@ -126,7 +126,7 @@ StylePlayerDialog::StylePlayerDialog(juce::Component& owner, bool recompose)
     ending.setExplicitFocusOrder(intro.getExplicitFocusOrder() + 1);
     ending.setBounds(choices);
     form_.addAndMakeVisible(ending);
-    variation.addItem("Auto", 1);
+    variation.addItem(TRANS("Auto"), 1);
     for (int i = 1; i <= 32; ++i)
         variation.addItem("Variation " + juce::String(i), i + 1);
 
@@ -239,9 +239,9 @@ void StylePlayerDialog::showWindowMenu() {
     constexpr int about = 2;
     juce::PopupMenu menu;
     menu.setLookAndFeel(&getLookAndFeel());
-    menu.addItem(close, "Close StylePlayer");
+    menu.addItem(close, TRANS("Close StylePlayer"));
     menu.addSeparator();
-    menu.addItem(about, "About StylePlayer...");
+    menu.addItem(about, TRANS("About StylePlayer..."));
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(anchor).withParentComponent(this),
         [safe, restoreFocus](int result) {
             if (!safe || !safe->isCurrentlyModal())

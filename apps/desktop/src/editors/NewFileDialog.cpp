@@ -35,7 +35,7 @@ public:
             label->setColour(juce::Label::textColourId, juce::Colours::black);
             label->setBorderSize({});
         }
-        types_.setTitle("File Types");
+        types_.setTitle(TRANS("File Types"));
         types_.setRowHeight(12);
         types_.setOutlineThickness(1);
         types_.setMultipleSelectionEnabled(true);
@@ -44,7 +44,7 @@ public:
         types_.addKeyListener(this);
         types_.selectRow(0);
 
-        name_.setTitle("Name");
+        name_.setTitle(TRANS("Name"));
         name_.setFont(juce::FontOptions(11.0f));
         name_.setIndents(3, 2);
         name_.setExplicitFocusOrder(2);
@@ -106,7 +106,7 @@ private:
 
     int getNumRows() override { return static_cast<int>(std::size(fileTypes))-firstType_; }
     void selectedRowsChanged(int) override { types_.repaint(); ok_.setEnabled(canAccept()); }
-    juce::String getNameForRow(int row) override { return fileTypes[firstType_+row].name; }
+    juce::String getNameForRow(int row) override { return TRANS(fileTypes[firstType_+row].name); }
     void paintListBoxItem(int row, juce::Graphics& g, int width, int height, bool selected) override {
         if (selected) g.fillAll(juce::Colour(0xff0066b8));
         g.setColour(selected ? juce::Colours::white : juce::Colours::black);
@@ -122,17 +122,17 @@ private:
     }
 
     const int firstType_;
-    juce::Label typesLabel_{"", "File Types:"}, nameLabel_{"", "Name:"};
+    juce::Label typesLabel_{"", TRANS("File Types:")}, nameLabel_{"", TRANS("Name:")};
     ProducerInsetTextEditor name_;
-    ProducerCheckBox defaultNames_{"Use Default Names"};
-    ProducerDialogButton ok_{"OK"}, cancel_{"Cancel"};
+    ProducerCheckBox defaultNames_{TRANS("Use Default Names")};
+    ProducerDialogButton ok_{"OK"}, cancel_{TRANS("Cancel")};
     ProducerChoiceList types_{"File Types", this};
 };
 
 class NewFileWindow final : public juce::DialogWindow {
 public:
     NewFileWindow(juce::Component& owner,bool includeProject)
-        : DialogWindow("Create New File(s)", juce::Colour(0xffefefef), false, false),form(includeProject) {
+        : DialogWindow(TRANS("Create New File(s)"), juce::Colour(0xffefefef), false, false),form(includeProject) {
         setAssociatedComponent(&owner);
         setLookAndFeel(&owner.getLookAndFeel());
         setUsingNativeTitleBar(true);

@@ -15,7 +15,7 @@ public:
         unsigned measures;
         bool embedded;
     };
-    PatternRoll();
+    explicit PatternRoll(bool classicPitchRail = false);
     ~PatternRoll() override;
     void showPart(const producer::formats::directmusic::StylePart*,unsigned subChordLevel,std::uint32_t visibleVariations,
                   producer::formats::directmusic::StyleNoteColours colours={},bool keepView=false,
@@ -32,6 +32,8 @@ public:
     void zoomPitch(bool in);
     void setGridSnap(bool enabled);
     static constexpr int stylePianoWidth=82;
+    static constexpr int timelinePitchRailWidth=16;
+    static constexpr int minimumPitchRowHeight=7;
     void setStylePatternEditing(bool enabled);
     void setStylePlaybackPosition(std::optional<producer::music::Tick>);
     bool canInsertAtPatternCursor() const;
@@ -53,6 +55,7 @@ public:
     std::function<std::optional<producer::music::Tick>()> insertionMarker;
     std::function<void(juce::Point<int>)> showTimelineMenu;
     std::function<void(const std::string&)> failure;
+    std::function<juce::String(int)> pianoKeyLabel;
 
     void resized() override;
     void paint(juce::Graphics&) override;
@@ -74,12 +77,13 @@ private:
     unsigned level_=0;
     std::uint32_t mask_=UINT32_MAX;
     producer::formats::directmusic::StyleNoteColours noteColours_;
-    juce::ScrollBar horizontal_{false},vertical_{true};
+    juce::ScrollBar horizontal_{false};
+    std::unique_ptr<juce::ScrollBar> vertical_;
+    const int pitchRailWidth_;
     ProducerZoomButton pitchIn_{true},pitchOut_{false};
     Tick left_=0;
     std::optional<Tick> timelineEnd_;
     Tick patternLength_=0;
-    juce::String instrumentName_;
     double zoom_=1;
     int timelineGutter_=0;
     bool gridSnap_=false,stylePatternEditing_=false;

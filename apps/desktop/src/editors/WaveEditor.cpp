@@ -642,18 +642,18 @@ void WaveEditor::showLoopTools(juce::Component& target,std::optional<juce::Point
     juce::PopupMenu menu;
     static ProducerMenuLook look{313,ProducerMenuLook::Scope::popupAndSubmenus};
     menu.setLookAndFeel(&look);
-    menu.addItem(1,"Snap To Zero",true,snapToZero_);
+    menu.addItem(1,TRANS("Snap To Zero"),true,snapToZero_);
     menu.addSeparator();
     if(commands_)menu.addCommandItem(commands_,editSelectAll);
-    menu.addItem(2,"Set Loop From Selection",hasRange);
-    menu.addItem(3,"Find Best Loop End From Selection",hasCandidate);
+    menu.addItem(2,TRANS("Set Loop From Selection"),hasRange);
+    menu.addItem(3,TRANS("Find Best Loop End From Selection"),hasCandidate);
     menu.addSeparator();
     if(commands_){menu.addCommandItem(commands_,editCut);menu.addCommandItem(commands_,editCopy);}
-    menu.addItem(4,"Clone Loop",sample_.loopLength!=0);
+    menu.addItem(4,TRANS("Clone Loop"),sample_.loopLength!=0);
     if(commands_){menu.addCommandItem(commands_,editPaste);menu.addCommandItem(commands_,editDelete);}
-    menu.addItem(5,"Clear Sample Loop",sample_.loopLength!=0);
+    menu.addItem(5,TRANS("Clear Sample Loop"),sample_.loopLength!=0);
     menu.addSeparator();
-    juce::PopupMenu::Item properties("Properties");
+    juce::PopupMenu::Item properties(TRANS("Properties"));
     properties.itemID=7;
     properties.isEnabled=bool(showProperties);
     properties.shortcutKeyDescription="F11";
@@ -965,13 +965,16 @@ WaveTrackEditor::WaveTrackEditor(std::shared_ptr<producer::project::Document> so
     items_.onChange=[this]{if(!updating_){selected_=static_cast<std::size_t>(std::max(0,items_.getSelectedId()-1));configure();}};
     addAndMakeVisible(tabs_);
     static WavePropertiesTabLook tabLook;
-    if(propertiesOnly_)tabs_.setLookAndFeel(&tabLook);
+    if(propertiesOnly_){
+        tabs_.setLookAndFeel(&tabLook);
+        tabs_.setColour(juce::TabbedComponent::backgroundColourId, juce::Colours::transparentBlack);
+    }
     tabs_.setTabBarDepth(propertiesOnly_?23:26);
     const auto panelColour=juce::Colour(propertiesOnly_?0xffededed:0xffd4d0c8);
-    tabs_.addTab("Wave",panelColour,&wavePage_,false);
-    tabs_.addTab("Loop",panelColour,&loopPage_,false);
-    tabs_.addTab("Performance",panelColour,&performancePage_,false);
-    tabs_.addTab("Variations",panelColour,&variationsPage_,false);
+    tabs_.addTab(TRANS("Wave"),panelColour,&wavePage_,false);
+    tabs_.addTab(TRANS("Loop"),panelColour,&loopPage_,false);
+    tabs_.addTab(TRANS("Performance"),panelColour,&performancePage_,false);
+    tabs_.addTab(TRANS("Variations"),panelColour,&variationsPage_,false);
     const std::array names{"Start","End","Length","Offset By","Start","End (inclusive)","Length",
         propertiesOnly_?"Attenuation (dB)":"Attenuation (0.01 dB)",
         propertiesOnly_?"Fine Tune (semitones)":"Fine Tune (cents)",
@@ -1943,7 +1946,9 @@ void WaveTrackEditor::change(bool remove){
     }catch(const std::exception& e){configure();if(failure)failure(e.what());}
 }
 
-void WaveTrackEditor::paint(juce::Graphics& g){g.fillAll(juce::Colour(propertiesOnly_?0xffededed:0xffc0c0c0));}
+void WaveTrackEditor::paint(juce::Graphics& g){
+    g.fillAll(propertiesOnly_ ? ProducerPropertyTabLook::windowColour() : juce::Colour(0xffc0c0c0));
+}
 void WaveTrackEditor::resized(){
     const auto w=getWidth();
     parts_.setBounds(6,4,std::max(90,w-250),24);
@@ -2121,12 +2126,13 @@ WaveTrackProperties::WaveTrackProperties(std::shared_ptr<producer::project::Docu
     static WavePropertiesSliderLook sliderLook;
     addAndMakeVisible(tabs_);
     tabs_.setLookAndFeel(&tabLook);
+    tabs_.setColour(juce::TabbedComponent::backgroundColourId, juce::Colours::transparentBlack);
     tabs_.setTabBarDepth(23);
     const auto surface=juce::Colour(0xffededed);
-    tabs_.addTab("Track Group Assignment",surface,&groupPage_,false);
-    tabs_.addTab("Flags",surface,&flagsPage_,false);
-    tabs_.addTab("Wave Track",surface,&trackPage_,false);
-    tabs_.addTab("Wave Part",surface,&partPage_,false);
+    tabs_.addTab(TRANS("Track Group Assignment"),surface,&groupPage_,false);
+    tabs_.addTab(TRANS("Flags"),surface,&flagsPage_,false);
+    tabs_.addTab(TRANS("Wave Track"),surface,&trackPage_,false);
+    tabs_.addTab(TRANS("Wave Part"),surface,&partPage_,false);
     tabs_.setCurrentTabIndex(3);
 
     const auto label=[](juce::Component& page,juce::Label& item,const char* title){
@@ -2212,11 +2218,11 @@ WaveTrackProperties::WaveTrackProperties(std::shared_ptr<producer::project::Docu
     channelUp_.onClick=[setChannel]{setChannel(1);};
     channelDown_.onClick=[setChannel]{setChannel(-1);};
     play_.setTitle("Wave Part Play order");
-    play_.addItem("in random order",2);
-    play_.addItem("in order from first",1);
-    play_.addItem("in order from random",3);
-    play_.addItem("with no repeats",4);
-    play_.addItem("by shuffling",5);
+    play_.addItem(TRANS("in random order"),2);
+    play_.addItem(TRANS("in order from first"),1);
+    play_.addItem(TRANS("in order from random"),3);
+    play_.addItem(TRANS("with no repeats"),4);
+    play_.addItem(TRANS("by shuffling"),5);
     play_.onChange=[this,editPart]{
         if(const auto value=play_.getSelectedId();value>=1&&value<=5)
             editPart("Wave Part Play Order",[&](auto& part){part.variation.mode=static_cast<std::uint32_t>(value-1);});
@@ -2333,7 +2339,7 @@ void WaveTrackProperties::refreshDocument(){
     while(usedLocks.contains(unused))++unused;
     if(unused<=255)usedLocks.insert(unused);
     lock_.clear(juce::dontSendNotification);
-    lock_.addItem("<None>",1);
+    lock_.addItem(TRANS("<None>"),1);
     for(const auto id:usedLocks)lock_.addItem(juce::String(id)+(id==unused?" - create":""),static_cast<int>(id)+1);
     lock_.setSelectedId(part->variation.lock<=255?static_cast<int>(part->variation.lock)+1:0,juce::dontSendNotification);
     if(part->variation.lock>255)lock_.setText(juce::String(static_cast<juce::int64>(part->variation.lock)),juce::dontSendNotification);
@@ -2353,7 +2359,7 @@ void WaveTrackProperties::refreshDocument(){
         playback_[i].setToggleState((flags&playbackBits[i])!=0,juce::dontSendNotification);
 }
 
-void WaveTrackProperties::paint(juce::Graphics& g){g.fillAll(juce::Colour(0xffededed));}
+void WaveTrackProperties::paint(juce::Graphics& g){g.fillAll(ProducerPropertyTabLook::windowColour());}
 
 void WaveTrackProperties::resized(){
     tabs_.setBounds(getLocalBounds().reduced(6,4));

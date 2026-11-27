@@ -117,7 +117,7 @@ set_tests_properties(segment_ref style_track style_assignment repeated_style seg
 target_link_libraries(producer_midi_file_tests PRIVATE producer_project producer_engine producer_warnings)
 add_test(NAME midi_performance_capture COMMAND producer_midi_file_tests midi_performance_capture)
 set_tests_properties(midi_performance_capture PROPERTIES LABELS "audio-offline")
-foreach(case IN ITEMS smf_codec smf_malformed smf_native smf_export)
+foreach(case IN ITEMS smf_codec smf_malformed smf_native smf_patch_order smf_export)
   add_test(NAME ${case} COMMAND producer_midi_file_tests ${case})
 endforeach()
 if(PRODUCER_BUILD_DESKTOP)

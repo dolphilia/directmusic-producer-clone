@@ -61,6 +61,67 @@ void native(){
     auto dense=source();dense.division=32767;dense.tracks[0].events={{2,0x80,0,{60,0}}};dense.tracks[0].end=3;dense.tracks[1].events={{1,0x90,0,{60,100}}};dense.tracks[1].end=3;
     const auto shortNote=dm::inspectSegment(f::importMidi(smf::encode(dense),"Short").segment);check(shortNote.notes.size()==1&&shortNote.notes[0].note.duration==1,"Quantisation reordered cross-track note ownership");
 }
+void patchOrder(){
+    for(const music::Tick nextBankTick:{0,1}){
+        smf::File file;
+        file.format=0;
+        file.division=768;
+        file.tracks.push_back({{
+            {0,0xb0,0,{0,1}},
+            {0,0xb0,0,{32,2}},
+            {0,0xc0,0,{41}},
+            {nextBankTick,0xb0,0,{0,3}},
+            {nextBankTick,0xb0,0,{32,4}},
+            {2,0x90,0,{60,100}},
+            {386,0x80,0,{60,23}},
+            {387,0xc0,0,{42}},
+            {387,0x90,0,{62,100}},
+            {771,0x80,0,{62,23}},
+        },772});
+        const auto imported=f::importMidi(smf::encode(file),"Pending Bank");
+        auto saved=f::Chunk::parse(imported.segment.encode());
+        const auto exported=smf::decode(f::exportMidi(saved).bytes);
+        check(allChannel(exported)==allChannel(file),"Bank Select crossed a Program Change during SMF export");
+
+        const auto view=dm::inspectSegment(saved);
+        check(view.curves.size()==4,"Imported Bank Selects must remain editable CC events");
+        const auto& nextBank=view.curves[2];
+        auto edited=nextBank.curve;
+        edited.start=edited.end=edited.reset=5;
+        dm::changeCurve(saved,nextBank.track,nextBank.index,edited);
+        file.tracks[0].events[3].data[1]=5;
+        const auto editedExport=smf::decode(f::exportMidi(saved).bytes);
+        check(allChannel(editedExport)==allChannel(file),"Editing Bank Select lost its order");
+    }
+
+    smf::File ports;
+    ports.format=0;
+    ports.division=768;
+    ports.tracks.push_back({{
+        {0,0xff,0x21,{2}},
+        {0,0xb4,0,{0,1}},
+        {0,0xc4,0,{41}},
+        {0,0xff,0x21,{5}},
+        {0,0xb4,0,{0,6}},
+        {0,0xc4,0,{54}},
+        {0,0xff,0x21,{2}},
+        {0,0xb4,0,{0,3}},
+        {0,0xc4,0,{42}},
+        {0,0xb4,0,{0,9}},
+    },1});
+    const auto routed=[](const smf::Track& track){
+        std::vector<std::pair<unsigned,smf::Event>> result;
+        unsigned port=0;
+        for(const auto& event:track.events){
+            if(event.status==0xff&&event.meta==0x21)port=event.data.at(0);
+            if(event.status<0xf0)result.emplace_back(port,event);
+        }
+        return result;
+    };
+    const auto imported=f::importMidi(smf::encode(ports),"Multi-port patch order");
+    const auto exported=smf::decode(f::exportMidi(imported.segment).bytes);
+    check(routed(exported.tracks.back())==routed(ports.tracks.front()),"Repeated patch changes lost their order or MIDI port");
+}
 void exportNative(){
     auto root=dm::newSegment("Export");auto& band=dm::bandAt(root,{3,0});auto instrument=dm::inspectBand(band).instruments[0];instrument.flags|=3;dm::changeBandInstrument(band,0,instrument);dm::setSegmentSettings(root,{3072,0,0,0,1});dm::insertNote(root,2,{0,768,32,60,100});dm::insertNote(root,2,{768,384,0,64,90});music::Curve ramp;ramp.duration=768;ramp.start=127;ramp.end=0;ramp.flags=1;ramp.resetDuration=768;ramp.reset=100;dm::insertCurve(root,2,ramp);
     auto exported=f::exportMidi(root);const auto file=smf::decode(exported.bytes);check(file.tracks.size()==3&&exported.notes==2&&!exported.notices.empty(),"Native MIDI export missing Band, notes or notices");
@@ -444,7 +505,7 @@ void juceInterop(){
 }
 #endif
 }
-int main(int argc,char** argv){try{check(argc==2,"Expected test case");const std::string name=argv[1];if(name=="smf_codec")codec();else if(name=="smf_malformed")malformed();else if(name=="smf_native")native();else if(name=="smf_export")exportNative();else if(name=="midi_performance_capture")performanceCapture();
+int main(int argc,char** argv){try{check(argc==2,"Expected test case");const std::string name=argv[1];if(name=="smf_codec")codec();else if(name=="smf_malformed")malformed();else if(name=="smf_native")native();else if(name=="smf_patch_order")patchOrder();else if(name=="smf_export")exportNative();else if(name=="midi_performance_capture")performanceCapture();
 #ifdef PRODUCER_TEST_JUCE_MIDI
 else if(name=="smf_juce")juceInterop();
 #endif

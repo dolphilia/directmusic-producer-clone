@@ -4,6 +4,7 @@
 #include <cmath>
 #include <deque>
 #include <map>
+#include <optional>
 #include <set>
 #include <tuple>
 #include <stdexcept>
@@ -18,20 +19,43 @@ Chunk& required(Chunk& c,const char* id,const char* type=""){auto* p=c.find(id,t
 const Chunk& required(const Chunk& c,const char* id,const char* type=""){const auto* p=c.find(id,type);if(!p)fail("required native chunk missing");return *p;}
 Bytes joined(const std::vector<Chunk>& chunks){Bytes value;for(const auto& c:chunks){const auto bytes=c.encode();if(bytes.size()>maxRiffBytes-value.size())fail("native data capacity exceeded");value.insert(value.end(),bytes.begin(),bytes.end());}return value;}
 struct NativeRecord {Tick time;std::size_t order;Bytes bytes;};
+constexpr std::size_t sequenceRecordSize=28,curveRecordSize=32;
+constexpr std::size_t eventOrderOffset=20,curveOrderOffset=curveRecordSize,orderFieldSize=8;
+constexpr std::uint32_t patchOrderTag=0x314f506d; // mPO1
+bool isBankSelect(unsigned status,unsigned controller){return status==0xb0&&(controller==0||controller==32);}
+void writePatchOrder(Bytes& bytes,std::size_t offset,std::uint32_t order){
+    put32(bytes,offset,patchOrderTag);
+    put32(bytes,offset+4,order);
+}
+std::optional<std::uint32_t> readPatchOrder(ByteView record,std::size_t offset){
+    if(record.size()<offset+orderFieldSize||read32(record,offset)!=patchOrderTag)return {};
+    return read32(record,offset+4);
+}
 Bytes record(Tick time,std::uint32_t channel,unsigned status,unsigned a,unsigned b,Tick duration=0,unsigned release=0){
-    if(time<0||time>INT32_MAX||duration<0||duration>INT32_MAX)fail("time exceeds native Segment capacity");Bytes bytes(28);put32(bytes,0,static_cast<std::uint32_t>(time));put32(bytes,4,static_cast<std::uint32_t>(duration));put32(bytes,8,channel);bytes[14]=static_cast<std::uint8_t>(status);bytes[15]=static_cast<std::uint8_t>(a);bytes[16]=static_cast<std::uint8_t>(b);
+    if(time<0||time>INT32_MAX||duration<0||duration>INT32_MAX)fail("time exceeds native Segment capacity");Bytes bytes(sequenceRecordSize);put32(bytes,0,static_cast<std::uint32_t>(time));put32(bytes,4,static_cast<std::uint32_t>(duration));put32(bytes,8,channel);bytes[14]=static_cast<std::uint8_t>(status);bytes[15]=static_cast<std::uint8_t>(a);bytes[16]=static_cast<std::uint8_t>(b);
     if(status==0x90&&b){bytes[20]='m';bytes[21]='N';bytes[22]='1';bytes[23]=' ';bytes[24]=static_cast<std::uint8_t>(release);}return bytes;
 }
-Bytes curveRecord(const music::Curve& c){Bytes b(32);put32(b,0,static_cast<std::uint32_t>(c.time));put32(b,12,c.channel);const auto bias=c.controller.type==3?8192:0;put16(b,18,static_cast<std::uint16_t>(c.start+bias));put16(b,20,static_cast<std::uint16_t>(c.end+bias));put16(b,22,static_cast<std::uint16_t>(c.reset+bias));b[24]=c.controller.type;b[25]=1;b[26]=c.controller.data;return b;}
+Bytes curveRecord(const music::Curve& c,std::size_t stride){Bytes b(stride);put32(b,0,static_cast<std::uint32_t>(c.time));put32(b,12,c.channel);const auto bias=c.controller.type==3?8192:0;put16(b,18,static_cast<std::uint16_t>(c.start+bias));put16(b,20,static_cast<std::uint16_t>(c.end+bias));put16(b,22,static_cast<std::uint16_t>(c.reset+bias));b[24]=c.controller.type;b[25]=1;b[26]=c.controller.data;return b;}
 smf::Event channelEvent(Tick time,unsigned status,std::uint32_t channel,unsigned a,unsigned b=0){if(time<0)fail("negative pickup time must be shifted before MIDI export");if(channel>4095)fail("PChannel exceeds the SMF port/channel range");smf::Event e{time,static_cast<std::uint8_t>(status|(channel%16)),0,{static_cast<std::uint8_t>(a)}};if(status!=0xc0&&status!=0xd0)e.data.push_back(static_cast<std::uint8_t>(b));return e;}
-int priority(const smf::Event& e){if(e.status==0xff)return 0;const auto type=e.status>>4;if(type==0xb&&(e.data[0]==0||e.data[0]==32))return 1;if(type==0xc)return 2;if(type==8||(type==9&&!e.data[1]))return 4;return type==9?5:3;}
+constexpr int programPriority=2;
+int priority(const smf::Event& e){if(e.status==0xff)return 0;const auto type=e.status>>4;if(type==0xb&&isBankSelect(0xb0,e.data[0]))return 1;if(type==0xc)return programPriority;if(type==8||(type==9&&!e.data[1]))return 4;return type==9?5:3;}
 void sortEvents(smf::Track& track){std::stable_sort(track.events.begin(),track.events.end(),[](const auto& a,const auto& b){return a.time!=b.time?a.time<b.time:priority(a)<priority(b);});if(!track.events.empty())track.end=std::max(track.end,track.events.back().time);}
 // A staged channel event retains its port until the final track is ordered.
-struct Routed {smf::Event event;std::uint32_t channel;};
+struct Routed {smf::Event event;std::uint32_t channel;std::optional<std::uint32_t> patchOrder={};};
 smf::Track routedTrack(smf::Track extras,std::vector<Routed> events){
-    struct Item {smf::Event event;int port=-1;};std::vector<Item> all;all.reserve(extras.events.size()+events.size());
-    for(auto& e:extras.events)all.push_back({std::move(e),-1});for(auto& e:events)all.push_back({std::move(e.event),static_cast<int>(e.channel/16)});
-    std::stable_sort(all.begin(),all.end(),[](const auto& a,const auto& b){return a.event.time!=b.event.time?a.event.time<b.event.time:priority(a.event)<priority(b.event);});
+    struct Item {smf::Event event;int port;std::optional<std::uint32_t> patchOrder;};
+    std::vector<Item> all;all.reserve(extras.events.size()+events.size());
+    for(auto& e:extras.events)all.push_back({std::move(e),-1,{}});
+    for(auto& e:events)all.push_back({std::move(e.event),static_cast<int>(e.channel/16),e.patchOrder});
+    // Imported Bank Selects and Program Changes share one ordering even though
+    // the Segment stores them in separate controller and sequence records.
+    const auto key=[](const Item& item){
+        return std::pair{item.patchOrder?programPriority:priority(item.event),
+            item.patchOrder.value_or(UINT32_MAX)};
+    };
+    std::stable_sort(all.begin(),all.end(),[&](const auto& a,const auto& b){
+        return a.event.time!=b.event.time?a.event.time<b.event.time:key(a)<key(b);
+    });
     smf::Track result;result.end=extras.end;unsigned port=0;
     for(auto& item:all){if(item.port>=0&&port!=static_cast<unsigned>(item.port)){port=static_cast<unsigned>(item.port);result.events.push_back({item.event.time,0xff,0x21,{static_cast<std::uint8_t>(port)}});}
         if(item.event.status==0xff&&item.event.meta==0x21&&item.event.data.size()==1)port=item.event.data[0];result.events.push_back(std::move(item.event));}
@@ -43,7 +67,9 @@ MidiImport importMidi(ByteView bytes,const std::string& name){
     MidiImport result;result.sourceTracks=static_cast<unsigned>(input.tracks.size());
     if(!input.headerExtension.empty()||!input.extraChunks.empty())notice(result.notices,"MIDI header extensions and unknown file chunks are retained with the Segment.");
     struct Input {smf::Event event;std::size_t track,order;std::uint32_t channel;Tick rawTime;};std::vector<Input> events;
-    std::vector<smf::Track> retained(input.tracks.size());std::vector<std::vector<NativeRecord>> records(input.tracks.size());std::vector<std::vector<music::Curve>> curves(input.tracks.size());
+    struct ImportedCurve {music::Curve curve;std::optional<std::uint32_t> patchOrder;};
+    std::vector<smf::Track> retained(input.tracks.size());std::vector<std::vector<NativeRecord>> records(input.tracks.size());
+    std::vector<std::vector<ImportedCurve>> curves(input.tracks.size());
     std::vector<bool> hasChannel(input.tracks.size());Tick length=1;unsigned rounded=0;
     const auto clocks=[&](Tick tick){const auto value=smf::rescale(tick,input.division,768);if(value>INT32_MAX)fail("file exceeds the native 32-bit Segment timeline");if((tick%input.division)*768%input.division)++rounded;return value;};
     for(std::size_t t=0;t<input.tracks.size();++t){unsigned port=0;retained[t].end=clocks(input.tracks[t].end);length=std::max(length,retained[t].end);
@@ -69,13 +95,22 @@ MidiImport importMidi(ByteView bytes,const std::string& name){
         if(type==9&&b){pending[key].push_back({e.time,b,in.track,in.order});continue;}
         if(type==8||type==9){auto& starts=pending[key];if(!starts.empty()){const auto start=starts.front();starts.pop_front();finish(key,start,e.time,type==8?b:0);}else records[in.track].push_back({e.time,in.order,record(e.time,in.channel,0x80,a,b)});continue;}
         if(type==0xa){records[in.track].push_back({e.time,in.order,record(e.time,in.channel,0xa0,a,b)});++result.controllers;notice(result.notices,"Key-specific pressure is retained as a MIDI event; the internal synth does not apply pressure yet.");continue;}
-        if(type==0xc){records[in.track].push_back({e.time,in.order,record(e.time,in.channel,0xc0,a,0)});notice(result.notices,"Program changes select SoundFont or assigned DLS patches and are retained for MIDI output and export.");continue;}
+        if(type==0xc){
+            auto bytes=record(e.time,in.channel,0xc0,a,0);
+            writePatchOrder(bytes,eventOrderOffset,static_cast<std::uint32_t>(in.order));
+            records[in.track].push_back({e.time,in.order,std::move(bytes)});
+            notice(result.notices,"Program changes select SoundFont or assigned DLS patches and are retained for MIDI output and export.");
+            continue;
+        }
         music::Curve curve;curve.time=e.time;curve.duration=0;curve.shape=1;curve.channel=in.channel;
         if(type==0xb){curve.controller={4,a,0};curve.start=b;}
         else if(type==0xe){curve.controller={3,0,0};curve.start=static_cast<std::int16_t>(a+(b<<7)-8192);}
         else if(type==0xd){curve.controller={5,0,0};curve.start=a;}
         else fail("unsupported channel status");
-        curve.end=curve.reset=curve.start;curves[in.track].push_back(curve);++result.controllers;
+        curve.end=curve.reset=curve.start;
+        const auto patchOrder=isBankSelect(e.status&0xf0,a)?std::optional(static_cast<std::uint32_t>(in.order)):std::nullopt;
+        curves[in.track].push_back({curve,patchOrder});
+        ++result.controllers;
         if(type!=0xe&&(type!=0xb||(a!=0&&a!=7&&a!=10&&a!=11&&a!=32&&a!=64&&a!=120&&a!=121&&a!=123)))notice(result.notices,"The internal synth handles bank select, volume, pan, expression, sustain, pitch bend and reset controls. Other controls are retained for MIDI export.");
         if(type==0xb&&(a==120||a==123))for(auto& [k,q]:pending)if(k.first==in.channel)while(!q.empty()){const auto start=q.front();q.pop_front();finish(k,start,e.time,0);}
     }
@@ -87,7 +122,16 @@ MidiImport importMidi(ByteView bytes,const std::string& name){
     std::vector<std::size_t> order;for(bool sounding:{true,false})for(std::size_t i=0;i<input.tracks.size();++i)if(hasChannel[i]==sounding&&(hasChannel[i]||!retained[i].events.empty()))order.push_back(i);
     if(order.empty())order.push_back(0);
     for(const auto source:order){const auto target=dm::addTrack(result.segment,dm::TrackType::sequence);auto& track=required(result.segment,"LIST","trkl").children[target];
-        auto& list=records[source];std::stable_sort(list.begin(),list.end(),[](const auto& a,const auto& b){return std::tie(a.time,a.order)<std::tie(b.time,b.order);});Bytes notes(4);put32(notes,0,28);for(const auto& r:list)notes.insert(notes.end(),r.bytes.begin(),r.bytes.end());Bytes controls(4);put32(controls,0,32);for(const auto& c:curves[source]){const auto r=curveRecord(c);controls.insert(controls.end(),r.begin(),r.end());}
+        auto& list=records[source];std::stable_sort(list.begin(),list.end(),[](const auto& a,const auto& b){return std::tie(a.time,a.order)<std::tie(b.time,b.order);});
+        Bytes notes(4);put32(notes,0,sequenceRecordSize);
+        for(const auto& r:list)notes.insert(notes.end(),r.bytes.begin(),r.bytes.end());
+        const auto curveStride=curveRecordSize+(std::ranges::any_of(curves[source],[](const auto& c){return c.patchOrder.has_value();})?orderFieldSize:0);
+        Bytes controls(4);put32(controls,0,static_cast<std::uint32_t>(curveStride));
+        for(const auto& c:curves[source]){
+            auto bytes=curveRecord(c.curve,curveStride);
+            if(c.patchOrder)writePatchOrder(bytes,curveOrderOffset,*c.patchOrder);
+            controls.insert(controls.end(),bytes.begin(),bytes.end());
+        }
         required(track,"seqt").data=joined({leaf("evtl",std::move(notes)),leaf("curl",std::move(controls))});
         smf::File extra;extra.format=0;extra.division=768;extra.tracks={retained[source]};track.children.push_back(leaf("smfx",smf::encode(extra)));
     }
@@ -137,16 +181,32 @@ MidiExport exportMidi(const Chunk& root){
         if(t.classId!=0xd2ac2886){notice(result.notices,"Audio, generated music and other non-MIDI tracks are not included in this MIDI export.");continue;}
         const auto& track=nativeTracks[t.index];smf::Track retained;retained.end=view.length;
         if(const auto* extra=track.find("smfx")){const auto saved=smf::decode(extra->data);if(saved.tracks.size()!=1||saved.division!=768)fail("invalid retained MIDI events");retained=saved.tracks.front();retained.end=std::max(retained.end,view.length);result.retainedEvents+=static_cast<unsigned>(retained.events.size());}
-        std::vector<Routed> events;const auto add=[&](Tick at,std::uint32_t channel,unsigned status,unsigned a,unsigned b=0){if(++eventCount>2000000)fail("MIDI export event capacity exceeded");events.push_back({channelEvent(at,status,channel,a,b),channel});};
+        std::vector<Routed> events;
+        const auto add=[&](Tick at,std::uint32_t channel,unsigned status,unsigned a,unsigned b=0,
+                           std::optional<std::uint32_t> patchOrder={}){
+            if(++eventCount>2000000)fail("MIDI export event capacity exceeded");
+            events.push_back({channelEvent(at,status,channel,a,b),channel,patchOrder});
+        };
         const auto parts=container("LIST","seqt",Chunk::parseChunks(required(track,"seqt").data));const auto& data=required(parts,"evtl").data;const auto stride=read32(data,0);
         for(std::size_t at=4;at<data.size();at+=stride){const auto time=Tick(readSigned32(data,at))+readSigned16(data,at+12);const auto channel=read32(data,at+8);const auto status=data[at+14]&0xf0;const auto a=data[at+15],b=data[at+16];
-            if(status<0x80||status>0xe0)fail("Sequence contains a non-channel record that cannot be exported");const auto pitch=status==0x90&&b?transposePitch(channel,time,a):int(a);if(pitch<0||pitch>127){notice(result.notices,"Notes transposed outside the MIDI pitch range are omitted from MIDI export.");continue;}add(time,channel,status,static_cast<unsigned>(pitch),b);
+            if(status<0x80||status>0xe0)fail("Sequence contains a non-channel record that cannot be exported");const auto pitch=status==0x90&&b?transposePitch(channel,time,a):int(a);if(pitch<0||pitch>127){notice(result.notices,"Notes transposed outside the MIDI pitch range are omitted from MIDI export.");continue;}
+            const auto patchOrder=status==0xc0?readPatchOrder(ByteView(data).subspan(at,stride),eventOrderOffset):std::nullopt;
+            add(time,channel,status,static_cast<unsigned>(pitch),b,patchOrder);
             if(status==0xa0||status==0xb0||status==0xd0||status==0xe0)++result.controllers;
             if(status==0x90&&b){unsigned release=0;if(stride>=28&&data[at+20]=='m'&&data[at+21]=='N'&&data[at+22]=='1'&&data[at+23]==' ')release=data[at+24];add(time+readSigned32(data,at+4),channel,0x80,static_cast<unsigned>(pitch),release);++result.notes;}
         }
-        for(const auto& ref:view.curves)if(ref.track==t.index){if(!ref.supported)fail("unsupported controller curve must be resolved before MIDI export");const auto& c=ref.curve;const auto send=[&](Tick at,int value){const auto controller=c.controller;
+        const auto* curveChunk=parts.find("curl");
+        const auto curveStride=curveChunk?read32(curveChunk->data,0):0;
+        for(const auto& ref:view.curves)if(ref.track==t.index){
+            if(!ref.supported)fail("unsupported controller curve must be resolved before MIDI export");
+            const auto& c=ref.curve;
+            const auto controller=c.controller;
+            const auto patchOrder=controller.type==4&&isBankSelect(0xb0,controller.data)&&curveChunk
+                ?readPatchOrder(ByteView(curveChunk->data).subspan(4+ref.index*curveStride,curveStride),curveOrderOffset)
+                :std::nullopt;
+            const auto send=[&](Tick at,int value){
                 if(controller.type==3){const auto bend=value+8192;add(at,c.channel,0xe0,unsigned(bend&127),unsigned(bend>>7));}
-                else if(controller.type==4)add(at,c.channel,0xb0,controller.data,unsigned(value));
+                else if(controller.type==4)add(at,c.channel,0xb0,controller.data,unsigned(value),at==c.time?patchOrder:std::nullopt);
                 else if(controller.type==5)add(at,c.channel,0xd0,unsigned(value));
                 else if(controller.type==6)add(at,c.channel,0xa0,controller.data,unsigned(value));
                 else if(controller.type==7||controller.type==8){add(at,c.channel,0xb0,controller.type==7?101:99,controller.parameter>>8);add(at,c.channel,0xb0,controller.type==7?100:98,controller.parameter&127);add(at,c.channel,0xb0,6,unsigned(value>>7));add(at,c.channel,0xb0,38,unsigned(value&127));}

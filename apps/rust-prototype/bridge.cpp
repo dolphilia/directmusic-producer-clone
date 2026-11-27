@@ -14,6 +14,7 @@
 #include "plugin_project.h"
 #include <juce_audio_processors_headless/juce_audio_processors_headless.h>
 #include <juce_events/juce_events.h>
+#include <juce_gui_basics/juce_gui_basics.h>
 #include <producer/engine/audio_player.h>
 #include <producer/engine/midi_take.h>
 #include <producer/engine/output_status.h>
@@ -72,6 +73,25 @@ struct ScriptClipboard {
     std::optional<music::Tick> wholeRowLength;
     std::vector<dm::ScriptTrackEvent> events;
 };
+
+struct ScriptPaste {
+    ScriptClipboard clipboard;
+    uint64_t document, track;
+    uint64_t revision;
+    music::Tick beat;
+    std::vector<std::vector<size_t>> references;
+    size_t next = 0;
+    std::string chooserName;
+
+    const dm::ObjectDescriptor& source() const {
+        return *clipboard.events[references.at(next).front()].reference;
+    }
+
+    void assign(const std::optional<dm::ObjectDescriptor>& target) {
+        for (const auto index : references.at(next)) clipboard.events[index].reference = target;
+        ++next;
+    }
+};
 }
 
 struct ProducerPrototype {
@@ -83,6 +103,7 @@ struct ProducerPrototype {
         uint64_t document;
     };
     struct ScriptMessage {
+        uint64_t sequence;
         music::Tick time;
         uint64_t frame;
         std::string text;
@@ -107,6 +128,7 @@ struct ProducerPrototype {
     std::array<bool, engine::secondarySlotCapacity> secondaryStopping{};
     uint64_t nextTransitionToken = 1;
     std::map<uint64_t, std::shared_ptr<const engine::PrimaryQueueStatus>> primaryQueue;
+    std::map<uint64_t, std::optional<producer::formats::Chunk>> transitionAudioPaths;
     std::filesystem::path path;
     std::string name;
     std::string infoName, infoPath;
@@ -114,17 +136,20 @@ struct ProducerPrototype {
     std::vector<std::string> timedNames;
     std::vector<std::string> timedReferenceNames;
     std::vector<std::string> paramTargetNames;
+    std::array<std::string, 5> paramTrackPropertyText;
     std::vector<std::array<std::string, 3>> extensionLabels;
     std::vector<std::pair<std::string, std::string>> projectIssueLabels;
     std::vector<project::ScriptRoutine> scriptRoutines;
     std::vector<ScriptInstance> scriptInstances;
     desktop::ScriptTrackPlayback scriptPlayback;
     std::deque<ScriptMessage> scriptMessages;
+    uint64_t nextScriptMessage = 1;
     std::string error;
     std::optional<dm::SequenceClipboard> sequenceClipboard;
     std::optional<producer::formats::Chunk> pcmClipboard;
     std::optional<TriggerClipboard> triggerClipboard;
     std::optional<ScriptClipboard> scriptClipboard;
+    std::optional<ScriptPaste> scriptPaste;
     std::vector<std::size_t> pastedNotes;
     std::optional<EarlierLoopEnd> earlierLoopEnd;
     std::map<uint64_t, desktop::WaveVariationState> waveStates;
@@ -134,6 +159,9 @@ struct ProducerPrototype {
     std::map<std::pair<uint64_t, uint64_t>, desktop::StyleVariationState> styleVariations;
     std::string requestedJuceOutput;
     engine::PlaybackSettings performance;
+    std::optional<producer::formats::Chunk> standardAudioPath, playingAudioPath;
+    std::weak_ptr<project::Document> defaultAudioPathDocument;
+    bool noDefaultAudioPath = false;
     std::vector<engine::MidiDevice> midiDevices;
     std::string waitingMidiInput, waitingMidiOutput;
     std::vector<engine::OutputChannelStatus> channelMeters;
@@ -226,7 +254,13 @@ void replaceProject(ProducerPrototype& app, std::optional<project::Session> sess
     if (app.audio) app.audio->stop(true);
     app.plugins.reset();
     app.primaryQueue.clear();
+    app.transitionAudioPaths.clear();
+    app.standardAudioPath.reset();
+    app.playingAudioPath.reset();
+    app.defaultAudioPathDocument.reset();
+    app.noDefaultAudioPath = false;
     app.documents.clear();
+    app.scriptPaste.reset();
     app.earlierLoopEnd.reset();
     app.waveStates.clear();
     app.styleVariations.clear();
@@ -281,6 +315,21 @@ void storePlugins(ProducerPrototype& app) {
 bool outputReady(const ProducerPrototype& app, const engine::AudioStats& status) {
     return status.outputReady && (app.externalAudio || app.requestedJuceOutput.empty() ||
                                   status.device == app.requestedJuceOutput);
+}
+
+const producer::formats::Chunk* defaultAudioPath(const ProducerPrototype& app) {
+    if (const auto doc = app.defaultAudioPathDocument.lock()) return &doc->root();
+    return app.standardAudioPath ? &*app.standardAudioPath : nullptr;
+}
+
+const producer::formats::Chunk* activeAudioPath(const ProducerPrototype& app) {
+    if (app.audio && app.audio->primaryClockRunning())
+        return app.playingAudioPath ? &*app.playingAudioPath : nullptr;
+    return defaultAudioPath(app);
+}
+
+bool defaultAudioPathDisabled(const ProducerPrototype& app) {
+    return app.noDefaultAudioPath && app.defaultAudioPathDocument.expired();
 }
 
 bool sameOutputPath(const std::filesystem::path& first, const std::filesystem::path& second) {
@@ -339,23 +388,39 @@ std::optional<uint32_t> waveMask(uint8_t variation) {
     return variation ? std::optional{uint32_t{1} << (variation - 1)} : std::nullopt;
 }
 
+void refreshWaveAuditionVisibility(ProducerPrototype& app, uint64_t id, const project::Document& doc) {
+    if (app.waveVariation || !app.audio || !app.audio->playing() || !app.playingWaveSelection
+        || app.playingWaveDocument != id || !app.playingWaveSelection->auditionedPart)
+        return;
+    const auto parts = dm::inspectWaveParts(doc.root());
+    const auto part = std::ranges::find(parts, *app.playingWaveSelection->auditionedPart, &dm::WavePart::address);
+    if (part != parts.end())
+        app.audio->setWaveAuditionVisibility(part->view.visibleVariations.value_or(UINT32_MAX)
+                                             & part->settings.variations);
+}
+
 struct WaveStart {
     uint64_t id;
     desktop::WaveVariationState next;
     desktop::WaveVariations selection;
 };
 
-WaveStart prepareWaveStart(ProducerPrototype& app, const project::Document& doc, uint8_t choice) {
+WaveStart prepareWaveStart(ProducerPrototype& app, const project::Document& doc, uint8_t choice,
+                           std::optional<desktop::WavePartAudition> audition = std::nullopt) {
     const auto id = waveDocumentId(app, doc);
     const auto saved = app.waveStates.find(id);
     auto next = saved == app.waveStates.end() ? desktop::WaveVariationState{} : saved->second;
-    auto selection = next.advance(doc.root(), waveMask(choice));
+    auto selection = next.advance(doc.root(), waveMask(choice), audition);
     return {id, std::move(next), std::move(selection)};
 }
 
 desktop::WaveVariations waveForExport(ProducerPrototype& app, const project::Document& doc) {
     if (app.audio && app.audio->playing() && app.playingWaveSelection
-        && app.playingWaveDocument == waveDocumentId(app, doc)) return *app.playingWaveSelection;
+        && app.playingWaveDocument == waveDocumentId(app, doc)) {
+        if (const auto mask = waveMask(app.waveVariation))
+            return {*mask, app.playingWaveSelection->randomizationSeed};
+        return *app.playingWaveSelection;
+    }
     return prepareWaveStart(app, doc, app.waveVariation).selection;
 }
 
@@ -519,6 +584,41 @@ bool prototype_document_info(ProducerPrototype* state, size_t offset, PrototypeD
             app.infoName = entry.storedReference + " (Unavailable)";
             *output = {0, app.infoName.c_str(), "", false, false, false, false, static_cast<uint8_t>(dm::Kind::unknown)};
         }
+    });
+}
+
+bool prototype_audio_path_guid(ProducerPrototype* state, uint64_t id, uint8_t guid[16], bool* present) {
+    return perform(state, [&](auto& app) {
+        if (!guid || !present) throw std::runtime_error("An AudioPath GUID output is required");
+        const auto doc = documentFor(app, id);
+        if (doc->kind() != dm::Kind::audioPath) throw std::runtime_error("Choose an AudioPath document");
+        const auto identity = dm::objectIdentity(doc->root());
+        *present = identity.has_value();
+        if (identity) std::ranges::copy(*identity, guid);
+    });
+}
+
+bool prototype_select_default_audio_path(ProducerPrototype* state, uint8_t preset, uint64_t id) {
+    return perform(state, [&](auto& app) {
+        if (id) {
+            const auto doc = documentFor(app, id);
+            if (doc->kind() != dm::Kind::audioPath) throw std::runtime_error("Choose an AudioPath document");
+            std::vector<std::string> notices;
+            (void)desktop::prepareAudioPath(doc->root(), notices);
+            app.defaultAudioPathDocument = doc;
+            return;
+        }
+        std::optional<producer::formats::Chunk> path;
+        switch (preset) {
+            case 1: case 4: break;
+            case 2: path = dm::standardAudioPath(dm::StandardAudioPath::dry3d, "Standard 3D (Dry)"); break;
+            case 3: path = dm::standardAudioPath(dm::StandardAudioPath::mono, "Standard Mono"); break;
+            case 5: path = dm::standardAudioPath(dm::StandardAudioPath::stereoReverb, "Standard Stereo & Reverb"); break;
+            default: throw std::runtime_error("Unknown default AudioPath preset");
+        }
+        app.standardAudioPath = std::move(path);
+        app.defaultAudioPathDocument.reset();
+        app.noDefaultAudioPath = preset == 1;
     });
 }
 
@@ -732,6 +832,7 @@ bool prototype_document_undo(ProducerPrototype* state, uint64_t id, bool redo) {
     return perform(state, [&](auto& app) {
         auto doc = documentFor(app, id);
         if (!(redo ? doc->redo() : doc->undo())) throw std::runtime_error(redo ? "Nothing to redo" : "Nothing to undo");
+        refreshWaveAuditionVisibility(app, id, *doc);
     });
 }
 
@@ -999,6 +1100,36 @@ bool prototype_wave_parts(ProducerPrototype* state, uint64_t id, PrototypeWavePa
         for (const auto& row : rows)
             *output++ = {{row.address.track, row.address.part}, row.settings.pchannel,
                          row.settings.variations, row.layers, row.clockTime};
+    });
+}
+
+bool prototype_wave_part_views(ProducerPrototype* state, uint64_t id, PrototypeWavePartView* output,
+                               size_t capacity, size_t* total) {
+    return perform(state, [&](auto& app) {
+        if (!total) throw std::runtime_error("A Wave part count is required");
+        const auto rows = dm::inspectWaveParts(documentFor(app, id)->root());
+        *total = rows.size();
+        if (!output) return;
+        if (capacity < rows.size()) throw std::runtime_error("The Wave part list changed");
+        for (const auto& row : rows)
+            *output++ = {{row.address.track, row.address.part}, row.settings.pchannel,
+                         row.settings.variations, row.layers, row.clockTime,
+                         row.view.visibleVariations.value_or(UINT32_MAX) & row.settings.variations};
+    });
+}
+
+bool prototype_wave_part_set_visibility(ProducerPrototype* state, uint64_t id,
+                                        PrototypeWaveAudition audition) {
+    return perform(state, [&](auto& app) {
+        auto owner = documentFor(app, id);
+        const auto parts = dm::inspectWaveParts(owner->root());
+        const auto row = std::ranges::find(parts, wavePart(audition.part), &dm::WavePart::address);
+        if (row == parts.end()) throw std::runtime_error("Choose a Wave Part");
+        const auto mask = audition.visible_variations & row->settings.variations;
+        if (mask == (row->view.visibleVariations.value_or(UINT32_MAX) & row->settings.variations)) return;
+        const dm::WavePartVisibility visibility{row->address, mask, row->view.expanded.value_or(true)};
+        owner->setWavePartVisibility({&visibility, 1});
+        refreshWaveAuditionVisibility(app, id, *owner);
     });
 }
 
@@ -1376,15 +1507,25 @@ bool prototype_wave_select_variation(ProducerPrototype* state, uint8_t choice, u
         if (choice == app.waveVariation) return;
         if (sounding && app.audio && app.audio->playing()) {
             const auto doc = documentFor(app, sounding);
-            auto wave = prepareWaveStart(app, *doc, choice);
-            if (app.playingWaveSelection && app.playingWaveDocument == sounding)
-                wave.selection.randomizationSeed = app.playingWaveSelection->randomizationSeed;
+            const bool continuing = app.playingWaveSelection && app.playingWaveDocument == sounding;
+            const bool resumeAuto = !choice && continuing && app.playingWaveSelection->automatic;
+            auto wave = resumeAuto ? WaveStart{sounding, desktop::WaveVariationState{}, *app.playingWaveSelection}
+                                   : prepareWaveStart(app, *doc, choice);
+            if (continuing) wave.selection.randomizationSeed = app.playingWaveSelection->randomizationSeed;
             auto prepared = desktop::prepareSegment(doc->snapshot(), catalog(projectSession(app)), app.performance,
-                wave.selection, nullptr, app.audio->stats().sampleRate);
+                wave.selection, activeAudioPath(app), app.audio->stats().sampleRate);
             app.audio->setMusic(std::move(prepared.playback), true);
-            if (!choice) app.waveStates.insert_or_assign(wave.id, std::move(wave.next));
-            app.playingWaveDocument = wave.id;
-            app.playingWaveSelection = std::move(wave.selection);
+            if (resumeAuto && wave.selection.auditionedPart) {
+                const auto parts = dm::inspectWaveParts(doc->root());
+                const auto part = std::ranges::find(parts, *wave.selection.auditionedPart, &dm::WavePart::address);
+                if (part != parts.end())
+                    app.audio->setWaveAuditionVisibility(part->view.visibleVariations.value_or(UINT32_MAX));
+            }
+            if (!choice && !resumeAuto) app.waveStates.insert_or_assign(wave.id, std::move(wave.next));
+            if (!choice || !continuing) {
+                app.playingWaveDocument = wave.id;
+                app.playingWaveSelection = std::move(wave.selection);
+            }
         }
         app.waveVariation = choice;
     });
@@ -1709,6 +1850,9 @@ bool prototype_style_audition(ProducerPrototype* state, PrototypeStyleSource sou
         }();
         preview.playback.settings.soundFont = app.performance.soundFont;
         preview.playback.settings.voiceLimit = app.performance.voiceLimit;
+        const auto* path = options.embeddedPattern ? dm::enabledEmbeddedAudioPath(doc->root()) : nullptr;
+        if (!path) path = activeAudioPath(app);
+        if (path) preview.playback.audioPath = desktop::prepareAudioPath(*path, preview.notices);
         audio.audition(std::move(preview.playback));
     });
 }
@@ -1877,7 +2021,7 @@ void playStylePlayerPreview(ProducerPrototype& app, std::shared_ptr<project::Doc
     const auto device = audio.stats();
     if (!outputReady(app, device)) throw std::runtime_error("Audio output is unavailable");
     const auto sources = catalog(projectSession(app));
-    auto prepared = desktop::prepareSegment(preview->snapshot(), sources, app.performance, {}, nullptr, device.sampleRate);
+    auto prepared = desktop::prepareSegment(preview->snapshot(), sources, app.performance, {}, defaultAudioPath(app), device.sampleRate);
     const auto run = audio.auditionPosition().run + 1;
     const auto length = prepared.playback.length;
     audio.audition(std::move(prepared.playback));
@@ -2105,6 +2249,9 @@ bool launchMotif(ProducerPrototype* state, uint64_t id, uint64_t index, uint64_t
         auto prepared = desktop::previewStylePattern(*doc, index, catalog(projectSession(app)), options, next, &queries);
         prepared.playback.settings.soundFont = app.performance.soundFont;
         prepared.playback.settings.voiceLimit = app.performance.voiceLimit;
+        const auto* path = source ? dm::enabledEmbeddedAudioPath(source->root()) : nullptr;
+        if (!path) path = activeAudioPath(app);
+        if (path) prepared.playback.audioPath = desktop::prepareAudioPath(*path, prepared.notices);
         const auto launch = app.nextSecondaryToken++;
         audio.launchSecondary(*slot, std::move(prepared.playback), prepared.start, choice.boundary, launch,
             choice.alignment, settings && settings->prepare, settings ? secondaryCutOff(*settings) : std::nullopt);
@@ -2768,6 +2915,7 @@ bool prototype_copy_script_routines(ProducerPrototype* state, uint64_t id, uint6
             event.logical -= origin;
         }
         app.scriptClipboard = std::move(copied);
+        app.scriptPaste.reset();
         app.triggerClipboard.reset();
         app.sequenceClipboard.reset();
         app.pcmClipboard.reset();
@@ -2787,6 +2935,96 @@ size_t prototype_script_paste_count(ProducerPrototype* state, uint64_t id, uint6
     return count;
 }
 
+namespace {
+bool scriptPasteCrossesProjects(const ScriptClipboard& copied, const project::Session& session) {
+    const auto& project = session.project().path();
+    return !copied.project.empty() && !project.empty() && !sameOutputPath(copied.project, project);
+}
+
+ScriptPaste prepareScriptPaste(const ScriptClipboard& copied, uint64_t id, uint64_t track,
+                               uint64_t revision, music::Tick beat, const project::Session& session) {
+    ScriptPaste paste{copied, id, track, revision, beat, {}, 0, {}};
+    if (!scriptPasteCrossesProjects(copied, session)) return paste;
+    for (size_t index = 0; index < copied.events.size(); ++index) {
+        const auto& reference = copied.events[index].reference;
+        if (!reference) continue;
+        const auto group = std::ranges::find_if(paste.references, [&](const auto& indices) {
+            return copied.events[indices.front()].reference == reference;
+        });
+        if (group == paste.references.end()) paste.references.push_back({index});
+        else group->push_back(index);
+    }
+    return paste;
+}
+
+dm::ObjectDescriptor pastedScriptReference(const project::Document& owner, const project::Document& script) {
+    return {dm::objectIdentity(script.root()), referenceFilename(owner, script), script.name()};
+}
+
+const char* advanceScriptPaste(ScriptPaste& paste, const project::Document& owner, const project::Session& session) {
+    while (paste.next < paste.references.size()) {
+        const auto& source = paste.source();
+        const auto name = juce::String(source.name);
+        const auto& entries = session.entries();
+        const auto match = name.isEmpty() ? entries.end() : std::ranges::find_if(entries, [&](const auto& entry) {
+            return entry.document && entry.document->kind() == dm::Kind::script &&
+                name.equalsIgnoreCase(juce::String(entry.document->name()));
+        });
+        if (match == entries.end()) {
+            paste.chooserName = source.name.empty() ? std::filesystem::path(source.filename).stem().string() : source.name;
+            return paste.chooserName.c_str();
+        }
+        paste.assign(pastedScriptReference(owner, *match->document));
+    }
+    return nullptr;
+}
+}
+
+bool prototype_prepare_script_paste(ProducerPrototype* state, uint64_t id, uint64_t track, int64_t beat,
+                                    const char** missing) {
+    return perform(state, [&](auto& app) {
+        app.scriptPaste.reset();
+        if (!missing) throw std::runtime_error("A missing Script output is required");
+        const auto owner = documentFor(app, id);
+        editableScriptTrack(*owner, track);
+        beat = dm::trackMeter(owner->segment(), track).boundaryAtOrBefore(beat, music::Pulse::beat);
+        if (!timedClipboardFits(app.scriptClipboard, beat, owner->segment().length))
+            throw std::runtime_error("Place the copied Script routine(s) inside the Segment");
+        const auto& session = projectSession(app);
+        app.scriptPaste.emplace(prepareScriptPaste(*app.scriptClipboard, id, track, owner->revision(), beat, session));
+        *missing = advanceScriptPaste(*app.scriptPaste, *owner, session);
+    });
+}
+
+bool prototype_resolve_script_paste(ProducerPrototype* state, const char* path, uint64_t* imported,
+                                    const char** missing) {
+    return perform(state, [&](auto& app) {
+        if (!imported || !missing) throw std::runtime_error("Script paste outputs are required");
+        *imported = 0;
+        if (!app.scriptPaste || app.scriptPaste->next == app.scriptPaste->references.size())
+            throw std::runtime_error("There is no missing Script to resolve");
+        auto& paste = *app.scriptPaste;
+        const auto owner = documentFor(app, paste.document);
+        if (owner->revision() != paste.revision) throw std::runtime_error("The destination Segment changed");
+        auto& session = projectSession(app);
+        std::optional<dm::ObjectDescriptor> target;
+        if (path) {
+            const auto& source = paste.source();
+            const auto selected = requiredPath(path);
+            auto identity = source.identity;
+            if (identity && !paste.clipboard.owner.empty()) {
+                const auto original = project::resolveReference(paste.clipboard.owner, source.filename);
+                if (original.path && !sameOutputPath(*original.path, selected)) identity.reset();
+            }
+            const auto script = session.importScript(selected, identity);
+            *imported = documentId(app, script);
+            target = pastedScriptReference(*owner, *script);
+        }
+        paste.assign(target);
+        *missing = advanceScriptPaste(paste, *owner, session);
+    });
+}
+
 bool prototype_paste_script_routines(ProducerPrototype* state, uint64_t id, uint64_t track, int64_t beat,
                                      bool overwrite, uint64_t* events, size_t capacity) {
     return perform(state, [&](auto& app) {
@@ -2797,33 +3035,27 @@ bool prototype_paste_script_routines(ProducerPrototype* state, uint64_t id, uint
         beat = meter.boundaryAtOrBefore(beat, music::Pulse::beat);
         if (!timedClipboardFits(app.scriptClipboard, beat, view.length))
             throw std::runtime_error("Place the copied Script routine(s) inside the Segment");
-        const auto& copied = *app.scriptClipboard;
-        auto pasted = copied.events;
-        if (!events || capacity < pasted.size()) throw std::runtime_error("A paste selection buffer is required");
+        if (!events || capacity < app.scriptClipboard->events.size())
+            throw std::runtime_error("A paste selection buffer is required");
+        const auto& session = projectSession(app);
+        auto paste = app.scriptPaste ? std::move(*app.scriptPaste) :
+            prepareScriptPaste(*app.scriptClipboard, id, track, doc->revision(), beat, session);
+        app.scriptPaste.reset();
+        if (paste.document != id || paste.track != track || paste.revision != doc->revision() || paste.beat != beat)
+            throw std::runtime_error("The destination Segment changed");
+        if (const auto* missing = advanceScriptPaste(paste, *doc, session))
+            throw std::runtime_error(std::string("Choose the referenced Script before pasting: ") + missing);
+        const auto& copied = paste.clipboard;
+        auto pasted = std::move(paste.clipboard.events);
         const auto source = copied.owner.parent_path();
         const auto destination = doc->path().parent_path();
-        const auto& session = projectSession(app);
-        const auto targetProject = session.project().path();
-        const bool crossProject = !copied.project.empty() && !targetProject.empty() && copied.project != targetProject;
+        const bool crossProject = scriptPasteCrossesProjects(copied, session);
         std::set<music::Tick> times;
         for (auto& event : pasted) {
             event.time += beat;
             event.logical += beat;
             times.insert(event.time);
-            if (!event.reference) continue;
-            if (crossProject) {
-                const auto name = juce::String(event.reference->name);
-                const auto& entries = session.entries();
-                const auto target = std::ranges::find_if(entries, [&](const auto& entry) {
-                    return name.isNotEmpty() && entry.document && entry.document->kind() == dm::Kind::script
-                        && name.equalsIgnoreCase(juce::String(entry.document->name()));
-                });
-                if (target == entries.end())
-                    throw std::runtime_error("Add the referenced Script to this Project before pasting: " + event.reference->name);
-                const auto& script = *target->document;
-                event.reference = dm::ObjectDescriptor{dm::objectIdentity(script.root()),
-                    referenceFilename(*doc, script), script.name()};
-            } else if (source != destination) {
+            if (event.reference && !crossProject && source != destination) {
                 event.reference->filename = project::rebaseRelativeReference(source, destination, event.reference->filename);
             }
         }
@@ -3009,23 +3241,102 @@ bool prototype_param_lanes(ProducerPrototype* state, uint64_t id, PrototypeParam
     return perform(state, [&](auto& app) {
         if (!count) throw std::runtime_error("A Parameter Control lane count is required");
         std::vector<PrototypeParamLane> rows;
-        for (const auto& track : documentFor(app, id)->segment().parameters) {
-            rows.push_back({{track.index, UINT64_MAX, UINT64_MAX}, 0, 0, 0, 0, false});
+        const auto doc = documentFor(app, id);
+        for (const auto& track : doc->segment().parameters) {
+            auto flags = dm::trackPlayEnabled;
+            try { flags = dm::trackFlags(doc->root(), track.index); }
+            catch (const std::runtime_error&) {} // Keep retained tracks visible when their flags cannot be read.
+            const bool clock = (flags & dm::trackClockTime) != 0;
+            const bool playing = (flags & dm::trackPlayEnabled) != 0;
+            rows.push_back({{track.index, UINT64_MAX, UINT64_MAX}, 0, 0, 0, 0, false, clock, playing});
             for (size_t object = 0; object < track.objects.size(); ++object) {
                 const auto& instance = track.objects[object];
                 const auto& target = instance.target;
+                const auto first = rows.size();
                 for (size_t index = 0; index < instance.parameters.size(); ++index) {
                     const auto& lane = instance.parameters[index];
-                    const auto kind = dm::velocityParameter(target, lane) ? 1u : dm::echoParameter(target, lane) ? 2u : 3u;
+                    const bool wavesInGain = target.stage == dm::paramBufferDmo &&
+                        target.objectClass == dm::wavesReverbClass && lane.index == 0;
+                    const auto kind = dm::velocityParameter(target, lane) ? 1u : dm::echoParameter(target, lane) ? 2u :
+                        wavesInGain ? 4u : 3u;
                     rows.push_back({{track.index, object, index}, target.stage, target.channel, lane.index,
-                        static_cast<uint8_t>(kind), target.timeFormat == dm::paramTimeReference});
+                        static_cast<uint8_t>(kind), target.timeFormat == dm::paramTimeReference, clock, playing});
                 }
+                std::stable_sort(rows.begin() + first, rows.end(), [](const auto& a, const auto& b) {
+                    if (a.kind == 2 && b.kind == 2) return a.parameterIndex > b.parameterIndex;
+                    return a.kind == 2 && b.kind != 2;
+                });
             }
         }
         *count = rows.size();
         if (!output) return;
         if (capacity < *count) throw std::runtime_error("The Parameter Control lane list changed");
         std::ranges::copy(rows, output);
+    });
+}
+
+bool prototype_param_track_flag(ProducerPrototype* state, uint64_t id, uint64_t track,
+                                bool clockTime, bool enabled) {
+    return perform(state, [&](auto& app) {
+        const auto doc = documentFor(app, id);
+        (void)paramTrack(doc->segment(), track);
+        doc->apply("Parameter Control Track Flags", [&](auto& root) {
+            dm::setTrackFlag(root, track, clockTime ? dm::trackClockTime : dm::trackPlayEnabled, enabled);
+        });
+    });
+}
+
+bool prototype_param_track_properties(ProducerPrototype* state, uint64_t id, PrototypeParamAddress address,
+                                      PrototypeParamTrackProperties* output) {
+    return perform(state, [&](auto& app) {
+        if (!output) throw std::runtime_error("A Parameter Control properties output is required");
+        const auto doc = documentFor(app, id);
+        const auto& segment = doc->segment();
+        const auto track = std::ranges::find(segment.parameters, address.track, &dm::ParamTrack::index);
+        const auto header = std::ranges::find(segment.tracks, address.track, &dm::TrackInfo::index);
+        if (track == segment.parameters.end() || header == segment.tracks.end())
+            throw std::runtime_error("Choose a Parameter Control Track");
+        auto& [object, channels, location, timeFormat, issue] = app.paramTrackPropertyText;
+        app.paramTrackPropertyText = {};
+        issue = track->issue;
+        uint32_t flags = 0;
+        try { flags = dm::trackFlags(doc->root(), address.track); }
+        catch (const std::runtime_error& error) { if (issue.empty()) issue = error.what(); }
+        if (issue.empty() && address.object < track->objects.size()) {
+            const auto& target = track->objects[address.object].target;
+            const auto channel = target.channel == dm::paramAllChannels ? "All" : std::to_string(uint64_t{target.channel} + 1);
+            if (target.stage == dm::paramBufferDmo && target.objectClass == dm::echoEffectClass) {
+                try {
+                    if (const auto* embedded = dm::enabledEmbeddedAudioPath(doc->root())) {
+                        if (const auto path = dm::inspectAudioPath(*embedded); const auto* effect = dm::parameterBufferEffect(path, target)) {
+                            object = effect->name.empty() ? "Echo" : effect->name;
+                            channels = channel;
+                        }
+                    }
+                } catch (const std::runtime_error&) {} // The saved target may refer to a missing effect.
+            } else if (target.stage == dm::paramBufferDmo && target.objectClass == dm::wavesReverbClass) {
+                object = "WavesReverb";
+            } else {
+                object = target.objectClass == dm::velocityToolClass ? "Velocity Tool" :
+                    ("Class " + juce::String::toHexString(target.objectClass.data(), static_cast<int>(target.objectClass.size()), 0)).toStdString();
+                channels = channel;
+                location = ("0x" + juce::String::toHexString(target.stage)).toStdString() +
+                    " / " + std::to_string(target.buffer) + " / " + std::to_string(target.index);
+                timeFormat = target.timeFormat == dm::paramTimeMusic ? "Music" :
+                    target.timeFormat == dm::paramTimeReference ? "Reference" : "Unknown";
+            }
+        }
+        *output = {header->groups, (flags & dm::trackPlayEnabled) != 0, (flags & dm::trackClockTime) != 0,
+            object.c_str(), channels.c_str(), location.c_str(), timeFormat.c_str(), issue.c_str()};
+    });
+}
+
+bool prototype_param_track_group(ProducerPrototype* state, uint64_t id, uint64_t track, uint32_t group) {
+    return perform(state, [&](auto& app) {
+        if (group < 1 || group > 32) throw std::runtime_error("Choose a Track Group from 1 to 32");
+        const auto doc = documentFor(app, id);
+        (void)paramTrack(doc->segment(), track);
+        doc->apply("Track Groups", [&](auto& root) { dm::setTrackGroups(root, track, uint32_t{1} << (group - 1)); });
     });
 }
 
@@ -3084,6 +3395,12 @@ bool prototype_param_targets(ProducerPrototype* state, uint64_t id, PrototypePar
                 if (!routed[index]) for (const auto& effect : view.buffers[index].effects)
                     unavailable(effect, dm::paramAllChannels, static_cast<uint32_t>(index));
         }
+        if (const auto* performancePath = activeAudioPath(app)) {
+            if (const auto target = dm::standardWavesReverbTarget(dm::inspectAudioPath(*performancePath))) {
+                append({target->stage, target->channel, target->buffer, target->index, 0, 4, nullptr},
+                    "WavesReverb / InGain");
+            }
+        }
         *count = rows.size();
         if (!output) return;
         if (capacity < *count) throw std::runtime_error("The parameter target list changed");
@@ -3109,8 +3426,36 @@ bool prototype_param_add(ProducerPrototype* state, uint64_t id, uint64_t track, 
                 echo.buffer = target.buffer;
                 echo.index = target.index;
                 dm::addEchoParameter(root, track, echo, target.parameter);
+            } else if (target.kind == 4 && target.parameter == 0) {
+                dm::ParamTarget waves;
+                waves.stage = target.stage;
+                waves.objectClass = dm::wavesReverbClass;
+                waves.channel = target.channel;
+                waves.buffer = target.buffer;
+                waves.index = target.index;
+                dm::addPerformanceWavesInGain(root, track, waves, activeAudioPath(app));
             } else throw std::runtime_error("The selected parameter cannot be automated");
         });
+    });
+}
+
+bool prototype_param_delete_lane(ProducerPrototype* state, uint64_t id, PrototypeParamAddress address) {
+    return perform(state, [&](auto& app) {
+        documentFor(app, id)->apply("Delete Parameter(s)", [&](auto& root) {
+            dm::deleteParamLane(root, paramAddress(address));
+        });
+    });
+}
+
+bool prototype_param_default_curve(ProducerPrototype* state, uint64_t id, uint64_t track,
+                                   int64_t tick, PrototypeParamCurve* output) {
+    return perform(state, [&](auto& app) {
+        const auto& view = documentFor(app, id)->segment();
+        if (!output || view.length <= 0) throw std::runtime_error("Choose a position inside the Segment");
+        (void)paramTrack(view, track);
+        const auto start = std::clamp<int64_t>(tick, 0, view.length - 1);
+        const auto end = std::min(view.length, start + dm::trackMeter(view, track).beatLength(start));
+        *output = {UINT64_MAX, start, end, 1, 1, static_cast<uint32_t>(music::ParameterShape::linear), 0};
     });
 }
 
@@ -3144,6 +3489,56 @@ bool prototype_param_delete_curve(ProducerPrototype* state, uint64_t id, Prototy
     });
 }
 
+PrototypeParamMove prototype_preview_echo_move(PrototypeParamCurve* curves, size_t count, PrototypeParamMove move) {
+    if (!curves || !count) return {};
+    try {
+        const auto entries = std::span(curves, count);
+        std::vector<music::ParameterCurve> originals;
+        originals.reserve(count);
+        std::ranges::transform(entries, std::back_inserter(originals), paramCurve);
+        const auto bounded = dm::clampEchoParamMove(originals, {move.ticks, move.value});
+        for (size_t i = 0; i < count; ++i) {
+            const auto shifted = dm::shiftedParamCurve(originals[i], bounded);
+            auto& out = curves[i];
+            out.start = shifted.start;
+            out.end = shifted.end;
+            out.from = shifted.from;
+            out.to = shifted.to;
+        }
+        return {bounded.ticks, bounded.value};
+    } catch (const std::exception&) {
+        return {};
+    }
+}
+
+bool prototype_move_echo_curves(ProducerPrototype* state, uint64_t id, PrototypeParamAddress address,
+                                const size_t* indices, size_t count, PrototypeParamMove move, bool copy) {
+    return perform(state, [&](auto& app) {
+        if (!indices || !count) throw std::runtime_error("Select at least one Echo curve");
+        const auto* label = copy ? "Duplicate Parameter Curves" :
+            count == 1 ? "Move Parameter Curve" : "Move Parameter Curves";
+        documentFor(app, id)->apply(label, [&](auto& root) {
+            dm::moveEchoParamCurves(root, paramAddress(address), {move.ticks, move.value},
+                std::span(indices, count), copy);
+        });
+    });
+}
+
+bool prototype_edit_echo_group(ProducerPrototype* state, uint64_t id, PrototypeParamAddress address,
+                               const size_t* indices, size_t count, uint8_t operation) {
+    return perform(state, [&](auto& app) {
+        if (!indices || count < 2) throw std::runtime_error("Select two or more Echo curves");
+        if (operation > 2) throw std::runtime_error("Unknown Echo curve operation");
+        const auto selected = std::span(indices, count);
+        const auto lane = paramAddress(address);
+        const auto* label = operation == 0 ? "Flip Parameter Curves Vertically" : "Start From Current";
+        documentFor(app, id)->apply(label, [&](auto& root) {
+            if (operation == 0) dm::flipEchoParamCurvesVertically(root, lane, selected);
+            else dm::setEchoParamStartFromCurrent(root, lane, selected, operation == 2);
+        });
+    });
+}
+
 double prototype_param_value(PrototypeParamCurve value, double fraction) {
     return music::parameterValue(paramCurve(value), fraction);
 }
@@ -3152,7 +3547,7 @@ namespace {
 void scriptMessage(ProducerPrototype& app, std::string text, bool error = false,
                    music::Tick time = 0, uint64_t frame = 0) {
     if (app.scriptMessages.size() >= 512) app.scriptMessages.pop_front();
-    app.scriptMessages.push_back({time, frame, std::move(text), error});
+    app.scriptMessages.push_back({app.nextScriptMessage++, time, frame, std::move(text), error});
 }
 
 bool scriptInstanceActive(engine::AudioPlayer& audio, const ProducerPrototype::ScriptInstance& instance) {
@@ -3229,7 +3624,7 @@ std::vector<std::string> performScript(ProducerPrototype& app, const project::Do
                 const auto location = audio.transportPosition();
                 const auto prior = playing ? std::optional(desktop::ScriptTransitionSource{*playing, location.tick,
                     location.loops, reference ? std::string_view(reference->key) : std::string_view{}}) : std::nullopt;
-                auto prepared = desktop::prepareScriptSegment(source, action, sources, app.performance, nullptr, {}, stats.sampleRate,
+                auto prepared = desktop::prepareScriptSegment(source, action, sources, app.performance, activeAudioPath(app), {}, stats.sampleRate,
                     prior, remaining.subspan(1));
                 if (prepared.content == desktop::ScriptLaunchContent::cancelled) continue;
                 uint64_t target = 0;
@@ -3263,6 +3658,10 @@ std::vector<std::string> performScript(ProducerPrototype& app, const project::Do
                 auto& prepared = *command.prepared;
                 const auto retainMarker = command.boundary == engine::LaunchBoundary::playMarker
                     && prepared.content == desktop::ScriptLaunchContent::endingOnly;
+                if (!audio.primaryClockRunning()) {
+                    const auto* path = defaultAudioPath(app);
+                    app.playingAudioPath = path ? std::optional(*path) : std::nullopt;
+                }
                 audio.queueTransition(std::move(prepared.target.playback), std::nullopt, command.boundary,
                     instance.token, std::move(prepared.transition), {}, prepared.invalidation, false, false, retainMarker);
             } else {
@@ -3371,8 +3770,12 @@ bool prototype_script_messages(ProducerPrototype* state, PrototypeScriptMessage*
         if (!output) return;
         if (capacity < *count) throw std::runtime_error("The message list changed");
         for (const auto& message : app.scriptMessages)
-            *output++ = {message.time, message.frame, message.text.c_str(), message.error};
+            *output++ = {message.sequence, message.time, message.frame, message.text.c_str(), message.error};
     });
+}
+
+void prototype_clear_script_messages(ProducerPrototype* state) {
+    if (state) state->scriptMessages.clear();
 }
 
 bool prototype_script_primary(ProducerPrototype* state, uint64_t* token, uint64_t* output) {
@@ -4863,6 +5266,20 @@ bool prototype_clipboard_can_paste(const ProducerPrototype* state) {
     return state && state->sequenceClipboard.has_value();
 }
 
+const char* prototype_text_clipboard_read(ProducerPrototype* state) {
+    const auto ok = perform(state, [](auto& app) {
+        app.infoName = juce::SystemClipboard::getTextFromClipboard().toStdString();
+    });
+    return ok ? state->infoName.c_str() : nullptr;
+}
+
+bool prototype_text_clipboard_write(ProducerPrototype* state, const char* text) {
+    return perform(state, [&](auto&) {
+        if (!text) throw std::runtime_error("Clipboard text is required");
+        juce::SystemClipboard::copyTextToClipboard(juce::String::fromUTF8(text));
+    });
+}
+
 bool prototype_quantize_sequence_notes(ProducerPrototype* state, uint64_t track, uint32_t channel,
                                        uint8_t snap, uint64_t* indices, size_t count) {
     return perform(state, [&](auto& app) {
@@ -5042,6 +5459,7 @@ bool prototype_undo(ProducerPrototype* state) {
     return perform(state, [](auto& app) {
         auto& doc = document(app);
         if (!app.session->undo(doc)) throw std::runtime_error("No edit to undo");
+        refreshWaveAuditionVisibility(app, documentId(app, app.document), doc);
         app.name = doc.name();
     });
 }
@@ -5050,6 +5468,7 @@ bool prototype_redo(ProducerPrototype* state) {
     return perform(state, [](auto& app) {
         auto& doc = document(app);
         if (!app.session->redo(doc)) throw std::runtime_error("No edit to redo");
+        refreshWaveAuditionVisibility(app, documentId(app, app.document), doc);
         app.name = doc.name();
     });
 }
@@ -5065,7 +5484,9 @@ bool prototype_save(ProducerPrototype* state) {
 namespace {
 void playDocument(ProducerPrototype& app, const project::Document& doc,
                   std::optional<int64_t> cursor = std::nullopt,
-                  std::optional<std::uint64_t> recording = std::nullopt) {
+                  std::optional<std::uint64_t> recording = std::nullopt,
+                  std::optional<desktop::WavePartAudition> audition = std::nullopt) {
+    if (defaultAudioPathDisabled(app)) throw std::runtime_error("Choose a Default AudioPath for Primary playback");
     if (app.plugins) {
         app.plugins->poll(projectSession(app));
         app.plugins->requireReady();
@@ -5075,14 +5496,17 @@ void playDocument(ProducerPrototype& app, const project::Document& doc,
     if (!outputReady(app, status))
         throw std::runtime_error(status.error.empty() ? "Audio output is unavailable" : status.error);
     std::erase_if(app.scriptInstances, [](const auto& instance) { return instance.slot == SIZE_MAX; });
-    auto wave = prepareWaveStart(app, doc, app.waveVariation);
-    auto prepared = desktop::prepareSegment(doc.snapshot(), catalog(*app.session), app.performance, wave.selection, nullptr, status.sampleRate);
+    auto wave = prepareWaveStart(app, doc, app.waveVariation, audition);
+    const auto* path = defaultAudioPath(app);
+    auto prepared = desktop::prepareSegment(doc.snapshot(), catalog(*app.session), app.performance, wave.selection, path, status.sampleRate);
     audio.setMusic(std::move(prepared.playback), false);
     if (!recording && app.recordMidiInput) recording = 1;
     const bool beginning = !cursor;
     const auto& segment = doc.segment();
     if (beginning && !segment.clockLoop && segment.referenceLength.value_or(0) > 0) cursor = 0;
     if (!audio.start(cursor, recording, beginning)) throw std::runtime_error("Audio output did not start");
+    app.playingAudioPath = path ? std::optional(*path) : std::nullopt;
+    app.transitionAudioPaths.clear();
     app.waveStates.insert_or_assign(wave.id, std::move(wave.next));
     app.playingWaveDocument = wave.id;
     app.playingWaveSelection = std::move(wave.selection);
@@ -5096,6 +5520,17 @@ bool prototype_play(ProducerPrototype* state) {
 bool prototype_play_document(ProducerPrototype* state, uint64_t id, const int64_t* cursor) {
     return perform(state, [&](auto& app) {
         playDocument(app, *documentFor(app, id), cursor ? std::optional{*cursor} : std::nullopt);
+    });
+}
+
+bool prototype_play_document_with_wave_audition(ProducerPrototype* state, uint64_t id, const int64_t* cursor,
+                                                 const PrototypeWaveAudition* audition) {
+    return perform(state, [&](auto& app) {
+        std::optional<desktop::WavePartAudition> selection;
+        if (audition) selection = desktop::WavePartAudition{
+            {audition->part.track, audition->part.part}, audition->visible_variations};
+        playDocument(app, *documentFor(app, id), cursor ? std::optional{*cursor} : std::nullopt,
+                     std::nullopt, selection);
     });
 }
 
@@ -5279,7 +5714,8 @@ bool prototype_start_secondary(ProducerPrototype* state, uint64_t id, uint64_t h
             if (entry != markers.end()) start = *entry;
         }
         auto wave = prepareWaveStart(app, *doc, app.waveVariation);
-        auto prepared = desktop::prepareSegment(doc->snapshot(), catalog(*app.session), app.performance, wave.selection, nullptr, status.sampleRate);
+        auto prepared = desktop::prepareSegment(doc->snapshot(), catalog(*app.session), app.performance,
+            wave.selection, defaultAudioPath(app), status.sampleRate);
         const auto next = app.nextSecondaryToken++;
         audio.launchSecondary(slot, std::move(prepared.playback), start, launch.boundary, next,
             launch.alignment, options->prepare, secondaryCutOff(*options));
@@ -5363,13 +5799,14 @@ bool prototype_request_transition(ProducerPrototype* state, const PrototypeTrans
         const auto rate = audio.stats().sampleRate;
         const auto sources = catalog(*app.session);
         const auto wave = prepareWaveStart(app, *target, app.waveVariation);
-        auto material = desktop::prepareSegment(target->snapshot(), sources, app.performance, wave.selection, nullptr, rate).playback;
+        const auto* path = defaultAudioPath(app);
+        auto material = desktop::prepareSegment(target->snapshot(), sources, app.performance, wave.selection, path, rate).playback;
         std::optional<engine::SegmentPlayback> bridge;
         if (request->bridge) {
             const auto bridgeDoc = documentFor(app, request->bridge);
             const auto bridgeWave = prepareWaveStart(app, *bridgeDoc, app.waveVariation);
             bridge = desktop::prepareSegment(bridgeDoc->snapshot(),
-                                              sources, app.performance, bridgeWave.selection, nullptr, rate).playback;
+                                              sources, app.performance, bridgeWave.selection, path, rate).playback;
         }
         const auto next = app.nextTransitionToken++;
         *appended = boundary == Boundary::queue;
@@ -5378,6 +5815,7 @@ bool prototype_request_transition(ProducerPrototype* state, const PrototypeTrans
         } else {
             audio.queueTransition(std::move(material), start, boundary, next, std::move(bridge), alignment, cut);
         }
+        app.transitionAudioPaths.emplace(next, path ? std::optional(*path) : std::nullopt);
         *token = next;
     });
 }
@@ -5388,6 +5826,12 @@ bool prototype_transition_status(ProducerPrototype* state, uint64_t token, uint8
         const auto queued = app.primaryQueue.find(token);
         const auto status = queued != app.primaryQueue.end() ? queued->second->status() : app.audio->transitionStatus();
         *phase = static_cast<uint8_t>(status.token == token ? status.phase : engine::LaunchPhase::idle);
+        if (const auto path = app.transitionAudioPaths.find(token); path != app.transitionAudioPaths.end()) {
+            if (status.token == token && (status.phase == engine::LaunchPhase::bridge || status.phase == engine::LaunchPhase::started))
+                app.playingAudioPath = path->second;
+            if (status.token != token || status.phase == engine::LaunchPhase::started || status.phase == engine::LaunchPhase::cancelled)
+                app.transitionAudioPaths.erase(path);
+        }
         if (queued != app.primaryQueue.end() &&
             (status.phase == engine::LaunchPhase::started || status.phase == engine::LaunchPhase::cancelled))
             app.primaryQueue.erase(queued);
@@ -5559,6 +6003,22 @@ bool prototype_score_seconds(ProducerPrototype* state, uint64_t id, int64_t tick
     });
 }
 
+bool prototype_score_ticks(ProducerPrototype* state, uint64_t id, double seconds, int64_t* tick) {
+    return perform(state, [&](auto& app) {
+        if (!tick || !std::isfinite(seconds)) throw std::runtime_error("Choose a valid score time");
+        const auto doc = documentFor(app, id);
+        *tick = music::TempoMap(doc->segment().tempos).ticks(seconds);
+    });
+}
+
+bool prototype_convert_score_clock(ProducerPrototype* state, uint64_t id, int64_t* values, size_t count, bool toTicks) {
+    return perform(state, [&](auto& app) {
+        if (!values && count) throw std::runtime_error("A score time buffer is required");
+        const music::TempoMap tempo(documentFor(app, id)->segment().tempos);
+        for (auto& value : std::span(values, count)) value = toTicks ? tempo.ticks(value / 1000.0) : tempo.sample(value, 1000.0);
+    });
+}
+
 bool prototype_clock_marks(ProducerPrototype* state, uint64_t id, int64_t begin, int64_t end,
                            size_t maximum, PrototypeClockMark* output, size_t capacity, size_t* count) {
     return perform(state, [&](auto& app) {
@@ -5703,9 +6163,11 @@ bool prototype_arm_file_output(ProducerPrototype* state, uint64_t id, const char
         const auto destination = requiredPath(path);
         auto& audio = audioPlayer(app);
         auto layout = audio.playingFileOutput();
-        if (!layout && id) {
-            const auto doc = documentFor(app, id);
-            if (const auto* source = dm::enabledEmbeddedAudioPath(doc->root())) {
+        if (!layout) {
+            const auto doc = id ? documentFor(app, id) : nullptr;
+            const auto* source = doc ? dm::enabledEmbeddedAudioPath(doc->root()) : nullptr;
+            if (!source) source = defaultAudioPath(app);
+            if (source) {
                 std::vector<std::string> notices;
                 if (const auto plan = desktop::prepareAudioPath(*source, notices)) layout = plan->fileOutput;
             }
@@ -5801,6 +6263,7 @@ bool prototype_begin_audio_export(ProducerPrototype* state, uint64_t id, const c
         validateOutputPath(app, destination);
         auto request = desktop::AudioExportRequest{
             source->snapshot(), catalog(*app.session), begin, end, rate, destination, waveForExport(app, *source)};
+        if (const auto* audioPath = defaultAudioPath(app)) request.defaultAudioPath = *audioPath;
         request.soundFont = app.performance.soundFont;
         if (app.plugins) {
             app.plugins->poll(projectSession(app));
@@ -6112,6 +6575,7 @@ bool prototype_export_wave(ProducerPrototype* state, const char* path, int64_t b
             throw std::runtime_error("Invalid export range");
         auto request = desktop::AudioExportRequest{
             doc.snapshot(), catalog(*app.session), begin, end, sample_rate, path, waveForExport(app, doc)};
+        if (const auto* audioPath = defaultAudioPath(app)) request.defaultAudioPath = *audioPath;
         request.soundFont = app.performance.soundFont;
         if (app.plugins) {
             app.plugins->poll(projectSession(app));

@@ -1,5 +1,5 @@
 use super::*;
-use crate::workspace::{DocumentWindow, WindowMode};
+use crate::workspace::{DocumentWindow, SavedAudioPath, WindowMode};
 
 impl Views {
     pub(super) fn open(&mut self, path: PathBuf, segment: &str) {
@@ -64,9 +64,12 @@ impl Views {
         self.wave_drop = None;
         self.last_wave_click = None;
         self.last_harmony_click = None;
+        self.last_parameter_click = None;
         self.last_timed_click = None;
         self.parameter_armed = None;
         self.parameter_drag = None;
+        self.echo_drag = None;
+        self.echo_selection = None;
         self.dls_editor = None;
         self.focus = 0;
         self.chrome_focus = None;
@@ -78,6 +81,7 @@ impl Views {
         self.pitch_drag = None;
         self.vertical_scroll_drag = None;
         self.vertical_column_drag = None;
+        self.vertical_curve_drag = None;
         self.pitch_button = None;
         self.marquee = None;
         self.armed_curve = None;
@@ -109,6 +113,8 @@ impl Views {
             secondary_floating: self.workspace.secondary_floating,
             secondary_position: self.workspace.secondary_position,
             capture_visible: self.workspace.capture_visible,
+            transport_options_visible: self.workspace.transport_options_visible,
+            project_audio_paths: std::mem::take(&mut self.workspace.project_audio_paths),
             performance: self.workspace.performance.take(),
             output_meters_visible: self.workspace.output_meters_visible,
             synth_meter_visible: self.workspace.synth_meter_visible,
@@ -119,7 +125,8 @@ impl Views {
             ..Workspace::default()
         };
         self.workspace_suspended = false;
-        self.refresh_documents()
+        self.refresh_documents()?;
+        self.restore_default_audio_path()
     }
 
     pub(super) fn refresh_documents(&mut self) -> Result<(), String> {
@@ -129,7 +136,65 @@ impl Views {
         } else {
             Vec::new()
         };
+        if self.workspace.audio_path_document.is_some_and(|id| self.workspace.document(id).is_none()) {
+            self.choose_default_audio_path(self.workspace.audio_path_preset, None)?;
+        }
         Ok(())
+    }
+
+    fn restore_default_audio_path(&mut self) -> Result<(), String> {
+        let saved = self.workspace.project_path.as_ref()
+            .and_then(|path| self.workspace.project_audio_paths.get(path)).copied();
+        let preset = match saved {
+            Some(SavedAudioPath::Preset(preset)) => preset,
+            _ => AudioPathPreset::default(),
+        };
+        self.session.select_default_audio_path(preset, None)?;
+        self.workspace.audio_path_preset = preset;
+        if let Some(SavedAudioPath::Document(guid)) = saved {
+            for doc in self.workspace.documents.iter().filter(|doc| doc.kind == DocumentKind::AudioPath) {
+                if self.session.audio_path_guid(doc.id)? == Some(guid) {
+                    self.session.select_default_audio_path(preset, Some(doc.id))?;
+                    self.workspace.audio_path_document = Some(doc.id);
+                    break;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn remember_default_audio_path(&mut self) -> Result<(), String> {
+        if let Some(project) = &self.workspace.project_path {
+            let identity = match self.workspace.audio_path_document {
+                Some(id) => self.session.audio_path_guid(id)?,
+                None => None,
+            };
+            let choice = identity.map_or(SavedAudioPath::Preset(self.workspace.audio_path_preset), SavedAudioPath::Document);
+            self.workspace.project_audio_paths.insert(project.clone(), choice);
+        }
+        Ok(())
+    }
+
+    fn choose_default_audio_path(&mut self, preset: AudioPathPreset, id: Option<DocumentId>) -> Result<(), String> {
+        self.session.select_default_audio_path(preset, id)?;
+        self.workspace.audio_path_preset = preset;
+        self.workspace.audio_path_document = id;
+        self.remember_default_audio_path()?;
+        self.persist_workspace()
+    }
+
+    fn project_audio_path_label(doc: &crate::bridge::DocumentInfo) -> String {
+        match doc.path.file_name() {
+            Some(file) => format!("{}: {}", file.to_string_lossy(), doc.name),
+            None => doc.name.clone(),
+        }
+    }
+
+    pub(super) fn default_audio_path_label(&self) -> String {
+        self.workspace.audio_path_document.and_then(|id| self.workspace.document(id)).map_or_else(
+            || self.application_text(self.workspace.audio_path_preset.label()).into(),
+            Self::project_audio_path_label,
+        )
     }
 
     pub(super) fn remember_timeline(&mut self) {
@@ -159,7 +224,9 @@ impl Views {
         self.focus(TIMELINE);
         self.session.activate_document(id, opening)?;
         self.drag = None;
+        self.vertical_curve_drag = None;
         self.last_empty_click = None;
+        self.last_parameter_click = None;
         self.last_tempo_click = None;
         self.marquee = None;
         self.armed_curve = None;
@@ -201,6 +268,9 @@ impl Views {
     }
 
     pub(super) fn reload(&mut self) -> Result<(), String> {
+        self.echo_drag = None;
+        self.vertical_echo_drag = None;
+        self.echo_selection = None;
         self.notes.clear();
         if let Some(win) = self
             .workspace
@@ -237,6 +307,9 @@ impl Views {
                 .collect::<Result<_, _>>()?;
             win.parameters = self.session.param_lanes(win.id)?;
             win.wave_events = self.session.wave_events(win.id)?;
+            if win.selected_wave_part.is_some_and(|part| win.wave_part(part).is_none()) {
+                win.selected_wave_part = None;
+            }
             if !win
                 .wave_events
                 .iter()
@@ -257,6 +330,28 @@ impl Views {
             }
             if self.application.vertical && win.vertical.is_some() {
                 win.vertical_track_order = self.session.timeline_track_order(win.id)?;
+                win.vertical_echo_captions.clear();
+                for (lane, _) in win.parameters.iter().filter(|(lane, _)| lane.kind == 2) {
+                    let key = (lane.address.track, lane.address.object);
+                    if let std::collections::btree_map::Entry::Vacant(caption) =
+                        win.vertical_echo_captions.entry(key)
+                    {
+                        let properties = self
+                            .session
+                            .parameter_track_properties(win.id, lane.address)?;
+                        let groups = (1..=32)
+                            .filter(|group| properties.groups & (1 << (group - 1)) != 0)
+                            .map(|group| group.to_string())
+                            .collect::<Vec<_>>()
+                            .join(",");
+                        if !properties.object.is_empty() {
+                            caption.insert(format!(
+                                "{groups}: {}: {}",
+                                properties.channels, properties.object
+                            ));
+                        }
+                    }
+                }
                 win.vertical_controllers.clear();
                 for &part in &win.parts {
                     let lanes = (
@@ -271,7 +366,7 @@ impl Views {
         }
         self.refresh_documents()?;
         self.refresh_band_child()?;
-        Ok(())
+        self.refresh_parameter_track()
     }
 
     pub(super) fn load_property_field(&mut self) -> Result<(), String> {
@@ -390,6 +485,7 @@ impl Views {
             };
             self.session.save_project(Some(&path))?;
             self.workspace.project_path = Some(path);
+            self.remember_default_audio_path()?;
         }
         self.refresh_documents()?;
         Ok(true)
@@ -606,6 +702,11 @@ impl Views {
             self.button(5);
             return;
         }
+        if self.workspace.audio_path_preset == AudioPathPreset::Disabled
+            && self.workspace.audio_path_document.is_none()
+        {
+            return;
+        }
         if let Err(error) = self.prepare_audio_output() {
             self.status = error;
             return;
@@ -623,7 +724,9 @@ impl Views {
         }
         self.remember_timeline();
         let cursor = from_cursor.then(|| self.workspace.window(id).map_or(0, |win| win.cursor));
-        let result = self.session.play_document(id, cursor).map(|()| {
+        let audition = (self.workspace.active == Some(id)).then_some(id)
+            .and_then(|id| self.wave_audition(id));
+        let result = self.session.play_document(id, cursor, audition).map(|()| {
             self.workspace.sounding = Some(id);
             self.playing = true;
             self.playhead = cursor.unwrap_or(0);
@@ -633,6 +736,12 @@ impl Views {
     }
 
     pub(super) fn focus(&mut self, index: usize) {
+        self.text_menu = None;
+        self.text_selection_drag = None;
+        if self.focus != index {
+            self.editor.break_group();
+            self.last_text_click = None;
+        }
         if self.focus == NAME && index != NAME && !matches!(self.dialog, Some(Dialog::Input(_))) {
             self.sync_note_batch_field();
             self.sync_band_channel_input();
@@ -750,7 +859,11 @@ impl Views {
                 self.close_wave()?;
                 self.close_dls_editor()?;
                 self.session.close_project()?;
-                self.workspace = Workspace::default();
+                self.workspace = Workspace {
+                    project_audio_paths: std::mem::take(&mut self.workspace.project_audio_paths),
+                    transport_options_visible: self.workspace.transport_options_visible,
+                    ..Workspace::default()
+                };
                 self.notes.clear();
                 self.has_document = false;
                 self.playing = false;
@@ -814,6 +927,16 @@ impl Views {
         if matches!(self.dialog, Some(Dialog::Parameter(_))) {
             return if answer == Answer::Ok {
                 self.submit_parameter()
+            } else {
+                self.dismiss_dialog()
+            };
+        }
+        if matches!(self.dialog, Some(Dialog::ParameterTrack(_))) {
+            return self.dismiss_dialog();
+        }
+        if matches!(self.dialog, Some(Dialog::AddParameter(_))) {
+            return if answer == Answer::Ok {
+                self.submit_add_parameter()
             } else {
                 self.dismiss_dialog()
             };
@@ -934,6 +1057,7 @@ impl Views {
 
     fn perform_command(&mut self, command: Command) -> Result<(), String> {
         match command {
+            Command::Text(action) => self.perform_text_action(action),
             Command::Button(index) => self.button(index),
             Command::NewProject => self.request(Pending::NewProject),
             Command::RetryReference(reference) => {
@@ -976,6 +1100,13 @@ impl Views {
             }
             Command::CloseProject => self.request(Pending::CloseProject),
             Command::Exit => self.request(Pending::Exit),
+            Command::ShowTransportOptions => {
+                self.workspace.transport_options_visible = !self.workspace.transport_options_visible;
+            }
+            Command::DefaultAudioPathPreset(preset) => self.choose_default_audio_path(preset, None)?,
+            Command::DefaultAudioPathDocument(id) => {
+                self.choose_default_audio_path(self.workspace.audio_path_preset, Some(id))?;
+            }
             Command::ShowProperties => {
                 self.workspace.properties_visible = !self.workspace.properties_visible;
                 if !self.workspace.properties_visible {
@@ -1299,8 +1430,12 @@ impl Views {
                 }
             }
             Command::SelectAllNotes => {
-                let selected: Vec<_> = self.notes.iter().map(|note| note.index).collect();
-                self.replace_note_selection(selected);
+                if let Some(spot) = self.selected_echo_lane() {
+                    self.param_command(ParamCommand::SelectEchoCurves(spot))?;
+                } else {
+                    let selected: Vec<_> = self.notes.iter().map(|note| note.index).collect();
+                    self.replace_note_selection(selected);
+                }
             }
             Command::CopyNotes(cut) => {
                 if let Some((part, selection)) = self.sequence_note_selection() {
@@ -1506,6 +1641,8 @@ impl Views {
         }
         if let Some(win) = self.workspace.window_mut(id) {
             let next = Some((part.track, part.channel));
+            win.selected_wave = None;
+            win.selected_wave_part = None;
             if win.parts.len() > 1 {
                 win.set_part_expanded(part, true);
             }
@@ -1541,6 +1678,8 @@ impl Views {
 
     pub(super) fn replace_note_selection(&mut self, indices: impl IntoIterator<Item = u64>) {
         if let Some(win) = self.active_window_mut() {
+            win.selected_wave = None;
+            win.selected_wave_part = None;
             win.selected_notes.clear();
             win.selected_notes.extend(indices);
         }
@@ -2062,6 +2201,9 @@ impl Views {
     }
 
     pub(super) fn dismiss_dialog(&mut self) -> Result<(), String> {
+        if matches!(self.dialog, Some(Dialog::ScriptSource(_))) {
+            self.use_script_font(false);
+        }
         let input = matches!(
             self.dialog,
             Some(
@@ -2083,6 +2225,8 @@ impl Views {
                     | Dialog::Harmony(_)
                     | Dialog::Timed(_)
                     | Dialog::Parameter(_)
+                    | Dialog::ParameterTrack(_)
+                    | Dialog::AddParameter(_)
                     | Dialog::ContainerFiles(_)
                     | Dialog::ScriptSource(_)
             )
@@ -2241,8 +2385,11 @@ impl Views {
                 return;
             }
             self.set_timeline_frame(id, frame);
-            if self.wave_context(id, frame)
-                || self.harmony_context(id, frame)
+            if self.wave_context(id, frame) {
+                return;
+            }
+            self.select_wave_event(id, None);
+            if self.harmony_context(id, frame)
                 || self.timed_context(id, frame)
                 || self.parameter_context(id, frame)
             {
@@ -2703,6 +2850,7 @@ impl Views {
                     open,
                 );
                 add(Command::ShowSecondaries, "Secondary Segment Toolbar", open);
+                add(Command::ShowTransportOptions, "Transport Options", open);
                 add(Command::ShowCaptures, "Wave/MIDI Export Toolbar", open);
                 add(
                     Command::Script(ScriptCommand::Messages),
@@ -2910,6 +3058,14 @@ impl Views {
                     add(Command::Primary(doc.id), &doc.label(), true);
                 }
             }
+            Menu::DefaultAudioPath => {
+                for doc in self.workspace.documents.iter().filter(|doc| doc.kind == DocumentKind::AudioPath) {
+                    add(Command::DefaultAudioPathDocument(doc.id), &Self::project_audio_path_label(doc), true);
+                }
+                for preset in AudioPathPreset::ALL {
+                    add(Command::DefaultAudioPathPreset(preset), self.application_text(preset.label()), true);
+                }
+            }
             Menu::SecondaryTarget(slot) => {
                 add(Command::SecondaryTarget(slot, None), "(None)", true);
                 for doc in self.workspace.documents.iter().filter(|doc| doc.segment) {
@@ -3102,13 +3258,18 @@ impl Views {
                 }
             },
             Menu::Parameter(spot) => return self.parameter_menu(spot),
-            Menu::ParameterStage(stage) => return self.parameter_targets_menu(stage),
+            Menu::ParameterChoice(choice) => return self.parameter_targets_menu(choice),
+            Menu::ParameterStartMode => {
+                for (flags, label) in parameters::PARAM_START_MODES.into_iter().enumerate() {
+                    add(Command::Parameter(ParamCommand::StartMode(flags as u32)), label, true);
+                }
+            }
             Menu::ParameterShape => {
                 if let Some(Dialog::Parameter(form)) = &self.dialog {
                     for (shape, label) in parameters::PARAM_SHAPES {
                         add(
                             Command::Parameter(ParamCommand::Shape(shape)),
-                            label,
+                            form.shape_label(shape, label),
                             form.supports_shape(shape),
                         );
                     }
@@ -3417,12 +3578,51 @@ impl Views {
                     );
                 }
             }
+            Menu::WavePartVariations(id, address) => {
+                if let Some(part) = self.workspace.window(id).and_then(|win| win.wave_part(address)) {
+                    add(
+                        Command::WaveTrack(WaveTrackCommand::SetVisible(id, address, part.variations)),
+                        "Show All Variations",
+                        part.visible_variations != part.variations,
+                    );
+                    add(
+                        Command::WaveTrack(WaveTrackCommand::SetVisible(id, address, 0)),
+                        "Hide All Variations",
+                        part.visible_variations != 0,
+                    );
+                    for first in [0, 8, 16, 24] {
+                        add(
+                            Command::Submenu(Menu::WavePartVariationRange(id, address, first)),
+                            &format!("Variation {}–{}", first + 1, first + 8),
+                            part.variations & (0xff << first) != 0,
+                        );
+                    }
+                }
+            }
+            Menu::WavePartVariationRange(id, address, first) => {
+                if let Some(part) = self.workspace.window(id).and_then(|win| win.wave_part(address)) {
+                    for bit in first..first + 8 {
+                        add(
+                            Command::WaveTrack(WaveTrackCommand::ToggleVisible(id, address, bit)),
+                            &format!("Variation {}", bit + 1),
+                            part.variations & (1 << bit) != 0,
+                        );
+                    }
+                }
+            }
             Menu::WaveLane(id, part, layer) => {
                 let selected = self.workspace.window(id).and_then(|win| win.selected_wave);
+                let visible = self.workspace.window(id).and_then(|win| win.wave_part(part))
+                    .is_some_and(|part| part.visible_variations != 0);
                 add(
                     Command::WaveTrack(WaveTrackCommand::PlaceTree(id, part, layer)),
                     "Insert Selected Wave",
-                    self.tree_wave().is_some(),
+                    visible && self.tree_wave().is_some(),
+                );
+                add(
+                    Command::Submenu(Menu::WavePartVariations(id, part)),
+                    "Wave Part Variations",
+                    true,
                 );
                 add(
                     Command::WaveTrack(WaveTrackCommand::AddLayer(id, part, layer)),
@@ -3623,6 +3823,9 @@ impl Views {
         let Some(saved) = workspace::Settings::read()? else {
             return Ok(());
         };
+        if saved.project.as_os_str().is_empty() {
+            return Ok(());
+        }
         self.session.open_project(&saved.project)?;
         self.reset_workspace(Some(saved.project))?;
         self.workspace.arrangement = saved.arrangement;

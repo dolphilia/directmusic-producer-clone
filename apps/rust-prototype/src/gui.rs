@@ -17,7 +17,7 @@ use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Window, WindowId};
 
 use crate::bridge::{
-    AudioExportPhase, AudioStatus, BandAddress, BandInstrument, CapturePhase, Controller, Curve,
+    AudioExportPhase, AudioPathPreset, AudioStatus, BandAddress, BandInstrument, CapturePhase, Controller, Curve,
     DlsInstrument, DlsRegion, DocumentId, DocumentKind, HarmonyKind, MeterEntry, Note, NoteBatch,
     SECONDARY_SLOTS, SecondaryBoundary, SecondaryStatus, SequencePart, Session, SnapMode,
     StopBoundary, StyleSource, TempoEntry, TimedKind, Transition, TransitionPhase, WaveAddress,
@@ -65,6 +65,7 @@ mod secondary_window;
 mod segment_timing;
 mod style;
 mod style_player;
+mod text_edit;
 mod timed_tracks;
 mod transitions;
 mod vertical;
@@ -85,14 +86,21 @@ use help::{HelpCommand, HelpPanel};
 use meters::MeterCommand;
 use note_batch::{BATCH_FIELDS, NoteBatchForm};
 use note_colour::{ColourCommand, ColourForm};
-use parameters::{PARAM_FIELDS, ParamCommand, ParamDrag, ParamForm, ParamSpot};
+use parameters::{
+    AddParamForm, EchoDrag, EchoSelection, ParamChoice, ParamCommand, ParamDrag, ParamForm,
+    ParamSpot, ParamTrackForm,
+};
 use performance::{PerformanceChoice, PerformanceCommand, PerformanceForm};
 use plugins::{PluginCommand, PluginForm};
-use script::{ScriptCommand, ScriptEditor};
+use script::{MESSAGE_LIST_ID, MESSAGE_ROWS, MessageHistory, ScriptCommand, ScriptEditor, message_row_id};
 use secondary_options::AuditionForm;
 use segment_timing::{LENGTH_FIELDS, SegmentLengthForm};
 use style::{StyleCommand, StyleEditor};
 use style_player::{PlayerChoice, PlayerCommand, PlayerField, StylePlayer};
+use text_edit::{
+    EditGroup, TextClick, TextCommand, TextDraft, TextFieldHit, TextMenu, TextSelectionDrag,
+    text_action_at,
+};
 use timed_tracks::{
     TimedChoice, TimedCommand, TimedDrag, TimedField, TimedForm, TimedSelection, TimedSpot,
 };
@@ -115,6 +123,7 @@ enum Menu {
     Help,
     Performance(PerformanceChoice),
     Transport,
+    DefaultAudioPath,
     SecondaryTarget(usize),
     SecondaryBoundary(usize),
     Properties,
@@ -132,6 +141,8 @@ enum Menu {
     DlsRegionActions,
     WaveCollections,
     WaveLane(DocumentId, WavePartAddress, u32),
+    WavePartVariations(DocumentId, WavePartAddress),
+    WavePartVariationRange(DocumentId, WavePartAddress, u8),
     WaveVariations,
     WaveSources,
     EmbeddedPatterns(DocumentId),
@@ -148,7 +159,8 @@ enum Menu {
     TimedLane(TimedSpot),
     TimedOptions(TimedChoice),
     Parameter(ParamSpot),
-    ParameterStage(u32),
+    ParameterChoice(ParamChoice),
+    ParameterStartMode,
     ParameterShape,
     EmbeddedExtensions(DocumentId),
     AudioPathAddBuffer,
@@ -170,6 +182,7 @@ enum Menu {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Command {
+    Text(TextCommand),
     Application(ApplicationCommand),
     Help(HelpCommand),
     MeterStatus(MeterCommand),
@@ -225,6 +238,9 @@ enum Command {
     Maximize(DocumentId),
     Arrange(Arrangement),
     Primary(DocumentId),
+    ShowTransportOptions,
+    DefaultAudioPathPreset(AudioPathPreset),
+    DefaultAudioPathDocument(DocumentId),
     PlayCursor,
     RecordMidi,
     Panic,
@@ -383,6 +399,8 @@ enum Dialog {
     Performance(PerformanceForm),
     Plugins(PluginForm),
     Parameter(ParamForm),
+    ParameterTrack(ParamTrackForm),
+    AddParameter(AddParamForm),
     ContainerFiles(ContainerFiles),
     Confirm(Pending, String),
     DeletePatternDisplay {
@@ -413,7 +431,7 @@ enum Dialog {
     StylePlayer(StylePlayer),
     Harmony(HarmonyForm),
     Timed(TimedForm),
-    ScriptSource(DocumentId),
+    ScriptSource(script::ScriptSourceDraft),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -569,12 +587,14 @@ impl InputKind {
 enum Widget {
     Button,
     Row,
+    MessageRow(bool),
     Menu,
     Caption,
     Field,
     Slider(u16),
     Swatch(u32),
     Check,
+    CheckMixed,
     Radio,
 }
 
@@ -754,7 +774,11 @@ impl ApplicationHandler<accesskit_winit::Event> for Prototype {
             WindowEvent::CursorMoved { position, .. } => {
                 let position = position.to_logical::<f64>(views.window.scale_factor());
                 views.pointer = Point::new(position.x, position.y);
-                views.drag_preview();
+                if views.text_menu_in(id) {
+                    views.hover_text_action(id, text_action_at(&views.controls, views.pointer));
+                } else if !views.drag_text_field(id, views.pointer) {
+                    views.drag_preview();
+                }
                 if views.menu.is_some()
                     && views.submenu.is_none()
                     && let Some(control) = views.controls.iter().find(|control| {
@@ -772,30 +796,60 @@ impl ApplicationHandler<accesskit_winit::Event> for Prototype {
                 button: MouseButton::Left,
                 ..
             } => {
-                if state == ElementState::Pressed {
-                    views.press();
-                } else {
-                    views.release();
+                match state {
+                    ElementState::Pressed if views.text_menu_in(id) => {
+                        let hit = text_action_at(&views.controls, views.pointer);
+                        views.text_menu_press(id, hit);
+                        views.pressed = hit.map(Command::Text);
+                    }
+                    ElementState::Pressed
+                        if cfg!(target_os = "macos")
+                            && views.modifiers.control_key()
+                            && views.main_text_context() => {}
+                    ElementState::Pressed => views.press(),
+                    ElementState::Released if views.text_menu_in(id) => {
+                        let hit = text_action_at(&views.controls, views.pointer);
+                        if let Some(Command::Text(action)) = views.pressed.take()
+                            && Some(action) == hit
+                        {
+                            views.perform_text_action(action);
+                        }
+                    }
+                    ElementState::Released if views.end_text_drag(id) => {}
+                    ElementState::Released => views.release(),
                 }
             }
             WindowEvent::MouseInput {
                 state: ElementState::Pressed,
                 button: MouseButton::Right,
                 ..
-            } => views.context_menu(),
+            } => {
+                if !views.close_text_menu(id) && !views.main_text_context() {
+                    views.context_menu();
+                }
+            }
             WindowEvent::MouseWheel { delta, .. } => views.wheel(delta),
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
-                views.key(event);
+                if !views.text_menu_key(id, views.drawn_text_field, event.logical_key.as_ref()) {
+                    views.key(event);
+                }
             }
             WindowEvent::Ime(event) => views.ime(event),
             WindowEvent::Focused(false) => {
+                views.close_text_menu(id);
+                views.end_text_drag(id);
+                views.release_script_scrollbar();
+                views.last_text_click = None;
                 views.cancel_composition();
+                views.messages.drag = None;
                 if !views.field_window_floating() {
                     views.property_focus_lost();
                 }
                 views.drag = None;
                 views.timed_drag = None;
                 views.vertical_column_drag = None;
+                views.vertical_curve_drag = None;
+                views.vertical_echo_drag = None;
                 views.scroll_drag = None;
                 views.secondary_scroll_drag = None;
                 views.pitch_drag = None;
@@ -845,29 +899,48 @@ impl ApplicationHandler<accesskit_winit::Event> for Prototype {
             accesskit_winit::WindowEvent::InitialTreeRequested => views.update_accessibility(),
             accesskit_winit::WindowEvent::ActionRequested(request) => {
                 let index = request.target_node.0.saturating_sub(1) as usize;
-                if index < BUTTONS.len() && request.action == Action::Click {
+                if matches!(request.target_node, script::SCRIPT_SOURCE_SCROLL_ID | script::SCRIPT_SOURCE_HORIZONTAL_ID) {
+                    if views.text_menu.is_none() {
+                        let axis = if request.target_node == script::SCRIPT_SOURCE_SCROLL_ID {
+                            script::SourceAxis::Vertical
+                        } else {
+                            script::SourceAxis::Horizontal
+                        };
+                        views.script_scroll_action(axis, &request);
+                    }
+                } else if request.target_node == MESSAGE_LIST_ID {
+                    if views.script_messages_visible && views.dialog.is_none() && views.menu.is_none() {
+                        match request.action {
+                            Action::ScrollUp => views.scroll_messages(-(MESSAGE_ROWS as isize)),
+                            Action::ScrollDown => views.scroll_messages(MESSAGE_ROWS as isize),
+                            _ => {}
+                        }
+                    }
+                } else if index < BUTTONS.len() && request.action == Action::Click {
                     views.focus(index);
                     views.button(index);
                 } else if index <= TIMELINE {
                     views.focus(index);
-                } else if let Some(control) = index
-                    .checked_sub(STATUS + 1)
-                    .and_then(|i| views.controls.get(i))
-                {
+                } else if let Some(control) = if request.target_node.0 >= message_row_id(0).0 {
+                    views.controls.iter().find(|control| {
+                        matches!(control.command, Command::Script(ScriptCommand::MessageRow(sequence))
+                            if message_row_id(sequence) == request.target_node)
+                    })
+                } else {
+                    index.checked_sub(STATUS + 1).and_then(|i| views.controls.get(i))
+                } {
                     if control.enabled {
                         let command = control.command;
-                        if let Command::TempoField(field) = command {
-                            views.select_tempo_field(field);
-                        } else if let Command::MeterField(field) = command {
-                            views.select_meter_field(field);
-                        } else if let Command::AudioRangeField(field) = command {
-                            views.select_audio_range_field(field);
-                        } else if let Command::NoteBatchField(field) = command {
-                            views.select_note_batch_field(field);
-                        } else if command == Command::BandChannelInput {
-                            views.focus_band_channel_input();
-                        } else if let Command::DlsRangeField(field) = command {
-                            views.select_dls_range_field(field);
+                        if let Command::Text(action) = command {
+                            if request.action == Action::Click {
+                                views.perform_text_action(action);
+                            } else if request.action == Action::Focus {
+                                views.focus_text_action(action);
+                            }
+                        } else if command.is_text_field() {
+                            if matches!(request.action, Action::Focus | Action::Click) {
+                                views.focus_text_control(command, control.bounds, views.drawn_text_field);
+                            }
                         } else if let Command::WaveProperty(WavePropertyCommand::Slider(field)) =
                             command
                         {
@@ -1015,24 +1088,32 @@ struct Views {
     script_editor: Option<ScriptEditor>,
     extension_editor: Option<ExtensionEditor>,
     script_messages_visible: bool,
+    messages: MessageHistory,
     last_script_launch: u64,
     file_output_capture: bool,
     wave_drop: Option<WaveDrop>,
     wave_variation: u8,
     last_wave_click: Option<(DocumentId, WaveAddress, Instant)>,
     last_harmony_click: Option<(HarmonySpot, Instant)>,
+    last_parameter_click: Option<(ParamSpot, Point, Instant)>,
     last_timed_click: Option<(TimedSpot, Instant)>,
     timed_selection: Option<TimedSelection>,
     timed_drag: Option<TimedDrag>,
     timed_fronts: std::collections::BTreeMap<(DocumentId, u64, i64), u64>,
     parameter_armed: Option<(DocumentId, crate::bridge::ParamAddress)>,
     parameter_drag: Option<ParamDrag>,
+    echo_drag: Option<EchoDrag>,
+    echo_selection: Option<EchoSelection>,
     band_drag: Option<BandMixDrag>,
     last_band_click: Option<(DocumentId, BandAddress, Instant)>,
     palette: Option<palette::PropertiesPanel>,
     secondary_window: Option<secondary_window::SecondaryWindow>,
     secondary_surface: Option<Rect>,
     controls: Vec<Control>,
+    drawn_text_field: Option<Rect>,
+    text_selection_drag: Option<TextSelectionDrag>,
+    last_text_click: Option<TextClick>,
+    text_menu: Option<TextMenu>,
     menu: Option<(Menu, Point)>,
     submenu: Option<(Menu, Rect)>,
     dialog: Option<Dialog>,
@@ -1042,6 +1123,8 @@ struct Views {
     pitch_drag: Option<(f64, f64)>,
     vertical_scroll_drag: Option<(bool, f64, f64)>,
     vertical_column_drag: Option<vertical::ColumnResize>,
+    vertical_curve_drag: Option<vertical::VerticalCurveDrag>,
+    vertical_echo_drag: Option<vertical::VerticalEchoDrag>,
     pitch_button: Option<bool>,
     pressed_key: Option<u8>,
     marquee: Option<Point>,
@@ -1088,7 +1171,7 @@ struct Views {
     after_output: Option<Pending>,
     playhead: i64,
     next_playhead_frame: Instant,
-    editor: PlainEditor<()>,
+    editor: TextDraft,
     composition: Option<Composition>,
     ime_area: Option<Rect>,
     trace_ime: bool,
@@ -1426,6 +1509,11 @@ impl Views {
             step: 0,
         });
         let application = ApplicationPreferences::read()?;
+        let mut workspace = Workspace::default();
+        if let Some(saved) = workspace::Settings::read().ok().flatten() {
+            workspace.project_audio_paths = saved.project_audio_paths;
+            workspace.transport_options_visible = saved.transport_options_visible;
+        }
         Ok(Self {
             window,
             access,
@@ -1442,7 +1530,7 @@ impl Views {
             requested_output_rate: 48000,
             juce_configured: false,
             session,
-            workspace: Workspace::default(),
+            workspace,
             application,
             japanese: application::uses_japanese(application),
             workspace_suspended: false,
@@ -1450,6 +1538,10 @@ impl Views {
             secondary_window: None,
             secondary_surface: None,
             controls: Vec::new(),
+            drawn_text_field: None,
+            text_selection_drag: None,
+            last_text_click: None,
+            text_menu: None,
             menu: None,
             submenu: None,
             dialog: None,
@@ -1459,6 +1551,8 @@ impl Views {
             pitch_drag: None,
             vertical_scroll_drag: None,
             vertical_column_drag: None,
+            vertical_curve_drag: None,
+            vertical_echo_drag: None,
             pitch_button: None,
             pressed_key: None,
             marquee: None,
@@ -1474,18 +1568,22 @@ impl Views {
             script_editor: None,
             extension_editor: None,
             script_messages_visible: false,
+            messages: MessageHistory::default(),
             last_script_launch: 0,
             file_output_capture: false,
             wave_drop: None,
             wave_variation: 0,
             last_wave_click: None,
             last_harmony_click: None,
+            last_parameter_click: None,
             last_timed_click: None,
             timed_selection: None,
             timed_drag: None,
             timed_fronts: std::collections::BTreeMap::new(),
             parameter_armed: None,
             parameter_drag: None,
+            echo_drag: None,
+            echo_selection: None,
             band_drag: None,
             last_band_click: None,
             curve_reset_tab: false,
@@ -1528,7 +1626,7 @@ impl Views {
             after_output: None,
             playhead: 0,
             next_playhead_frame: Instant::now(),
-            editor: PlainEditor::new(13.0),
+            editor: TextDraft::new(13.0),
             composition: None,
             ime_area: None,
             trace_ime: std::env::var_os("PRODUCER_PROTOTYPE_TRACE_IME").is_some(),
@@ -1625,7 +1723,9 @@ impl Views {
             self.window
                 .inner_size()
                 .to_logical(self.window.scale_factor()),
-            self.secondary_docked_rows() + usize::from(self.workspace.capture_visible),
+            self.secondary_docked_rows()
+                + usize::from(self.workspace.capture_visible)
+                + usize::from(self.workspace.transport_options_visible),
         );
         let frames = self.workspace.window_rects(self.sections.workspace);
         if let Some((id, frame)) = frames
@@ -1857,7 +1957,7 @@ impl Views {
         } else if let Some(Dialog::Parameter(form)) = &self.dialog
             && let Some(field) = form.field
         {
-            (PARAM_FIELDS[field], self.param_field(field))
+            (form.field_label(field), self.param_field(field))
         } else if let Some(Dialog::Timed(form)) = &self.dialog
             && let Some(field) = form.field
         {
@@ -1923,7 +2023,18 @@ impl Views {
     }
 
     fn press(&mut self) {
+        if self.press_parameter_track_group_thumb()
+            || self.press_script_scrollbar()
+            || self.press_message_scrollbar()
+        {
+            return;
+        }
         if self.dialog.is_none() && self.menu.is_none() && self.press_secondary_scrollbar() {
+            return;
+        }
+        if let Some(hit) = self.main_text_hit()
+            && self.press_text_field(self.window.id(), self.pointer, hit)
+        {
             return;
         }
         self.pressed = self
@@ -1933,12 +2044,23 @@ impl Views {
             .find(|control| control.bounds.contains(self.pointer))
             .filter(|control| control.enabled)
             .map(|control| control.command);
+        if self.pressed.is_none() && self.close_parameter_track_group() {
+            return;
+        }
         if self.dialog.is_none()
             && self.menu.is_none()
             && self.sections.workspace.contains(self.pointer)
             && !matches!(self.pressed, Some(Command::Timed(_)))
         {
             self.timed_selection = None;
+        }
+        if self.dialog.is_none()
+            && self.menu.is_none()
+            && self.sections.workspace.contains(self.pointer)
+            && !matches!(self.pressed, Some(Command::Parameter(_)))
+            && !self.pointer_in_vertical_echo()
+        {
+            self.echo_selection = None;
         }
         if self.boundary_popup
             && !matches!(
@@ -2005,7 +2127,18 @@ impl Views {
             }
             self.press_style_roll(command);
             self.press_chord_node(command);
-            self.press_parameter(command);
+            match self.press_parameter(command) {
+                Ok(false) => {}
+                Ok(true) => {
+                    self.pressed = None;
+                    return;
+                }
+                Err(error) => {
+                    self.pressed = None;
+                    self.report(Err(error), "");
+                    return;
+                }
+            }
             if let Command::BandMix(channel) = command {
                 self.start_band_mix(channel);
             }
@@ -2024,25 +2157,20 @@ impl Views {
             self.submenu = None;
             return;
         }
+        if self.script_messages_visible && self.message_bounds().contains(self.pointer) {
+            return;
+        }
         if self.start_field.is_some()
             && self.dialog.is_none()
             && !self.field_window_floating()
             && self.sections.name.contains(self.pointer)
         {
             self.focus(TIMELINE);
-        }
-        let (_, field) = self.field();
-        if self.field_available() && !self.field_window_floating() && field.contains(self.pointer) {
-            let was_editing = self.focus == NAME;
-            self.focus(NAME);
-            if was_editing && self.composition.is_none() {
-                self.editor
-                    .driver(&mut self.fonts, &mut self.layouts)
-                    .move_to_point(
-                        (self.pointer.x - field.x0 - 5.0) as f32,
-                        (self.pointer.y - field.y0 - 3.0) as f32,
-                    );
-            }
+            let hit = TextFieldHit {
+                bounds: self.sections.name,
+                activate: None,
+            };
+            self.press_text_field(self.window.id(), self.pointer, hit);
             return;
         }
         if self.dialog.is_some()
@@ -2083,6 +2211,7 @@ impl Views {
             }
         }
         self.set_timeline_frame(id, frame);
+        self.select_wave_event(id, None);
         if self.vertical_active() {
             if let Err(error) = self.press_vertical(id) {
                 self.report(Err(error), "");
@@ -2304,7 +2433,24 @@ impl Views {
     }
 
     fn drag_preview(&mut self) {
+        if self.drag_parameter_track_group_thumb() || self.drag_script_scrollbar() {
+            return;
+        }
+        if self.drag_message_scrollbar() {
+            return;
+        }
         if self.vertical_column_drag.is_some() {
+            return;
+        }
+        if self.vertical_curve_drag.is_some() {
+            self.preview_vertical_curve();
+            return;
+        }
+        if self.vertical_echo_drag.is_some() {
+            if let Err(error) = self.preview_vertical_echo() {
+                self.vertical_echo_drag = None;
+                self.report(Err(error), "");
+            }
             return;
         }
         if self.timed_drag.is_some() {
@@ -2428,8 +2574,27 @@ impl Views {
     }
 
     fn release(&mut self) {
+        if self.release_parameter_track_group_thumb()
+            || self.release_script_scrollbar()
+            || self.messages.drag.take().is_some()
+        {
+            return;
+        }
         if self.finish_vertical_column_resize() {
             self.pressed = None;
+            return;
+        }
+        if self.vertical_curve_drag.is_some() {
+            let result = self.finish_vertical_curve();
+            if let Err(error) = result {
+                self.report(Err(error), "");
+            }
+            return;
+        }
+        if self.vertical_echo_drag.is_some() {
+            if let Err(error) = self.finish_vertical_echo() {
+                self.report(Err(error), "");
+            }
             return;
         }
         match self.release_timed_drag() {
@@ -2524,6 +2689,12 @@ impl Views {
     }
 
     fn wheel(&mut self, scroll: MouseScrollDelta) {
+        if self.wheel_parameter_track_group(scroll)
+            || self.scroll_script_draft(scroll)
+            || self.message_wheel(scroll)
+        {
+            return;
+        }
         if self.secondary_surface.is_none()
             && (self.scroll_script_source(scroll)
                 || self.wheel_wave(scroll)
@@ -2596,6 +2767,9 @@ impl Views {
     }
 
     fn key(&mut self, event: KeyEvent) {
+        if self.message_key(event.logical_key.as_ref()) {
+            return;
+        }
         if event.logical_key == Key::Named(NamedKey::Escape) && self.timed_drag.take().is_some() {
             self.pressed = None;
             return;
@@ -2619,7 +2793,7 @@ impl Views {
             return;
         }
         if event.logical_key == Key::Named(NamedKey::Escape)
-            && (self.parameter_drag.take().is_some() || self.parameter_armed.is_some())
+            && (self.echo_drag.take().is_some() || self.parameter_drag.take().is_some() || self.parameter_armed.is_some())
         {
             self.parameter_armed = None;
             self.pressed = None;
@@ -2667,6 +2841,37 @@ impl Views {
         }
         let command = self.modifiers.super_key() || self.modifiers.control_key();
         let key = event.logical_key.as_ref();
+        if matches!(self.dialog, Some(Dialog::ParameterTrack(_))) {
+            match key {
+                Key::Character("s") if command => {
+                    self.button(1);
+                    return;
+                }
+                Key::Character("z" | "Z") if command => {
+                    let button = if self.modifiers.shift_key() { 3 } else { 2 };
+                    if self.button_enabled(button) {
+                        self.button(button);
+                    }
+                    return;
+                }
+                Key::Named(NamedKey::Escape) if self.close_parameter_track_group() => return,
+                Key::Named(NamedKey::F4)
+                    if self.chrome_focus
+                        == Some(Command::Parameter(ParamCommand::TrackGroupList)) =>
+                {
+                    self.command(Command::Parameter(ParamCommand::TrackGroupList));
+                    return;
+                }
+                Key::Named(NamedKey::Space) => {
+                    if let Some(target @ Command::Parameter(_)) = self.chrome_focus {
+                        self.command(target);
+                        return;
+                    }
+                }
+                Key::Named(key) if self.move_parameter_track_group(key) => return,
+                _ => {}
+            }
+        }
         if self.colour_palette_key(&key) {
             return;
         }
@@ -2687,6 +2892,13 @@ impl Views {
         if self.dialog.is_some() || self.menu.is_some() {
             match key {
                 Key::Named(NamedKey::Escape) => {
+                    if let Some((menu @ (Menu::ParameterChoice(_) | Menu::ParameterShape | Menu::ParameterStartMode), _)) = self.menu
+                        && matches!(self.dialog, Some(Dialog::AddParameter(_) | Dialog::Parameter(_)))
+                    {
+                        self.menu = None;
+                        self.focus_chrome(Command::Menu(menu));
+                        return;
+                    }
                     if let Some(Dialog::StylePlayer(form)) = &mut self.dialog
                         && std::mem::take(&mut form.about)
                     {
@@ -2773,10 +2985,15 @@ impl Views {
                 Key::Named(NamedKey::Space)
                     if matches!(
                         self.dialog,
-                        Some(Dialog::Audition(_) | Dialog::NoteBatch(_))
+                        Some(Dialog::Audition(_) | Dialog::NoteBatch(_) | Dialog::AddParameter(_))
                     ) =>
                 {
                     if let Some(command) = self.chrome_focus {
+                        self.command(command);
+                    }
+                }
+                Key::Named(NamedKey::F4) if matches!(self.dialog, Some(Dialog::AddParameter(_))) => {
+                    if let Some(command @ Command::Menu(Menu::ParameterChoice(_))) = self.chrome_focus {
                         self.command(command);
                     }
                 }
@@ -2852,6 +3069,12 @@ impl Views {
             }
             Key::Named(NamedKey::Tab) => self.cycle_focus(self.modifiers.shift_key()),
             Key::Named(NamedKey::Escape) => {
+                if self.vertical_curve_drag.take().is_some()
+                    || self.vertical_echo_drag.take().is_some()
+                {
+                    self.armed_curve = None;
+                    return;
+                }
                 if self.curve_options.take().is_some() {
                     return;
                 }
@@ -2873,6 +3096,8 @@ impl Views {
             Key::Named(NamedKey::F11) => {
                 if let Some(selection) = &self.timed_selection {
                     self.command(Command::Timed(TimedCommand::Edit(selection.anchor)));
+                } else if let Some(spot) = self.selected_echo_lane() {
+                    self.command(Command::Parameter(ParamCommand::InspectEcho(spot)));
                 } else {
                     self.command(Command::ShowProperties);
                 }
@@ -3233,9 +3458,7 @@ impl Views {
                     if self.modifiers.super_key() || self.modifiers.control_key() {
                         self.command(Command::Script(ScriptCommand::ApplySource));
                     } else {
-                        self.editor
-                            .driver(&mut self.fonts, &mut self.layouts)
-                            .insert_or_replace_selection("\n");
+                        self.insert_draft_text("\n", None);
                     }
                     return;
                 }
@@ -3394,6 +3617,15 @@ impl Views {
                 }
                 return;
             }
+            Key::Named(NamedKey::Tab)
+                if matches!(self.dialog, Some(Dialog::ScriptSource(_)))
+                    && !self.modifiers.shift_key()
+                    && !self.modifiers.control_key()
+                    && !self.modifiers.super_key() =>
+            {
+                self.insert_draft_text("\t", None);
+                return;
+            }
             Key::Named(NamedKey::Tab) => {
                 self.cycle_focus(self.modifiers.shift_key());
                 return;
@@ -3402,21 +3634,57 @@ impl Views {
         }
         let command = self.modifiers.super_key() || self.modifiers.control_key();
         let extend_selection = self.modifiers.shift_key();
-        let mut driver = self.editor.driver(&mut self.fonts, &mut self.layouts);
-        match event.logical_key.as_ref() {
-            Key::Named(NamedKey::Backspace) => driver.backdelete(),
-            Key::Named(NamedKey::Delete) => driver.delete(),
-            Key::Named(NamedKey::ArrowLeft) if extend_selection => driver.select_left(),
-            Key::Named(NamedKey::ArrowRight) if extend_selection => driver.select_right(),
-            Key::Named(NamedKey::ArrowLeft) => driver.move_left(),
-            Key::Named(NamedKey::ArrowRight) => driver.move_right(),
-            Key::Character("a") if command => driver.select_all(),
+        let key = event.logical_key.as_ref();
+        if self.script_navigation(&key, command, extend_selection) {
+            return;
+        }
+        if command
+            && let Some(action) = match key {
+                Key::Character("a" | "A") => Some(TextCommand::SelectAll),
+                Key::Character("c" | "C") => Some(TextCommand::Copy),
+                Key::Character("x" | "X") => Some(TextCommand::Cut),
+                Key::Character("v" | "V") => Some(TextCommand::Paste),
+                Key::Character("z" | "Z") if !extend_selection => Some(TextCommand::Undo),
+                Key::Character("y" | "Y" | "z" | "Z") => Some(TextCommand::Redo),
+                _ => None,
+            }
+        {
+            self.perform_text_action(action);
+            return;
+        }
+        match key {
+            Key::Named(NamedKey::Backspace | NamedKey::Delete) => {
+                self.follow_script_caret();
+                let (fonts, layouts) = (&mut self.fonts, &mut self.layouts);
+                let backspace = key == Key::Named(NamedKey::Backspace);
+                let group = if backspace { EditGroup::Backspace } else { EditGroup::Delete };
+                self.editor.edit(Some(group), |editor| {
+                    let mut driver = editor.driver(fonts, layouts);
+                    if backspace {
+                        driver.backdelete();
+                    } else {
+                        driver.delete();
+                    }
+                });
+            }
+            Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight) => {
+                self.follow_script_caret();
+                self.editor.break_group();
+                let mut driver = self.editor.driver(&mut self.fonts, &mut self.layouts);
+                let left = key == Key::Named(NamedKey::ArrowLeft);
+                match (left, extend_selection) {
+                    (true, true) => driver.select_left(),
+                    (false, true) => driver.select_right(),
+                    (true, false) => driver.move_left(),
+                    (false, false) => driver.move_right(),
+                }
+            }
             _ if !command => {
                 if let Some(text) = event
                     .text
                     .filter(|text| text.chars().all(|ch| !ch.is_control()))
                 {
-                    driver.insert_or_replace_selection(&text);
+                    self.insert_draft_text(&text, Some(EditGroup::Typing));
                 }
             }
             _ => {}
@@ -3443,7 +3711,15 @@ impl Views {
             };
             eprintln!("IME: {description}, name focus: {}", self.focus == NAME);
         }
-        if self.focus != NAME {
+        if self.focus != NAME || self.text_menu.is_some() {
+            return;
+        }
+        if matches!(event, Ime::Preedit(..) | Ime::Commit(_)) {
+            self.follow_script_caret();
+        }
+        if let Ime::Commit(text) = event {
+            self.cancel_composition();
+            self.insert_draft_text(&text, None);
             return;
         }
         update_composition(
@@ -3564,19 +3840,30 @@ impl Views {
             )
         };
         let mut nodes = Vec::new();
+        let mut message_rows = Vec::new();
         let mut focus = NodeId(0);
-        let active = self.dialog.is_none() && self.menu.is_none();
+        let text_popup = self.text_menu_in(self.window.id());
+        let active = self.dialog.is_none() && self.menu.is_none() && !text_popup;
         if self.field_available()
             && !self.field_window_floating()
             && self.menu.is_none()
+            && !text_popup
             && self.start_field.is_none()
             && !(self.dialog.is_none()
                 && self.workspace.properties_page == PropertiesPage::Loop
                 && self.curve_for_properties().is_none())
+            && let Some(rect) = self.drawn_text_field
+            && !self.controls.iter().any(|control| {
+                control.bounds == rect && control.command.is_text_field()
+            })
         {
             let id = NodeId(NAME as u64 + 1);
-            let mut node = Node::new(Role::TextInput);
-            let (label, rect) = self.field();
+            let mut node = Node::new(if matches!(self.dialog, Some(Dialog::ScriptSource(_))) {
+                Role::MultilineTextInput
+            } else {
+                Role::TextInput
+            });
+            let (label, _) = self.field();
             node.set_label(label);
             node.set_value(self.editor.text().to_string());
             node.set_bounds(target_bounds(rect));
@@ -3601,7 +3888,16 @@ impl Views {
             nodes.push((id, node));
         }
         for (index, control) in self.controls.iter().enumerate() {
-            let id = NodeId((STATUS + 2 + index) as u64);
+            let id = if let Command::Script(ScriptCommand::MessageRow(sequence)) = control.command {
+                if !active {
+                    continue;
+                }
+                let id = message_row_id(sequence);
+                message_rows.push(id);
+                id
+            } else {
+                NodeId((STATUS + 2 + index) as u64)
+            };
             let role = match control.command {
                 Command::SelectTree(_) | Command::ToggleTree => Role::TreeItem,
                 Command::Application(
@@ -3609,7 +3905,21 @@ impl Views {
                 ) => Role::ListBoxOption,
                 Command::Application(ApplicationCommand::LanguageMenu) => Role::ComboBox,
                 Command::Application(ApplicationCommand::Reopen) => Role::CheckBox,
-                Command::Menu(Menu::Transport) => Role::ComboBox,
+                Command::Parameter(ParamCommand::TargetMode(_)) => Role::RadioButton,
+                Command::Parameter(ParamCommand::StartFromCurrent | ParamCommand::NeutralValue) => {
+                    Role::CheckBox
+                }
+                Command::Parameter(ParamCommand::TrackFlag(_))
+                    if control.widget == Widget::Radio =>
+                {
+                    Role::RadioButton
+                }
+                Command::Parameter(ParamCommand::TrackFlag(_)) => Role::CheckBox,
+                Command::Parameter(ParamCommand::TrackPage(_)) => Role::Tab,
+                Command::Parameter(ParamCommand::TrackGroupList) => Role::ComboBox,
+                Command::Parameter(ParamCommand::TrackGroup(_)) => Role::ListBoxOption,
+                Command::Parameter(ParamCommand::TrackObjectField(_)) => Role::TextInput,
+                Command::Menu(Menu::Transport | Menu::DefaultAudioPath | Menu::ParameterChoice(_) | Menu::ParameterStartMode | Menu::ParameterShape) => Role::ComboBox,
                 Command::Menu(Menu::Snap) => Role::ComboBox,
                 Command::Menu(Menu::Parts(_)) => Role::ComboBox,
                 Command::Menu(
@@ -3618,12 +3928,8 @@ impl Views {
                 Command::Menu(Menu::SecondaryTarget(_) | Menu::SecondaryBoundary(_)) => {
                     Role::ComboBox
                 }
-                Command::Menu(_) | Command::Submenu(_) => Role::MenuItem,
+                Command::Menu(_) | Command::Submenu(_) | Command::Text(_) => Role::MenuItem,
                 Command::SelectTab(_) => Role::Tab,
-                Command::LoopField(_) => Role::TextInput,
-                Command::StartField(_) | Command::LengthField(_) | Command::NoteBatchField(_) => {
-                    Role::TextInput
-                }
                 Command::LengthMode(_)
                 | Command::NoteBatchTarget(_)
                 | Command::NoteBatchLimit(_)
@@ -3653,24 +3959,14 @@ impl Views {
                 Command::ControllerPopup => Role::ComboBox,
                 Command::TransitionOptions(_) => Role::ComboBox,
                 Command::ChooseTransition(..) => Role::ListBoxOption,
-                Command::TempoField(_) | Command::MeterField(_) => Role::TextInput,
-                Command::AudioRangeField(_) => Role::TextInput,
                 Command::AudioRangeRates => Role::ComboBox,
                 Command::ChooseAudioRate(_) => Role::ListBoxOption,
                 Command::NoteBatchDivisions => Role::ComboBox,
                 Command::NoteBatchDivision(_) => Role::ListBoxOption,
                 Command::BandRow(_) | Command::BandChannelSelect(_) => Role::ListBoxOption,
-                Command::BandChannelInput => Role::TextInput,
                 Command::DlsCollections => Role::ComboBox,
-                Command::DlsRangeField(_) => Role::TextInput,
-                Command::Harmony(HarmonyCommand::Name) | Command::Timed(TimedCommand::Field(_)) => {
-                    Role::TextInput
-                }
                 Command::Harmony(HarmonyCommand::Level(_)) => Role::Tab,
-                Command::Player(PlayerCommand::Field(_)) => Role::TextInput,
                 Command::Player(PlayerCommand::Intro | PlayerCommand::Ending) => Role::CheckBox,
-                Command::WaveProperty(WavePropertyCommand::Field(..)) => Role::TextInput,
-                Command::NoteColour(ColourCommand::Field(_)) => Role::TextInput,
                 Command::NoteColour(ColourCommand::Basic(_) | ColourCommand::Custom(_)) => {
                     Role::ListBoxOption
                 }
@@ -3687,11 +3983,21 @@ impl Views {
                 ) => Role::CheckBox,
                 Command::DlsRegion(_) => Role::ListBoxOption,
                 Command::DlsCollection(_) | Command::DlsInstrument(_) => Role::ListBoxOption,
+                Command::Script(ScriptCommand::MessageRow(_)) => Role::ListBoxOption,
                 Command::MeterOptions(_) => Role::ComboBox,
+                command if command.is_text_field() => Role::TextInput,
                 _ if control.widget == Widget::Row && self.menu.is_some() => Role::MenuItem,
                 _ => Role::Button,
             };
             let mut node = Node::new(role);
+            if role == Role::TextInput {
+                if self.focus == NAME && self.drawn_text_field == Some(control.bounds) {
+                    focus = id;
+                    node.set_value(self.editor.text().to_string());
+                } else {
+                    node.set_value(&control.label);
+                }
+            }
             let label = match control.command {
                 Command::Close(id) => format!("Close {}", self.workspace.name(Some(id))),
                 Command::Maximize(id) => {
@@ -3720,6 +4026,27 @@ impl Views {
                 }
                 Command::ChooseCapture(kind) => format!("Choose {} capture file", kind.name()),
                 Command::CancelCapture(kind) => format!("Cancel {} capture", kind.name()),
+                Command::Menu(Menu::DefaultAudioPath) => {
+                    node.set_value(&control.label);
+                    self.application_text("Default AudioPath...").trim_end_matches(['.', '…']).into()
+                }
+                Command::Menu(Menu::ParameterChoice(choice)) => {
+                    node.set_value(&control.label);
+                    choice.label().into()
+                }
+                Command::Menu(Menu::ParameterStartMode) => {
+                    node.set_value(&control.label);
+                    "Start Mode".into()
+                }
+                Command::Parameter(ParamCommand::TrackGroupList) => {
+                    node.set_value(&control.label);
+                    node.set_expanded(matches!(&self.dialog, Some(Dialog::ParameterTrack(form)) if form.group_first.is_some()));
+                    "Track Group".into()
+                }
+                Command::Parameter(ParamCommand::TrackObjectField(label)) => {
+                    node.set_read_only();
+                    label.into()
+                }
                 Command::Menu(Menu::SecondaryTarget(slot)) => {
                     node.set_value(&control.label);
                     format!("Secondary {} Segment", slot + 1)
@@ -3746,15 +4073,7 @@ impl Views {
                     node.set_value(&control.label);
                     format!("Band actions, PChannel {}", part.channel + 1)
                 }
-                Command::BandChannelInput => {
-                    node.set_value(if self.focus == NAME {
-                        focus = id;
-                        self.editor.text().to_string()
-                    } else {
-                        control.label.clone()
-                    });
-                    "PChannel to add".into()
-                }
+                Command::BandChannelInput => "PChannel to add".into(),
                 Command::DlsCollections => {
                     node.set_value(&control.label);
                     node.set_expanded(
@@ -3762,25 +4081,9 @@ impl Views {
                     );
                     "DLS Collections".into()
                 }
-                Command::Timed(TimedCommand::Field(field)) => {
-                    node.set_value(if self.focus == NAME && matches!(&self.dialog, Some(Dialog::Timed(form)) if form.field == Some(field)) {
-                        focus = id;
-                        self.editor.text().to_string()
-                    } else { control.label.clone() });
-                    field.label().into()
-                }
-                Command::Player(PlayerCommand::Field(field)) => {
-                    node.set_value(if self.focus == NAME && matches!(&self.dialog, Some(Dialog::StylePlayer(form)) if form.field == Some(field)) {
-                        focus = id;
-                        self.editor.text().to_string()
-                    } else { control.label.clone() });
-                    field.label().into()
-                }
+                Command::Timed(TimedCommand::Field(field)) => field.label().into(),
+                Command::Player(PlayerCommand::Field(field)) => field.label().into(),
                 Command::WaveProperty(WavePropertyCommand::Field(field, column)) => {
-                    node.set_value(if self.focus == NAME && matches!(&self.dialog, Some(Dialog::WaveProperties(form)) if form.field == Some((field, column))) {
-                        focus = id;
-                        self.editor.text().to_string()
-                    } else { control.label.clone() });
                     if let Some(Dialog::WaveProperties(form)) = &self.dialog
                         && let Some(heading) =
                             column.and_then(|column| form.time_columns(field)[column])
@@ -3805,29 +4108,8 @@ impl Views {
                     }
                     format!("{} slider", field.label())
                 }
-                Command::NoteColour(ColourCommand::Field(field)) => {
-                    node.set_value(if self.focus == NAME && matches!(&self.dialog, Some(Dialog::NoteColour(form)) if form.field == Some(field)) {
-                        focus = id;
-                        self.editor.text().to_string()
-                    } else { control.label.clone() });
-                    field.label().into()
-                }
-                Command::DlsRangeField(field) => {
-                    node.set_value(
-                        if self.focus == NAME
-                            && self
-                                .dls_editor
-                                .as_ref()
-                                .is_some_and(|editor| editor.field == Some(field))
-                        {
-                            focus = id;
-                            self.editor.text().to_string()
-                        } else {
-                            control.label.clone()
-                        },
-                    );
-                    DLS_RANGE_FIELDS[field].into()
-                }
+                Command::NoteColour(ColourCommand::Field(field)) => field.label().into(),
+                Command::DlsRangeField(field) => DLS_RANGE_FIELDS[field].into(),
                 Command::Menu(Menu::Parts(id)) => self
                     .workspace
                     .window(id)
@@ -3836,47 +4118,20 @@ impl Views {
                         || "Sequence Part".into(),
                         |part| format!("Sequence Part, PChannel {}", part.channel + 1),
                     ),
-                Command::TempoField(field) => {
-                    node.set_value(&control.label);
-                    TEMPO_FIELDS[field].into()
-                }
-                Command::AudioRangeField(field) => {
-                    node.set_value(&control.label);
-                    RANGE_FIELDS[field].into()
-                }
-                Command::LoopField(field) => {
-                    if self.focus == NAME && self.loop_field == Some(field) {
-                        focus = id;
-                        node.set_value(self.editor.text().to_string());
-                    } else {
-                        node.set_value(&control.label);
-                    }
-                    Self::loop_field_label(field).into()
-                }
+                Command::TempoField(field) => TEMPO_FIELDS[field].into(),
+                Command::AudioRangeField(field) => RANGE_FIELDS[field].into(),
+                Command::LoopField(field) => Self::loop_field_label(field).into(),
                 Command::LoopClock => "Clock Time Looping".into(),
-                Command::StartField(field) => {
-                    node.set_value(if self.focus == NAME && self.start_field == Some(field) {
-                        focus = id;
-                        self.editor.text().to_string()
-                    } else {
-                        control.label.clone()
-                    });
-                    Self::start_field_label(field).into()
-                }
-                Command::LengthField(field) => {
-                    node.set_value(&control.label);
-                    LENGTH_FIELDS[usize::from(field)].into()
-                }
-                Command::NoteBatchField(field) => {
-                    if matches!(self.dialog, Some(Dialog::NoteBatch(ref form)) if self.focus == NAME && form.field == Some(field))
-                    {
-                        focus = id;
-                        node.set_value(self.editor.text().to_string());
-                    } else {
-                        node.set_value(&control.label);
-                    }
-                    BATCH_FIELDS[field].into()
-                }
+                Command::CurveField(field) => Self::curve_field_label(field).into(),
+                Command::Parameter(ParamCommand::Field(field)) => match &self.dialog {
+                    Some(Dialog::Parameter(form)) => form.field_label(field).into(),
+                    _ => control.label.clone(),
+                },
+                Command::WaveStreaming(WaveStreamingCommand::Edit) => "Read-ahead (100 ns)".into(),
+                Command::Harmony(HarmonyCommand::Name) => "Chord Name".into(),
+                Command::StartField(field) => Self::start_field_label(field).into(),
+                Command::LengthField(field) => LENGTH_FIELDS[usize::from(field)].into(),
+                Command::NoteBatchField(field) => BATCH_FIELDS[field].into(),
                 Command::NoteBatchDivisions => {
                     node.set_value(&control.label);
                     node.set_expanded(
@@ -3889,18 +4144,21 @@ impl Views {
                     if up { "Increase" } else { "Decrease" },
                     BATCH_FIELDS[field]
                 ),
-                Command::MeterField(field) => {
-                    node.set_value(&control.label);
-                    METER_FIELDS[field].into()
-                }
+                Command::MeterField(field) => METER_FIELDS[field].into(),
                 Command::MeterOptions(MeterOptions::Beat) => "Beat denominator".into(),
                 Command::MeterOptions(MeterOptions::Grid) => "Grid divisions list".into(),
                 Command::MeterStep(true) => "Increase Beats Per Measure".into(),
                 Command::MeterStep(false) => "Decrease Beats Per Measure".into(),
                 Command::ToggleCc(_) => "Expand or collapse CC tracks".into(),
+                Command::Script(ScriptCommand::MessageClose) => {
+                    "Close Message Window".into()
+                }
                 _ => control.label.clone(),
             };
             node.set_label(label);
+            if control.widget == Widget::MessageRow(true) {
+                node.set_description("Error");
+            }
             node.set_bounds(target_bounds(control.bounds));
             if control.enabled {
                 node.add_action(Action::Focus);
@@ -3920,7 +4178,9 @@ impl Views {
                 node.set_expanded(form.popup);
             }
             if matches!(role, Role::CheckBox | Role::RadioButton) {
-                node.set_toggled(if control.selected {
+                node.set_toggled(if control.widget == Widget::CheckMixed {
+                    accesskit::Toggled::Mixed
+                } else if control.selected {
                     accesskit::Toggled::True
                 } else {
                     accesskit::Toggled::False
@@ -3930,6 +4190,7 @@ impl Views {
                 node.set_expanded(self.submenu.is_some_and(|(open, _)| open == menu));
             }
             if self.chrome_focus == Some(control.command)
+                || self.text_action_focused(control.command)
                 || (self.chrome_focus.is_none()
                     && matches!(control.command, Command::Button(index) if index == self.focus))
             {
@@ -3942,7 +4203,62 @@ impl Views {
         nodes.push((NodeId(STATUS as u64 + 1), status));
         let mut root = Node::new(Role::Window);
         root.set_label("DirectMusic Producer Rust");
-        root.set_children(nodes.iter().map(|(id, _)| *id).collect::<Vec<_>>());
+        let mut children: Vec<_> = nodes.iter().map(|(id, _)| *id)
+            .filter(|id| id.0 < message_row_id(0).0).collect();
+        if text_popup {
+            let mut menu = Node::new(Role::Menu);
+            menu.set_label("Text Editing");
+            menu.set_children(children[..children.len() - 1].to_vec());
+            nodes.push((text_edit::TEXT_MENU_ID, menu));
+            children = vec![text_edit::TEXT_MENU_ID, NodeId(STATUS as u64 + 1)];
+        }
+        if active && self.script_messages_visible {
+            let mut list = Node::new(Role::ListBox);
+            list.set_label("Messages");
+            list.set_bounds(target_bounds(self.message_list_bounds()));
+            list.set_children(message_rows);
+            let bar = self.message_scrollbar();
+            let position = self.messages.position() as f64;
+            list.set_scroll_y(position);
+            list.set_scroll_y_min(0.0);
+            list.set_scroll_y_max(bar.maximum);
+            if position > 0.0 {
+                list.add_action(Action::ScrollUp);
+            }
+            if position < bar.maximum {
+                list.add_action(Action::ScrollDown);
+            }
+            nodes.push((MESSAGE_LIST_ID, list));
+            children.push(MESSAGE_LIST_ID);
+        }
+        if !text_popup && let Some(Dialog::ScriptSource(draft)) = &self.dialog {
+            let viewport = self.script_source_viewport();
+            for (axis, id, label, previous, next) in [
+                (script::SourceAxis::Vertical, script::SCRIPT_SOURCE_SCROLL_ID, "Script Source scroll position", Action::ScrollUp, Action::ScrollDown),
+                (script::SourceAxis::Horizontal, script::SCRIPT_SOURCE_HORIZONTAL_ID, "Script Source horizontal scroll position", Action::ScrollLeft, Action::ScrollRight),
+            ] {
+                let Some(gutter) = self.script_source_gutter(axis) else { continue; };
+                let bar = draft.scrollbar(axis, gutter, viewport);
+                let mut scrollbar = Node::new(Role::ScrollBar);
+                scrollbar.set_label(label);
+                scrollbar.set_bounds(target_bounds(gutter));
+                scrollbar.set_numeric_value(draft.position(axis));
+                scrollbar.set_min_numeric_value(0.0);
+                scrollbar.set_max_numeric_value(bar.maximum);
+                if bar.maximum > 0.0 {
+                    scrollbar.add_action(Action::SetValue);
+                    scrollbar.add_action(Action::Increment);
+                    scrollbar.add_action(Action::Decrement);
+                    scrollbar.add_action(previous);
+                    scrollbar.add_action(next);
+                } else {
+                    scrollbar.set_disabled();
+                }
+                nodes.push((id, scrollbar));
+                children.push(id);
+            }
+        }
+        root.set_children(children);
         nodes.push((NodeId(0), root));
         self.access.update_if_active(|| TreeUpdate {
             nodes,

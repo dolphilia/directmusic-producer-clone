@@ -7,9 +7,10 @@ use std::path::{Path, PathBuf};
 use vello_gpu::kurbo::Rect;
 
 use crate::bridge::{
-    BandEvent, Controller, Curve, DocumentId, DocumentInfo, HarmonyEvent, HarmonyTrack, MeterEntry,
+    AudioPathPreset, BandEvent, Controller, Curve, DocumentId, DocumentInfo, HarmonyEvent, HarmonyTrack, MeterEntry,
     Note, NoteBatch, ParamCurve, ParamLane, SecondaryBoundary, SecondaryOptions, SequencePart,
     SnapMode, TempoEntry, TimedEvent, TimedKind, TimedTrack, WaveAddress, WaveEvent, WavePart,
+    WavePartAddress,
 };
 use crate::classic::ScrollBar;
 
@@ -100,6 +101,7 @@ pub struct DocumentWindow {
     pub vertical_track_order: Vec<u64>,
     pub vertical_controllers: BTreeMap<(u64, u32), (Vec<Controller>, Vec<Curve>)>,
     pub vertical_column_widths: BTreeMap<String, f64>,
+    pub vertical_echo_captions: BTreeMap<(u64, u64), String>,
     pub notes: Vec<Note>,
     pub parts: Vec<SequencePart>,
     pub tempo: Vec<TempoEntry>,
@@ -112,6 +114,7 @@ pub struct DocumentWindow {
     pub parameters: Vec<(ParamLane, Vec<ParamCurve>)>,
     pub wave_events: Vec<WaveEvent>,
     pub selected_wave: Option<WaveAddress>,
+    pub selected_wave_part: Option<WavePartAddress>,
     pub first_wave_row: usize,
     pub controllers: Vec<Controller>,
     pub curves: Vec<Curve>,
@@ -139,6 +142,7 @@ impl DocumentWindow {
             vertical_track_order: Vec::new(),
             vertical_controllers: BTreeMap::new(),
             vertical_column_widths: BTreeMap::new(),
+            vertical_echo_captions: BTreeMap::new(),
             notes: Vec::new(),
             parts: Vec::new(),
             tempo: Vec::new(),
@@ -151,6 +155,7 @@ impl DocumentWindow {
             parameters: Vec::new(),
             wave_events: Vec::new(),
             selected_wave: None,
+            selected_wave_part: None,
             first_wave_row: 0,
             controllers: Vec::new(),
             curves: Vec::new(),
@@ -335,6 +340,10 @@ impl DocumentWindow {
             })
     }
 
+    pub fn wave_part(&self, address: WavePartAddress) -> Option<WavePart> {
+        self.wave_parts.iter().copied().find(|part| part.address == address)
+    }
+
     pub fn wave_rows(&self, frame: Rect) -> Vec<(WavePart, u32, Rect)> {
         let base = timeline(frame);
         let bottom = self
@@ -457,14 +466,28 @@ impl DocumentWindow {
             .or_else(|| self.wave_rows(frame).first().map(|(_, _, row)| row.y0))
             .or_else(|| self.band_rows(frame).next().map(|(_, row)| row.y0))
             .unwrap_or(base.y1);
-        let mut remaining = ((bottom - base.y0) * 0.48).max(PART_HEADER);
+        let space = (bottom - base.y0).max(0.0);
+        let mut remaining = (space * 0.48).max(PART_HEADER);
+        let echo_count = self.parameters.iter().filter(|(lane, _)| lane.kind == 2).count();
+        let mut echo_height = 82.0;
+        if echo_count != 0 {
+            // Keep both Echo lanes visible when there is room beside the other tracks.
+            let other_height: f64 = self.parameters.iter().map(|(lane, _)| match lane.kind {
+                0 => PART_HEADER,
+                2 => 0.0,
+                _ => 54.0,
+            }).sum();
+            let capacity = (space - 32.0).max(remaining);
+            echo_height = ((capacity - other_height) / echo_count as f64).clamp(42.0, 82.0);
+            remaining = remaining.max(capacity.min(other_height + echo_height * echo_count as f64));
+        }
         let mut height = 0.0;
         let lanes: Vec<_> = self
             .parameters
             .iter()
             .map_while(|(lane, _)| {
-                let size = if lane.kind == 0 { PART_HEADER } else { 54.0 };
-                if size > remaining {
+                let size = match lane.kind { 0 => PART_HEADER, 2 => echo_height, _ => 54.0 };
+                if size > remaining + 0.001 {
                     return None;
                 }
                 remaining -= size;
@@ -780,6 +803,12 @@ pub struct SecondaryRow {
     pub options: SecondaryOptions,
 }
 
+#[derive(Clone, Copy)]
+pub enum SavedAudioPath {
+    Preset(AudioPathPreset),
+    Document([u8; 16]),
+}
+
 #[derive(Default)]
 pub struct Workspace {
     pub project_name: Option<String>,
@@ -798,6 +827,10 @@ pub struct Workspace {
     pub secondary_position: Option<(f64, f64)>,
     pub secondary_count: Option<usize>,
     pub capture_visible: bool,
+    pub transport_options_visible: bool,
+    pub audio_path_preset: AudioPathPreset,
+    pub audio_path_document: Option<DocumentId>,
+    pub project_audio_paths: BTreeMap<PathBuf, SavedAudioPath>,
     pub performance: Option<PerformancePreferences>,
     pub output_names: BTreeMap<u32, String>,
     pub output_meters_visible: bool,
@@ -958,6 +991,18 @@ impl Workspace {
             let mut out = std::fs::File::create(&temporary)?;
             writeln!(out, "workspace-v1")?;
             writeln!(out, "window-size {width} {height}")?;
+            writeln!(out, "transport-options {}", self.transport_options_visible)?;
+            for (project, choice) in &self.project_audio_paths {
+                let project = encode_path(project);
+                match choice {
+                    SavedAudioPath::Preset(preset) => {
+                        writeln!(out, "default-audio-path {project} preset {}", *preset as u8)?;
+                    }
+                    SavedAudioPath::Document(guid) => {
+                        writeln!(out, "default-audio-path {project} document {}", encode_bytes(guid))?;
+                    }
+                }
+            }
             writeln!(out, "dls-audition-rate {}", self.dls_audition_rate)?;
             writeln!(out, "wave-snap-to-zero {}", !self.wave_unsnapped)?;
             writeln!(out, "output-meters {}", self.output_meters_visible)?;
@@ -1177,22 +1222,25 @@ fn settings_path() -> Option<PathBuf> {
 }
 
 fn encode_path(path: &Path) -> String {
-    path.as_os_str()
-        .as_bytes()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
+    encode_bytes(path.as_os_str().as_bytes())
+}
+
+fn encode_bytes(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+fn decode_bytes(text: &str) -> Option<Vec<u8>> {
+    if text.is_empty() || text.len() % 2 != 0 || !text.is_ascii() {
+        return None;
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok())
         .collect()
 }
 
 fn decode_path(path: &str) -> Option<PathBuf> {
-    if path.is_empty() || path.len() % 2 != 0 || !path.is_ascii() {
-        return None;
-    }
-    let bytes = (0..path.len())
-        .step_by(2)
-        .map(|i| u8::from_str_radix(&path[i..i + 2], 16).ok())
-        .collect::<Option<Vec<_>>>()?;
-    Some(OsString::from_vec(bytes).into())
+    decode_bytes(path).map(|bytes| OsString::from_vec(bytes).into())
 }
 
 pub struct SavedWindow {
@@ -1231,6 +1279,8 @@ pub struct Settings {
     pub secondary_floating: bool,
     pub secondary_position: Option<(f64, f64)>,
     pub capture_visible: bool,
+    pub transport_options_visible: bool,
+    pub project_audio_paths: BTreeMap<PathBuf, SavedAudioPath>,
     pub performance: Option<PerformancePreferences>,
     pub output_names: BTreeMap<u32, String>,
     pub output_meters_visible: bool,
@@ -1273,6 +1323,21 @@ impl Settings {
             };
             match key {
                 "project" => settings.project = decode_path(value).unwrap_or_default(),
+                "transport-options" => settings.transport_options_visible = value == "true",
+                "default-audio-path" => {
+                    let choice = match (words.next(), words.next()) {
+                        (Some("preset"), Some(id)) => id.parse::<u8>().ok().and_then(|id| {
+                            AudioPathPreset::ALL.into_iter().find(|preset| *preset as u8 == id)
+                        }).map(SavedAudioPath::Preset),
+                        (Some("document"), Some(guid)) => decode_bytes(guid)
+                            .and_then(|bytes| bytes.try_into().ok())
+                            .map(SavedAudioPath::Document),
+                        _ => None,
+                    };
+                    if let (Some(project), Some(choice)) = (decode_path(value), choice) {
+                        settings.project_audio_paths.insert(project, choice);
+                    }
+                }
                 "active" => settings.active = decode_path(value),
                 "tree" => settings.tree = decode_path(value),
                 "primary" => settings.primary = decode_path(value),
@@ -1597,7 +1662,7 @@ impl Settings {
                 _ => {}
             }
         }
-        Ok((!settings.project.as_os_str().is_empty()).then_some(settings))
+        Ok((!settings.project.as_os_str().is_empty() || !settings.project_audio_paths.is_empty()).then_some(settings))
     }
 }
 

@@ -414,10 +414,22 @@ impl Views {
         Ok(())
     }
 
-    fn save_curve_change(&mut self, curve: Curve) -> Result<(), String> {
+    pub(super) fn save_curve_change(&mut self, curve: Curve) -> Result<(), String> {
         self.selected_curve = Some(self.session.write_sequence_curve(curve, false)?);
         self.reload()
     }
+}
+
+pub(super) fn curve_value(curve: Curve, fraction: f64) -> f64 {
+    let t = fraction.clamp(0.0, 1.0);
+    let factor = match curve.shape {
+        1 => 1.0,
+        2 => t.powi(4),
+        3 => 1.0 - (1.0 - t).powi(4),
+        4 => (1.0 - (t * std::f64::consts::PI).cos()) / 2.0,
+        _ => t,
+    };
+    f64::from(curve.start) + (f64::from(curve.end) - f64::from(curve.start)) * factor
 }
 
 pub(super) fn curve_y(controller: Controller, row: Rect, value: f64) -> f64 {

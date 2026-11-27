@@ -155,6 +155,31 @@ pub enum DocumentKind {
     Unknown,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum AudioPathPreset {
+    Disabled = 1,
+    Dry3d,
+    Mono,
+    Stereo,
+    #[default]
+    StereoReverb,
+}
+
+impl AudioPathPreset {
+    pub const ALL: [Self; 5] = [Self::Disabled, Self::Dry3d, Self::Mono, Self::Stereo, Self::StereoReverb];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Disabled => "No Default Audiopath",
+            Self::Dry3d => "Standard 3D (Dry)",
+            Self::Mono => "Standard Mono",
+            Self::Stereo => "Standard Stereo",
+            Self::StereoReverb => "Standard Stereo & Reverb",
+        }
+    }
+}
+
 impl From<u8> for DocumentKind {
     fn from(kind: u8) -> Self {
         match kind {
@@ -359,6 +384,13 @@ pub struct WaveAddress {
     pub item: u64,
 }
 
+#[derive(Clone, Copy)]
+#[repr(C)]
+pub struct WaveAudition {
+    pub part: WavePartAddress,
+    pub visible_variations: u32,
+}
+
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
 pub struct WavePart {
@@ -367,6 +399,7 @@ pub struct WavePart {
     pub variations: u32,
     pub layers: u32,
     pub clock_time: bool,
+    pub visible_variations: u32,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -697,9 +730,45 @@ pub struct ParamLane {
     pub parameter_index: u32,
     pub kind: u8,
     pub reference_time: bool,
+    pub clock_time: bool,
+    pub play_enabled: bool,
 }
 
-#[derive(Clone, Copy, Debug)]
+impl ParamLane {
+    pub fn waves_in_gain(self) -> bool {
+        self.kind == 4
+    }
+
+    pub fn uses_vertical_clock(self) -> bool {
+        self.kind == 2 && self.reference_time && self.clock_time
+    }
+}
+
+#[derive(Default)]
+#[repr(C)]
+struct NativeParamTrackProperties {
+    groups: u32,
+    play_enabled: bool,
+    clock_time: bool,
+    object: *const c_char,
+    channels: *const c_char,
+    address: *const c_char,
+    time_format: *const c_char,
+    issue: *const c_char,
+}
+
+pub struct ParamTrackProperties {
+    pub groups: u32,
+    pub play_enabled: bool,
+    pub clock_time: bool,
+    pub object: String,
+    pub channels: String,
+    pub address: String,
+    pub time_format: String,
+    pub issue: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 #[repr(C)]
 pub struct ParamCurve {
     pub index: u64,
@@ -711,9 +780,27 @@ pub struct ParamCurve {
     pub flags: u32,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(C)]
+pub struct ParamMove {
+    pub ticks: i64,
+    pub value: f64,
+}
+
+#[repr(u8)]
+pub enum EchoGroupEdit {
+    FlipVertical = 0,
+    UseStoredStart = 1,
+    StartFromCurrent = 2,
+}
+
 impl ParamCurve {
     pub fn value(self, fraction: f64) -> f64 {
         unsafe { prototype_param_value(self, fraction) }
+    }
+
+    pub fn preview_echo_move(curves: &mut [Self], movement: ParamMove) -> ParamMove {
+        unsafe { prototype_preview_echo_move(curves.as_mut_ptr(), curves.len(), movement) }
     }
 }
 
@@ -745,6 +832,23 @@ impl ParamTarget {
     pub fn channel(&self) -> u32 {
         self.raw.channel
     }
+
+    pub fn performance(&self) -> bool {
+        self.raw.kind == 4
+    }
+
+    pub fn labels(&self) -> (&str, &str) {
+        self.name.rsplit_once(" / ").unwrap_or((&self.name, ""))
+    }
+
+    pub fn same_object(&self, other: &Self) -> bool {
+        self.raw.stage == other.raw.stage
+            && self.raw.channel == other.raw.channel
+            && self.raw.buffer == other.raw.buffer
+            && self.raw.index == other.raw.index
+            && self.performance() == other.performance()
+            && self.labels().0 == other.labels().0
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -765,6 +869,7 @@ pub struct ScriptRoutine {
 #[derive(Clone, Copy)]
 #[repr(C)]
 struct NativeScriptMessage {
+    sequence: u64,
     time: i64,
     frame: u64,
     text: *const c_char,
@@ -773,6 +878,7 @@ struct NativeScriptMessage {
 
 #[derive(Clone)]
 pub struct ScriptMessage {
+    pub sequence: u64,
     pub time: i64,
     pub frame: u64,
     pub text: String,
@@ -875,7 +981,7 @@ impl Controller {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(C)]
 pub struct Curve {
     pub track: u64,
@@ -1209,6 +1315,17 @@ unsafe extern "C" {
         offset: usize,
         output: *mut NativeDocumentInfo,
     ) -> bool;
+    fn prototype_audio_path_guid(
+        state: *mut NativePrototype,
+        id: DocumentId,
+        guid: *mut u8,
+        present: *mut bool,
+    ) -> bool;
+    fn prototype_select_default_audio_path(
+        state: *mut NativePrototype,
+        preset: u8,
+        id: DocumentId,
+    ) -> bool;
     fn prototype_active_document(state: *mut NativePrototype) -> DocumentId;
     fn prototype_activate_document(
         state: *mut NativePrototype,
@@ -1284,10 +1401,11 @@ unsafe extern "C" {
         field: u8,
         choice: u8,
     ) -> bool;
-    fn prototype_play_document(
+    fn prototype_play_document_with_wave_audition(
         state: *mut NativePrototype,
         id: DocumentId,
         cursor: *const i64,
+        audition: *const WaveAudition,
     ) -> bool;
     fn prototype_audition_sequence_key(
         state: *mut NativePrototype,
@@ -1440,12 +1558,17 @@ unsafe extern "C" {
         indices: *mut u64,
         count: usize,
     ) -> bool;
-    fn prototype_wave_parts(
+    fn prototype_wave_part_views(
         state: *mut NativePrototype,
         id: DocumentId,
         output: *mut WavePart,
         capacity: usize,
         total: *mut usize,
+    ) -> bool;
+    fn prototype_wave_part_set_visibility(
+        state: *mut NativePrototype,
+        id: DocumentId,
+        audition: WaveAudition,
     ) -> bool;
     fn prototype_wave_events(
         state: *mut NativePrototype,
@@ -1952,6 +2075,19 @@ unsafe extern "C" {
         track: u64,
         beat: i64,
     ) -> usize;
+    fn prototype_prepare_script_paste(
+        state: *mut NativePrototype,
+        id: DocumentId,
+        track: u64,
+        beat: i64,
+        missing: *mut *const c_char,
+    ) -> bool;
+    fn prototype_resolve_script_paste(
+        state: *mut NativePrototype,
+        path: *const c_char,
+        imported: *mut DocumentId,
+        missing: *mut *const c_char,
+    ) -> bool;
     fn prototype_paste_script_routines(
         state: *mut NativePrototype,
         id: DocumentId,
@@ -1968,6 +2104,25 @@ unsafe extern "C" {
         capacity: usize,
         count: *mut usize,
     ) -> bool;
+    fn prototype_param_track_properties(
+        state: *mut NativePrototype,
+        id: DocumentId,
+        address: ParamAddress,
+        result: *mut NativeParamTrackProperties,
+    ) -> bool;
+    fn prototype_param_track_group(
+        state: *mut NativePrototype,
+        id: DocumentId,
+        track: u64,
+        group: u32,
+    ) -> bool;
+    fn prototype_param_track_flag(
+        state: *mut NativePrototype,
+        id: DocumentId,
+        track: u64,
+        clock_time: bool,
+        enabled: bool,
+    ) -> bool;
     fn prototype_param_targets(
         state: *mut NativePrototype,
         id: DocumentId,
@@ -1980,6 +2135,10 @@ unsafe extern "C" {
         id: DocumentId,
         track: u64,
         target: NativeParamTarget,
+    ) -> bool;
+    fn prototype_param_delete_lane(state: *mut NativePrototype, id: DocumentId, lane: ParamAddress) -> bool;
+    fn prototype_param_default_curve(
+        state: *mut NativePrototype, id: DocumentId, track: u64, tick: i64, output: *mut ParamCurve,
     ) -> bool;
     fn prototype_param_curves(
         state: *mut NativePrototype,
@@ -2002,6 +2161,28 @@ unsafe extern "C" {
         index: u64,
     ) -> bool;
     fn prototype_param_value(curve: ParamCurve, fraction: f64) -> f64;
+    fn prototype_preview_echo_move(
+        curves: *mut ParamCurve,
+        count: usize,
+        movement: ParamMove,
+    ) -> ParamMove;
+    fn prototype_move_echo_curves(
+        state: *mut NativePrototype,
+        id: DocumentId,
+        lane: ParamAddress,
+        indices: *const usize,
+        count: usize,
+        movement: ParamMove,
+        copy: bool,
+    ) -> bool;
+    fn prototype_edit_echo_group(
+        state: *mut NativePrototype,
+        id: DocumentId,
+        lane: ParamAddress,
+        indices: *const usize,
+        count: usize,
+        operation: EchoGroupEdit,
+    ) -> bool;
     fn prototype_marker_range(
         state: *mut NativePrototype,
         id: DocumentId,
@@ -2060,6 +2241,7 @@ unsafe extern "C" {
         capacity: usize,
         count: *mut usize,
     ) -> bool;
+    fn prototype_clear_script_messages(state: *mut NativePrototype);
     fn prototype_script_primary(
         state: *mut NativePrototype,
         token: *mut u64,
@@ -2292,6 +2474,8 @@ unsafe extern "C" {
         looping: bool,
     ) -> bool;
     fn prototype_clipboard_can_paste(state: *const NativePrototype) -> bool;
+    fn prototype_text_clipboard_read(state: *mut NativePrototype) -> *const c_char;
+    fn prototype_text_clipboard_write(state: *mut NativePrototype, text: *const c_char) -> bool;
     fn prototype_copy_sequence_notes(
         state: *mut NativePrototype,
         track: u64,
@@ -2426,6 +2610,19 @@ unsafe extern "C" {
         id: u64,
         tick: i64,
         seconds: *mut f64,
+    ) -> bool;
+    fn prototype_score_ticks(
+        state: *mut NativePrototype,
+        id: DocumentId,
+        seconds: f64,
+        tick: *mut i64,
+    ) -> bool;
+    fn prototype_convert_score_clock(
+        state: *mut NativePrototype,
+        id: DocumentId,
+        values: *mut i64,
+        count: usize,
+        to_ticks: bool,
     ) -> bool;
     fn prototype_clock_marks(
         state: *mut NativePrototype,
@@ -2718,6 +2915,25 @@ impl Session {
         unsafe { prototype_active_document(self.0.as_ptr()) }
     }
 
+    pub fn audio_path_guid(&self, id: DocumentId) -> Result<Option<[u8; 16]>, String> {
+        let mut guid = [0; 16];
+        let mut present = false;
+        self.check(unsafe {
+            prototype_audio_path_guid(self.0.as_ptr(), id, guid.as_mut_ptr(), &mut present)
+        })?;
+        Ok(present.then_some(guid))
+    }
+
+    pub fn select_default_audio_path(
+        &mut self,
+        preset: AudioPathPreset,
+        id: Option<DocumentId>,
+    ) -> Result<(), String> {
+        self.check(unsafe {
+            prototype_select_default_audio_path(self.0.as_ptr(), preset as u8, id.unwrap_or(0))
+        })
+    }
+
     pub fn activate_document(
         &mut self,
         id: Option<DocumentId>,
@@ -2865,9 +3081,17 @@ impl Session {
         self.check(unsafe { prototype_edit_segment_boundary(self.0.as_ptr(), id, field, choice) })
     }
 
-    pub fn play_document(&mut self, id: DocumentId, cursor: Option<i64>) -> Result<(), String> {
+    pub fn play_document(
+        &mut self,
+        id: DocumentId,
+        cursor: Option<i64>,
+        audition: Option<WaveAudition>,
+    ) -> Result<(), String> {
         let cursor = cursor.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
-        self.check(unsafe { prototype_play_document(self.0.as_ptr(), id, cursor) })
+        let audition = audition.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
+        self.check(unsafe {
+            prototype_play_document_with_wave_audition(self.0.as_ptr(), id, cursor, audition)
+        })
     }
 
     pub fn audition_sequence_key(
@@ -3215,6 +3439,15 @@ impl Session {
 
     pub fn clipboard_can_paste(&self) -> bool {
         unsafe { prototype_clipboard_can_paste(self.0.as_ptr()) }
+    }
+
+    pub fn text_clipboard(&self) -> Result<String, String> {
+        self.copy_string(unsafe { prototype_text_clipboard_read(self.0.as_ptr()) })
+    }
+
+    pub fn copy_text(&self, text: &str) -> Result<(), String> {
+        let text = CString::new(text).map_err(|_| "Clipboard text cannot contain NUL")?;
+        self.check(unsafe { prototype_text_clipboard_write(self.0.as_ptr(), text.as_ptr()) })
     }
 
     pub fn apply_note_batch(
@@ -3763,15 +3996,23 @@ impl Session {
         let mut count = 0;
         let state = self.0.as_ptr();
         self.check(unsafe {
-            prototype_wave_parts(state, id, std::ptr::null_mut(), 0, &mut count)
+            prototype_wave_part_views(state, id, std::ptr::null_mut(), 0, &mut count)
         })?;
         let mut rows = vec![WavePart::default(); count];
         if count > 0 {
             self.check(unsafe {
-                prototype_wave_parts(state, id, rows.as_mut_ptr(), rows.len(), &mut count)
+                prototype_wave_part_views(state, id, rows.as_mut_ptr(), rows.len(), &mut count)
             })?;
         }
         Ok(rows)
+    }
+
+    pub fn set_wave_part_visibility(
+        &mut self,
+        id: DocumentId,
+        audition: WaveAudition,
+    ) -> Result<(), String> {
+        self.check(unsafe { prototype_wave_part_set_visibility(self.0.as_ptr(), id, audition) })
     }
 
     pub fn wave_events(&self, id: DocumentId) -> Result<Vec<WaveEvent>, String> {
@@ -4686,6 +4927,40 @@ impl Session {
         unsafe { count(self.0.as_ptr(), id, track.index, beat) }
     }
 
+    pub fn prepare_script_paste(
+        &mut self,
+        id: DocumentId,
+        track: TimedTrack,
+        beat: i64,
+    ) -> Result<Option<String>, String> {
+        let mut missing = std::ptr::null();
+        self.check(unsafe {
+            prototype_prepare_script_paste(self.0.as_ptr(), id, track.index, beat, &mut missing)
+        })?;
+        Ok((!missing.is_null())
+            .then(|| unsafe { CStr::from_ptr(missing) }.to_string_lossy().into_owned()))
+    }
+
+    pub fn resolve_script_paste(
+        &mut self,
+        path: Option<&Path>,
+    ) -> Result<(Option<DocumentId>, Option<String>), String> {
+        let path = path_argument(path)?;
+        let mut missing = std::ptr::null();
+        let mut imported = 0;
+        self.check(unsafe {
+            prototype_resolve_script_paste(
+                self.0.as_ptr(),
+                optional_ptr(path.as_ref()),
+                &mut imported,
+                &mut missing,
+            )
+        })?;
+        let missing = (!missing.is_null())
+            .then(|| unsafe { CStr::from_ptr(missing) }.to_string_lossy().into_owned());
+        Ok(((imported != 0).then_some(imported), missing))
+    }
+
     pub fn paste_timed_events(
         &mut self,
         id: DocumentId,
@@ -4746,6 +5021,48 @@ impl Session {
         .collect()
     }
 
+    pub fn set_parameter_track_flag(
+        &mut self,
+        id: DocumentId,
+        track: u64,
+        clock_time: bool,
+        enabled: bool,
+    ) -> Result<(), String> {
+        self.check(unsafe {
+            prototype_param_track_flag(self.0.as_ptr(), id, track, clock_time, enabled)
+        })
+    }
+
+    pub fn parameter_track_properties(
+        &self,
+        id: DocumentId,
+        address: ParamAddress,
+    ) -> Result<ParamTrackProperties, String> {
+        let mut raw = NativeParamTrackProperties::default();
+        self.check(unsafe {
+            prototype_param_track_properties(self.0.as_ptr(), id, address, &mut raw)
+        })?;
+        Ok(ParamTrackProperties {
+            groups: raw.groups,
+            play_enabled: raw.play_enabled,
+            clock_time: raw.clock_time,
+            object: self.copy_string(raw.object)?,
+            channels: self.copy_string(raw.channels)?,
+            address: self.copy_string(raw.address)?,
+            time_format: self.copy_string(raw.time_format)?,
+            issue: self.copy_string(raw.issue)?,
+        })
+    }
+
+    pub fn set_parameter_track_group(
+        &mut self,
+        id: DocumentId,
+        track: u64,
+        group: u32,
+    ) -> Result<(), String> {
+        self.check(unsafe { prototype_param_track_group(self.0.as_ptr(), id, track, group) })
+    }
+
     pub fn add_parameter(
         &mut self,
         id: DocumentId,
@@ -4764,6 +5081,16 @@ impl Session {
         self.check(unsafe { prototype_param_set_curve(self.0.as_ptr(), id, lane, curve) })
     }
 
+    pub fn delete_parameter_lane(&mut self, id: DocumentId, lane: ParamAddress) -> Result<(), String> {
+        self.check(unsafe { prototype_param_delete_lane(self.0.as_ptr(), id, lane) })
+    }
+
+    pub fn default_parameter_curve(&self, id: DocumentId, track: u64, tick: i64) -> Result<ParamCurve, String> {
+        let mut curve = std::mem::MaybeUninit::uninit();
+        self.check(unsafe { prototype_param_default_curve(self.0.as_ptr(), id, track, tick, curve.as_mut_ptr()) })?;
+        Ok(unsafe { curve.assume_init() })
+    }
+
     pub fn delete_parameter_curve(
         &mut self,
         id: DocumentId,
@@ -4771,6 +5098,38 @@ impl Session {
         index: u64,
     ) -> Result<(), String> {
         self.check(unsafe { prototype_param_delete_curve(self.0.as_ptr(), id, lane, index) })
+    }
+
+    pub fn move_echo_curves(
+        &mut self,
+        id: DocumentId,
+        lane: ParamAddress,
+        indices: &[usize],
+        movement: ParamMove,
+        copy: bool,
+    ) -> Result<(), String> {
+        self.check(unsafe {
+            prototype_move_echo_curves(self.0.as_ptr(), id, lane, indices.as_ptr(), indices.len(), movement, copy)
+        })
+    }
+
+    pub fn edit_echo_group(
+        &mut self,
+        id: DocumentId,
+        lane: ParamAddress,
+        indices: &[usize],
+        edit: EchoGroupEdit,
+    ) -> Result<(), String> {
+        self.check(unsafe {
+            prototype_edit_echo_group(
+                self.0.as_ptr(),
+                id,
+                lane,
+                indices.as_ptr(),
+                indices.len(),
+                edit,
+            )
+        })
     }
 
     pub fn mark_range(
@@ -4889,6 +5248,7 @@ impl Session {
         Ok(rows
             .into_iter()
             .map(|row| ScriptMessage {
+                sequence: row.sequence,
                 time: row.time,
                 frame: row.frame,
                 text: unsafe { CStr::from_ptr(row.text) }
@@ -4897,6 +5257,10 @@ impl Session {
                 error: row.error,
             })
             .collect())
+    }
+
+    pub fn clear_script_messages(&mut self) {
+        unsafe { prototype_clear_script_messages(self.0.as_ptr()) }
     }
 
     pub fn script_primary(&self) -> Result<Option<(u64, DocumentId)>, String> {
@@ -5153,6 +5517,31 @@ impl Session {
         let mut seconds = 0.0;
         self.check(unsafe { prototype_score_seconds(self.0.as_ptr(), id, tick, &mut seconds) })?;
         Ok(seconds)
+    }
+
+    pub fn score_ticks(&self, id: DocumentId, seconds: f64) -> Result<i64, String> {
+        let mut tick = 0;
+        self.check(unsafe { prototype_score_ticks(self.0.as_ptr(), id, seconds, &mut tick) })?;
+        Ok(tick)
+    }
+
+    pub fn score_clock_ticks(&self, id: DocumentId, values: &mut [i64]) -> Result<(), String> {
+        self.check(unsafe {
+            prototype_convert_score_clock(
+                self.0.as_ptr(),
+                id,
+                values.as_mut_ptr(),
+                values.len(),
+                true,
+            )
+        })
+    }
+
+    pub fn score_clock_milliseconds(&self, id: DocumentId, mut tick: i64) -> Result<i64, String> {
+        self.check(unsafe {
+            prototype_convert_score_clock(self.0.as_ptr(), id, &mut tick, 1, false)
+        })?;
+        Ok(tick)
     }
 
     pub fn clock_marks(

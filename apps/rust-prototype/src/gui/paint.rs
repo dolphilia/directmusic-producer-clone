@@ -21,7 +21,7 @@ impl Views {
         drawing::text(marks, &layout, x, y, color);
     }
 
-    fn label(&mut self, marks: &mut Vec<Mark>, text: &str, x: f64, y: f64) {
+    pub(super) fn label(&mut self, marks: &mut Vec<Mark>, text: &str, x: f64, y: f64) {
         self.label_color(marks, text, x, y, INK);
     }
 
@@ -32,28 +32,43 @@ impl Views {
         rect: Rect,
         color: drawing::Rgb,
     ) {
-        self.label_fit_at_size(marks, text, rect, color, 13.0);
+        self.label_fit_at_size(marks, text, rect, color, 13.0, false);
     }
 
-    fn label_fit_at_size(
+    pub(super) fn label_fit_at_size(
         &mut self,
         marks: &mut Vec<Mark>,
         text: &str,
         rect: Rect,
         color: drawing::Rgb,
         size: f32,
+        bounded: bool,
     ) {
+        if bounded && rect.width() <= 0.0 {
+            return;
+        }
         let mut builder = self
             .layouts
             .ranged_builder(&mut self.fonts, text, 1.0, false);
         builder.push_default(StyleProperty::FontSize(size));
+        if bounded {
+            builder.push_default(StyleProperty::LineBreak(parley::style::LineBreak::Anywhere));
+        }
         let mut layout = builder.build(text);
         layout.break_all_lines(Some(rect.width().max(1.0) as f32));
-        drawing::text_first_line(marks, &layout, rect.x0, rect.y0, color);
+        drawing::text_first_line(
+            marks,
+            &layout,
+            rect.x0,
+            rect.y0,
+            color,
+            bounded.then_some(rect.x1),
+        );
     }
 
     pub(super) fn control(&mut self, marks: &mut Vec<Mark>, control: Control) {
         let focused = self.chrome_focus == Some(control.command)
+            || self.text_action_focused(control.command)
             || matches!(control.command, Command::Button(index) if self.chrome_focus.is_none() && index == self.focus);
         let pressed =
             self.pressed == Some(control.command) && control.bounds.contains(self.pointer);
@@ -71,6 +86,10 @@ impl Views {
         let (offset, color) = match control.widget {
             Widget::Button => classic::button(marks, control.bounds, state),
             Widget::Row | Widget::Menu => (0.0, classic::row(marks, control.bounds, state)),
+            Widget::MessageRow(error) => {
+                let color = classic::row(marks, control.bounds, state);
+                (0.0, if error && !selected { [145, 14, 14] } else { color })
+            }
             Widget::Caption => {
                 if focused {
                     classic::focus(marks, control.bounds.inset(-1.0), WHITE);
@@ -92,7 +111,15 @@ impl Views {
                     },
                 )
             }
-            Widget::Check => (0.0, classic::checkbox(marks, control.bounds, state)),
+            Widget::Check | Widget::CheckMixed => (
+                0.0,
+                classic::checkbox(
+                    marks,
+                    control.bounds,
+                    state,
+                    control.widget == Widget::CheckMixed,
+                ),
+            ),
             Widget::Radio => (0.0, classic::radio(marks, control.bounds, state)),
             Widget::Slider(level) => {
                 classic::slider(
@@ -110,7 +137,10 @@ impl Views {
                 return;
             }
         };
-        let padding = if matches!(control.widget, Widget::Check | Widget::Radio) {
+        let padding = if matches!(
+            control.widget,
+            Widget::Check | Widget::CheckMixed | Widget::Radio
+        ) {
             23.0
         } else if control.bounds.width() <= 21.0
             || matches!(control.command, Command::CycleVerticalRuler(_))
@@ -131,6 +161,7 @@ impl Views {
         | Command::LoopStep(_, up)
         | Command::LengthStep(_, up)
         | Command::NoteBatchStep(_, up)
+        | Command::Parameter(ParamCommand::ClockStep(_, up))
         | Command::WaveProperty(WavePropertyCommand::Step(_, _, up))
         | Command::StartStep(_, up) = control.command
         {
@@ -173,12 +204,49 @@ impl Views {
             } else {
                 13.0
             };
-            self.label_fit_at_size(marks, &control.label, label_rect, color, size);
+            self.label_fit_at_size(
+                marks,
+                &control.label,
+                label_rect,
+                color,
+                size,
+                matches!(control.command, Command::Timed(TimedCommand::Edit(_)))
+                    || matches!(control.widget, Widget::MessageRow(_)),
+            );
         }
         if matches!(control.command, Command::Submenu(_)) {
             classic::submenu_arrow(marks, control.bounds, color);
         }
         self.controls.push(control);
+    }
+
+    pub(super) fn paint_classic_combo(
+        &mut self,
+        marks: &mut Vec<Mark>,
+        mut control: Control,
+    ) {
+        let bounds = control.bounds;
+        let enabled = control.enabled;
+        let arrow = Rect::new(
+            bounds.x1 - 21.0,
+            bounds.y0 + 1.0,
+            bounds.x1 - 1.0,
+            bounds.y1 - 1.0,
+        );
+        let pressed = self.pressed == Some(control.command) && arrow.contains(self.pointer);
+        classic::sunken(marks, bounds, if enabled { WHITE } else { classic::PANEL });
+        control.widget = Widget::Menu;
+        self.control(marks, control);
+        let (offset, color) = classic::button(
+            marks,
+            arrow,
+            State {
+                enabled,
+                pressed,
+                ..State::default()
+            },
+        );
+        classic::drop_arrow(marks, arrow, offset, color);
     }
 
     fn paint_toolbar(&mut self, marks: &mut Vec<Mark>, width: f64) {
@@ -447,6 +515,17 @@ impl Views {
         }
         if self.workspace.capture_visible {
             self.paint_captures(marks, width);
+        }
+        if self.workspace.transport_options_visible {
+            let top = 80.0 + 28.0 * (self.secondary_docked_rows()
+                + usize::from(self.workspace.capture_visible)) as f64;
+            classic::raised(marks, Rect::new(0.0, top, width, top + 28.0), classic::PANEL);
+            let bounds = Rect::new(5.0, top + 3.0, 264.0, top + 25.0);
+            self.paint_classic_combo(
+                marks,
+                Control::new(Command::Menu(Menu::DefaultAudioPath), bounds, self.default_audio_path_label())
+                    .enabled(self.workspace.project_name.is_some()),
+            );
         }
     }
 
@@ -901,6 +980,7 @@ impl Views {
         let wave_rows = win.wave_rows(frame);
         let wave_events = win.wave_events.clone();
         let selected_wave = win.selected_wave;
+        let selected_wave_part = win.selected_wave_part;
         let part_band = part.filter(|_| !win.bands.is_empty()).map(|part| {
             let instrument = win
                 .active_band(part, self.band_cursor(id))
@@ -1386,7 +1466,7 @@ impl Views {
                     classic::focus(marks, area, classic::SELECTION);
                 }
             }
-            self.label_fit(marks, label, header.inset(-3.0), INK);
+            self.label_fit_at_size(marks, label, header.inset(-3.0), INK, 13.0, true);
             self.controls.push(Control::new(
                 Command::Timed(TimedCommand::Lane(id, track, lower)),
                 row,
@@ -1410,17 +1490,25 @@ impl Views {
                 .iter()
                 .find(|(candidate, _)| *candidate == track)
             {
-                for event in events.iter().filter(|event| {
-                    track.kind != TimedKind::Marker || (event.fields[0] != 0) == lower
-                }) {
-                    if timed_tracks::follows_beat(track.kind)
+                let ordered = timed_tracks::timed_row_events(events, track.kind, lower);
+                let captions = timed_tracks::timed_caption_cells(&ordered).flat_map(
+                    |(items, next_anchor)| {
+                        let foreground = items.last().map(|event| event.index);
+                        items.iter().map(move |&event| (event, foreground, next_anchor))
+                    },
+                );
+                let follows_beat = timed_tracks::follows_beat(track.kind);
+                for (event, foreground, next_anchor) in captions {
+                    if follows_beat
                         && self
                             .timed_front(id, track, event.anchor, events)
                             .is_some_and(|front| front.index != event.index)
                     {
                         continue;
                     }
-                    let bounds = timed_tracks::timed_event_bounds(row, start, zoom, base.x0, event);
+                    let bounds = timed_tracks::timed_event_bounds(
+                        row, start, zoom, base.x0, event, next_anchor,
+                    );
                     if bounds.is_zero_area() {
                         continue;
                     }
@@ -1478,11 +1566,13 @@ impl Views {
                             classic::focus(marks, target, classic::SELECTION);
                         }
                     }
-                    self.control(
-                        marks,
-                        Control::new(command, bounds, label)
-                            .row(selected || self.chrome_focus == Some(command)),
-                    );
+                    let control = Control::new(command, bounds, label)
+                        .row(selected || self.chrome_focus == Some(command));
+                    if follows_beat || foreground == Some(event.index) {
+                        self.control(marks, control);
+                    } else {
+                        self.controls.push(control);
+                    }
                 }
             }
         }
@@ -1535,9 +1625,10 @@ impl Views {
             } else {
                 format!("Layer {}", layer + 1)
             };
-            classic::raised(marks, header, classic::PANEL);
+            let part_selected = active && selected_wave_part == Some(part.address);
+            classic::raised(marks, header, if part_selected { classic::SELECTION } else { classic::PANEL });
             classic::sunken(marks, wave_lane, [252, 252, 232]);
-            self.label_fit(marks, &label, header.inset(-3.0), INK);
+            self.label_fit(marks, &label, header.inset(-3.0), if part_selected { WHITE } else { INK });
             self.controls.push(Control::new(
                 Command::WaveTrack(WaveTrackCommand::Lane(id, part.address, layer)),
                 row,
@@ -1546,7 +1637,7 @@ impl Views {
                     part.pchannel + 1,
                     layer + 1
                 ),
-            ));
+            ).row(part_selected));
             for line in lines.iter().filter(|line| line.level > 0) {
                 let x = position(line.tick);
                 marks.push(Mark::Rect(
@@ -1556,7 +1647,8 @@ impl Views {
             }
             for event in wave_events
                 .iter()
-                .filter(|event| event.address.part == part.address && event.layer == layer)
+                .filter(|event| event.address.part == part.address && event.layer == layer
+                    && event.variations & part.visible_variations != 0)
             {
                 let bounds = wave_track::wave_event_rect(event, wave_lane, start, zoom);
                 if bounds.is_zero_area() {
@@ -1687,16 +1779,7 @@ impl Views {
         path.move_to((left, base));
         for step in 0..=steps {
             let x = left + (right - left) * f64::from(step) / f64::from(steps);
-            let t = ((x - x0) / width).clamp(0.0, 1.0);
-            let factor = match curve.shape {
-                1 => 1.0,
-                2 => t.powi(4),
-                3 => 1.0 - (1.0 - t).powi(4),
-                4 => (1.0 - (t * std::f64::consts::PI).cos()) / 2.0,
-                _ => t,
-            };
-            let value =
-                f64::from(curve.start) + (f64::from(curve.end) - f64::from(curve.start)) * factor;
+            let value = super::controllers::curve_value(curve, (x - x0) / width);
             let y = super::controllers::curve_y(curve.controller, graph, value)
                 .clamp(graph.y0, graph.y1);
             path.line_to((x, y));
@@ -2435,51 +2518,54 @@ impl Views {
         enabled: bool,
         window: &Window,
     ) {
+        if enabled {
+            self.drawn_text_field = Some(name);
+        }
         classic::sunken(marks, name, if enabled { WHITE } else { FACE });
-        let text_x = name.x0 + 5.0;
-        let text_y = name.y0 + 3.0;
-        self.editor.set_width(Some((name.width() - 10.0) as f32));
+        let text_x = name.x0 + text_edit::TEXT_FIELD_INSET_X;
+        let text_y = name.y0 + text_edit::TEXT_FIELD_INSET_Y;
+        let text_width = (name.width() - 2.0 * text_edit::TEXT_FIELD_INSET_X).max(1.0);
+        self.editor.set_width(Some(text_width as f32));
         let mut driver = self.editor.driver(&mut self.fonts, &mut self.layouts);
         let layout = driver.layout().clone();
         if self.focus == NAME && enabled {
-            for (selection, _) in self.editor.selection_geometry() {
-                marks.push(Mark::Rect(
-                    Rect::new(
-                        selection.x0 + text_x,
-                        selection.y0 + text_y,
-                        selection.x1 + text_x,
-                        selection.y1 + text_y,
-                    )
-                    .intersect(name.inset(-2.0)),
-                    [157, 191, 231],
-                ));
-            }
-            if let Some(caret) = self.editor.cursor_geometry(1.0) {
-                marks.push(Mark::Rect(
-                    Rect::new(
-                        caret.x0 + text_x,
-                        caret.y0 + text_y,
-                        caret.x1 + text_x,
-                        caret.y1 + text_y,
-                    )
-                    .intersect(name.inset(-2.0)),
-                    INK,
-                ));
-            }
-            let area = self.editor.ime_cursor_area();
-            let area = Rect::from_origin_size(
-                (text_x + area.x0, (text_y + area.y0).min(name.y1)),
-                (area.width().max(1.0), area.height().max(1.0)),
+            self.paint_editor_caret(
+                marks, Point::new(text_x, text_y), name.inset(-2.0), window,
             );
-            if self.ime_area != Some(area) {
-                window.set_ime_cursor_area(
-                    LogicalPosition::new(area.x0, area.y0),
-                    LogicalSize::new(area.width(), area.height()),
-                );
-                self.ime_area = Some(area);
+        }
+        drawing::text_first_line(marks, &layout, text_x, text_y, INK, None);
+    }
+
+    fn paint_editor_caret(&mut self, marks: &mut Vec<Mark>, origin: Point, viewport: Rect, window: &Window) {
+        if viewport.width() < 1.0 || viewport.height() < 1.0 {
+            return;
+        }
+        let translate = |area: parley::BoundingBox| {
+            Rect::new(area.x0, area.y0, area.x1, area.y1) + origin.to_vec2()
+        };
+        for (selection, _) in self.editor.selection_geometry() {
+            let rect = translate(selection).intersect(viewport);
+            if !rect.is_zero_area() {
+                marks.push(Mark::Rect(rect, [157, 191, 231]));
             }
         }
-        drawing::text_first_line(marks, &layout, text_x, text_y, INK);
+        if let Some(caret) = self.editor.cursor_geometry(1.0) {
+            let rect = translate(caret).intersect(viewport);
+            if !rect.is_zero_area() {
+                marks.push(Mark::Rect(rect, INK));
+            }
+        }
+        let ime = translate(self.editor.ime_cursor_area());
+        let x = ime.x0.clamp(viewport.x0, viewport.x1 - 1.0);
+        let y = ime.y0.clamp(viewport.y0, viewport.y1 - 1.0);
+        let area = Rect::new(x, y, ime.x1.clamp(x + 1.0, viewport.x1), ime.y1.clamp(y + 1.0, viewport.y1));
+        if self.ime_area != Some(area) {
+            window.set_ime_cursor_area(
+                LogicalPosition::new(area.x0, area.y0),
+                LogicalSize::new(area.width(), area.height()),
+            );
+            self.ime_area = Some(area);
+        }
     }
 
     pub(super) fn paint_dialog_frame(&mut self, marks: &mut Vec<Mark>, rect: Rect, title: &str) {
@@ -3719,6 +3805,14 @@ impl Views {
             self.paint_parameter_dialog(marks, size);
             return;
         }
+        if matches!(self.dialog, Some(Dialog::ParameterTrack(_))) {
+            self.paint_parameter_track(marks, size);
+            return;
+        }
+        if matches!(self.dialog, Some(Dialog::AddParameter(_))) {
+            self.paint_add_parameter(marks, size);
+            return;
+        }
         if matches!(self.dialog, Some(Dialog::ScriptSource(_))) {
             self.paint_script_source(marks);
             return;
@@ -3909,6 +4003,8 @@ impl Views {
                 | Dialog::Harmony(_)
                 | Dialog::Timed(_)
                 | Dialog::Parameter(_)
+                | Dialog::ParameterTrack(_)
+                | Dialog::AddParameter(_)
                 | Dialog::ContainerFiles(_)
                 | Dialog::ScriptSource(_)
                 | Dialog::ChooseDls(_)
@@ -3988,19 +4084,20 @@ impl Views {
         parent: Option<Rect>,
     ) {
         let items = self.menu_items(menu);
+        let width = if matches!(menu, Menu::ParameterChoice(_)) { 291.0 } else { 215.0 };
         let max_rows = ((size.height - 8.0) / 21.0).floor().max(1.0) as usize;
         let height = items.len().min(max_rows) as f64 * 21.0 + 6.0;
         let x = if let Some(parent) = parent
-            && point.x + 215.0 > size.width
+            && point.x + width > size.width
         {
-            (parent.x0 - 215.0).max(0.0)
+            (parent.x0 - width).max(0.0)
         } else {
-            point.x.min(size.width - 216.0).max(0.0)
+            point.x.min(size.width - width - 1.0).max(0.0)
         };
         let y = point.y.min(size.height - height);
         classic::raised(
             marks,
-            Rect::new(x, y, x + 215.0, y + height),
+            Rect::new(x, y, x + width, y + height),
             classic::PANEL,
         );
         for (index, (command, label, enabled)) in items.into_iter().take(max_rows).enumerate() {
@@ -4023,7 +4120,7 @@ impl Views {
                 marks,
                 Control::new(
                     command,
-                    Rect::new(x + 3.0, top, x + 212.0, top + 21.0),
+                    Rect::new(x + 3.0, top, x + width - 3.0, top + 21.0),
                     label,
                 )
                 .row(
@@ -4050,6 +4147,17 @@ impl Views {
                             if self.workspace.secondary_row(slot).options.boundary == boundary)
                         || matches!(command, Command::WaveTrack(WaveTrackCommand::Variation(choice))
                             if self.wave_variation == choice)
+                        || matches!(command, Command::DefaultAudioPathPreset(preset)
+                            if self.workspace.audio_path_document.is_none() && self.workspace.audio_path_preset == preset)
+                        || matches!(command, Command::DefaultAudioPathDocument(id)
+                            if self.workspace.audio_path_document == Some(id))
+                        || matches!(command, Command::Parameter(choice)
+                            if matches!(&self.dialog, Some(Dialog::AddParameter(form)) if form.choice_selected(choice)))
+                        || matches!(command, Command::Parameter(ParamCommand::StartMode(flags))
+                            if matches!(&self.dialog, Some(Dialog::Parameter(form)) if form.start_mode_selected(flags)))
+                        || matches!(command, Command::WaveTrack(WaveTrackCommand::ToggleVisible(id, address, bit))
+                            if self.workspace.window(id).and_then(|win| win.wave_part(address))
+                                .is_some_and(|part| part.visible_variations & (1 << bit) != 0))
                         || matches!(command, Command::Player(PlayerCommand::Choose(choice, value))
                             if matches!(&self.dialog, Some(Dialog::StylePlayer(form)) if form.value(choice) == value))
                         || matches!(command, Command::Performance(PerformanceCommand::Select(choice, index))
@@ -4064,6 +4172,7 @@ impl Views {
                         || (command == Command::ShowSecondaries
                             && self.workspace.secondary_visible)
                         || (command == Command::ShowCaptures && self.workspace.capture_visible)
+                        || (command == Command::ShowTransportOptions && self.workspace.transport_options_visible)
                         || (command == Command::MeterStatus(MeterCommand::Output) && self.workspace.output_meters_visible)
                         || (command == Command::MeterStatus(MeterCommand::Synth) && self.workspace.synth_meter_visible),
                 )
@@ -4088,6 +4197,7 @@ impl Views {
         )];
         marks.push(Mark::Rect(self.sections.workspace, classic::WORKSPACE));
         self.controls.clear();
+        self.drawn_text_field = None;
         self.paint_toolbar(&mut marks, size.width);
         self.paint_tree(&mut marks);
         for (id, frame) in frames {
@@ -4187,7 +4297,11 @@ impl Views {
                 )),
             );
         }
+        if self.dialog.is_some() {
+            self.drawn_text_field = None;
+        }
         self.paint_overlays(&mut marks, size);
+        self.paint_text_menu(&mut marks, self.window.id(), size);
 
         self.window.pre_present_notify();
         if let Err(error) = self.drawing.draw(physical_size, scale, &marks) {
@@ -4647,9 +4761,8 @@ impl Views {
     }
 
     fn paint_script_messages(&mut self, marks: &mut Vec<Mark>) -> Result<(), String> {
-        let messages = self.session.script_messages()?;
-        let area = self.sections.workspace;
-        let frame = Rect::new(area.x0 + 8.0, area.y1 - 144.0, area.x1 - 8.0, area.y1 - 8.0);
+        self.messages.update(self.session.script_messages()?);
+        let frame = self.message_bounds();
         self.controls
             .retain(|control| !frame.contains(control.bounds.center()));
         classic::raised(marks, frame, FACE);
@@ -4664,23 +4777,37 @@ impl Views {
         self.control(
             marks,
             Control::new(
-                Command::Script(ScriptCommand::Messages),
+                Command::Script(ScriptCommand::MessageClose),
                 Rect::from_origin_size((frame.x1 - 24.0, frame.y0 + 5.0), (17.0, 17.0)),
                 "×",
             ),
         );
-        let list = Rect::new(
-            frame.x0 + 4.0,
-            frame.y0 + 28.0,
-            frame.x1 - 4.0,
-            frame.y1 - 4.0,
+        self.control(
+            marks,
+            Control::new(
+                Command::Script(ScriptCommand::MessageClear),
+                Rect::from_origin_size((frame.x1 - 88.0, frame.y0 + 5.0), (58.0, 17.0)),
+                "Clear",
+            ).enabled(!self.messages.rows.is_empty()),
         );
+        let list = self.message_list_bounds();
         classic::sunken(marks, list, WHITE);
-        for (index, message) in messages
-            .iter()
-            .skip(messages.len().saturating_sub(5))
-            .enumerate()
-        {
+        let bar = self.message_scrollbar();
+        let pressed_scroll = match self.pressed {
+            Some(Command::Script(ScriptCommand::MessageScroll(-1))) => Some(bar.left),
+            Some(Command::Script(ScriptCommand::MessageScroll(1))) => Some(bar.right),
+            _ if self.messages.drag.is_some() => Some(bar.thumb),
+            _ => None,
+        };
+        bar.paint(marks, pressed_scroll);
+        self.controls.extend([
+            Control::new(Command::Script(ScriptCommand::MessageScroll(-1)), bar.left, "Scroll Messages Up")
+                .enabled(self.messages.position() > 0),
+            Control::new(Command::Script(ScriptCommand::MessageScroll(1)), bar.right, "Scroll Messages Down")
+                .enabled((self.messages.position() as f64) < bar.maximum),
+        ]);
+        let messages = self.messages.visible().to_vec();
+        for (index, message) in messages.into_iter().enumerate() {
             let y = list.y0 + 2.0 + index as f64 * 19.0;
             let label = if message.frame != 0 {
                 format!(
@@ -4688,13 +4815,17 @@ impl Views {
                     message.time, message.frame, message.text
                 )
             } else {
-                message.text.clone()
+                message.text
             };
-            self.label_fit(
+            let mut control = Control::new(
+                Command::Script(ScriptCommand::MessageRow(message.sequence)),
+                Rect::new(list.x0 + 2.0, y, bar.track.x0 - 1.0, y + 19.0),
+                label,
+            ).row(self.messages.selected == Some(message.sequence));
+            control.widget = Widget::MessageRow(message.error);
+            self.control(
                 marks,
-                &label,
-                Rect::new(list.x0 + 4.0, y, list.x1 - 4.0, y + 19.0),
-                if message.error { [145, 14, 14] } else { INK },
+                control,
             );
         }
         Ok(())
@@ -4702,14 +4833,41 @@ impl Views {
 
     fn paint_script_source(&mut self, marks: &mut Vec<Mark>) {
         let frame = self.script_source_bounds();
-        self.controls.clear();
+        let field = self.script_source_field();
         self.paint_dialog_frame(marks, frame, "Edit Script Source");
-        self.paint_field(
-            marks,
-            self.script_source_field(),
-            true,
-            &self.window.clone(),
-        );
+        classic::sunken(marks, field, WHITE);
+        self.editor.set_width(None);
+        let (width, height, line_height) = {
+            let layout = self.editor.layout(&mut self.fonts, &mut self.layouts);
+            let line_height = layout.get(0).map_or(16.0, |line| f64::from(line.metrics().line_height));
+            (f64::from(layout.full_width()) + 1.0, f64::from(layout.height()), line_height.max(1.0))
+        };
+        if let Some(Dialog::ScriptSource(draft)) = &mut self.dialog {
+            draft.width = width;
+        }
+        let text = self.script_source_text();
+        self.drawn_text_field = Some(text);
+        let viewport = self.script_source_viewport();
+        let gutters = [script::SourceAxis::Vertical, script::SourceAxis::Horizontal]
+            .map(|axis| (axis, self.script_source_gutter(axis)));
+        let caret = self.editor.ime_cursor_area();
+        let Some(Dialog::ScriptSource(draft)) = &mut self.dialog else { return; };
+        draft.update_layout(height, line_height, viewport, caret);
+        let origin = Point::new(text.x0 + text_edit::TEXT_FIELD_INSET_X - draft.left, viewport.y0 - draft.scroll);
+        let bars = gutters.map(|(axis, gutter)| gutter.map(|gutter| {
+            let bar = draft.scrollbar(axis, gutter, viewport);
+            (bar, draft.pressed_bounds(axis, bar))
+        }));
+        marks.push(Mark::PushClip(viewport));
+        if self.focus == NAME {
+            self.paint_editor_caret(marks, origin, viewport, &self.window.clone());
+        }
+        let layout = self.editor.layout(&mut self.fonts, &mut self.layouts);
+        drawing::text_in_viewport(marks, layout, origin.x, origin.y, INK, viewport);
+        marks.push(Mark::PopClip);
+        for (bar, pressed) in bars.into_iter().flatten() {
+            bar.paint(marks, pressed);
+        }
         for (index, (command, label)) in [
             (ScriptCommand::ApplySource, "Apply"),
             (ScriptCommand::CancelSource, "Cancel"),

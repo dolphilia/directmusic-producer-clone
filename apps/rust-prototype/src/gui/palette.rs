@@ -9,6 +9,7 @@ pub(super) struct PropertiesPanel {
     drawing: Drawing,
     access: accesskit_winit::Adapter,
     controls: Vec<Control>,
+    drawn_text_field: Option<Rect>,
     pointer: Point,
     pressed: Option<Command>,
     visible: bool,
@@ -55,6 +56,7 @@ impl PropertiesPanel {
             drawing,
             access,
             controls: Vec::new(),
+            drawn_text_field: None,
             pointer: Point::ZERO,
             pressed: None,
             visible: true,
@@ -91,9 +93,16 @@ impl PropertiesPanel {
         }
         let mut marks: Vec<Mark> = Vec::new();
         let main_controls = std::mem::take(&mut views.controls);
+        let main_text_field = views.drawn_text_field.take();
         let main_pointer = std::mem::replace(&mut views.pointer, self.pointer);
         let main_pressed = std::mem::replace(&mut views.pressed, self.pressed);
         views.paint_properties_at(&mut marks, bounds, FIELD, &self.window);
+        views.paint_text_menu(
+            &mut marks,
+            self.window.id(),
+            LogicalSize::new(bounds.width(), bounds.height()),
+        );
+        self.drawn_text_field = std::mem::replace(&mut views.drawn_text_field, main_text_field);
         self.controls = std::mem::replace(&mut views.controls, main_controls);
         views.pointer = main_pointer;
         views.pressed = main_pressed;
@@ -124,7 +133,8 @@ impl PropertiesPanel {
         };
         let mut nodes = Vec::new();
         let mut focus = NodeId(0);
-        if views.workspace.properties.is_some()
+        let text_popup = views.text_menu_in(self.window.id());
+        if !text_popup && views.workspace.properties.is_some()
             && views.dialog.is_none()
             && views.curve_for_properties().is_none()
             && views.workspace.properties_page != PropertiesPage::Loop
@@ -151,10 +161,8 @@ impl PropertiesPanel {
         for (index, control) in self.controls.iter().enumerate() {
             let id = NodeId(index as u64 + 2);
             let role = match control.command {
+                Command::Text(_) => Role::MenuItem,
                 Command::SelectTab(_) | Command::CurveTab(_) => Role::Tab,
-                Command::CurveField(_) | Command::LoopField(_) | Command::StartField(_) => {
-                    Role::TextInput
-                }
                 Command::CurveOptions(_) => Role::ComboBox,
                 Command::BoundaryModes => Role::ComboBox,
                 Command::BoundaryMode(_) => Role::ListBoxOption,
@@ -169,6 +177,7 @@ impl PropertiesPanel {
                 | Command::BoundaryDefaults
                 | Command::ExtendPrimaryMeter
                 | Command::UseEmbeddedAudioPath => Role::CheckBox,
+                command if command.is_text_field() => Role::TextInput,
                 _ => Role::Button,
             };
             let mut node = Node::new(role);
@@ -194,24 +203,8 @@ impl PropertiesPanel {
                     accesskit::Toggled::False
                 });
             }
-            if let Command::CurveField(field) = control.command {
-                if views.focus == NAME && views.curve_field == Some(field) {
-                    focus = id;
-                    node.set_value(views.editor.text().to_string());
-                } else {
-                    node.set_value(&control.label);
-                }
-            }
-            if let Command::LoopField(field) = control.command {
-                if views.focus == NAME && views.loop_field == Some(field) {
-                    focus = id;
-                    node.set_value(views.editor.text().to_string());
-                } else {
-                    node.set_value(&control.label);
-                }
-            }
-            if let Command::StartField(field) = control.command {
-                if views.focus == NAME && views.start_field == Some(field) {
+            if role == Role::TextInput {
+                if views.focus == NAME && self.drawn_text_field == Some(control.bounds) {
                     focus = id;
                     node.set_value(views.editor.text().to_string());
                 } else {
@@ -224,14 +217,25 @@ impl PropertiesPanel {
             } else {
                 node.set_disabled();
             }
-            if views.chrome_focus == Some(control.command) {
+            if views.chrome_focus == Some(control.command)
+                || views.text_action_focused(control.command)
+            {
                 focus = id;
             }
             nodes.push((id, node));
         }
         let mut root = Node::new(Role::Window);
         root.set_label("Properties");
-        root.set_children(nodes.iter().map(|(id, _)| *id).collect::<Vec<_>>());
+        let children = nodes.iter().map(|(id, _)| *id).collect::<Vec<_>>();
+        if text_popup {
+            let mut menu = Node::new(Role::Menu);
+            menu.set_label("Text Editing");
+            menu.set_children(children);
+            nodes.push((text_edit::TEXT_MENU_ID, menu));
+            root.set_children(vec![text_edit::TEXT_MENU_ID]);
+        } else {
+            root.set_children(children);
+        }
         nodes.push((NodeId(0), root));
         self.access.update_if_active(|| TreeUpdate {
             nodes,
@@ -243,6 +247,7 @@ impl PropertiesPanel {
 
     fn event(&mut self, views: &mut Views, event: &WindowEvent) {
         self.access.process_event(&self.window, event);
+        let window = self.window.id();
         match event {
             WindowEvent::CloseRequested => views.command(Command::ShowProperties),
             WindowEvent::RedrawRequested => {
@@ -253,6 +258,9 @@ impl PropertiesPanel {
                 return;
             }
             WindowEvent::Focused(false) => {
+                views.close_text_menu(window);
+                views.end_text_drag(window);
+                views.last_text_click = None;
                 views.cancel_composition();
                 views.property_focus_lost();
                 self.pressed = None;
@@ -266,6 +274,35 @@ impl PropertiesPanel {
             WindowEvent::CursorMoved { position, .. } => {
                 let position = position.to_logical::<f64>(self.window.scale_factor());
                 self.pointer = Point::new(position.x, position.y);
+                if views.text_menu_in(window) {
+                    views.hover_text_action(window, text_action_at(&self.controls, self.pointer));
+                } else {
+                    views.drag_text_field(window, self.pointer);
+                }
+            }
+            WindowEvent::MouseInput {
+                button: MouseButton::Right,
+                state: ElementState::Pressed,
+                ..
+            } => {
+                if !views.close_text_menu(window) {
+                    self.open_text_menu(views);
+                }
+            }
+            WindowEvent::MouseInput {
+                button: MouseButton::Left,
+                state,
+                ..
+            } if views.text_menu_in(window) => {
+                let hit = text_action_at(&self.controls, self.pointer);
+                if *state == ElementState::Pressed {
+                    views.text_menu_press(window, hit);
+                    self.pressed = hit.map(Command::Text);
+                } else if let Some(Command::Text(action)) = self.pressed.take()
+                    && Some(action) == hit
+                {
+                    views.perform_text_action(action);
+                }
             }
             WindowEvent::MouseInput {
                 button: MouseButton::Left,
@@ -273,6 +310,10 @@ impl PropertiesPanel {
                 ..
             } => {
                 match state {
+                    ElementState::Pressed
+                        if cfg!(target_os = "macos")
+                            && views.modifiers.control_key()
+                            && self.open_text_menu(views) => {}
                     ElementState::Pressed => {
                         self.pressed = self.action_at();
                         if views.boundary_popup
@@ -283,31 +324,23 @@ impl PropertiesPanel {
                         {
                             views.boundary_popup = false;
                         }
-                        if let Some(command) = self.pressed {
+                        if self.text_hit().is_some_and(|hit| {
+                            views.press_text_field(window, self.pointer, hit)
+                        }) {
+                            self.pressed = None;
+                        } else if let Some(command) = self.pressed {
                             views.focus_chrome(command);
                         } else if FIELD.contains(self.pointer)
-                            && views.field_available()
-                            && views.curve_for_properties().is_none()
-                            && views.workspace.properties_page != PropertiesPage::Loop
+                            && views.start_field.is_some()
                         {
-                            let was_editing = views.focus == NAME;
-                            if views.start_field.is_some() {
-                                views.focus(TIMELINE);
-                            }
-                            views.focus(NAME);
-                            if was_editing && views.composition.is_none() {
-                                views
-                                    .editor
-                                    .driver(&mut views.fonts, &mut views.layouts)
-                                    .move_to_point(
-                                        (self.pointer.x - FIELD.x0 - 5.0) as f32,
-                                        (self.pointer.y - FIELD.y0 - 3.0) as f32,
-                                    );
-                            }
+                            views.focus(TIMELINE);
+                            let hit = TextFieldHit { bounds: FIELD, activate: None };
+                            views.press_text_field(window, self.pointer, hit);
                         } else if self.pointer.y < 24.0 {
                             let _ = self.window.drag_window();
                         }
                     }
+                    ElementState::Released if views.end_text_drag(window) => {}
                     ElementState::Released => {
                         if let Some(command) = self
                             .pressed
@@ -322,6 +355,9 @@ impl PropertiesPanel {
                     views.focus == NAME && views.field_available() && views.field_ime_allowed(),
                 );
             }
+            WindowEvent::KeyboardInput { event, .. }
+                if event.state == ElementState::Pressed
+                    && views.text_menu_key(window, self.drawn_text_field, event.logical_key.as_ref()) => {}
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 if event.logical_key == Key::Named(NamedKey::Tab) && views.composition.is_none() {
                     let mut targets: Vec<_> = self
@@ -358,6 +394,21 @@ impl PropertiesPanel {
         }
         self.window.request_redraw();
         views.window.request_redraw();
+    }
+
+    fn open_text_menu(&mut self, views: &mut Views) -> bool {
+        let opened = self.text_hit().is_some_and(|hit| {
+            views.open_text_menu(self.window.id(), self.pointer, hit)
+        });
+        if opened {
+            self.pressed = None;
+            self.window.set_ime_allowed(views.field_ime_allowed());
+        }
+        opened
+    }
+
+    fn text_hit(&self) -> Option<TextFieldHit> {
+        text_edit::text_field_at(&self.controls, self.drawn_text_field, self.pointer)
     }
 }
 
@@ -401,11 +452,26 @@ impl Views {
                     .and_then(|index| panel.controls.get(index as usize))
                     .filter(|control| control.enabled)
                 {
-                    self.focus_chrome(control.command);
-                    if request.action == Action::Click
-                        || matches!(control.command, Command::CurveField(_))
-                    {
-                        self.command(control.command);
+                    if let Command::Text(action) = control.command {
+                        if request.action == Action::Click {
+                            self.perform_text_action(action);
+                        } else if request.action == Action::Focus {
+                            self.focus_text_action(action);
+                        }
+                    } else if control.command.is_text_field() {
+                        if matches!(request.action, Action::Focus | Action::Click) {
+                            self.focus_text_control(
+                                control.command, control.bounds, panel.drawn_text_field,
+                            );
+                            panel.window.set_ime_allowed(
+                                self.focus == NAME && self.field_ime_allowed(),
+                            );
+                        }
+                    } else {
+                        self.focus_chrome(control.command);
+                        if request.action == Action::Click {
+                            self.command(control.command);
+                        }
                     }
                 }
                 panel.window.request_redraw();
@@ -460,6 +526,8 @@ impl Views {
 
     pub(super) fn close_palette(&mut self) {
         if let Some(panel) = self.palette.take() {
+            self.close_text_menu(panel.window.id());
+            self.end_text_drag(panel.window.id());
             panel.window.set_ime_allowed(false);
             #[cfg(target_os = "macos")]
             {

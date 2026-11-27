@@ -145,3 +145,27 @@ Rust候補109でSettings → Experimental FeaturesからEnable Vertical modeを�
 最新現行Mac版 `29038faa…` のVertical Playbackを別Projectコピーで開き、Verticalの左上にあるBar見出しを右クリックした。JUCE標準のMusic Time／Clock TimeメニューでClock Timeを追加すると、Bar / Secで小節番号と0:00〜0:03を併記した。見出しのクリックでSecに切り替え、保存した表示は別起動でも維持された。Rustでは共通のクラシックボタンと右クリックメニューで同じ操作を行った。Clock Timeの秒位置はC ABIから文書の既存TempoMapを参照する。[現行版の表示、保存したレイアウトと別起動](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/rust-reconstruction-ab.oUoENg/current/vertical-ruler)
 
 候補118・119では両時間を表示する見出しの末尾が切れた。候補120で同じ共通ボタンの文字寸法と余白を調整し、Bar / Secの全文字が表示された。Retina 2倍・900／1280 ptのGPU、明示CPU、GPU初期化失敗後のCPUで、Bar→Bar / Sec→Sec、縮小、保存と別起動を実行した。別起動は各描画経路に加え、明示CPUの `--cpu` でも直前のProjectとSecを復元する。縮小表示に0:00〜0:05を確認。6構成の未変更保存が入力のPROとSGPに一致し、別起動のJUCE・内蔵スピーカー・48 kHz／512 framesは非ゼロ132,813〜134,349 frames、最大callback 0.662 ms、期限超過・欠落0。0〜9,216 tickのWAVは最新現行版の既存照合値 `ff1b5398c7f09b09f75b8decacae7c8a4b09960ffe012d4a93db667adfad62aa` と照合した。[候補120の6構成、保存値、画面とWAV](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/rust-reconstruction-ab.oUoENg/rust/vertical-ruler-120) · [候補120の署名・ハッシュ](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/rust-reconstruction-ab.oUoENg/rust/candidate-120)
+
+## G-20 縦型Expression開始点の比較準備
+
+2026-11-28。最新現行C++の `4436f900…` とG-19のRust展開候補 `96ecdbb2…` で、VSEG-00の `Vertical Playback.pro` を相対配置ごと複製し、1280 pt・Retina 2倍で開いた。RustのGPU画面でVerticalを有効にして内部窓を最大化し、PChannel 1のExpression開始点を1拍上へドラッグした。Undoは無効のままで、保存SGPは入力の `6102d831d25eab403abe93ae70343711c1fb2da685010907ff1ac5905b86a176` と一致した。縦型でCC曲線を描画する経路と右クリックメニューはあり、押下とドラッグの更新は現状Sequenceの音符に限られる。現行C++版でも同じレーンを開き、今回のポインター試行で保存値は変化しなかった。現行版の開始点操作は再採取する。[両版の設定、入力と操作ログ](../../local/evidence/rust-reconstruction-script-paste-2026-11-27/g20-work-path.txt) · [候補の版とハッシュ](rust-reconstruction-script-viewport-2026-11-28.md)
+
+VSEG-04の実測に従い、独立したRIFF編集で開始2,304→3,072 tick、長さ2,304→1,536 tickの期待SGPを作成した。終了4,608 tick、始値104、終値80を保持する。期待SGPのSHA-256は `23718d2875a4f86527ba18002a586f13fb82035c97d8a224ad53168776792354`。この保存済み入力から両版の0〜9,216 tick・48 kHzの範囲WAV `9198b187e846428ce781664df42b39f5e25ecabc0e8c5fe9923d0fd8604da3b8` がバイト一致した。次は現行版の開始点を再採取し、Rustの縦型で曲線のヒット判定、ドラッグ中の表示、取消しと既存のCC履歴を接続する。その後、通常画面の保存SGP、横型からのUndo／Redo、別起動再演奏を照合する。[VSEG-04の実測](macos-vertical-segment-04-2026-11-24.md) · [比較用SGPと範囲WAV](../../local/evidence/rust-reconstruction-script-paste-2026-11-27/g20-work-path.txt)
+
+### 実装と展開候補の照合
+
+Rustの縦型CC列で、列の幅とスクロール後の座標、既存の曲線形状から開始点・終了点・本体を判定する。2つの端点を選択色で表示し、ドラッグ中の形状をGPUとCPUでクリップする。開始点の変更は終了時刻を保ち、終了点の変更は開始時刻を保つ。本体の移動は長さと値の差を保持する。クラシックの右クリックメニューからDraw Curveも使える。確定時は水平表示と同じC ABIの編集を通り、Escまたはフォーカス喪失で未確定のプレビューを破棄する。縦・横表示で曲線形状の補間を共用した。[縦型の描画と入力](../../apps/rust-prototype/src/gui/vertical.rs) · [共通のCC編集](../../apps/rust-prototype/src/gui/controllers.rs)
+
+GPU増分候補をRetina 2倍・1280 ptで開き、開始点を1拍上へドラッグした保存SGPが期待値とバイト一致した。右クリックのDraw Curveで作ったCCの終了点を延ばし、本体を時刻と値の両方向に動かした。2件目の保存値は開始1,536 tick、長さ1,536 tick、始値40、終値90。1件目を保持した。描画待機をEscで解除してから空きセルをドラッグし、追加操作が発生しないことを確認した。横型に切り替えて4回のUndoで入力へ戻り、1回のRedoで開始点を編集したSGPに戻った。[増分候補の操作と独立読取](../../local/evidence/rust-reconstruction-script-paste-2026-11-27/g20-work-path.txt)
+
+固定JUCE `d60b7a78030661574a615b586d9325ba7a7fa7dd`、固定GeneralUser GS、Cargo.lockで `macos-release` をクリーン構成し、C++とRustをビルドした。CTest 158件とRustテスト8件が成功した。ZIPからの展開と署名検証を行い、S2〜S6の範囲WAV 6本が固定した現行C++ Releaseとバイト一致した。[構成・ソース・ログ](../../local/evidence/rust-reconstruction-script-paste-2026-11-27/g20-clean-path.txt)
+
+| 配布候補 | SHA-256 |
+| --- | --- |
+| Producer Rust Prototype.zip | `68d68a9262718ce7c878f5888d09a753b61c71b6d788d47e1ea1ea5abbafc571` |
+| 展開したRust実行ファイル | `caf357ecf1e2bb3633878bf43f583b1cffdfac38a05b4fe89e66a429f45a4af2` |
+| 展開したネイティブブリッジ | `b3c1c82b324ccaffcec467ba20266e8b3d1e8075646f9572a1e123b0c91d8157` |
+
+macOS 15.8.3 arm64で、展開候補を900 pt・Retina 2倍・明示CPUで開き、通常のVerticalから開始点を1拍移した。横型のUndoを保存すると入力にバイト一致し、Redo後に縦型へ戻して保存すると期待SGPにバイト一致した。保存Projectから出したWAVは、現行C++版が同じ内容の比較用SGPから出したWAVと一致した。引数なしのGPU別起動で縦型表示と開始点を復元し、通常Playは1回のループを経て24,576 tick・23.143秒で自然終了した。JUCE 48 kHz／512 framesのCore Audioは非ゼロ753,091 frames、最大callback 2.007 ms、期限超過と欠落0、停止後ピーク0だった。[CPUの保存物とGPUの再演奏](../../local/evidence/rust-reconstruction-script-paste-2026-11-27/g20-clean-path.txt)
+
+Rustの開始点編集・履歴・保存・再演奏を上記条件で確認した。現行C++版 `4436f900…` では縦型のExpression列を確認し、比較用SGPから出力を照合した。現行版の端点ドラッグは、比較専用インスタンスで再試行した際も保存値が変わらず、VSEG-04の実測を引き継いだ。現行版の実操作での再採取と、ドラッグ途中のEscは継続項目とする。候補と証拠をCT2000X8へ複製して196ファイルのSHA-256と展開候補の署名を確認した。[保管先](../../local/evidence/rust-reconstruction-script-paste-2026-11-27/g20-archive-path.txt)

@@ -1,5 +1,5 @@
 use super::*;
-use crate::bridge::{WaveEvent, WavePart, WaveSource};
+use crate::bridge::{WaveAudition, WaveEvent, WavePart, WaveSource};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum WaveTrackCommand {
@@ -11,6 +11,8 @@ pub(super) enum WaveTrackCommand {
     AddPart(DocumentId, u64),
     Delete(DocumentId, WaveAddress),
     Variation(u8),
+    SetVisible(DocumentId, WavePartAddress, u32),
+    ToggleVisible(DocumentId, WavePartAddress, u8),
 }
 
 #[derive(Clone, Copy)]
@@ -119,13 +121,12 @@ impl Views {
             .find(|event| {
                 event.address.part == cell.part.address
                     && event.layer == cell.layer
+                    && event.variations & cell.part.visible_variations != 0
                     && wave_event_rect(event, lane, self.start_tick, self.pixels_per_beat)
                         .contains(self.pointer)
             })
             .map(|event| event.address);
-        if let Some(window) = self.workspace.window_mut(id) {
-            window.selected_wave = hit;
-        }
+        self.select_wave_part(id, Some(cell.part.address), hit);
         self.cursor = cell.cursor;
         self.menu = Some((
             Menu::WaveLane(id, cell.part.address, cell.layer),
@@ -215,7 +216,7 @@ impl Views {
             WaveDrop::Tree { wave, .. } => self.place_wave_in(
                 cell.id,
                 wave,
-                Some((cell.part.address, cell.layer, 0)),
+                Some((cell.part.address, cell.layer, cell.part.visible_variations)),
                 cell.cursor,
                 None,
             ),
@@ -305,10 +306,66 @@ impl Views {
     }
 
     pub(super) fn select_wave_event(&mut self, id: DocumentId, address: Option<WaveAddress>) {
+        self.select_wave_part(id, address.map(|address| address.part), address);
+    }
+
+    pub(super) fn select_wave_part(
+        &mut self,
+        id: DocumentId,
+        part: Option<WavePartAddress>,
+        event: Option<WaveAddress>,
+    ) {
         if let Some(window) = self.workspace.window_mut(id) {
-            window.selected_wave = address;
-            window.selected_notes.clear();
+            window.selected_wave = event;
+            window.selected_wave_part = part;
+            if part.is_some() {
+                window.selected_notes.clear();
+            }
         }
+    }
+
+    pub(super) fn wave_audition(&self, id: DocumentId) -> Option<WaveAudition> {
+        let window = self.workspace.window(id)?;
+        let part = window.wave_part(window.selected_wave_part?)?;
+        Some(WaveAudition {
+            part: part.address,
+            visible_variations: part.visible_variations,
+        })
+    }
+
+    fn change_wave_visibility(
+        &mut self,
+        id: DocumentId,
+        part: WavePartAddress,
+        mask: u32,
+    ) -> Result<(), String> {
+        if self.workspace.active != Some(id) {
+            self.activate(Some(id))?;
+        }
+        let part = self
+            .workspace
+            .window(id)
+            .and_then(|window| window.wave_part(part))
+            .ok_or("Choose a Wave Part")?;
+        let visible_variations = mask & part.variations;
+        let audition = WaveAudition {
+            part: part.address,
+            visible_variations,
+        };
+        self.session.set_wave_part_visibility(id, audition)?;
+        self.reload()?;
+        if let Some(window) = self.workspace.window_mut(id)
+            && window
+                .selected_wave
+                .is_some_and(|address| address.part == part.address)
+            && !window.wave_events.iter().any(|event| {
+                window.selected_wave == Some(event.address)
+                    && event.variations & visible_variations != 0
+            })
+        {
+            window.selected_wave = None;
+        }
+        Ok(())
     }
 
     pub(super) fn place_wave_in(
@@ -319,6 +376,9 @@ impl Views {
         position: i64,
         range: Option<Range<u64>>,
     ) -> Result<(), String> {
+        if part.is_some_and(|(_, _, variations)| variations == 0) {
+            return Err("Show a Variation before inserting a Wave".into());
+        }
         let info = self.session.wave_info(WaveSource {
             id: source,
             pool: None,
@@ -352,14 +412,26 @@ impl Views {
                     .select_wave_variation(choice, self.workspace.sounding)?;
                 self.wave_variation = choice;
             }
-            WaveTrackCommand::Lane(id, _, _) => {
+            WaveTrackCommand::SetVisible(id, part, mask) => {
+                self.change_wave_visibility(id, part, mask)?;
+            }
+            WaveTrackCommand::ToggleVisible(id, part, bit) => {
+                if let Some(view) = self
+                    .workspace
+                    .window(id)
+                    .and_then(|window| window.wave_part(part))
+                {
+                    self.change_wave_visibility(id, part, view.visible_variations ^ (1 << bit))?;
+                }
+            }
+            WaveTrackCommand::Lane(id, part, _) => {
                 if let Some(cell) = self.wave_cell_at_pointer().filter(|cell| cell.id == id) {
                     if self.workspace.active != Some(id) {
                         self.activate(Some(id))?;
                     }
                     self.cursor = cell.cursor;
                 }
-                self.select_wave_event(id, None);
+                self.select_wave_part(id, Some(part), None);
             }
             WaveTrackCommand::Select(id, address) => {
                 if self.workspace.active != Some(id) {
@@ -390,7 +462,13 @@ impl Views {
                 let wave = self
                     .tree_wave()
                     .ok_or("Select a Wave from the Project Tree")?;
-                self.place_wave_in(id, wave, Some((part, layer, 0)), self.cursor, None)?;
+                let mask = self
+                    .workspace
+                    .window(id)
+                    .and_then(|window| window.wave_part(part))
+                    .ok_or("Choose a Wave Part")?
+                    .visible_variations;
+                self.place_wave_in(id, wave, Some((part, layer, mask)), self.cursor, None)?;
             }
             WaveTrackCommand::AddLayer(id, part, layer) => {
                 self.session.add_wave_layer(id, part, layer)?;

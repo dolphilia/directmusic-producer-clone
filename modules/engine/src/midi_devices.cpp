@@ -16,7 +16,16 @@ public:
 };
 double now(){return juce::Time::getMillisecondCounterHiRes()*0.001;}
 std::vector<MidiDevice> devices(const juce::Array<juce::MidiDeviceInfo>& source){std::vector<MidiDevice> value;for(const auto& item:source)value.push_back({item.identifier.toStdString(),item.name.toStdString()});return value;}
-void silence(juce::MidiOutput* output){if(!output)return;for(int ch=1;ch<=16;++ch){output->sendMessageNow(juce::MidiMessage::controllerEvent(ch,64,0));output->sendMessageNow(juce::MidiMessage::allNotesOff(ch));output->sendMessageNow(juce::MidiMessage::allSoundOff(ch));}}
+bool silence(juce::MidiOutput* output){
+    if(!output)return false;
+    bool sent=true;
+    for(int ch=1;ch<=16;++ch){
+        sent=output->sendMessageNow(juce::MidiMessage::controllerEvent(ch,64,0))&&sent;
+        sent=output->sendMessageNow(juce::MidiMessage::allNotesOff(ch))&&sent;
+        sent=output->sendMessageNow(juce::MidiMessage::allSoundOff(ch))&&sent;
+    }
+    return sent;
+}
 }
 class MidiDevices::Impl final : private juce::Thread {
 public:
@@ -65,6 +74,8 @@ public:
     std::atomic<unsigned> inputPort{0},outputPort{0};
     std::atomic<int> latencyAdjustmentMs{0};
     std::atomic<std::uint64_t> epoch{1},panicRequest{0},requestedTake{0},ackTake{0};
+    std::atomic<std::uint64_t> audioStopPanic{0};
+    std::uint64_t outputSilencedForPanic=0; // Guarded by outputMutex.
     std::atomic<std::uint64_t> received{0},sent{0},ignored{0},inputDrops{0},outputDrops{0},captureDrops{0},unrouted{0},disconnects{0},reconnects{0};
     std::atomic<double> lateness{0};
     Input deferred{};bool haveDeferred=false;
@@ -81,7 +92,16 @@ public:
     ~Impl() override {
         closeInput(inputDevice,inputListener);
         for(auto& input:echoInputs)closeInput(input->device,input->listener);
-        signalThreadShouldExit();notify();stopThread(3000);std::lock_guard lock(outputMutex);if(outputDevice){outputDevice->removeDisconnectionListener(outputListener);if(outputReady.load())silence(outputDevice.get());}outputDevice.reset();}
+        signalThreadShouldExit();notify();stopThread(3000);
+        std::lock_guard lock(outputMutex);
+        if(outputDevice){
+            outputDevice->removeDisconnectionListener(outputListener);
+            const auto stopped=audioStopPanic.load(std::memory_order_acquire);
+            // If the worker missed the stop request, the destructor owns the final reset.
+            if(outputReady.load()&&(!stopped||outputSilencedForPanic<stopped))silence(outputDevice.get());
+            outputDevice.reset();
+        }
+    }
     void capture(MidiCapture value) noexcept {if(!captureQueue.push(value)){captureDrops.fetch_add(1,std::memory_order_relaxed);panic();}}
     void receive(const juce::MidiMessage& message,std::size_t source) {
         const auto* bytes=message.getRawData();
@@ -134,11 +154,11 @@ public:
         }
     }
     void wake(){notify();}
-    void panic(bool stopTake=true) noexcept {
+    std::uint64_t panic(bool stopTake=true) noexcept {
         livePanic.store(true,std::memory_order_release);
         if(stopTake)requestedTake.store(0,std::memory_order_release);
         epoch.fetch_add(1,std::memory_order_acq_rel);
-        panicRequest.fetch_add(1,std::memory_order_release);
+        return panicRequest.fetch_add(1,std::memory_order_release)+1;
     }
     static void closeInput(std::unique_ptr<juce::MidiInput>& device,Lost& listener){
         if(!device)return;
@@ -176,6 +196,7 @@ public:
         panic();std::lock_guard lock(outputMutex);
         if(outputDevice){outputDevice->removeDisconnectionListener(outputListener);if(outputReady.load())silence(outputDevice.get());}
         outputDevice=std::move(replacement);
+        outputSilencedForPanic=0;
         if(outputDevice)outputDevice->addDisconnectionListener(outputListener);
         outputLost.store(false);outputReady.store(bool(outputDevice),std::memory_order_release);
         silence(outputDevice.get());outputPort.store(port);outputChase.store(bool(outputDevice));wantedOutput=id;
@@ -187,7 +208,12 @@ public:
     void run() override {
         Output packet;bool pending=false;std::uint64_t panics=0;
         while(!threadShouldExit()){
-            const auto wanted=panicRequest.load(std::memory_order_acquire);if(wanted!=panics){std::lock_guard lock(outputMutex);if(outputReady.load())silence(outputDevice.get());panics=wanted;}
+            const auto wanted=panicRequest.load(std::memory_order_acquire);
+            if(wanted!=panics){
+                std::lock_guard lock(outputMutex);
+                outputSilencedForPanic=outputReady.load()&&silence(outputDevice.get())?wanted:0;
+                panics=wanted;
+            }
             if(!outputReady.load(std::memory_order_acquire)){wait(20);continue;}
             if(!pending)pending=outputQueue.pop(packet);if(!pending){wait(1);continue;}
             if(packet.epoch!=epoch.load(std::memory_order_acquire)){pending=false;continue;}
@@ -197,6 +223,7 @@ public:
                 packet.epoch==epoch.load(std::memory_order_acquire)){
                 if(packet.reset)silence(outputDevice.get());
                 else if(packet.message.channel/16==outputPort.load(std::memory_order_relaxed)){
+                    outputSilencedForPanic=0;
                     const auto m=packet.message;const auto status=static_cast<int>(m.status|(m.channel%16));const auto length=m.status==0xc0||m.status==0xd0?2:3;
                     const std::uint8_t bytes[]{static_cast<std::uint8_t>(status),m.data1,m.data2};if(outputDevice->sendMessageNow(juce::MidiMessage(bytes,length))){sent.fetch_add(1);const auto late=std::max(0.0,now()-packet.due);if(late>lateness.load())lateness.store(late);}else {std::lock_guard statusLock(statusMutex);error="MIDI output rejected a message";}
                 }else unrouted.fetch_add(1);
@@ -362,7 +389,11 @@ std::span<const LiveMidi> MidiDevices::beginAudioBlock(double time,double rate,i
     }
     return {impl_->blockInput.data(),count};
 }
-void MidiDevices::audioStopped() noexcept{impl_->requestedTake.store(0);impl_->ackTake.store(0);impl_->panic();}
+void MidiDevices::audioStopped() noexcept{
+    impl_->requestedTake.store(0);
+    impl_->ackTake.store(0);
+    impl_->audioStopPanic.store(impl_->panic(),std::memory_order_release);
+}
 void MidiDevices::send(music::MidiMessage value,int offset) noexcept{impl_->queue(value,offset);}
 void MidiDevices::reset(int offset) noexcept{impl_->queue({},offset,true);}
 void MidiDevices::muteChannel(std::uint32_t pchannel,int offset) noexcept {

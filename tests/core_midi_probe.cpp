@@ -14,6 +14,58 @@ struct Monitor final:juce::MidiInputCallback {
     void handleIncomingMidiMessage(juce::MidiInput*,const juce::MidiMessage& m) override {const auto* b=m.getRawData();if(m.getRawDataSize()<2)return;std::lock_guard lock(mutex);events.push_back({b[0],b[1],static_cast<std::uint8_t>(m.getRawDataSize()>2?b[2]:0),now()});}
     std::vector<Item> snapshot(){std::lock_guard lock(mutex);return events;}
 };
+std::optional<std::string> checkMidiTeardown(const std::string& endpoint,auto monitorEvents){
+    const auto waitFor=[](auto condition){
+        const auto deadline=now()+1.0;
+        do {
+            if(condition())return true;
+            juce::Thread::sleep(1);
+        } while(now()<deadline);
+        return false;
+    };
+    const auto sendHeldNote=[&](engine::MidiDevices& midi){
+        const auto before=midi.status().sent;
+        const auto received=monitorEvents().size();
+        midi.beginAudioBlock(now(),48000,256,0,0);
+        midi.send({0,0x90,69,100},0);
+        midi.send({0,0xb0,64,127},1);
+        if(!waitFor([&]{return midi.status().sent==before+2;}))return false;
+        return waitFor([&]{
+            const auto events=monitorEvents();
+            return events.size()>received&&events.back().status==0xb0&&events.back().a==64&&events.back().b==127;
+        });
+    };
+
+    enum class Stop { immediate, acknowledged, resumed };
+    for(const auto mode:{Stop::immediate,Stop::acknowledged,Stop::resumed}){
+        std::size_t before=0;
+        {
+            engine::MidiDevices midi;
+            if(endpoint.empty()||!midi.selectOutput(endpoint))return "Cannot open the virtual MIDI teardown destination";
+            if(!sendHeldNote(midi))return "MIDI teardown probe did not deliver the held note and pedal";
+            before=monitorEvents().size();
+            midi.audioStopped();
+            if(mode!=Stop::immediate&&!waitFor([&]{return monitorEvents().size()>=before+48;}))
+                return "Audio stop did not silence the virtual MIDI destination";
+            if(mode==Stop::resumed){
+                if(!sendHeldNote(midi))return "MIDI output did not resume after audio stop";
+                before=monitorEvents().size();
+            }
+        }
+        if(!waitFor([&]{return monitorEvents().size()>=before+48;}))
+            return "MIDI teardown left a held note or pedal";
+        juce::Thread::sleep(50); // Allow a second Core MIDI delivery to reach the monitor.
+        const auto events=monitorEvents();
+        if(events.size()!=before+48)return "MIDI teardown sent more than one reset";
+        const std::array<std::uint8_t,3> resetControllers{64,123,120};
+        for(std::size_t ch=0;ch<16;++ch)for(std::size_t i=0;i<resetControllers.size();++i){
+            const auto& event=events[before+ch*resetControllers.size()+i];
+            if(event.status!=(0xb0|ch)||event.a!=resetControllers[i]||event.b!=0)
+                return "MIDI teardown reset did not clear every channel";
+        }
+    }
+    return {};
+}
 class Peer final:private juce::Timer {
 public:
     Monitor callback;std::unique_ptr<juce::MidiOutput> keyboard;std::unique_ptr<juce::MidiInput> monitor;
@@ -126,6 +178,9 @@ public:
         require(disconnectedInput&&reconnectedInput&&disconnectedOutput&&reconnectedOutput&&restarted&&newOutput,"Device lifecycle did not recover");
         require(unplugPeak==0&&finalPeak==0&&hanging==0,"Disconnect or Panic left sounding keys");require(midi.inputDrops==0&&midi.outputDrops==0&&midi.captureDrops==0&&midi.error.empty(),"MIDI queue/device error");
         require(midi.maximumOutputLateness<0.015,"Output worker exceeded 15ms dispatch tolerance");
+        player.midi().selectInput({},2);player.midi().selectOutput({},2);
+        const auto teardownError=checkMidiTeardown(idFor(false,monitorName),[this]{return monitorEvents();});
+        if(teardownError)require(false,teardownError->c_str());
         auto root=formats::directmusic::newSegment("Recorded virtual MIDI");for(const auto& pass:take.passes())formats::appendMidiTake(root,2,pass);const auto segment=formats::directmusic::inspectSegment(root);
         require(segment.notes.size()==1,"Recorded MIDI note count incorrect");if(!segment.notes.empty()){const auto& note=segment.notes.front().note;require(note.channel==34&&note.pitch==69&&note.velocity==100&&note.releaseVelocity==23,"Recorded MIDI fields incorrect");require(std::abs(note.time-expectedOn)<=32&&note.duration>400&&note.duration<520,"Recorded note time outside two-buffer tolerance");}
         destination.getParentDirectory().createDirectory();project::Document document(std::move(root),true);document.save(destination.getSiblingFile("RecordedTake.sgp").getFullPathName().toStdString());formats::writeFileAtomic(destination.getSiblingFile("RecordedTake.mid").getFullPathName().toStdString(),formats::exportMidi(document.root()).bytes);
@@ -138,7 +193,8 @@ public:
         object->setProperty("inputDisconnected",disconnectedInput);object->setProperty("inputReconnected",reconnectedInput);object->setProperty("outputDisconnected",disconnectedOutput);object->setProperty("outputReconnected",reconnectedOutput);object->setProperty("key77AfterReconnect",restarted);object->setProperty("key80AfterReconnect",newOutput);
         juce::Array<juce::var> listed;for(const auto& d:player.midi().inputs())listed.add(juce::String(d.name));object->setProperty("inputNamesAtEnd",listed);
         object->setProperty("otherInputsBeforeProbe",static_cast<int>(availableInputs));object->setProperty("otherOutputsBeforeProbe",static_cast<int>(availableOutputs));juce::Array<juce::var> errors;for(const auto& text:problems)errors.add(juce::String(text));object->setProperty("errors",errors);
-        player.midi().selectInput({},2);player.midi().selectOutput({},2);action("quit");
+        object->setProperty("midiTeardownPassed",!teardownError);
+        action("quit");
         if(!destination.replaceWithText(juce::JSON::toString(report,true)))failed=true;for(const auto& p:problems)std::cerr<<p<<'\n';std::cout<<(failed?"FAIL":"PASS")<<" core_midi_virtual\n";juce::JUCEApplicationBase::getInstance()->setApplicationReturnValue(failed?1:0);juce::JUCEApplicationBase::quit();
     }
 };

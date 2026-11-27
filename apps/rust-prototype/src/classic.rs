@@ -59,7 +59,7 @@ pub fn slider(marks: &mut Vec<Mark>, bounds: Rect, fraction: f64, state: State) 
     }
 }
 
-pub fn checkbox(marks: &mut Vec<Mark>, rect: Rect, state: State) -> Rgb {
+pub fn checkbox(marks: &mut Vec<Mark>, rect: Rect, state: State, mixed: bool) -> Rgb {
     let box_rect = Rect::new(
         rect.x0 + 3.0,
         rect.center().y - 7.0,
@@ -76,7 +76,12 @@ pub fn checkbox(marks: &mut Vec<Mark>, rect: Rect, state: State) -> Rgb {
             FACE
         },
     );
-    if state.selected {
+    if mixed {
+        marks.push(Mark::Rect(
+            Rect::from_center_size(box_rect.center(), (7.0, 3.0)),
+            color,
+        ));
+    } else if state.selected {
         let (x, y) = (box_rect.x0, box_rect.y0);
         let mut tick = BezPath::new();
         tick.move_to((x + 3.0, y + 6.0));

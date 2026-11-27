@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use parley::layout::PositionedLayoutItem;
 use skrifa::outline::{DrawSettings, OutlinePen};
 use skrifa::{FontRef, GlyphId, MetadataProvider, instance::Size};
-use vello_gpu::kurbo::{Affine, BezPath, PathEl, Rect};
+use vello_gpu::kurbo::{Affine, BezPath, PathEl, Rect, Shape};
 use winit::{dpi::PhysicalSize, window::Window};
 
 pub type Rgb = [u8; 3];
@@ -13,10 +13,12 @@ pub type Rgb = [u8; 3];
 pub enum Mark {
     Rect(Rect, Rgb),
     Path(BezPath, Rgb),
+    PushClip(Rect),
+    PopClip,
 }
 
 pub fn text(marks: &mut Vec<Mark>, layout: &parley::Layout<()>, x: f64, y: f64, color: Rgb) {
-    draw_text(marks, layout, x, y, color, usize::MAX);
+    draw_text(marks, layout, x, y, color, usize::MAX, None, None);
 }
 
 pub fn text_first_line(
@@ -25,8 +27,20 @@ pub fn text_first_line(
     x: f64,
     y: f64,
     color: Rgb,
+    right: Option<f64>,
 ) {
-    draw_text(marks, layout, x, y, color, 1);
+    draw_text(marks, layout, x, y, color, 1, right, None);
+}
+
+pub fn text_in_viewport(
+    marks: &mut Vec<Mark>,
+    layout: &parley::Layout<()>,
+    x: f64,
+    y: f64,
+    color: Rgb,
+    viewport: Rect,
+) {
+    draw_text(marks, layout, x, y, color, usize::MAX, None, Some(viewport));
 }
 
 fn draw_text(
@@ -36,8 +50,23 @@ fn draw_text(
     y: f64,
     color: Rgb,
     lines: usize,
+    right: Option<f64>,
+    viewport: Option<Rect>,
 ) {
     for line in layout.lines().take(lines) {
+        if let Some(viewport) = viewport {
+            let metrics = line.metrics();
+            if y + f64::from(metrics.block_min_coord.min(metrics.content_block_min_coord))
+                >= viewport.y1
+            {
+                break;
+            }
+            if y + f64::from(metrics.block_max_coord.max(metrics.content_block_max_coord))
+                <= viewport.y0
+            {
+                continue;
+            }
+        }
         for item in line.items() {
             let PositionedLayoutItem::GlyphRun(glyphs) = item else {
                 continue;
@@ -64,7 +93,10 @@ fn draw_text(
                 };
                 let settings =
                     DrawSettings::unhinted(Size::new(run.font_size()), coords.as_slice());
-                if outline.draw(settings, &mut pen).is_ok() && !pen.path.is_empty() {
+                if outline.draw(settings, &mut pen).is_ok()
+                    && !pen.path.is_empty()
+                    && right.is_none_or(|right| pen.path.bounding_box().x1 <= right)
+                {
                     marks.push(Mark::Path(pen.path, color));
                 }
             }
@@ -257,6 +289,14 @@ impl Gpu {
         for mark in marks {
             let color = match mark {
                 Mark::Rect(_, color) | Mark::Path(_, color) => color,
+                Mark::PushClip(rect) => {
+                    self.scene.push_clip_rect(rect);
+                    continue;
+                }
+                Mark::PopClip => {
+                    self.scene.pop_clip();
+                    continue;
+                }
             };
             self.scene.set_paint(vello_gpu::peniko::Color::from_rgb8(
                 color[0], color[1], color[2],
@@ -264,6 +304,7 @@ impl Gpu {
             match mark {
                 Mark::Rect(rect, _) => self.scene.fill_rect(rect),
                 Mark::Path(path, _) => self.scene.fill_path(path),
+                Mark::PushClip(_) | Mark::PopClip => unreachable!(),
             }
         }
         let view = target
@@ -317,11 +358,35 @@ impl Cpu {
             .ok_or("Cannot allocate the CPU image")?;
         let transform = tiny_skia::Transform::from_scale(scale as f32, scale as f32);
         let mut paint = tiny_skia::Paint::default();
+        let mut clips: Vec<(Rect, tiny_skia::Mask)> = Vec::new();
         for mark in marks {
             let color = match mark {
                 Mark::Rect(_, color) | Mark::Path(_, color) => color,
+                Mark::PushClip(rect) => {
+                    let clip = clips
+                        .last()
+                        .map_or(*rect, |(parent, _)| parent.intersect(*rect));
+                    let mut mask = tiny_skia::Mask::new(size.width, size.height)
+                        .ok_or("Cannot allocate the CPU clip mask")?;
+                    if let Some(rect) = tiny_skia::Rect::from_ltrb(
+                        clip.x0 as f32,
+                        clip.y0 as f32,
+                        clip.x1 as f32,
+                        clip.y1 as f32,
+                    ) {
+                        let path = tiny_skia::PathBuilder::from_rect(rect);
+                        mask.fill_path(&path, tiny_skia::FillRule::Winding, false, transform);
+                    }
+                    clips.push((clip, mask));
+                    continue;
+                }
+                Mark::PopClip => {
+                    clips.pop();
+                    continue;
+                }
             };
             paint.set_color_rgba8(color[0], color[1], color[2], 255);
+            let mask = clips.last().map(|(_, mask)| mask);
             match mark {
                 Mark::Rect(rect, _) => {
                     if let Some(rect) = tiny_skia::Rect::from_ltrb(
@@ -330,7 +395,7 @@ impl Cpu {
                         rect.x1 as f32,
                         rect.y1 as f32,
                     ) {
-                        pixels.fill_rect(rect, &paint, transform, None);
+                        pixels.fill_rect(rect, &paint, transform, mask);
                     }
                 }
                 Mark::Path(path, _) => {
@@ -355,10 +420,11 @@ impl Cpu {
                             &paint,
                             tiny_skia::FillRule::Winding,
                             transform,
-                            None,
+                            mask,
                         );
                     }
                 }
+                Mark::PushClip(_) | Mark::PopClip => unreachable!(),
             }
         }
         let mut buffer = self

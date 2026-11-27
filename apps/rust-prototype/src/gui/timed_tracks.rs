@@ -1,5 +1,6 @@
 use super::*;
 use crate::bridge::{GridLine, TimedEvent, TimedKind, TimedTrack};
+use std::path::Path;
 
 pub(super) const COMMAND_LABELS: [&str; 6] =
     ["None", "Fill", "Intro", "Break", "End", "End and Intro"];
@@ -300,18 +301,82 @@ impl TimedForm {
     }
 }
 
+pub(super) fn timed_row_events(
+    events: &[TimedEvent],
+    kind: TimedKind,
+    lower: bool,
+) -> Vec<&TimedEvent> {
+    let mut ordered: Vec<_> = events
+        .iter()
+        .filter(|event| kind != TimedKind::Marker || (event.fields[0] != 0) == lower)
+        .collect();
+    ordered.sort_by_key(|event| (event.anchor, event.index));
+    ordered
+}
+
+pub(super) fn timed_caption_cells<'a, 'b>(
+    events: &'a [&'b TimedEvent],
+) -> impl Iterator<Item = (&'a [&'b TimedEvent], Option<i64>)> + 'a {
+    let mut cells = events
+        .chunk_by(|first, second| first.anchor == second.anchor)
+        .peekable();
+    std::iter::from_fn(move || {
+        let events = cells.next()?;
+        Some((events, cells.peek().map(|next| next[0].anchor)))
+    })
+}
+
 pub(super) fn timed_event_bounds(
     row: Rect,
     start: f64,
     zoom: f64,
     left: f64,
     event: &TimedEvent,
+    next_anchor: Option<i64>,
 ) -> Rect {
-    let x = left + (event.anchor as f64 - start) * zoom / QUARTER as f64;
+    let position = |tick: i64| left + (tick as f64 - start) * zoom / QUARTER as f64;
+    let x = position(event.anchor);
     if x < left || x >= row.x1 {
         return Rect::ZERO;
     }
-    Rect::new(x, row.y0 + 1.0, (x + 132.0).min(row.x1), row.y1 - 1.0)
+    let right = (x + 132.0)
+        .min(next_anchor.map_or(row.x1, position))
+        .min(row.x1);
+    Rect::new(x, row.y0 + 1.0, right, row.y1 - 1.0)
+}
+
+#[cfg(test)]
+mod caption_tests {
+    use super::*;
+
+    #[test]
+    fn adjacent_caption_cells_do_not_share_horizontal_hits() {
+        let event = |index, anchor| TimedEvent {
+            index,
+            anchor,
+            time: anchor,
+            logical: anchor,
+            fields: [0; 4],
+            text: String::new(),
+            reference: 0,
+            reference_name: String::new(),
+        };
+        let events = [event(0, QUARTER), event(1, 0), event(2, 0)];
+        let ordered = timed_row_events(&events, TimedKind::Lyric, false);
+        let mut cells = timed_caption_cells(&ordered);
+        let (first, next_anchor) = cells.next().unwrap();
+        let (second, last_anchor) = cells.next().unwrap();
+        assert_eq!(first.iter().map(|item| item.index).collect::<Vec<_>>(), [1, 2]);
+        assert!(cells.next().is_none());
+
+        let row = Rect::new(10.0, 0.0, 210.0, 20.0);
+        let first = timed_event_bounds(row, 0.0, 32.0, row.x0, first[0], next_anchor);
+        let second = timed_event_bounds(row, 0.0, 32.0, row.x0, second[0], last_anchor);
+        assert_eq!(first.x1, second.x0);
+        assert!(first.contains((41.0, 10.0)));
+        assert!(!first.contains((42.0, 10.0)));
+        assert!(second.contains((42.0, 10.0)));
+    }
 }
 
 impl Views {
@@ -363,10 +428,19 @@ impl Views {
                 .ok()
                 .and_then(|beat| self.timed_front(id, track, beat, events))
         } else {
-            events.iter().rev().find(|event| {
-                (track.kind != TimedKind::Marker || (event.fields[0] != 0) == lower)
-                    && timed_event_bounds(row, self.start_tick, self.pixels_per_beat, left, event)
-                        .contains(self.pointer)
+            let ordered = timed_row_events(events, track.kind, lower);
+            timed_caption_cells(&ordered).find_map(|(events_at_anchor, next_anchor)| {
+                let &event = events_at_anchor.last()?;
+                timed_event_bounds(
+                    row,
+                    self.start_tick,
+                    self.pixels_per_beat,
+                    left,
+                    event,
+                    next_anchor,
+                )
+                .contains(self.pointer)
+                .then_some(event)
             })
         };
         Some(TimedSpot {
@@ -433,6 +507,33 @@ impl Views {
                 .session
                 .timed_paste_count(spot.id, spot.track, self.timed_paste_position(spot))
                 != 0
+    }
+
+    fn choose_script_paste_references(
+        &mut self,
+        spot: TimedSpot,
+        position: i64,
+    ) -> Result<Option<DocumentId>, String> {
+        let mut missing = self.session.prepare_script_paste(spot.id, spot.track, position)?;
+        let mut imported = None;
+        while let Some(name) = missing {
+            let mut dialog = rfd::FileDialog::new()
+                .set_parent(&*self.window)
+                .set_title(format!("Open '{name}' Script"))
+                .add_filter("Producer Script", &["spt", "spp"]);
+            if let Some(directory) = self.workspace.project_path.as_deref().and_then(Path::parent) {
+                dialog = dialog.set_directory(directory);
+            }
+            let path = dialog.pick_file();
+            let result = self.session.resolve_script_paste(path.as_deref());
+            if path.is_some() {
+                self.refresh_documents()?;
+            }
+            let (script, next) = result?;
+            imported = script.or(imported);
+            missing = next;
+        }
+        Ok(imported)
     }
 
     fn select_timed_events(
@@ -951,6 +1052,11 @@ impl Views {
                     return Ok(());
                 }
                 let position = self.timed_paste_position(spot);
+                let imported = if spot.track.kind == TimedKind::Script {
+                    self.choose_script_paste_references(spot, position)?
+                } else {
+                    None
+                };
                 let events = self
                     .session
                     .paste_timed_events(spot.id, spot.track, position, overwrite)?;
@@ -959,6 +1065,9 @@ impl Views {
                         .retain(|&(id, track, _), _| id != spot.id || track != spot.track.index);
                     self.reload()?;
                     self.select_timed_events(spot, events, position, false)?;
+                }
+                if let Some(script) = imported {
+                    self.select_tree(script)?;
                 }
             }
             TimedCommand::Cycle(spot) => {

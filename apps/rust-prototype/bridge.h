@@ -140,11 +140,18 @@ bool prototype_wave_audition(ProducerPrototype*, uint64_t document, const uint64
 
 typedef struct { uint64_t track, part; } PrototypeWavePartAddress;
 typedef struct { PrototypeWavePartAddress part; uint64_t item; } PrototypeWaveAddress;
+typedef struct { PrototypeWavePartAddress part; uint32_t visible_variations; } PrototypeWaveAudition;
 typedef struct {
     PrototypeWavePartAddress address;
     uint32_t pchannel, variations, layers;
     bool clock_time;
 } PrototypeWavePart;
+typedef struct {
+    PrototypeWavePartAddress address;
+    uint32_t pchannel, variations, layers;
+    bool clock_time;
+    uint32_t visible_variations;
+} PrototypeWavePartView;
 typedef struct {
     PrototypeWaveAddress address;
     int64_t start_tick, end_tick;
@@ -176,6 +183,8 @@ bool prototype_wave_loop_music_time(ProducerPrototype*, uint64_t segment, uint64
                                     int64_t start, uint32_t first_sample, uint32_t sample_rate,
                                     uint8_t field, int64_t fields[4], bool write, int64_t* samples);
 bool prototype_wave_parts(ProducerPrototype*, uint64_t segment, PrototypeWavePart*, size_t, size_t*);
+bool prototype_wave_part_views(ProducerPrototype*, uint64_t segment, PrototypeWavePartView*, size_t, size_t*);
+bool prototype_wave_part_set_visibility(ProducerPrototype*, uint64_t segment, PrototypeWaveAudition);
 bool prototype_wave_events(ProducerPrototype*, uint64_t segment, PrototypeWaveEvent*, size_t, size_t*);
 bool prototype_wave_place(ProducerPrototype*, uint64_t segment, uint64_t wave,
                           const PrototypeWavePartAddress*, uint32_t layer, uint32_t variations,
@@ -343,6 +352,12 @@ bool prototype_paste_triggers(ProducerPrototype*, uint64_t segment, uint64_t tra
 bool prototype_copy_script_routines(ProducerPrototype*, uint64_t segment, uint64_t track,
                                     const uint64_t* events, size_t count, bool wholeRow);
 size_t prototype_script_paste_count(ProducerPrototype*, uint64_t segment, uint64_t track, int64_t beat);
+// Copy the borrowed missing name before calling back into the paste workflow.
+// A null path clears the reference; a null missing name signals a ready paste.
+bool prototype_prepare_script_paste(ProducerPrototype*, uint64_t segment, uint64_t track, int64_t beat,
+                                    const char** missing);
+bool prototype_resolve_script_paste(ProducerPrototype*, const char* path, uint64_t* imported,
+                                    const char** missing);
 bool prototype_paste_script_routines(ProducerPrototype*, uint64_t segment, uint64_t track, int64_t beat,
                                      bool overwrite, uint64_t* events, size_t capacity);
 bool prototype_marker_range(ProducerPrototype*, uint64_t segment, uint64_t track, bool enter,
@@ -355,30 +370,50 @@ typedef struct { uint64_t track, object, parameter; } PrototypeParamAddress;
 typedef struct {
     PrototypeParamAddress address;
     uint32_t stage, channel, parameterIndex;
-    uint8_t kind; // 0 empty Track, 1 Velocity Gain, 2 Echo, 3 retained unsupported parameter
-    bool referenceTime;
+    uint8_t kind; // 0 Track header, 1 Velocity Gain, 2 Echo, 3 retained parameter, 4 WavesReverb InGain
+    bool referenceTime, clockTime, playEnabled;
 } PrototypeParamLane;
+typedef struct {
+    uint32_t groups;
+    bool playEnabled, clockTime;
+    const char *object, *channels, *address, *timeFormat, *issue;
+} PrototypeParamTrackProperties;
 typedef struct {
     uint64_t index;
     int64_t start, end;
     float from, to;
     uint32_t shape, flags;
 } PrototypeParamCurve;
+typedef struct { int64_t ticks; double value; } PrototypeParamMove;
 typedef struct {
     uint32_t stage, channel, buffer, index, parameter;
     uint8_t kind; // 0 insert a Velocity Tool, 1 existing Velocity Tool, 2 Echo, 3 unavailable
     const char* name;
 } PrototypeParamDestination;
 bool prototype_param_lanes(ProducerPrototype*, uint64_t document, PrototypeParamLane*, size_t, size_t*);
+// Strings are borrowed until the next parameter track properties read on this session.
+bool prototype_param_track_properties(ProducerPrototype*, uint64_t document, PrototypeParamAddress,
+                                      PrototypeParamTrackProperties*);
+bool prototype_param_track_group(ProducerPrototype*, uint64_t document, uint64_t track, uint32_t group);
+bool prototype_param_track_flag(ProducerPrototype*, uint64_t document, uint64_t track, bool clockTime, bool enabled);
 bool prototype_param_targets(ProducerPrototype*, uint64_t document, PrototypeParamDestination*, size_t, size_t*);
+bool prototype_param_delete_lane(ProducerPrototype*, uint64_t document, PrototypeParamAddress);
+bool prototype_param_default_curve(ProducerPrototype*, uint64_t document, uint64_t track, int64_t tick, PrototypeParamCurve*);
 bool prototype_param_add(ProducerPrototype*, uint64_t document, uint64_t track, PrototypeParamDestination);
 bool prototype_param_curves(ProducerPrototype*, uint64_t document, PrototypeParamAddress, PrototypeParamCurve*, size_t, size_t*);
 bool prototype_param_set_curve(ProducerPrototype*, uint64_t document, PrototypeParamAddress, PrototypeParamCurve);
 bool prototype_param_delete_curve(ProducerPrototype*, uint64_t document, PrototypeParamAddress, uint64_t index);
+PrototypeParamMove prototype_preview_echo_move(PrototypeParamCurve*, size_t, PrototypeParamMove);
+bool prototype_move_echo_curves(ProducerPrototype*, uint64_t document, PrototypeParamAddress,
+                                const size_t* indices, size_t, PrototypeParamMove, bool copy);
+// 0: flip vertically, 1: use the stored start value, 2: start from the current value.
+bool prototype_edit_echo_group(ProducerPrototype*, uint64_t document, PrototypeParamAddress,
+                               const size_t* indices, size_t, uint8_t operation);
 double prototype_param_value(PrototypeParamCurve, double fraction);
 
 typedef struct { const char* name; const char* issue; uint64_t line; } PrototypeScriptRoutine;
 typedef struct {
+    uint64_t sequence;
     int64_t time;
     uint64_t frame;
     const char* text;
@@ -391,6 +426,7 @@ bool prototype_script_routines(ProducerPrototype*, uint64_t script, PrototypeScr
 bool prototype_script_call(ProducerPrototype*, uint64_t script, const char* routine);
 bool prototype_script_call_with_transport(ProducerPrototype*, uint64_t script, const char* routine, bool* queued_primary);
 bool prototype_script_messages(ProducerPrototype*, PrototypeScriptMessage*, size_t, size_t*);
+void prototype_clear_script_messages(ProducerPrototype*);
 bool prototype_script_primary(ProducerPrototype*, uint64_t* token, uint64_t* document);
 
 typedef struct { uint64_t document; uint8_t scope; } PrototypeExtensionAddress;
@@ -659,6 +695,8 @@ bool prototype_project_dirty(const ProducerPrototype*);
 const char* prototype_project_name(ProducerPrototype*);
 size_t prototype_document_count(const ProducerPrototype*);
 bool prototype_document_info(ProducerPrototype*, size_t offset, PrototypeDocumentInfo*);
+bool prototype_audio_path_guid(ProducerPrototype*, uint64_t document, uint8_t guid[16], bool* present);
+bool prototype_select_default_audio_path(ProducerPrototype*, uint8_t preset, uint64_t document);
 uint64_t prototype_active_document(ProducerPrototype*);
 bool prototype_activate_document(ProducerPrototype*, uint64_t id, bool opening);
 bool prototype_new_segment(ProducerPrototype*, const char* name, uint64_t* id);
@@ -715,6 +753,8 @@ typedef struct {
 bool prototype_segment_boundary(ProducerPrototype*, uint64_t id, PrototypeSegmentBoundary*);
 bool prototype_edit_segment_boundary(ProducerPrototype*, uint64_t id, uint8_t field, uint8_t choice);
 bool prototype_play_document(ProducerPrototype*, uint64_t id, const int64_t* cursor);
+bool prototype_play_document_with_wave_audition(ProducerPrototype*, uint64_t id, const int64_t* cursor,
+                                                 const PrototypeWaveAudition* audition);
 bool prototype_audition_sequence_key(ProducerPrototype*, uint32_t channel, uint32_t groups,
                                      uint8_t pitch, int64_t cursor);
 const char* prototype_name(const ProducerPrototype*);
@@ -775,6 +815,9 @@ typedef struct {
 bool prototype_apply_note_batch(ProducerPrototype*, uint64_t track, uint32_t channel,
                                 const PrototypeNoteBatch*, uint64_t* indices, size_t count);
 bool prototype_clipboard_can_paste(const ProducerPrototype*);
+/* Text is borrowed until the next command that reads or updates the bridge's string storage. */
+const char* prototype_text_clipboard_read(ProducerPrototype*);
+bool prototype_text_clipboard_write(ProducerPrototype*, const char* text);
 bool prototype_copy_sequence_notes(ProducerPrototype*, uint64_t track, uint32_t channel,
                                    const uint64_t* indices, size_t count, bool cut);
 bool prototype_delete_sequence_notes(ProducerPrototype*, uint64_t track, uint32_t channel,
@@ -836,6 +879,9 @@ bool prototype_output_unmute_all(ProducerPrototype*);
 bool prototype_output_all_notes_off(ProducerPrototype*);
 bool prototype_audio_status(ProducerPrototype*, PrototypeAudioStatus*);
 bool prototype_score_seconds(ProducerPrototype*, uint64_t id, int64_t tick, double* seconds);
+bool prototype_score_ticks(ProducerPrototype*, uint64_t id, double seconds, int64_t* tick);
+// Converts the buffer in place between integer milliseconds and score ticks.
+bool prototype_convert_score_clock(ProducerPrototype*, uint64_t id, int64_t* values, size_t count, bool toTicks);
 typedef struct { int64_t tick, seconds; } PrototypeClockMark;
 // Writes evenly spaced elapsed-time marks using the document's tempo map.
 bool prototype_clock_marks(ProducerPrototype*, uint64_t document, int64_t begin, int64_t end,

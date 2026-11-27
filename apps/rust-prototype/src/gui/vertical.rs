@@ -1,5 +1,5 @@
 use super::*;
-use crate::bridge::{GridLine, HarmonyTrack, TimedTrack};
+use crate::bridge::{GridLine, HarmonyTrack, ParamCurve, ParamLane, TimedTrack};
 use crate::classic::{self, FACE, PANEL, WHITE};
 use crate::drawing::Mark;
 use crate::workspace::{DocumentWindow, VerticalView};
@@ -9,6 +9,7 @@ const RULER_WIDTH: f64 = 54.0;
 const HEADER_HEIGHT: f64 = 27.0;
 const KEYBOARD_HEIGHT: f64 = 39.0;
 const RAIL: f64 = 16.0;
+const CURVE_HIT_RADIUS: f64 = 5.0;
 const NOTE: [u8; 3] = [30, 44, 200];
 const SELECTION: [u8; 3] = [190, 25, 25];
 
@@ -31,6 +32,7 @@ enum TrackColumn {
     Timed(TimedTrack),
     Pattern(u64),
     Wave(WavePartAddress, u32),
+    Echo(ParamLane),
 }
 
 impl TrackColumn {
@@ -43,6 +45,7 @@ impl TrackColumn {
             Self::Harmony(track) => track.index,
             Self::Timed(track) => track.index,
             Self::Wave(address, _) => address.track,
+            Self::Echo(lane) => lane.address.track,
         }
     }
 
@@ -52,6 +55,7 @@ impl TrackColumn {
             Self::Controller(..) => 106.0,
             Self::Wave(..) => 116.0,
             Self::Pattern(_) => 162.0,
+            Self::Echo(_) => 126.0,
             _ => 92.0,
         }
     }
@@ -68,6 +72,10 @@ impl TrackColumn {
                 "{track}:cc:{}:{}:{}:{}", part.channel, controller.kind, controller.data, controller.parameter
             ),
             Self::Wave(address, layer) => format!("{track}:wave:{}:{layer}", address.part),
+            Self::Echo(lane) => format!(
+                "{track}:parameter:{}:{}",
+                lane.address.object, lane.address.parameter
+            ),
             Self::Tempo(_) => format!("{track}:tempo"),
             Self::Meter(_) => format!("{track}:meter"),
             Self::Band(_) => format!("{track}:band"),
@@ -92,7 +100,29 @@ impl TrackColumn {
             Self::Wave(address, layer) => {
                 format!("Wave {} · Layer {}", address.part + 1, layer + 1)
             }
+            Self::Echo(lane) => if lane.parameter_index == 0 {
+                "Echo Wet/Dry Mix"
+            } else {
+                "Echo Feedback"
+            }
+            .into(),
         }
+    }
+
+    fn caption(self, window: &DocumentWindow) -> String {
+        if let Self::Echo(lane) = self
+            && let Some(object) = window
+                .vertical_echo_captions
+                .get(&(lane.address.track, lane.address.object))
+        {
+            let name = if lane.parameter_index == 0 {
+                "WetDryMix"
+            } else {
+                "Feedback"
+            };
+            return format!("{object}:{name}");
+        }
+        self.label()
     }
 }
 
@@ -122,6 +152,28 @@ impl Column {
                 .floor()
                 .clamp(0.0, f64::from(self.pitches().saturating_sub(1))) as u8
     }
+
+    fn controller_x(self, controller: Controller, value: f64) -> f64 {
+        let (low, high) = controller.range();
+        self.rect.x0
+            + 2.0
+            + (self.rect.width() - 5.0) * (value - f64::from(low)) / f64::from(high - low)
+    }
+
+    fn controller_value(self, controller: Controller, x: f64) -> i32 {
+        let (low, high) = controller.range();
+        let fraction = ((x - self.rect.x0 - 2.0) / (self.rect.width() - 5.0)).clamp(0.0, 1.0);
+        low + (fraction * f64::from(high - low)).round() as i32
+    }
+
+    fn echo_x(self, value: f64) -> f64 {
+        self.rect.x0 + 5.0 + (self.rect.width() - 10.0) * (value / 100.0).clamp(0.0, 1.0)
+    }
+
+    fn echo_value(self, x: f64) -> f32 {
+        (((x - self.rect.x0 - 5.0) as f32 / (self.rect.width() - 10.0) as f32).clamp(0.0, 1.0))
+            * 100.0
+    }
 }
 
 struct VerticalLayout {
@@ -139,6 +191,33 @@ pub(super) struct ColumnResize {
     initial: f64,
     minimum: f64,
     origin: f64,
+}
+
+#[derive(Clone, Copy)]
+enum CurveGesture {
+    Draw,
+    Start,
+    End,
+    Move,
+}
+
+pub(super) struct VerticalCurveDrag {
+    document: DocumentId,
+    gesture: CurveGesture,
+    initial: Curve,
+    preview: Option<Curve>,
+    origin: Point,
+    tick_at_press: i64,
+    value_at_press: i32,
+}
+
+pub(super) struct VerticalEchoDrag {
+    spot: ParamSpot,
+    gesture: CurveGesture,
+    initial: ParamCurve,
+    preview: Option<ParamCurve>,
+    origin: Point,
+    tick_at_press: i64,
 }
 
 impl ColumnResize {
@@ -223,6 +302,12 @@ impl VerticalLayout {
                     .map(|layer| TrackColumn::Wave(part.address, layer)),
             );
         }
+        tracks.extend(
+            window
+                .parameters
+                .iter()
+                .filter_map(|(lane, _)| (lane.kind == 2).then_some(TrackColumn::Echo(*lane))),
+        );
         tracks.sort_by_key(|column| {
             window
                 .vertical_track_order
@@ -315,6 +400,31 @@ impl VerticalLayout {
             .find(|column| (column.rect.x0..column.rect.x1).contains(&x))
     }
 
+    fn curve_hit(&self, column: Column, curve: Curve, pointer: Point) -> Option<CurveGesture> {
+        let end = curve.tick + curve.length;
+        let near = |tick, value| {
+            (pointer.y - self.y(tick)).abs() <= CURVE_HIT_RADIUS
+                && (pointer.x - column.controller_x(curve.controller, f64::from(value))).abs()
+                    <= CURVE_HIT_RADIUS
+        };
+        if near(end, curve.end) {
+            return Some(CurveGesture::End);
+        }
+        if near(curve.tick, curve.start) {
+            return Some(CurveGesture::Start);
+        }
+        let tick = self.tick(pointer.y);
+        if curve.length <= 0 || !(curve.tick..=end).contains(&tick) {
+            return None;
+        }
+        let value = super::controllers::curve_value(
+            curve,
+            (tick - curve.tick) as f64 / curve.length as f64,
+        );
+        ((pointer.x - column.controller_x(curve.controller, value)).abs() <= CURVE_HIT_RADIUS)
+            .then_some(CurveGesture::Move)
+    }
+
     fn ruler_header(&self) -> Rect {
         Rect::new(self.content.x0, self.content.y0, self.roll.x0, self.roll.y0)
     }
@@ -391,6 +501,9 @@ impl Views {
             });
         }
         self.drag = None;
+        self.vertical_curve_drag = None;
+        self.vertical_echo_drag = None;
+        self.last_parameter_click = None;
         self.marquee = None;
         self.focus(TIMELINE);
         if first_open {
@@ -420,12 +533,25 @@ impl Views {
         ))
     }
 
+    pub(super) fn pointer_in_vertical_echo(&self) -> bool {
+        self.vertical_layout().is_some_and(|layout| {
+            layout.roll.contains(self.pointer)
+                && layout
+                    .column_at(self.pointer.x)
+                    .is_some_and(|column| matches!(column.kind, TrackColumn::Echo(_)))
+        })
+    }
+
     fn preview_column_width(&self, id: DocumentId) -> Option<(&str, f64)> {
         self.vertical_column_drag.as_ref().filter(|drag| drag.document == id)
             .map(|drag| (drag.key.as_str(), drag.width(self.pointer.x)))
     }
 
-    pub(super) fn begin_vertical_column_resize(&mut self, id: DocumentId, index: usize) -> Result<(), String> {
+    pub(super) fn begin_vertical_column_resize(
+        &mut self,
+        id: DocumentId,
+        index: usize,
+    ) -> Result<(), String> {
         if self.workspace.active != Some(id) {
             self.activate(Some(id))?;
         }
@@ -459,7 +585,12 @@ impl Views {
         true
     }
 
-    pub(super) fn step_vertical_column_width(&mut self, id: DocumentId, index: usize, delta: f64) -> Result<(), String> {
+    pub(super) fn step_vertical_column_width(
+        &mut self,
+        id: DocumentId,
+        index: usize,
+        delta: f64,
+    ) -> Result<(), String> {
         self.begin_vertical_column_resize(id, index)?;
         if let Some(drag) = self.vertical_column_drag.take() {
             let width = drag.width(drag.origin + delta);
@@ -695,7 +826,9 @@ impl Views {
         let Some(column) = layout.column_at(pointer.x) else {
             return Ok(true);
         };
-        if let TrackColumn::Part(part) = column.kind {
+        if let TrackColumn::Echo(lane) = column.kind {
+            self.press_vertical_echo(id, &layout, column, lane)?;
+        } else if let TrackColumn::Part(part) = column.kind {
             if self.active_window().and_then(|window| window.part()) != Some(part) {
                 self.select_part(id, part)?;
             }
@@ -723,10 +856,500 @@ impl Views {
                     self.press_empty_sequence(id)?;
                 }
             }
+        } else if let TrackColumn::Controller(..) = column.kind
+            && layout.roll.contains(pointer)
+        {
+            self.select_vertical_curve(id, &layout, column, true)?;
         } else if layout.roll.contains(pointer) {
             self.cursor = cursor;
+            if let TrackColumn::Wave(part, _) = column.kind {
+                self.select_wave_part(id, Some(part), None);
+            }
         }
         Ok(true)
+    }
+
+    fn vertical_echo_hit(
+        &self,
+        id: DocumentId,
+        layout: &VerticalLayout,
+        lane: ParamLane,
+    ) -> Result<Option<(ParamCurve, [i64; 2])>, String> {
+        if !layout.roll.contains(self.pointer) {
+            return Ok(None);
+        }
+        let Some((_, curves)) = self.workspace.window(id).and_then(|window| {
+            window
+                .parameters
+                .iter()
+                .find(|(entry, _)| entry.address == lane.address)
+        }) else {
+            return Ok(None);
+        };
+        for &curve in curves.iter().rev() {
+            let mut ticks = [curve.start, curve.end];
+            if lane.uses_vertical_clock() {
+                self.session.score_clock_ticks(id, &mut ticks)?;
+            }
+            let start = layout.y(ticks[0]);
+            let end = layout.y(ticks[1]).min(start - 2.0);
+            if (end - 3.0..=start + 3.0).contains(&self.pointer.y) {
+                return Ok(Some((curve, ticks)));
+            }
+        }
+        Ok(None)
+    }
+
+    fn vertical_echo_time(&self, spot: ParamSpot, tick: i64) -> Result<i64, String> {
+        if spot.lane.uses_vertical_clock() {
+            return self.session.score_clock_milliseconds(spot.id, tick);
+        }
+        Ok(tick)
+    }
+
+    fn vertical_echo_snap(&self, spot: ParamSpot, tick: i64) -> Result<i64, String> {
+        let snap = self
+            .workspace
+            .window(spot.id)
+            .map_or(SnapMode::Grid, |window| window.snap);
+        self.session
+            .snap_sequence(spot.lane.address.track, tick, snap)
+    }
+
+    fn press_vertical_echo(
+        &mut self,
+        id: DocumentId,
+        layout: &VerticalLayout,
+        column: Column,
+        lane: ParamLane,
+    ) -> Result<(), String> {
+        let length = self.workspace.window(id).map_or(0, |window| window.length);
+        if !layout.roll.contains(self.pointer) || length <= 0 {
+            return Ok(());
+        }
+        let tick = layout.tick(self.pointer.y).clamp(0, length - 1);
+        let hit = self.vertical_echo_hit(id, layout, lane)?;
+        let spot = ParamSpot {
+            id,
+            lane,
+            index: hit.map_or(u64::MAX, |(curve, _)| curve.index),
+            time: tick,
+        };
+        self.cursor = self.vertical_echo_snap(spot, tick)?.clamp(0, length - 1);
+        if self.parameter_armed == Some((id, lane.address)) {
+            self.parameter_armed = None;
+            self.last_parameter_click = None;
+            self.select_echo(spot, Vec::new());
+            let start = self
+                .vertical_echo_time(spot, self.cursor)?
+                .clamp(0, i32::MAX.into());
+            let value = column.echo_value(self.pointer.x);
+            self.vertical_echo_drag = Some(VerticalEchoDrag {
+                spot,
+                gesture: CurveGesture::Draw,
+                origin: self.pointer,
+                tick_at_press: tick,
+                preview: None,
+                initial: ParamCurve {
+                    index: u64::MAX,
+                    start,
+                    end: start,
+                    from: value,
+                    to: value,
+                    shape: 16,
+                    flags: 0,
+                },
+            });
+            return Ok(());
+        }
+        let Some((curve, [start, end])) = hit else {
+            self.last_parameter_click = None;
+            self.select_echo(spot, Vec::new());
+            return Ok(());
+        };
+        self.cursor = start;
+        let command = self.modifiers.super_key()
+            || (cfg!(not(target_os = "macos")) && self.modifiers.control_key());
+        if command {
+            let mut selection = self.echo_indices(id, lane.address).to_vec();
+            if let Some(index) = selection.iter().position(|&index| index == curve.index) {
+                selection.remove(index);
+            } else {
+                selection.push(curve.index);
+            }
+            self.last_parameter_click = None;
+            self.select_echo(spot, selection);
+            return Ok(());
+        }
+        self.select_echo(spot, vec![curve.index]);
+        let now = Instant::now();
+        let double = self
+            .last_parameter_click
+            .is_some_and(|(last, point, time)| {
+                last.id == id
+                    && last.lane.address == lane.address
+                    && last.index == curve.index
+                    && self.pointer.distance(point) <= 4.0
+                    && now.duration_since(time) <= Duration::from_millis(450)
+            });
+        self.last_parameter_click = (!double).then_some((spot, self.pointer, now));
+        if double {
+            return self.param_command(ParamCommand::Edit(spot));
+        }
+        if super::parameters::editable_echo_curve(curve)
+            && (0..=self.vertical_echo_time(spot, length)?).contains(&(curve.end - curve.start))
+        {
+            let near = |value, tick| {
+                (column.echo_x(value) - self.pointer.x).abs() <= 5.0
+                    && (layout.y(tick) - self.pointer.y).abs() <= 5.0
+            };
+            let gesture = if near(f64::from(curve.to), end) {
+                CurveGesture::End
+            } else if near(f64::from(curve.from), start) {
+                CurveGesture::Start
+            } else {
+                CurveGesture::Move
+            };
+            self.vertical_echo_drag = Some(VerticalEchoDrag {
+                spot,
+                gesture,
+                initial: curve,
+                preview: None,
+                origin: self.pointer,
+                tick_at_press: tick,
+            });
+        }
+        Ok(())
+    }
+
+    pub(super) fn preview_vertical_echo(&mut self) -> Result<(), String> {
+        let Some(drag) = &self.vertical_echo_drag else {
+            return Ok(());
+        };
+        if self.pointer.distance(drag.origin) < 3.0 {
+            if let Some(drag) = &mut self.vertical_echo_drag {
+                drag.preview = None;
+            }
+            return Ok(());
+        }
+        let Some(layout) = self.vertical_layout() else {
+            return Ok(());
+        };
+        let spot = drag.spot;
+        let Some(column) = layout
+            .columns
+            .iter()
+            .find(|column| {
+                matches!(column.kind,
+            TrackColumn::Echo(lane) if lane.address == spot.lane.address)
+            })
+            .copied()
+        else {
+            return Ok(());
+        };
+        let length = self
+            .workspace
+            .window(spot.id)
+            .map_or(0, |window| window.length);
+        let limit = self
+            .vertical_echo_time(spot, length)?
+            .clamp(0, i32::MAX.into());
+        let position = layout.tick(self.pointer.y).clamp(0, length);
+        let target_tick = |tick| {
+            if self.modifiers.alt_key() {
+                Ok(tick)
+            } else {
+                self.vertical_echo_snap(spot, tick)
+            }
+        };
+        let mut curve = drag.initial;
+        if matches!(drag.gesture, CurveGesture::Draw) {
+            let at = self
+                .vertical_echo_time(spot, target_tick(position)?)?
+                .clamp(0, limit);
+            let value = column.echo_value(self.pointer.x);
+            if at < curve.start {
+                curve.end = curve.start;
+                curve.start = at;
+                curve.from = value;
+            } else {
+                curve.end = at;
+                curve.to = value;
+            }
+        } else {
+            let delta = position - drag.tick_at_press;
+            let moved = |time| -> Result<i64, String> {
+                if delta == 0 {
+                    return Ok(time);
+                }
+                let mut tick = [time];
+                if spot.lane.uses_vertical_clock() {
+                    self.session.score_clock_ticks(spot.id, &mut tick)?;
+                }
+                self.vertical_echo_time(spot, target_tick(tick[0] + delta)?)
+            };
+            let change = (self.pointer.x - drag.origin.x) as f32 * 100.0
+                / (column.rect.width() - 10.0) as f32;
+            match drag.gesture {
+                CurveGesture::Start => {
+                    curve.start = moved(curve.start)?.clamp(0, curve.end.max(0));
+                    curve.from = (curve.from + change).clamp(0.0, 100.0);
+                }
+                CurveGesture::End => {
+                    curve.end = moved(curve.end)?.clamp(curve.start.min(limit), limit);
+                    curve.to = (curve.to + change).clamp(0.0, 100.0);
+                }
+                CurveGesture::Move => {
+                    let duration = curve.end - curve.start;
+                    curve.start = moved(curve.start)?.clamp(0, (limit - duration).max(0));
+                    curve.end = curve.start + duration;
+                    let shift = change.clamp(
+                        0.0_f32.min(-curve.from.min(curve.to)),
+                        0.0_f32.max(100.0 - curve.from.max(curve.to)),
+                    );
+                    curve.from += shift;
+                    curve.to += shift;
+                }
+                CurveGesture::Draw => unreachable!(),
+            }
+        }
+        if let Some(drag) = &mut self.vertical_echo_drag {
+            drag.preview = (curve != drag.initial
+                && (!matches!(drag.gesture, CurveGesture::Draw) || curve.start != curve.end))
+                .then_some(curve);
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish_vertical_echo(&mut self) -> Result<(), String> {
+        let result = self.preview_vertical_echo();
+        let drag = self.vertical_echo_drag.take();
+        result?;
+        if let Some(drag) = drag
+            && let Some(curve) = drag.preview
+        {
+            self.last_parameter_click = None;
+            self.session
+                .write_parameter_curve(drag.spot.id, drag.spot.lane.address, curve)?;
+            self.reload()?;
+            let mut start = [curve.start];
+            if drag.spot.lane.uses_vertical_clock() {
+                self.session.score_clock_ticks(drag.spot.id, &mut start)?;
+            }
+            self.cursor = start[0];
+            let selected = self
+                .workspace
+                .window(drag.spot.id)
+                .and_then(|window| {
+                    window
+                        .parameters
+                        .iter()
+                        .find(|(lane, _)| lane.address == drag.spot.lane.address)
+                })
+                .and_then(|(_, curves)| {
+                    curves.iter().find(|entry| {
+                        ParamCurve {
+                            index: curve.index,
+                            ..**entry
+                        } == curve
+                    })
+                })
+                .map(|entry| entry.index);
+            self.select_echo(drag.spot, selected.into_iter().collect());
+        }
+        Ok(())
+    }
+
+    fn select_vertical_curve(
+        &mut self,
+        id: DocumentId,
+        layout: &VerticalLayout,
+        column: Column,
+        allow_drag: bool,
+    ) -> Result<(), String> {
+        let TrackColumn::Controller(part, controller) = column.kind else {
+            return Ok(());
+        };
+        if self.active_window().and_then(|window| window.part()) != Some(part) {
+            self.select_part(id, part)?;
+        }
+        let pointer = self.pointer;
+        let length = self.session.length();
+        let tick = layout.tick(pointer.y).clamp(0, length);
+        let value = column.controller_value(controller, pointer.x);
+        self.cursor = tick;
+        self.replace_note_selection([]);
+        self.curve_field = None;
+        self.curve_options = None;
+        let additive = allow_drag && (self.modifiers.shift_key() || self.modifiers.super_key());
+        let can_drag = allow_drag && !additive;
+        let hit = if can_drag && self.armed_curve == Some(controller) {
+            self.armed_curve = None;
+            let snap = self
+                .active_window()
+                .map_or(SnapMode::Grid, |window| window.snap);
+            let start = self
+                .session
+                .snap_sequence(part.track, tick, snap)?
+                .clamp(0, length);
+            self.selected_curve = None;
+            (start < length).then_some((
+                Curve {
+                    track: part.track,
+                    channel: part.channel,
+                    controller,
+                    tick: start,
+                    start: value as i16,
+                    end: value as i16,
+                    shape: 4,
+                    flags: 1,
+                    supported: true,
+                    ..Curve::default()
+                },
+                CurveGesture::Draw,
+            ))
+        } else {
+            let hit = self.active_window().and_then(|window| {
+                window
+                    .curves
+                    .iter()
+                    .rev()
+                    .copied()
+                    .filter(|curve| curve.supported && curve.controller == controller)
+                    .find_map(|curve| {
+                        layout
+                            .curve_hit(column, curve, pointer)
+                            .map(|gesture| (curve, gesture))
+                    })
+            });
+            self.selected_curve = hit
+                .map(|(curve, _)| curve.index)
+                .filter(|index| !additive || self.selected_curve != Some(*index));
+            hit
+        };
+        if can_drag && let Some((initial, gesture)) = hit {
+            self.vertical_curve_drag = Some(VerticalCurveDrag {
+                document: id,
+                gesture,
+                initial,
+                preview: None,
+                origin: pointer,
+                tick_at_press: tick,
+                value_at_press: value,
+            });
+        }
+        Ok(())
+    }
+
+    pub(super) fn preview_vertical_curve(&mut self) {
+        let Some(layout) = self.vertical_layout() else {
+            return;
+        };
+        let snap = self
+            .active_window()
+            .map_or(SnapMode::Grid, |window| window.snap);
+        let Some(drag) = &mut self.vertical_curve_drag else {
+            return;
+        };
+        if self.pointer.distance(drag.origin) < 3.0 {
+            drag.preview = None;
+            return;
+        }
+        let initial = drag.initial;
+        let Some(column) = layout.columns.iter().copied().find(|column| {
+            matches!(column.kind, TrackColumn::Controller(part, controller)
+                if (part.track, part.channel, controller) == (initial.track, initial.channel, initial.controller))
+        }) else { return; };
+        let tick = layout.tick(self.pointer.y);
+        let value = column.controller_value(initial.controller, self.pointer.x);
+        let mut curve = initial;
+        if matches!(drag.gesture, CurveGesture::Draw) {
+            let length = self.session.length();
+            if curve.tick >= length {
+                drag.preview = None;
+                return;
+            }
+            let origin = if snap == SnapMode::None {
+                curve.tick
+            } else {
+                drag.tick_at_press
+            };
+            curve.length = (tick - origin).clamp(1, (length - curve.tick).min(i64::from(i32::MAX)));
+            curve.end = value as i16;
+            let reset_tick = if curve.controller.kind == 3 {
+                curve.tick
+            } else {
+                curve.tick + curve.length
+            };
+            curve.reset_length = (length - reset_tick).clamp(0, i64::from(i32::MAX));
+        } else {
+            let delta = tick - drag.tick_at_press;
+            let time = |tick| {
+                let target = tick + delta;
+                if delta == 0 || self.modifiers.alt_key() || snap == SnapMode::None {
+                    target
+                } else {
+                    self.session
+                        .snap_sequence(curve.track, target, snap)
+                        .unwrap_or(target)
+                }
+            };
+            let shift = value - drag.value_at_press;
+            let (low, high) = initial.controller.range();
+            let end = initial.tick + initial.length;
+            let min_length = i64::from(initial.shape != 1);
+            let max_length = i64::from(i32::MAX);
+            let max_start = max_length + i64::from(initial.offset.min(0));
+            match drag.gesture {
+                CurveGesture::Move => {
+                    let shift = shift.clamp(
+                        low - i32::from(curve.start.min(curve.end)),
+                        high - i32::from(curve.start.max(curve.end)),
+                    );
+                    curve.start = (i32::from(curve.start) + shift) as i16;
+                    curve.end = (i32::from(curve.end) + shift) as i16;
+                    curve.tick = time(curve.tick).clamp(0, max_start);
+                }
+                CurveGesture::Start => {
+                    let latest = (end - min_length).min(max_start);
+                    let earliest = (end - max_length).max(0).min(latest);
+                    curve.tick = time(curve.tick).clamp(earliest, latest);
+                    curve.length = end - curve.tick;
+                    curve.start = (i32::from(curve.start) + shift).clamp(low, high) as i16;
+                }
+                CurveGesture::End => {
+                    curve.length = (time(end) - curve.tick).clamp(min_length, max_length);
+                    curve.end = (i32::from(curve.end) + shift).clamp(low, high) as i16;
+                }
+                CurveGesture::Draw => unreachable!(),
+            }
+        }
+        drag.preview = Some(curve);
+    }
+
+    pub(super) fn finish_vertical_curve(&mut self) -> Result<(), String> {
+        let Some(drag) = self.vertical_curve_drag.take() else {
+            return Ok(());
+        };
+        let Some(curve) = drag.preview else {
+            return Ok(());
+        };
+        let Some(window) = self
+            .active_window()
+            .filter(|window| window.id == drag.document)
+        else {
+            return Ok(());
+        };
+        let initial = drag.initial;
+        if matches!(drag.gesture, CurveGesture::Draw) {
+            self.selected_curve = Some(self.session.write_sequence_curve(curve, true)?);
+            self.reload()?;
+            self.status = "Insert Controller".into();
+        } else if curve != initial && window.curves.contains(&initial) {
+            self.save_curve_change(curve)?;
+            self.status = "Edit Controller".into();
+        }
+        Ok(())
     }
 
     pub(super) fn context_vertical(&mut self, id: DocumentId) -> Result<(), String> {
@@ -734,6 +1357,7 @@ impl Views {
             return Ok(());
         };
         let point = self.pointer;
+        self.select_wave_event(id, None);
         if layout.ruler_header().contains(point) {
             self.menu = Some((Menu::VerticalRuler, point));
             self.submenu = None;
@@ -753,6 +1377,26 @@ impl Views {
             .find(|control| control.bounds.contains(point))
             .map(|c| c.command);
         let menu = match column.map(|column| column.kind) {
+            Some(TrackColumn::Echo(lane)) => {
+                let hit = self.vertical_echo_hit(id, &layout, lane)?;
+                let spot = ParamSpot {
+                    id,
+                    lane,
+                    index: hit.map_or(u64::MAX, |(curve, _)| curve.index),
+                    time: self.cursor,
+                };
+                if let Some((curve, [start, _])) = hit {
+                    let already_selected =
+                        self.echo_indices(id, lane.address).contains(&curve.index);
+                    self.cursor = start;
+                    if !already_selected {
+                        self.select_echo(spot, vec![curve.index]);
+                    }
+                } else {
+                    self.select_echo(spot, Vec::new());
+                }
+                Menu::Parameter(spot)
+            }
             Some(TrackColumn::Part(part)) => {
                 self.select_part(id, part)?;
                 self.cursor_pitch = column.unwrap().pitch_at(point.x);
@@ -769,7 +1413,13 @@ impl Views {
                 Menu::Timeline
             }
             Some(TrackColumn::Controller(part, controller)) => {
-                self.select_part(id, part)?;
+                if let Some(column) = column
+                    && layout.roll.contains(point)
+                {
+                    self.select_vertical_curve(id, &layout, column, false)?;
+                } else if self.active_window().and_then(|window| window.part()) != Some(part) {
+                    self.select_part(id, part)?;
+                }
                 Menu::Cc(Some(controller))
             }
             Some(TrackColumn::Tempo(track)) => Menu::Tempo(id, track),
@@ -798,7 +1448,7 @@ impl Views {
                     Some(Command::WaveTrack(WaveTrackCommand::Select(_, address))) => Some(address),
                     _ => None,
                 };
-                self.select_wave_event(id, selected);
+                self.select_wave_part(id, Some(part), selected);
                 Menu::WaveLane(id, part, layer)
             }
             Some(TrackColumn::Pattern(_)) => Menu::EmbeddedPatterns(id),
@@ -946,6 +1596,33 @@ impl Views {
                         ));
                     }
                 }
+            } else if let TrackColumn::Echo(lane) = column.kind {
+                let spot = ParamSpot {
+                    id,
+                    lane,
+                    index: u64::MAX,
+                    time: self.cursor,
+                };
+                let command = Command::Parameter(ParamCommand::TrackProperties(spot));
+                let caption = column.kind.caption(&win);
+                let caption_area = Rect::new(
+                    header.x0 + 4.0, header.y0 + 2.0, header.x1 - 6.0, header.y1 - 2.0,
+                );
+                if !self.echo_indices(id, lane.address).is_empty() {
+                    classic::sunken(marks, header, [192, 204, 225]);
+                }
+                self.label_fit_at_size(marks, &caption, caption_area, INK, 9.0, true);
+                if self.chrome_focus == Some(command) {
+                    classic::focus(marks, caption_area, INK);
+                }
+                self.controls.push(
+                    Control::new(command, header, caption).row(!self.echo_indices(id, lane.address).is_empty()),
+                );
+                classic::sunken(marks, body, [238, 238, 238]);
+                if !lane.clock_time {
+                    self.vertical_grid(marks, &layout, id, Some(lane.address.track), body, false)?;
+                }
+                self.paint_vertical_echo(marks, &layout, &win, column, body, lane)?;
             } else {
                 if matches!(column.kind, TrackColumn::Pattern(_)) {
                     self.control(
@@ -967,14 +1644,24 @@ impl Views {
             if column.rect.x1 <= layout.roll.x1 && header.width() >= 5.0 {
                 let grip = Rect::new(header.x1 - 5.0, header.y0, header.x1, header.y1);
                 let command = Command::ResizeVerticalColumn(id, index);
-                classic::button(marks, grip, classic::State {
-                    enabled: true, pressed: self.pressed == Some(command),
-                    selected: false, focused: false,
-                });
+                classic::button(
+                    marks,
+                    grip,
+                    classic::State {
+                        enabled: true,
+                        pressed: self.pressed == Some(command),
+                        selected: false,
+                        focused: false,
+                    },
+                );
                 if self.chrome_focus == Some(command) {
                     classic::focus(marks, grip.inset(-1.0), INK);
                 }
-                self.controls.push(Control::new(command, grip, format!("Resize {}", column.kind.label())));
+                self.controls.push(Control::new(
+                    command,
+                    grip,
+                    format!("Resize {}", column.kind.caption(&win)),
+                ));
             }
         }
         if following && !layout.keep_time {
@@ -1050,6 +1737,103 @@ impl Views {
                 );
             }
         }
+        Ok(())
+    }
+
+    fn paint_vertical_echo(
+        &self,
+        marks: &mut Vec<Mark>,
+        layout: &VerticalLayout,
+        window: &DocumentWindow,
+        column: Column,
+        body: Rect,
+        lane: ParamLane,
+    ) -> Result<(), String> {
+        let Some((_, curves)) = window
+            .parameters
+            .iter()
+            .find(|(entry, _)| entry.address == lane.address)
+        else {
+            return Ok(());
+        };
+        let selection = self.echo_indices(window.id, lane.address);
+        let preview = self
+            .vertical_echo_drag
+            .as_ref()
+            .filter(|drag| drag.spot.id == window.id && drag.spot.lane.address == lane.address)
+            .and_then(|drag| drag.preview);
+        marks.push(Mark::PushClip(body));
+        let range = [layout.tick(body.y1), layout.tick(body.y0)];
+        for curve in curves
+            .iter()
+            .copied()
+            .map(|curve| {
+                preview
+                    .filter(|entry| entry.index == curve.index)
+                    .unwrap_or(curve)
+            })
+            .chain(preview.filter(|entry| entry.index == u64::MAX))
+        {
+            let mut ticks = [curve.start, curve.end];
+            if lane.uses_vertical_clock() {
+                self.session.score_clock_ticks(window.id, &mut ticks)?;
+            }
+            if ticks[1] < range[0] || ticks[0] > range[1] {
+                continue;
+            }
+            let bottom = layout.y(ticks[0]);
+            let top = layout.y(ticks[1]).min(bottom - 2.0);
+            let selected = curve.index == u64::MAX || selection.contains(&curve.index);
+            let shade = if selected {
+                [192, 204, 225]
+            } else {
+                [228, 232, 238]
+            };
+            marks.push(Mark::Rect(
+                Rect::new(column.rect.x0 + 1.0, top, column.rect.x1 - 1.0, bottom),
+                shade,
+            ));
+            if !super::parameters::PARAM_SHAPES
+                .iter()
+                .any(|(shape, _)| *shape == curve.shape)
+            {
+                continue;
+            }
+            let mut y: [f64; 33] =
+                std::array::from_fn(|index| bottom + (top - bottom) * index as f64 / 32.0);
+            if lane.uses_vertical_clock() && ticks[1] > ticks[0] {
+                let mut times: [i64; 33] = std::array::from_fn(|index| {
+                    curve.start
+                        + ((curve.end - curve.start) as f64 * index as f64 / 32.0).round() as i64
+                });
+                self.session.score_clock_ticks(window.id, &mut times)?;
+                y = times.map(|tick| layout.y(tick));
+            }
+            let points = y
+                .into_iter()
+                .enumerate()
+                .map(|(index, y)| (column.echo_x(curve.value(index as f64 / 32.0)), y));
+            let mut line = BezPath::new();
+            line.move_to((column.echo_x(curve.value(0.0)), bottom));
+            for point in points.clone().skip(1) {
+                line.line_to(point);
+            }
+            for (x, y) in points.rev() {
+                line.line_to((x + 1.4, y));
+            }
+            line.close_path();
+            let ink = if selected { [0, 0, 128] } else { [34, 84, 157] };
+            marks.push(Mark::Path(line, ink));
+            if selected {
+                for (value, y) in [(curve.value(0.0), bottom), (curve.value(1.0), top)] {
+                    marks.push(Mark::Rect(
+                        Rect::from_center_size((column.echo_x(value), y), (4.0, 4.0)),
+                        ink,
+                    ));
+                }
+            }
+        }
+        marks.push(Mark::PopClip);
         Ok(())
     }
 
@@ -1208,10 +1992,12 @@ impl Views {
                 }
             }
             TrackColumn::Wave(address, layer) => {
+                let visible = window.wave_part(address).map_or(0, |part| part.visible_variations);
                 for event in window
                     .wave_events
                     .iter()
-                    .filter(|event| event.address.part == address && event.layer == layer)
+                    .filter(|event| event.address.part == address && event.layer == layer
+                        && event.variations & visible != 0)
                 {
                     row(
                         event.start_tick,
@@ -1224,44 +2010,95 @@ impl Views {
                 }
             }
             TrackColumn::Controller(part, controller) => {
-                let (min, max) = controller.range();
-                let x = |value| {
-                    area.x0
-                        + f64::from(i32::from(value) - min) * (area.width() - 1.0)
-                            / f64::from(max - min)
-                };
+                let active =
+                    self.workspace.active == Some(window.id) && window.part() == Some(part);
+                let drag = self.vertical_curve_drag.as_ref().filter(|drag| {
+                    active && drag.document == window.id && drag.initial.controller == controller
+                });
                 let curves = window
                     .vertical_controllers
                     .get(&(part.track, part.channel))
                     .map(|(_, curves)| curves.as_slice())
                     .unwrap_or_default();
-                for curve in curves.iter().filter(|curve| {
-                    curve.track == part.track
-                        && curve.channel == part.channel
-                        && curve.controller == controller
-                }) {
-                    let bottom = layout.y(curve.tick);
-                    let top = layout.y(curve.tick + curve.length);
-                    if bottom <= area.y0 || top >= area.y1 {
-                        continue;
-                    }
-                    let span = (bottom - top).max(1.0);
-                    let x0 = x(curve.start);
-                    let x1 = x(curve.end);
-                    let y0 = bottom.min(area.y1);
-                    let y1 = top.max(area.y0);
-                    let start = x0 + (x1 - x0) * (bottom - y0) / span;
-                    let end = x0 + (x1 - x0) * (bottom - y1) / span;
-                    let mut path = BezPath::new();
-                    path.move_to((start, y0));
-                    path.line_to((end, y1));
-                    path.line_to((end + 1.0, y1));
-                    path.line_to((start + 1.0, y0));
-                    path.close_path();
-                    marks.push(Mark::Path(path, NOTE));
+                marks.push(Mark::PushClip(area));
+                for &curve in curves.iter().filter(|curve| curve.controller == controller) {
+                    let selected = active && self.selected_curve == Some(curve.index);
+                    let visible = drag
+                        .filter(|drag| {
+                            drag.initial == curve && !matches!(drag.gesture, CurveGesture::Draw)
+                        })
+                        .and_then(|drag| drag.preview)
+                        .unwrap_or(curve);
+                    paint_vertical_curve(marks, layout, column, area, visible, selected);
                 }
+                if let Some(curve) = drag
+                    .filter(|drag| matches!(drag.gesture, CurveGesture::Draw))
+                    .and_then(|drag| drag.preview)
+                {
+                    paint_vertical_curve(marks, layout, column, area, curve, true);
+                }
+                marks.push(Mark::PopClip);
             }
-            TrackColumn::Part(_) | TrackColumn::Pattern(_) => {}
+            TrackColumn::Part(_) | TrackColumn::Pattern(_) | TrackColumn::Echo(_) => {}
+        }
+    }
+}
+
+fn paint_vertical_curve(
+    marks: &mut Vec<Mark>,
+    layout: &VerticalLayout,
+    column: Column,
+    area: Rect,
+    curve: Curve,
+    selected: bool,
+) {
+    let bottom = layout.y(curve.tick);
+    let top = layout.y(curve.tick + curve.length);
+    if bottom < area.y0 || top > area.y1 {
+        return;
+    }
+    let color = if !curve.supported {
+        classic::SHADOW
+    } else if selected {
+        SELECTION
+    } else {
+        NOTE
+    };
+    let x = |value| column.controller_x(curve.controller, value);
+    let visible_bottom = bottom.min(area.y1);
+    let visible_top = top.max(area.y0);
+    let span = (bottom - top).max(1.0);
+    let mut path = BezPath::new();
+    let points = (0..=32).map(|step| {
+        let y = visible_bottom + (visible_top - visible_bottom) * f64::from(step) / 32.0;
+        let value = super::controllers::curve_value(curve, (bottom - y) / span);
+        (x(value), y)
+    });
+    for (index, point) in points.clone().enumerate() {
+        if index == 0 {
+            path.move_to(point);
+        } else {
+            path.line_to(point);
+        }
+    }
+    for (x, y) in points.rev() {
+        path.line_to((x + 1.4, y));
+    }
+    path.close_path();
+    if visible_bottom > visible_top {
+        marks.push(Mark::Path(path, color));
+    } else {
+        marks.push(Mark::Rect(
+            Rect::from_center_size((x(f64::from(curve.end)), bottom), (2.0, 2.0)),
+            color,
+        ));
+    }
+    if selected {
+        for (value, y) in [(curve.start, bottom), (curve.end, top)] {
+            marks.push(Mark::Rect(
+                Rect::from_center_size((x(f64::from(value)), y), (5.0, 5.0)),
+                color,
+            ));
         }
     }
 }

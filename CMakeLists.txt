@@ -12,8 +12,16 @@ endif()
 include(cmake/ProducerWarnings.cmake)
 include(CTest)
 option(PRODUCER_BUILD_DESKTOP "Build the JUCE desktop application" ON)
+option(PRODUCER_BUILD_RUST_PROTOTYPE "Build the Rust desktop prototype" OFF)
 
-if(PRODUCER_BUILD_DESKTOP)
+if(PRODUCER_BUILD_RUST_PROTOTYPE)
+  set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+  if(APPLE)
+    enable_language(OBJCXX)
+  endif()
+endif()
+
+if(PRODUCER_BUILD_DESKTOP OR PRODUCER_BUILD_RUST_PROTOTYPE)
   if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third_party/JUCE/CMakeLists.txt")
     message(FATAL_ERROR "JUCE is missing. Run: git submodule update --init --recursive")
   endif()
@@ -27,6 +35,10 @@ add_subdirectory(modules/engine)
 
 if(PRODUCER_BUILD_DESKTOP)
   add_subdirectory(apps/desktop)
+endif()
+
+if(PRODUCER_BUILD_RUST_PROTOTYPE)
+  add_subdirectory(apps/rust-prototype)
 endif()
 
 if(BUILD_TESTING)

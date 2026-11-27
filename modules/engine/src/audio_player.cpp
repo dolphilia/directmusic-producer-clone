@@ -8,6 +8,9 @@ class AudioPlayer::Impl : public juce::AudioIODeviceCallback {
 public:
     MidiDevices midiDevices;
     juce::AudioDeviceManager devices;
+    const OutputBackend backend;
+    juce::CriticalSection externalCallbackLock;
+    std::atomic<std::uint64_t> externalCallbackDrops{0};
     Renderer renderer,preview,motifPreview;
     OutputStatus outputStatus;
     std::array<float,512> previewLeft{},previewRight{};
@@ -26,6 +29,8 @@ public:
     std::atomic<double> rate{48000};
     std::atomic<double> maximumCallback{0};
     std::atomic<unsigned> blockFrames{0},maximumVoices{0};
+    std::atomic<bool> profileCallbacks{false};
+    std::array<std::atomic<std::uint64_t>, callbackTimingBucketCount> callbackTiming{};
     std::uint64_t deviceFrameBase=0,synthCpuFrameBase=0;
     std::atomic<unsigned> synthVersion{0};
     std::atomic<double> synthCallbackPercent{0},synthPeakCallbackPercent{0},synthPeakCallbackAt{0};
@@ -42,14 +47,18 @@ public:
     std::shared_ptr<InstrumentRack> instruments;
     std::atomic<bool> routePreviewInstruments{true},instrumentPanic{false},instrumentStop{false};
 
-    Impl() {
+    explicit Impl(OutputBackend outputBackend) : backend(outputBackend) {
         queuedMusic.reserve(Renderer::primaryQueueCapacity+2);
         renderer.setMidiSink(&midiDevices);
+        if (backend == OutputBackend::external) return;
         const auto result = devices.initialiseWithDefaultDevices(0,2);
         if (result.isNotEmpty()) error = result.toStdString();
         else { devices.addAudioCallback(this); attached = true; }
     }
     ~Impl() override { if (attached) devices.removeAudioCallback(this); devices.closeAudioDevice(); }
+    const juce::CriticalSection& callbackLock() noexcept {
+        return backend == OutputBackend::external ? externalCallbackLock : devices.getAudioCallbackLock();
+    }
     void adoptMusic(){
         if(loopMusic&&loopMusic->second->load(std::memory_order_acquire)){
             music=std::move(loopMusic->first);
@@ -152,6 +161,12 @@ public:
         }
     }
     void audioDeviceAboutToStart(juce::AudioIODevice* io) override {
+        prepareOutput(io->getCurrentSampleRate(), io->getCurrentBufferSizeSamples(),
+                      io->getOutputLatencyInSamples(),
+                      io->getName().toStdString(), !io->getActiveOutputChannels().isZero());
+    }
+    void prepareOutput(double sampleRate, int framesPerBlock, int latencySamples,
+                       const std::string& name, bool hasOutput) {
         endCapture();
         outputGeneration.fetch_add(1);
         deviceFrameBase=frames.load(std::memory_order_relaxed);
@@ -159,19 +174,19 @@ public:
         publishSynth(0,0,0,0,true);
         try {
             std::lock_guard musicLock(musicMutex);
-            rate.store(io->getCurrentSampleRate());
-            outputLatency.store(io->getOutputLatencyInSamples());
-            blockFrames.store(static_cast<unsigned>(io->getCurrentBufferSizeSamples()));
-            sharedTempo.resize(static_cast<std::size_t>(std::max(8192,io->getCurrentBufferSizeSamples())));
+            rate.store(sampleRate);
+            outputLatency.store(latencySamples);
+            blockFrames.store(static_cast<unsigned>(framesPerBlock));
+            sharedTempo.resize(static_cast<std::size_t>(std::max(8192,framesPerBlock)));
             sharedParameters.resize(sharedTempo.size());
-            if(instruments)instruments->prepare(rate.load(),io->getCurrentBufferSizeSamples());
+            if(instruments)instruments->prepare(sampleRate,framesPerBlock);
             adoptMusic();queuedMusic.clear();
-            renderer.setPlan(music.compile(rate.load()));secondaries.reset(rate.load());
+            renderer.setPlan(music.compile(sampleRate));secondaries.reset(sampleRate);
             for(auto& slot:controlSlots)slot.store(false,std::memory_order_relaxed);
-            preview.setPlan(RenderPlan::compile({},music::TempoMap{},0,rate.load()));
-            motifPreview.setPlan(RenderPlan::compile({},music::TempoMap{},0,rate.load()));
-            std::lock_guard lock(statusMutex); device = io->getName().toStdString(); error.clear();
-            outputReady.store(!io->getActiveOutputChannels().isZero(), std::memory_order_relaxed);
+            preview.setPlan(RenderPlan::compile({},music::TempoMap{},0,sampleRate));
+            motifPreview.setPlan(RenderPlan::compile({},music::TempoMap{},0,sampleRate));
+            std::lock_guard lock(statusMutex); device = name; error.clear();
+            outputReady.store(hasOutput, std::memory_order_relaxed);
         } catch (const std::exception& failure) { std::lock_guard lock(statusMutex); error = failure.what(); }
     }
     void audioDeviceStopped() override {
@@ -183,8 +198,11 @@ public:
     }
     void audioDeviceIOCallbackWithContext(const float* const*, int, float* const* output, int channels,
             int count, const juce::AudioIODeviceCallbackContext&) override {
+        renderBlock(output, channels, count, outputLatency.load() / rate.load());
+    }
+    void renderBlock(float* const* output, int channels, int count, double playbackLeadSeconds) {
         const auto began=juce::Time::getHighResolutionTicks();
-        const auto input=midiDevices.beginAudioBlock(juce::Time::getMillisecondCounterHiRes()*0.001+outputLatency.load()/rate.load(),rate.load(),count,renderer.tick(),renderer.completedLoops());
+        const auto input=midiDevices.beginAudioBlock(juce::Time::getMillisecondCounterHiRes()*0.001+playbackLeadSeconds,rate.load(),count,renderer.tick(),renderer.completedLoops());
         if(midiDevices.takeLivePanic())renderer.panicLive();
         if(midiDevices.takeOutputChase())renderer.chaseMidi();
         auto* left=channels>0?output[0]:nullptr;auto* right=channels>1?output[1]:nullptr;
@@ -236,6 +254,11 @@ public:
         const auto voices=primaryVoices+preview.activeVoices()+motifPreview.activeVoices()+secondaries.voices();if(voices>maximumVoices.load(std::memory_order_relaxed))maximumVoices.store(voices,std::memory_order_relaxed);
         const auto elapsed=juce::Time::highResolutionTicksToSeconds(juce::Time::getHighResolutionTicks()-began);
         if(elapsed>maximumCallback.load(std::memory_order_relaxed))maximumCallback.store(elapsed,std::memory_order_relaxed);
+        if (profileCallbacks.load(std::memory_order_relaxed)) {
+            const auto bucket = elapsed / callbackTimingBucketSeconds;
+            const auto index = static_cast<std::size_t>(std::min(bucket, double(callbackTiming.size() - 1)));
+            callbackTiming[index].fetch_add(1, std::memory_order_relaxed);
+        }
         const auto sampleRate=rate.load(std::memory_order_relaxed);
         const auto period=count/sampleRate;
         if(elapsed>period)deadlineMisses.fetch_add(1,std::memory_order_relaxed);
@@ -253,7 +276,8 @@ public:
         publishSynth(count>0?100.0*elapsed/period:0,voices,(frameBase-synthCpuFrameBase)/sampleRate,voicesAt,reset);
     }
 };
-AudioPlayer::AudioPlayer() : impl_(std::make_unique<Impl>()) {}
+AudioPlayer::AudioPlayer() : AudioPlayer(OutputBackend::juce) {}
+AudioPlayer::AudioPlayer(OutputBackend backend) : impl_(std::make_unique<Impl>(backend)) {}
 AudioPlayer::~AudioPlayer() = default;
 void AudioPlayer::setMusic(std::vector<music::Note> n, std::vector<music::Tempo> t, music::Tick length, std::vector<Sample> s,std::vector<music::Curve> c,PlaybackSettings options,bool preserve,std::vector<music::TimedMidi> events,std::vector<WaveClip> clips,std::vector<music::ChannelChange> changes,std::vector<SamplerRoute> routes) {
     SegmentPlayback material;
@@ -363,6 +387,7 @@ std::vector<MidiDevice> AudioPlayer::audioOutputs() const {
     return result;
 }
 std::string AudioPlayer::configureOutput(double rate,int frames,std::optional<std::string> deviceName) {
+    if(impl_->backend != OutputBackend::juce) return "This player uses external audio output";
     if(!std::isfinite(rate)||(rate!=0&&(rate<8000||rate>384000))||(frames!=0&&(frames<16||frames>8192)))
         return "Invalid output sample rate or buffer size";
     auto setup=impl_->devices.getAudioDeviceSetup();setup.sampleRate=rate;setup.bufferSize=frames;
@@ -379,32 +404,69 @@ std::string AudioPlayer::configureOutput(double rate,int frames,std::optional<st
     if(error.isEmpty()&&!impl_->attached){impl_->devices.addAudioCallback(impl_.get());impl_->attached=true;}
     return error.toStdString();
 }
+std::string AudioPlayer::prepareExternalOutput(double rate, int maximumFrames, const std::string& deviceName) {
+    if (impl_->backend != OutputBackend::external) return "This player uses JUCE audio output";
+    if (!std::isfinite(rate) || rate < 8000 || rate > 384000 || maximumFrames < 1 || maximumFrames > 8192)
+        return "Invalid external audio format";
+
+    const juce::ScopedLock lock(impl_->callbackLock());
+    impl_->prepareOutput(rate, maximumFrames, 0, deviceName, true);
+    const auto status = stats();
+    return status.outputReady ? std::string{} : status.error;
+}
+void AudioPlayer::stopExternalOutput() noexcept {
+    if (impl_->backend != OutputBackend::external) return;
+    const juce::ScopedLock lock(impl_->callbackLock());
+    impl_->audioDeviceStopped();
+}
+void AudioPlayer::renderExternalOutput(float* const* output, int channels, int frames,
+                                       double playbackLeadSeconds) noexcept {
+    if (!output || channels < 1 || frames < 1) return;
+    const juce::CriticalSection::ScopedTryLockType lock(impl_->callbackLock());
+    if (lock.isLocked() && impl_->backend == OutputBackend::external
+        && impl_->outputReady.load(std::memory_order_relaxed)
+        && static_cast<std::size_t>(frames) <= impl_->sharedTempo.size()) {
+        const double lead = std::isfinite(playbackLeadSeconds) ? playbackLeadSeconds : 0;
+        const auto latency = std::llround(std::clamp(lead, 0.0, 10.0) * impl_->rate.load(std::memory_order_relaxed));
+        impl_->outputLatency.store(static_cast<int>(latency), std::memory_order_relaxed);
+        impl_->blockFrames.store(static_cast<unsigned>(frames), std::memory_order_relaxed);
+        try {
+            impl_->renderBlock(output, channels, frames, lead);
+            return;
+        } catch (...) {
+            // Report the failed block to the control thread via the drop counter.
+        }
+    }
+    for (int channel = 0; channel < channels; ++channel)
+        if (output[channel]) std::fill_n(output[channel], frames, 0.0f);
+    impl_->externalCallbackDrops.fetch_add(1, std::memory_order_relaxed);
+}
 bool AudioPlayer::setOutputCapture(AudioOutputCapture* sink,double sampleRate) {
-    const juce::ScopedLock lock(impl_->devices.getAudioCallbackLock());
+    const juce::ScopedLock lock(impl_->callbackLock());
     if(sink&&(impl_->capture||!impl_->outputReady.load(std::memory_order_relaxed)||impl_->rate.load()!=sampleRate))return false;
     impl_->capture=sink;
     return true;
 }
 void AudioPlayer::setWaveAuditionVisibility(std::uint32_t mask) {
-    const juce::ScopedLock lock(impl_->devices.getAudioCallbackLock());
+    const juce::ScopedLock lock(impl_->callbackLock());
     impl_->renderer.setWaveAuditionVisibility(mask);
 }
 std::optional<FileOutputLayout> AudioPlayer::playingFileOutput() const {
-    const juce::ScopedLock lock(impl_->devices.getAudioCallbackLock());
+    const juce::ScopedLock lock(impl_->callbackLock());
     if(!impl_->renderer.playing())return {};
     return impl_->renderer.currentFileOutput();
 }
 void AudioPlayer::setInstrumentRack(std::shared_ptr<InstrumentRack> rack){
-    const juce::ScopedLock lock(impl_->devices.getAudioCallbackLock());
+    const juce::ScopedLock lock(impl_->callbackLock());
     if(rack)rack->prepare(impl_->rate.load(),std::max(1u,impl_->blockFrames.load()));
     impl_->instruments=std::move(rack);
 }
 void AudioPlayer::withAudioPaused(const std::function<void()>& action){
-    const juce::ScopedLock lock(impl_->devices.getAudioCallbackLock());
+    const juce::ScopedLock lock(impl_->callbackLock());
     action();
 }
 bool AudioPlayer::setMidiPerformanceCapture(PerformanceMidiSink* sink,double sampleRate) {
-    const juce::ScopedLock lock(impl_->devices.getAudioCallbackLock());
+    const juce::ScopedLock lock(impl_->callbackLock());
     if(sink&&(impl_->midiPerformance||!impl_->outputReady.load(std::memory_order_relaxed)||
         impl_->rate.load()!=sampleRate||midiPerformanceRunning()))return false;
     impl_->midiPerformance=sink;
@@ -490,25 +552,35 @@ AudioStats AudioPlayer::stats() const {
     }
     result.countingIn=impl_->renderer.countingIn();result.loops=impl_->renderer.completedLoops();result.generation=impl_->renderer.generation();
     result.renderDeadlineMisses=impl_->deadlineMisses.load();result.maximumCallbackSeconds=impl_->maximumCallback.load();result.bufferFrames=impl_->blockFrames.load();result.maximumVoices=impl_->maximumVoices.load();
+    result.externalCallbackDrops=impl_->externalCallbackDrops.load(std::memory_order_relaxed);
     result.synth=impl_->synthStatus();
     std::lock_guard lock(impl_->statusMutex); result.device = impl_->device; result.error = impl_->error;
     return result;
 }
+void AudioPlayer::setCallbackProfiling(bool enabled) noexcept {
+    impl_->profileCallbacks.store(enabled, std::memory_order_relaxed);
+}
+std::array<std::uint64_t, AudioPlayer::callbackTimingBucketCount> AudioPlayer::callbackTiming() const noexcept {
+    std::array<std::uint64_t, callbackTimingBucketCount> result{};
+    for (std::size_t index = 0; index < result.size(); ++index)
+        result[index] = impl_->callbackTiming[index].load(std::memory_order_relaxed);
+    return result;
+}
 void AudioPlayer::resetSynthPeaks() noexcept {impl_->resetSynth.store(true,std::memory_order_relaxed);}
 std::size_t AudioPlayer::readOutputStatus(std::span<OutputChannelStatus> channels){
-    const juce::ScopedLock lock(impl_->devices.getAudioCallbackLock());
+    const juce::ScopedLock lock(impl_->callbackLock());
     return impl_->outputStatus.read(channels);
 }
 void AudioPlayer::clearOutputStatus(){
-    const juce::ScopedLock lock(impl_->devices.getAudioCallbackLock());
+    const juce::ScopedLock lock(impl_->callbackLock());
     impl_->outputStatus.clear();
 }
 void AudioPlayer::toggleOutputMute(std::uint32_t pchannel){
-    const juce::ScopedLock lock(impl_->devices.getAudioCallbackLock());
+    const juce::ScopedLock lock(impl_->callbackLock());
     impl_->outputStatus.toggleMute(pchannel);
 }
 void AudioPlayer::toggleOutputSolo(std::uint32_t pchannel){
-    const juce::ScopedLock lock(impl_->devices.getAudioCallbackLock());
+    const juce::ScopedLock lock(impl_->callbackLock());
     impl_->outputStatus.toggleSolo(pchannel);
 }
 }

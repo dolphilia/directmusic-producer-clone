@@ -1,0 +1,75 @@
+# Rust再構築 EのStyleとPattern
+
+## E-01 現行版の既存S4出力
+
+S4統合の `audit/Embedded Playback.pro` と `audit/External Playback.pro` を、`Sources/` の相対配置を保って現行版とRust用に複製した。比較の現行Mac arm64 Releaseは `81d8785475ad7b7ad126eac60fea8fe2f7f071d394e67d75f564c79c01f01791`。着手時から現行ソースの差分と未追跡入力のSHA-256が一致することを確認した。Standard Stereo、48 kHz、0〜6144 tickを診断の範囲書き出しで比較した。段階Dで使用したRust候補51は、既存の内蔵Patternと外部Styleの両方で現行版とWAVがバイト一致した。Embeddedは `5905bcbe02706754336d32d23488041c80811e503e15026d989bccf6c6f906e1`、Externalは `d220e52974a9d99d7b80f13f10805afc2a39b96af28fa8dc52fb485fdba05ff9`。この比較は保存済みS4の音声出力を対象とする。現行版の通常GUIでの編集と、Rustの対応する操作は画面ロックの解除後に行う。[S4の操作・設定の出典](reconstruction-gui-s4-2026-11-12.md) · [現行版の作業コピーとWAV](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/rust-reconstruction-ab.oUoENg/current/s4-baseline) · [候補51の作業コピーとWAV](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/rust-reconstruction-ab.oUoENg/rust/s4-baseline-51)
+
+## E-02 共有Part・内蔵Patternと試聴の途中確認
+
+候補52でProject TreeとFileからStyle Designerを開き、Pattern／MotifとPartを選択できるようにした。ピアノロールでノートを選択・挿入・移動・長さ変更・削除し、Variation所属とVariation Choicesを編集する。Make Part Uniqueの変更と音符編集は、親Styleの履歴と保存に入る。Segmentの内蔵Pattern Trackを開く入口も追加した。
+
+S4の編集前fixtureから、Liftの先頭音を192から384 tickにし、同じPartを持つBaseにも変更が反映された。Liftを独立化して第4拍のVariationを1・2にすると、BaseのGUIDとVariation 1を保持した。LiftのVariation 2の選択語を `0xFFFFFFFE` に編集してUndo／Redoした。Embeddedの最初の音を576 tickに伸ばし、両文書を保存した。別セッションで3件の音符、Variation 2とPart GUIDを照合した。48 kHz／512 framesの内蔵スピーカーで候補52のBaseとaccordionをそれぞれ試聴し、各12,000 DLS frames／12,000 nonzero framesを確認した。候補52の実行ファイル `6a3f442002018047d804f5c9c14d27a17d8b871f58303ac6a6036085e3cdc9a0`、ブリッジ `e021dd532287472f6f717e2f8830e5009cc128ecf311711aaa9df3c73f119451`。[独立試験・保存物・コールバック](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/rust-reconstruction-ab.oUoENg/rust/style-edit-52) · [署名済み候補52](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/rust-reconstruction-ab.oUoENg/rust/candidate-52)
+
+実機でのStyle Designer、Variation Choices、ピアノロールの入力・ドラッグ・通常ボタンによる試聴を保留。引き続き、StylePlayerの保存済み規則の再生成とMotifの重ね再生を実装する。
+
+## E-03 StylePlayerの再生成とMotifの重ね再生
+
+候補53でStylePlayerのSource、ChordMap、Harmony Segment、Band、Motif、Shape、Harmonic Activity、Variation、Seed、Length、Intro／EndとMotif開始小節を接続した。既存の `Relative Style Arrangement.sgp` を別コピーで開き、Rising・12小節・Variation 2・Seed 321・Chordmap1・Externalを読み取った。Seedを322にして再生成・保存すると `b2f0f25fe710f16bdffa7e0a47b50495774818322663cbe09f1843363cf01f97`。UndoとSeed 321の再生成では参照入力を維持し、元のSGP `a5170fd28b9b9b9c1cd52fc5541e8034129c407a0a1a551f5c78146e8054cd9c` にバイト一致した。別プロセスでもSeed、Variation、参照を確認した。24秒の範囲WAVは現行版の同じ保存値からの出力と一致し、SHA-256は `797cfd04929c1758f53654fcded74dac0588cc60dcf32ae8409a2dccb829c1fb`。現行版の診断ではArrangementを先頭のProject参照に移し、同じ相対配置の素材を使った。[候補53の再生成とWAV](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/rust-reconstruction-ab.oUoENg/rust/style-player-53) · [現行版の範囲書き出し](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/rust-reconstruction-ab.oUoENg/current/style-player-53)
+
+同じ候補53の別プロセスで内蔵スピーカーのJUCE 48 kHz／512 framesを選び、ArrangementにaccordionをSaved Boundaryで重ねた。診断ではPrimaryの950 tickで起動待ち、1556 tickの観測で発音中。独立PCM比較でMotifは右の48,000 frameから始まり、Primary左は72,000 frameから始まった。Motifを個別停止して右の最後は104,999 frame、左は173,999 frameまで続き、停止後もPrimaryが演奏中だった。Secondaryは15,000 sample frames。候補53の実行ファイル `4b19a33ec2c72e042eb460f8802d9a0be0a5fcc2a0d463eeb7668801d1780556`、ブリッジ `f4e7d0f8faf53f07f303947744e86d7595614a26458ff4cf542f9328255d226a`。署名の厳格検証、CTest 156件、Rustテスト3件。通常GUIでの設定入力・取消し・保存と重ね再生、900 ptのフォームとフォーカスは画面解除後に照合する。[独立比較と録音](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/rust-reconstruction-ab.oUoENg/rust/style-player-53/verification.json) · [候補53](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/rust-reconstruction-ab.oUoENg/rust/candidate-53)
+
+## E-04 Chord・Signpost・ChordMap
+
+候補55でChord、Chordmap、Signpost、Styleの各行と右クリックの入口を接続した。Chordの4レベルを共通の鍵盤部品で編集し、SignpostのGroup・Cadence、空参照と参照先選択、Compose ChordsのSeedを文書履歴へ保存する。ChordMap子窓では節点と接続を選択・追加・削除し、節点移動と接続条件を編集できる。
+
+同じS4入力を候補55で編集し、内蔵Patternと外部Styleの両方でGroup F＋Cadence（`0x8020`）とSeed 321を指定した。Undo／Redoと別セッションで0 tickのC、2304 tickのF、3072 tickのGを復元した。生成警告が出る入力のSGPは保持された。0〜6144 tick、48 kHzの範囲WAVは全4本が `750de0ca6b13940ffaeaea0f50bfd94089d7eb3cae66c8000a0594bfed72bb78`。現行版に渡したProjectは、同じ編集結果から素材の相対配置を保って別に複製した。独立したChordMapの検証では3節点、節点3の位置（160, 77）、1→3の接続（重み100、4拍固定）、節点2のGroup FとCadenceが別セッションで復元した。保存したCDPは `8693d495ad35b8cee800ffcd09eff9afa59118b850eecea7a75184b9f2b72384`。候補55の実行ファイル `61cfe731900dd0eb9d480b9cf5570ec2613e2bab379ce4853429a2cd7f02915e`、ブリッジ `5b26e76d4ef3a8718c96e5b8331f5c44bffab000197844a922c8f0fede4e983c`。署名の厳格検証、CTest 156件とRustテスト3件成功。[保存物と検証スクリプト](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/rust-reconstruction-ab.oUoENg/rust/harmony-55) · [現行版のWAV](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/rust-reconstruction-ab.oUoENg/current/harmony-55)
+
+Styleの所有BandとDefault Band、Motifの所有Band・Start・Loop・Boundaryを候補57以降の画面とブリッジに接続した。既存のS4を使ったこれらの保存・再演奏の追試を継続する。画面ロック解除後は先に段階Dを再開し、通常画面でE-02〜04の入力・選択・押下・フォーカス、切替と保存、別起動の試聴を両版で照合する。
+
+## E-05 通常画面でのStyleと内蔵Pattern
+
+S4統合の `before/S4 Integration.pro` を素材の相対配置ごと両版へ複製し、Retina 2倍・1280 ptで操作した。現行版はE-01と同じarm64 Releaseで、実施時点のソース差分・未追跡入力とも照合済み。Rust候補67のLiftのノート右端ドラッグは、現行版が384 tickのとき388 tickになった。候補68で開始端と終了端を既存のPart Grid計算へ接続し、Altの自由ドラッグを残した。候補68の実行ファイルは `115fd5d955af2cc2d04d6c91d5242e012890b8c5fb5c017f7b25e4106fe295f7`、ブリッジは `7af0b031cd99695d672c91f10e0bdcb4194316ea872238e2026e3eafaef03369`。
+
+両版でStyle DesignerからLiftを開き、最初の音を192から384 tickに伸ばして共有するBaseへ反映した。Liftを独立化し、第4拍の音のVariationを1・2にしてGrooveを70〜100へ変更した。Variation Choicesを開き、accordionのStart・Loop・Boundaryを編集した。Rust版のBand入口で `Motif Right` のPChannel 4、Pan R64、Volume 127を確認した。両版のSTPは新規のPart GUIDと参照側の同じ16バイトを揃えると全バイト一致し、Motifの `mtfs` は `(6, 192, 384, 1536, 4096)` だった。現行版のSTPは `30af367a8f5cdfcd8b08b844229c3ca0be5b6c0a8b8b77d6ac34517d3cd2ab5f`、候補68は `12e6d42bbadb70b1ca14e832024a15a91f507de613d2a118f6493fb2c67778bd`。[現行版の画面と保存物](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/rust-reconstruction-ab.oUoENg/current/s4-style-gui-67) · [候補68の画面と保存物](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/rust-reconstruction-ab.oUoENg/rust/s4-style-gui-68)
+
+現行版のTimelineからPattern行をダブルクリックし、Rust候補69では同じSegmentのPatternsからPattern Track 1を開いた。両版で最初の音の右端を576 tickへ伸ばし、SGPは同じ `0b1b4d14d1e39c238b45140485c1465e0491e9a2f74a261dc6632e4daec1e566` だった。続いて現行版はSignpost行ボタン、候補69は行の右クリックからCompose Chordsを開いた。Rust版で確定後にSeed入力の文字列がPropertiesのName欄に残ることを確認し、入力ダイアログを閉じるときに元のProperties値を読み直す変更を開始した。候補69で保存したSGPは現行版と一致したが、同じ和声結果を複数のSeedで生成できる入力のため、Seed 321の入力経路は修正候補の画面で再試験する。[Rustの内蔵PatternとCompose Chordsの画面](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/rust-reconstruction-ab.oUoENg/rust/s4-style-gui-69)
+
+### 共通画面の待機と浮動Properties
+
+候補68のStyle画面で、待機中の `sample` に `about_to_wait` からイベントプロキシの複製とCFRunLoopへの再登録を繰り返す経路を確認した。候補69で浮動Propertiesを作る時点だけ複製するように変更した。同じS4 Project、GPU、JUCE、1280 ptで待機中の `ps` は候補68が99.3%、候補69が0.0%。候補69の実行ファイルは `bb8e41948e5969e0484db2aec0ff782a857249c1701e04a4cce5b8dc3cb535d6`、ブリッジは `f834ad216f037a2d2ecd7b134acf269469e3748da2e006ddbdda3fd8cbe0ee0c`。署名の厳格検証、CTest 156件、Rust 3件が成功した。[候補68の待機サンプル](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/rust-reconstruction-ab.oUoENg/rust/s4-style-gui-68/idle-sample.txt) · [候補69のCPU測定](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/rust-reconstruction-ab.oUoENg/rust/s4-style-gui-69/idle-cpu.txt) · [候補69とテストログ](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/rust-reconstruction-ab.oUoENg/rust/candidate-69)
+
+候補70で確定・取消しを共通の入力欄終了処理へ通し、現行版に合わせてCompose Chordsの初期値を0とした。View → Properties Window → Float Propertiesから別のProperties窓を開いた。Compose Chordsに321を入力するとパレットが隠れ、Returnで確定後にName `Embedded` のパレットが復帰した。別セッションでGroup F＋Cadence（`0x8020`、3072 tick）、C・F・Gの0／2304／3072 tick、文書名を読み直した。内蔵Patternを伸ばした両版のSGPは `c7357e51ef503ddf87a02d91e8b89cc9cc846910912abc4232116ac8e741d655`。48 kHzの0〜6144 tick範囲WAVは `5905bcbe02706754336d32d23488041c80811e503e15026d989bccf6c6f906e1` で一致した。候補70の画面で行った全区間再演奏は、別設定のJUCE 44.1 kHz／512 framesで32秒の自然終了、176,416 DLSおよび非ゼロframes、期限超過0件。候補70の実行ファイル `921f79d09cf8208d88c01782e95132c68ac06df49d29fef5f2b1d27f0d9182e8`、ブリッジは候補69と同じ。[候補70の入力、Properties復帰、保存値、再演奏](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/rust-reconstruction-ab.oUoENg/rust/s4-style-gui-70)
+
+## E-06 900 ptのStylePlayerと別起動のMotif
+
+E-03で使った `Arrangement Playback.pro` を素材とともに両版へ別々に複製した。現行版はAdd-Ins、候補70はFileからStylePlayerを開いた。Retina 2倍・900 ptでSeed 321・Chordmap1・External・12小節・Rising・Variation 2とRecompose／Recompose & Play／Cancelの到達を確認した。483を入力してEscで取り消すと、再表示は321。322を確定したSGPは両版で `b2f0f25fe710f16bdffa7e0a47b50495774818322663cbe09f1843363cf01f97` に一致した。Undoで321へ戻し、保存値は既存の `a5170fd28b9b9b9c1cd52fc5541e8034129c407a0a1a551f5c78146e8054cd9c` に一致した。
+
+別プロセスでSeed 321を表示し、Recompose & PlayでPrimaryを開始した。現行版のMotif子窓ではPartを展開して `Play Motif`／`Stop`、候補70のStyle Designerではaccordion行の `Audition`／`Stop` を操作した。両版とも内蔵スピーカー、48 kHz、512 frames。候補70はMotifの15,000 sample frames、Primaryを含む87,000 DLS frames、期限超過0件。Stop後も画面のPrimary位置が進んだ。現行版でもMotifのフレーム数が増え、Stop後もPrimaryが進んだ。手動で起動した拍が異なるため、この回の確認は保存復元と個別停止の作用を対象とし、1秒での開始と左右PCMはE-03を参照する。現行版で開いたStylePlayerの4つのMotif試聴枠、StylePlayer Menu、分かれたPreview操作は追加の移植・照合に残る。[現行版のStylePlayerとMotif](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/rust-reconstruction-ab.oUoENg/current/s4-player-gui-70) · [候補70の画面とCore Audio](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/rust-reconstruction-ab.oUoENg/rust/s4-player-gui-70)
+
+## E-07 Pattern TrackのNote Color
+
+同じEmbedded Playbackを両版に複製し、現行Release `29038faa…` でPattern行を展開してから保存した `Embedded.sgp` を両操作の開始点とした。現行はPattern TrackのF11 → Part → Note Colors。候補98はPatterns → Pattern Track 1 → Note Colorsで、同じPartのUnselected／Selectedを選んだ。現行版は基本色・カスタム色の一覧と、展開後のJUCE ColourSelectorを表示した。Rustでは共通の凹型スウォッチ・フォーカス表示・ボタン・入力欄・スライダーと、GPU／CPU共用の色面を使用した。Retina 2倍・1280 ptで初期表示、基本色の選択と取消し、定義展開後にDefineが無効になる状態、カスタム色の入力と追加を確認した。[現行のPartタブ、基本色とカスタム画面](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/rust-reconstruction-ab.oUoENg/current/pattern-colour) · [候補98の同操作](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/rust-reconstruction-ab.oUoENg/rust/pattern-colour-98)
+
+未選択色を基本色 `#00FF00`、選択色をカスタム色 `#4080C0` にした。取消し時の保存は開始点とバイト一致し、確定後のSGPは両版で `aed6a4a1b956c872cdcc03b400ba0e444b44fadda068737453634735a1e7b639`。独立したRIFF読み取りで `pprc` の初期値と変更後のBGR、選択色だけを戻したUndo、確定値と一致するRedoを記録した。別起動で選択色をPatternロールに表示し、JUCE・内蔵スピーカー・48 kHz／512 framesで再演奏、DLS 33,984 frames・期限超過0。0〜6,144 tickのWAVは両版と変更前の回帰基準で `5905bcbe02706754336d32d23488041c80811e503e15026d989bccf6c6f906e1` に一致。実行ファイル `42585c64ddd9dfb46399370be283862ae1b4668a306b068c2ed9d8ed219c4966`、ブリッジ `45fd6a2e076adeac93ac52cac0cc005870a10db69082156f413d604f4e8c790d`。同じPartに複数のPattern Displayがある場合の切替と色の独立編集は引き続き照合する。[保存値の独立確認](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/rust-reconstruction-ab.oUoENg/rust/pattern-colour-98/pprc-colours.txt) · [再生と保存の証拠](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/rust-reconstruction-ab.oUoENg/rust/pattern-colour-98)
+
+## E-08 StylePlayerのPreviewとMotif試聴
+
+最新現行Release `29038faa…` と候補101を、Arrangement Playbackの別コピーからRetina 2倍・900 pt、JUCE・内蔵スピーカー・48 kHz／512 framesで起動した。Add-InsのStylePlayerでRelative Style、Seed 321、12 measuresを開いた。現行版のStylePlayer Menuと4つのMotif欄、3つのPreviewボタン、進捗表示を確認。Rustは共通の立体ボタン、ポップアップと進捗欄を使用した。最初のMotif欄はaccordion、残る3枠はNo Motifで無効だった。[現行の通常入口、設定・コールバック](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/rust-reconstruction-ab.oUoENg/current/style-preview-99) · [Rustの共通画面と操作ログ](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/rust-reconstruction-ab.oUoENg/rust/style-preview-101)
+
+両版でRecompose Previewを開始し、accordionを重ね、Stop Previewを押してもMotif試聴が継続した。候補101はStop Motifでも独立して停止できた。Lengthを0にしてPlay Previewを押すと直前の12小節を再生した。候補101のPreviewは36,864 ticks、DLS 16,728 frames、期限超過0、Primary runは0。時刻ログはPreviewのみ、両方、Motifのみ、全停止、Length 0からのPreviewを記録した。手動操作の発音時間は両版で異なり、各試聴が独立して動くことを照合した。StylePlayer Menuから戻り、確定せずに閉じるとProject一式は入力とバイト一致した。
+
+別起動した候補101のRecompose & PlayでSeed 321→322を保存し、SGPが最新現行版のSeed 322と `b2f0f25fe710f16bdffa7e0a47b50495774818322663cbe09f1843363cf01f97` で一致した。実行ファイル `b522c81bba4b97d184b0dbb7d43429a25f68ee14628a6d49b8dbd0f21cb5c97f`、ブリッジ `b8d93e4ef7c549c3de4360339b84d19653732540930e35bea1a4927520641ff9`。演奏中のShape／Band等の変更、複数Motifを揃えたケース、PreviewメニューのAbout、保存後の長い再演奏を追加で照合する。[候補101のバンドルとハッシュ](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/rust-reconstruction-ab.oUoENg/rust/candidate-101)
+
+## E-09 Pattern Partの複数Displayと個別のNote Color
+
+E-07と同じ展開済み `Embedded.sgp` を最新現行Release `29038faa…` と候補114の別作業コピーへ入れた。Retina 2倍・1280 pt。現行のPatternレーンでShift＋Option＋Returnを使い、Add New Part DisplayのPChannelを1にしてDisplay Existing PartRefを実行した。RustはPattern Trackの共通 `Display 1` メニューからAdd Pattern Part Displayを実行した。追加時のSGPは `34d9b4387449a56de51b26ba84eb2de84f6de4917174439c32ae8964aeff9483` で一致した。[現行のフォーム、無効・有効、2行の表示](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/rust-reconstruction-ab.oUoENg/current/pattern-displays) · [候補114の共通メニューと保存物](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/rust-reconstruction-ab.oUoENg/rust/pattern-displays-114)
+
+同じPChannelでは現行の追加Displayが上段に並ぶ。初回は下段を編集し、RustのDisplay 2とのバイト差から手順を確認した。現行の下段の色変更をUndoしてから、追加された上段を選び、F11 → Part → Unselectedで `#FFFF00` を設定した。候補114ではDisplay 2 → Note Colors → Unselected Note Colorから同じ基本色を確定し、Display 1に切り替えて青のままの音符を確認した。両版のSGPは `e495fbb1342991b020d67087baeda7a537e6cb4639d8b5471fb3627312eebd45` で一致。色変更は追加Displayの `pprc` 内の3バイト。候補114のUndoは両Displayを維持して追加直後のSGPに戻り、Redoは黄色の保存値と一致した。
+
+別起動からDisplay 2を選ぶと黄色が復元された。通常Playで3.328秒、JUCE・内蔵スピーカー・48 kHz／512 frames、DLS 42,000 frames、期限超過・監視欠落0、停止後peak 0。0〜6,144 tickのWAVは両版で `5905bcbe02706754336d32d23488041c80811e503e15026d989bccf6c6f906e1`、色変更前とも一致した。候補114の実行ファイル `fd9da9b095470ad2e29e140253b2e6d3bc6af8509a71b6667c5fb1b0e5e6b1e6`、ブリッジ `9d2a26909679b6d0e351a95ece3e5630f9fb26db63cde0aa4e862c0de81481d2`。複数PChannelへのPart作成とリンク、削除の確認と復元、複数Display固有のVariation編集は別ケースで照合する。[候補114の別起動、WAVとコールバック](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/rust-reconstruction-ab.oUoENg/rust/pattern-displays-114)
+
+## E-10 Pattern Part Displayの削除、取消しと復元
+
+E-09の2 Displayを保持したProjectを別々に複製し、素材もSHA-256で照合した。最新現行Mac版 `29038faa…` は黄色の上段の右クリックからDelete Pattern Part(s)を選び、JUCE標準の確認を表示した。展開した候補115はPatterns → Pattern Track 1 → Display 2 → Delete Pattern Part Displayから同じ確認を開き、共通のクラシックモーダル、既定フォーカスのCancel、押せるDelete、背後の黄色の音符を確認した。ともにRetina 2倍・1280 pt。[現行の右クリックと確認](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/rust-reconstruction-ab.oUoENg/current/pattern-display-delete) · [展開版の確認、取消しと保存・復元](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/rust-reconstruction-ab.oUoENg/rust/clean-115/normal-pattern-delete)
+
+取消しとUndoは2 Displayの入力 `e495fbb1342991b020d67087baeda7a537e6cb4639d8b5471fb3627312eebd45` を保持した。確定とRedoのSGPは残る青のDisplayを含む `4d71345a30d2d493912a37a89b0f410dbd61ab8dd29f569367d6427e31585d52` で両版が一致。別起動でDisplay 1と通常Playを確認し、3.339秒の手動停止までDLS 42,000 frames、内蔵スピーカー・JUCE・48 kHz／512 frames、期限超過と欠落0。0〜6,144 tickのWAV `5905bcbe02706754336d32d23488041c80811e503e15026d989bccf6c6f906e1` は削除前の最新現行版と一致した。[候補115の構成とハッシュ](rust-reconstruction-g-integration-2026-11-26.md#g-09-候補115のクリーン構成と配布物の再試験)

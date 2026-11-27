@@ -32,7 +32,7 @@ struct AudioStats {
     bool outputReady = false;
     bool countingIn = false;
     std::uint64_t loops = 0, generation = 0, outputGeneration = 0;
-    std::uint64_t renderDeadlineMisses = 0;
+    std::uint64_t renderDeadlineMisses = 0, externalCallbackDrops = 0;
     double maximumCallbackSeconds = 0;
     unsigned bufferFrames = 0, maximumVoices = 0;
     SynthStatus synth;
@@ -44,7 +44,9 @@ struct AudioStats {
 };
 class AudioPlayer {
 public:
+    enum class OutputBackend { juce, external };
     AudioPlayer();
+    explicit AudioPlayer(OutputBackend);
     ~AudioPlayer();
     AudioPlayer(const AudioPlayer&) = delete;
     AudioPlayer& operator=(const AudioPlayer&) = delete;
@@ -88,6 +90,10 @@ public:
     std::vector<MidiDevice> audioOutputs() const;
     // A supplied empty name selects the system default. Omit it to keep the device.
     std::string configureOutput(double sampleRate,int bufferFrames,std::optional<std::string> deviceName={});
+    std::string prepareExternalOutput(double sampleRate, int maximumFrames, const std::string& deviceName);
+    void stopExternalOutput() noexcept;
+    // Only the active external device may call this. Surplus channels are silent.
+    void renderExternalOutput(float* const* output, int channels, int frames, double playbackLeadSeconds) noexcept;
     // Attach/detach on the control thread. Detach before destroying the sink.
     void setInstrumentRack(std::shared_ptr<InstrumentRack>);
     void withAudioPaused(const std::function<void()>&);
@@ -106,6 +112,10 @@ public:
     bool primaryClockRunning() const noexcept;
     std::uint64_t outputGeneration() const noexcept;
     AudioStats stats() const;
+    static constexpr std::size_t callbackTimingBucketCount = 129;
+    static constexpr double callbackTimingBucketSeconds = 0.0001;
+    void setCallbackProfiling(bool enabled) noexcept;
+    std::array<std::uint64_t, callbackTimingBucketCount> callbackTiming() const noexcept;
     void resetSynthPeaks() noexcept;
     std::size_t readOutputStatus(std::span<OutputChannelStatus>);
     void clearOutputStatus();

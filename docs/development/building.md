@@ -39,6 +39,33 @@ open "build/macos-debug/apps/desktop/producer_desktop_artefacts/Debug/DirectMusi
 
 個人用の上書きはGit対象外の`CMakeUserPresets.json`へ置く。Intel Macや別OSの構築・実行は現時点の確認対象に含めていない。
 
+## C版プロトタイプ
+
+JUCE submoduleを取得し、外部ディスク上の専用ビルド先に構成する。`reskia_source`、`reskia_library`、`angle_headers`、`angle_runtime` に固定したソース、ビルド済み `libreskia.dylib`、EGL／GLESのヘッダー、`libEGL.dylib` と `libGLESv2.dylib` のディレクトリをそれぞれ指定する。展開試験用のReskiaは、PNGなどの非システム依存を静的リンクしたものを使う。 [固定リビジョンと構成の記録](c-prototype-angle-2026-11-28.md#固定依存と展開候補) · [外部ディスクの手順](external-storage.md)
+
+```sh
+cmake --preset macos-release -B "$build_dir" \
+  -DPRODUCER_BUILD_DESKTOP=OFF -DPRODUCER_BUILD_RUST_PROTOTYPE=OFF \
+  -DPRODUCER_BUILD_C_PROTOTYPE=ON -DPRODUCER_C_PROTOTYPE_ENABLE_ANGLE=ON \
+  -DPRODUCER_C_PROTOTYPE_RESKIA_ROOT="$reskia_source" \
+  -DPRODUCER_C_PROTOTYPE_RESKIA_LIBRARY="$reskia_library" \
+  -DPRODUCER_C_PROTOTYPE_ANGLE_HEADERS="$angle_headers" \
+  -DPRODUCER_C_PROTOTYPE_ANGLE_RUNTIME="$angle_runtime"
+cmake --build "$build_dir" --parallel 4
+ctest --test-dir "$build_dir" --output-on-failure --no-tests=error
+app="$build_dir/apps/c-prototype/Producer C Prototype.app"
+codesign --verify --strict --deep "$app"
+"$app/Contents/MacOS/Producer C Prototype" --gpu
+```
+
+`--cpu` はCPU描画を明示する。既定モードではANGLE Metalを起動し、失敗時はCPUで開く。`--angle-library` に存在しないパスを渡すと初期化失敗を再現できる。CPUだけで構成する場合は `PRODUCER_C_PROTOTYPE_ENABLE_ANGLE=OFF` にしてANGLEの2つのパスを省く。`PRODUCER_C_PROTOTYPE_BUILD_GUI=OFF` の構成ではC ABI接続確認用の `producer_c_bridge_probe` をビルドできる。
+
+`BUILD_TESTING=ON` では `producer_c_project_test` をビルドし、`ctest --test-dir "$build_dir" -R '^c_prototype_project_roundtrip$' --output-on-failure` で実行できる。テストが2文書のProjectを作り、C ABIでの編集・履歴、保存失敗後の再試行、別プロセスでの再読込、欠落参照の復帰、混在拍子のグリッドとスナップを確認する。GUIと音声・MIDI機器は不要で、`PRODUCER_C_PROTOTYPE_BUILD_GUI=OFF` でも実行できる。
+
+既定の音声出力はCore Audio HAL、MIDIはCore MIDIを使う。HALで特定の機器を追跡する場合は `--hal-device UID` を指定する。比較では `--juce-audio` と `--juce-midi` を個別に指定できる。MIDIは `--midi-in NAME` と `--midi-out NAME` でポートを選び、試聴は `--midi-echo`、転送は `--midi-thru` で有効にする。 [HALの出力切替](c-prototype-hal-recovery-2026-11-28.md) · [Core MIDIの検証](c-prototype-core-midi-2026-11-28.md)
+
+`--buffer-frames 256` で出力にバッファ長を要求し、`--audio-log` で実測のサンプルレート・フレーム数・処理期限超過・欠落を記録する。バッファ長はオーディオ機器のプロパティなので、比較前後に読み戻して揃える。`--frame-log` はレイアウトと描画処理から表示APIが戻るまでの時間を記録する。アプリではProjectを開いた後、`Capture MIDI` と `Capture WAV` で出力先を選び、Playで演奏する。自然終了またはStopで確定する。 [実装計画](../plans/c-prototype-implementation-plan.md)
+
 ## ローカル配布候補を作る
 
 固定submoduleを取得し、未使用のbuild directoryで次を実行する。ZIPを展開し、同じMacでアプリを開く。R7ではarm64のMach-Oとad-hoc署名を照合し、展開したアプリで起動・保存・別起動・演奏を検証した。[配布候補と機能別の検証範囲](reconstruction-r7-distribution-2026-11-12.md)

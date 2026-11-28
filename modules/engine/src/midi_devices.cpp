@@ -5,6 +5,9 @@
 #include <atomic>
 #include <bitset>
 #include <mutex>
+#ifdef PRODUCER_ENGINE_CORE_MIDI
+#include "core_midi.h"
+#endif
 
 namespace producer::engine {
 namespace {
@@ -16,16 +19,6 @@ public:
 };
 double now(){return juce::Time::getMillisecondCounterHiRes()*0.001;}
 std::vector<MidiDevice> devices(const juce::Array<juce::MidiDeviceInfo>& source){std::vector<MidiDevice> value;for(const auto& item:source)value.push_back({item.identifier.toStdString(),item.name.toStdString()});return value;}
-bool silence(juce::MidiOutput* output){
-    if(!output)return false;
-    bool sent=true;
-    for(int ch=1;ch<=16;++ch){
-        sent=output->sendMessageNow(juce::MidiMessage::controllerEvent(ch,64,0))&&sent;
-        sent=output->sendMessageNow(juce::MidiMessage::allNotesOff(ch))&&sent;
-        sent=output->sendMessageNow(juce::MidiMessage::allSoundOff(ch))&&sent;
-    }
-    return sent;
-}
 }
 class MidiDevices::Impl final : private juce::Thread {
 public:
@@ -49,22 +42,71 @@ public:
         InputCallback(Impl& o,std::size_t index):owner(o),source(index){}
         void handleIncomingMidiMessage(juce::MidiInput*,const juce::MidiMessage& m) override {owner.receive(m,source);}
     };
+    struct InputDevice {
+        std::unique_ptr<juce::MidiInput> juce;
+#ifdef PRODUCER_ENGINE_CORE_MIDI
+        std::unique_ptr<CoreMidiInput> core;
+#endif
+        void start(Lost& listener) {
+            if (juce) {
+                juce->addDisconnectionListener(listener);
+                juce->start();
+            }
+#ifdef PRODUCER_ENGINE_CORE_MIDI
+            if (core) core->start();
+#endif
+        }
+        void stop(Lost& listener) {
+            if (juce) {
+                juce->removeDisconnectionListener(listener);
+                juce->stop();
+            }
+        }
+    };
+    struct OutputDevice {
+        std::unique_ptr<juce::MidiOutput> juce;
+#ifdef PRODUCER_ENGINE_CORE_MIDI
+        std::unique_ptr<CoreMidiOutput> core;
+#endif
+        void addListener(Lost& listener) { if (juce) juce->addDisconnectionListener(listener); }
+        void removeListener(Lost& listener) { if (juce) juce->removeDisconnectionListener(listener); }
+        bool send(std::uint8_t status, std::uint8_t d1, std::uint8_t d2) {
+#ifdef PRODUCER_ENGINE_CORE_MIDI
+            if (core) return core->send(status, d1, d2);
+#endif
+            const std::uint8_t bytes[]{status, d1, d2};
+            const auto kind = status & 0xf0;
+            return juce->sendMessageNow(juce::MidiMessage(bytes, kind == 0xc0 || kind == 0xd0 ? 2 : 3));
+        }
+    };
+    static bool silence(OutputDevice* output) {
+        if (!output) return false;
+        bool sent = true;
+        for (std::uint8_t channel = 0; channel < 16; ++channel) {
+            const auto status = static_cast<std::uint8_t>(0xb0 | channel);
+            sent = output->send(status, 64, 0) && sent;
+            sent = output->send(status, 123, 0) && sent;
+            sent = output->send(status, 120, 0) && sent;
+        }
+        return sent;
+    }
     struct EchoInput {
         EchoInput(Impl& owner,std::size_t index):listener(owner,lost,false,true),callback(owner,index){}
         std::atomic<bool> lost{false};
         Lost listener;
         InputCallback callback;
         std::string id;
-        std::unique_ptr<juce::MidiInput> device;
+        std::unique_ptr<InputDevice> device;
     };
     using EchoPorts=std::array<std::vector<unsigned>,MidiEchoRoutes{}.size()+1>;
     Queue<Input,8192> inputQueue;Queue<Output,16384> outputQueue;Queue<MidiCapture,16384> captureQueue;
     std::array<LiveMidi,512> blockInput{};
-    std::unique_ptr<juce::MidiInput> inputDevice;
+    std::unique_ptr<InputDevice> inputDevice;
     std::array<std::unique_ptr<EchoInput>,MidiEchoRoutes{}.size()> echoInputs;
     EchoPorts echoPorts;
     MidiEchoRoutes wantedEcho;
-    std::unique_ptr<juce::MidiOutput> outputDevice;
+    std::unique_ptr<OutputDevice> outputDevice;
+    const MidiBackend backend;
     std::string wantedInput,wantedOutput,error;
     mutable std::mutex outputMutex,statusMutex;std::mutex inputProducerMutex;
     std::atomic<bool> echo{false},thru{false},livePanic{false},outputReady{false},outputChase{false},inputLost{false},outputLost{false};
@@ -85,7 +127,7 @@ public:
     std::array<std::uint8_t,16> outputPedal{};
     std::uint64_t trackedEpoch=0;
     unsigned trackedPort=0;
-    Impl():juce::Thread("Producer MIDI output"){
+    explicit Impl(MidiBackend selected):juce::Thread("Producer MIDI output"),backend(selected){
         for(std::size_t i=0;i<echoInputs.size();++i)echoInputs[i]=std::make_unique<EchoInput>(*this,i+1);
         startThread();
     }
@@ -95,7 +137,7 @@ public:
         signalThreadShouldExit();notify();stopThread(3000);
         std::lock_guard lock(outputMutex);
         if(outputDevice){
-            outputDevice->removeDisconnectionListener(outputListener);
+            outputDevice->removeListener(outputListener);
             const auto stopped=audioStopPanic.load(std::memory_order_acquire);
             // If the worker missed the stop request, the destructor owns the final reset.
             if(outputReady.load()&&(!stopped||outputSilencedForPanic<stopped))silence(outputDevice.get());
@@ -104,15 +146,16 @@ public:
     }
     void capture(MidiCapture value) noexcept {if(!captureQueue.push(value)){captureDrops.fetch_add(1,std::memory_order_relaxed);panic();}}
     void receive(const juce::MidiMessage& message,std::size_t source) {
-        const auto* bytes=message.getRawData();
-        const auto size=message.getRawDataSize();
+        receive(message.getRawData(), message.getRawDataSize(), message.getTimeStamp(), source);
+    }
+    void receive(const std::uint8_t* bytes, int size, double stamp, std::size_t source) {
         if(size<2||size>3||bytes[0]<0x80||bytes[0]>=0xf0){ignored.fetch_add(1);return;}
         const auto status=static_cast<std::uint8_t>(bytes[0]&0xf0);
         const auto channel=bytes[0]&15u;
         const int length=status==0xc0||status==0xd0?2:3;
         music::MidiMessage value{channel,status,bytes[1],static_cast<std::uint8_t>(size>2?bytes[2]:0)};
         if(size!=length||!music::validMidi(value)){ignored.fetch_add(1);return;}
-        const auto receipt=now(),stamp=message.getTimeStamp();
+        const auto receipt=now();
         const auto time=std::isfinite(stamp)&&std::abs(stamp-receipt)<1?stamp:receipt;
         std::lock_guard lock(inputProducerMutex);
         if(!enabled.load(std::memory_order_relaxed))return;
@@ -132,6 +175,53 @@ public:
         for(const auto port:routes)
             if((source!=0||port!=recordPort)&&!enqueue(port,false,true))return;
         received.fetch_add(1,std::memory_order_relaxed);
+    }
+    std::vector<MidiDevice> available(bool output) const {
+        if (backend == MidiBackend::juce)
+            return devices(output ? juce::MidiOutput::getAvailableDevices() : juce::MidiInput::getAvailableDevices());
+        std::vector<MidiDevice> result;
+#ifdef PRODUCER_ENGINE_CORE_MIDI
+        for (auto& endpoint : coreMidiEndpoints(output)) result.push_back(std::move(endpoint.device));
+#endif
+        return result;
+    }
+#ifdef PRODUCER_ENGINE_CORE_MIDI
+    static MIDIEndpointRef coreEndpoint(const std::string& id, bool output) {
+        for (const auto& endpoint : coreMidiEndpoints(output))
+            if (endpoint.device.id == id) return endpoint.handle;
+        return 0;
+    }
+#endif
+    std::unique_ptr<InputDevice> openInput(const std::string& id, InputCallback& callback) {
+        auto device = std::make_unique<InputDevice>();
+        if (backend == MidiBackend::juce) {
+            device->juce = juce::MidiInput::openDevice(juce::String(id), &callback);
+            if (device->juce) return device;
+        }
+#ifdef PRODUCER_ENGINE_CORE_MIDI
+        else {
+            device->core = CoreMidiInput::open(coreEndpoint(id, false),
+                [this, source = callback.source](const std::uint8_t* bytes, int length, double stamp) {
+                    receive(bytes, length, stamp, source);
+                });
+            if (device->core) return device;
+        }
+#endif
+        return {};
+    }
+    std::unique_ptr<OutputDevice> openOutput(const std::string& id) {
+        auto device = std::make_unique<OutputDevice>();
+        if (backend == MidiBackend::juce) {
+            device->juce = juce::MidiOutput::openDevice(juce::String(id));
+            if (device->juce) return device;
+        }
+#ifdef PRODUCER_ENGINE_CORE_MIDI
+        else {
+            device->core = CoreMidiOutput::open(coreEndpoint(id, true));
+            if (device->core) return device;
+        }
+#endif
+        return {};
     }
     void queue(music::MidiMessage message,int offset,bool reset=false,std::uint64_t generation=0) noexcept {
         const auto activeEpoch=epoch.load(std::memory_order_acquire);
@@ -160,31 +250,27 @@ public:
         epoch.fetch_add(1,std::memory_order_acq_rel);
         return panicRequest.fetch_add(1,std::memory_order_release)+1;
     }
-    static void closeInput(std::unique_ptr<juce::MidiInput>& device,Lost& listener){
+    static void closeInput(std::unique_ptr<InputDevice>& device,Lost& listener){
         if(!device)return;
-        device->removeDisconnectionListener(listener);
-        device->stop();
+        device->stop(listener);
         device.reset();
     }
-    void installInput(std::unique_ptr<juce::MidiInput> replacement,const std::string& id,unsigned port){
+    void installInput(std::unique_ptr<InputDevice> replacement,const std::string& id,unsigned port){
         closeInput(inputDevice,inputListener);
         panic();inputPort.store(port);
         if(outputReady.load())outputChase.store(true);
         wantedInput=id;
         inputDevice=std::move(replacement);inputLost.store(false);
         if(inputDevice){
-            inputDevice->addDisconnectionListener(inputListener);inputDevice->start();
+            inputDevice->start(inputListener);
             if(inputWasLost){reconnects.fetch_add(1);inputWasLost=false;}
         }
     }
-    void installEchoDevice(EchoInput& input,std::unique_ptr<juce::MidiInput> replacement){
+    void installEchoDevice(EchoInput& input,std::unique_ptr<InputDevice> replacement){
         closeInput(input.device,input.listener);
         input.lost.store(false);
         input.device=std::move(replacement);
-        if(input.device){
-            input.device->addDisconnectionListener(input.listener);
-            input.device->start();
-        }
+        if(input.device)input.device->start(input.listener);
     }
     void updateEchoPorts(EchoPorts ports){
         std::lock_guard lock(inputProducerMutex);
@@ -192,12 +278,12 @@ public:
         panic(false);
         if(outputReady.load())outputChase.store(true);
     }
-    void installOutput(std::unique_ptr<juce::MidiOutput> replacement,const std::string& id,unsigned port){
+    void installOutput(std::unique_ptr<OutputDevice> replacement,const std::string& id,unsigned port){
         panic();std::lock_guard lock(outputMutex);
-        if(outputDevice){outputDevice->removeDisconnectionListener(outputListener);if(outputReady.load())silence(outputDevice.get());}
+        if(outputDevice){outputDevice->removeListener(outputListener);if(outputReady.load())silence(outputDevice.get());}
         outputDevice=std::move(replacement);
         outputSilencedForPanic=0;
-        if(outputDevice)outputDevice->addDisconnectionListener(outputListener);
+        if(outputDevice)outputDevice->addListener(outputListener);
         outputLost.store(false);outputReady.store(bool(outputDevice),std::memory_order_release);
         silence(outputDevice.get());outputPort.store(port);outputChase.store(bool(outputDevice));wantedOutput=id;
         if(outputDevice&&outputWasLost){reconnects.fetch_add(1);outputWasLost=false;}
@@ -217,37 +303,47 @@ public:
             if(!outputReady.load(std::memory_order_acquire)){wait(20);continue;}
             if(!pending)pending=outputQueue.pop(packet);if(!pending){wait(1);continue;}
             if(packet.epoch!=epoch.load(std::memory_order_acquire)){pending=false;continue;}
-            const auto delay=packet.due-now();if(delay>0.001){wait(1);continue;}
+            const auto delay=packet.due-now();
+            // Keep future native events in our cancellable queue until their output time.
+            if(delay>(backend==MidiBackend::coreMidi?0.0:0.001)){wait(1);continue;}
             std::lock_guard lock(outputMutex);
             if(outputDevice&&enabled.load(std::memory_order_acquire)&&outputReady.load(std::memory_order_acquire)&&
                 packet.epoch==epoch.load(std::memory_order_acquire)){
                 if(packet.reset)silence(outputDevice.get());
                 else if(packet.message.channel/16==outputPort.load(std::memory_order_relaxed)){
                     outputSilencedForPanic=0;
-                    const auto m=packet.message;const auto status=static_cast<int>(m.status|(m.channel%16));const auto length=m.status==0xc0||m.status==0xd0?2:3;
-                    const std::uint8_t bytes[]{static_cast<std::uint8_t>(status),m.data1,m.data2};if(outputDevice->sendMessageNow(juce::MidiMessage(bytes,length))){sent.fetch_add(1);const auto late=std::max(0.0,now()-packet.due);if(late>lateness.load())lateness.store(late);}else {std::lock_guard statusLock(statusMutex);error="MIDI output rejected a message";}
+                    const auto m=packet.message;const auto status=static_cast<std::uint8_t>(m.status|(m.channel%16));
+                    if(outputDevice->send(status,m.data1,m.data2)){sent.fetch_add(1);const auto late=std::max(0.0,now()-packet.due);if(late>lateness.load())lateness.store(late);}else {std::lock_guard statusLock(statusMutex);error="MIDI output rejected a message";}
                 }else unrouted.fetch_add(1);
             }
             pending=false;
         }
     }
 };
-MidiDevices::MidiDevices():impl_(std::make_unique<Impl>()){}
+MidiDevices::MidiDevices(MidiBackend backend):impl_(std::make_unique<Impl>(backend)){}
 MidiDevices::~MidiDevices()=default;
-std::vector<MidiDevice> MidiDevices::inputs() const{return devices(juce::MidiInput::getAvailableDevices());}
-std::vector<MidiDevice> MidiDevices::outputs() const{return devices(juce::MidiOutput::getAvailableDevices());}
+bool MidiDevices::backendAvailable(MidiBackend backend) noexcept {
+#ifdef PRODUCER_ENGINE_CORE_MIDI
+    (void)backend;
+    return true;
+#else
+    return backend == MidiBackend::juce;
+#endif
+}
+std::vector<MidiDevice> MidiDevices::inputs() const{return impl_->available(false);}
+std::vector<MidiDevice> MidiDevices::outputs() const{return impl_->available(true);}
 bool MidiDevices::selectInput(const std::string& id,unsigned port){
     if(port>255)return false;
     if(id!=impl_->wantedInput||port!=impl_->inputPort.load())
         return configure({id,impl_->wantedOutput,port,impl_->outputPort.load(),
             impl_->echo.load(),impl_->thru.load(),impl_->latencyAdjustmentMs.load(),impl_->wantedEcho});
-    std::unique_ptr<juce::MidiInput> replacement;
-    if(!id.empty()){replacement=juce::MidiInput::openDevice(juce::String(id),&impl_->inputCallback);if(!replacement)return impl_->fail("Cannot open MIDI input");}
+    std::unique_ptr<Impl::InputDevice> replacement;
+    if(!id.empty()){replacement=impl_->openInput(id,impl_->inputCallback);if(!replacement)return impl_->fail("Cannot open MIDI input");}
     impl_->installInput(std::move(replacement),id,port);impl_->clearError();return true;
 }
 bool MidiDevices::selectOutput(const std::string& id,unsigned port){
-    if(port>255)return false;std::unique_ptr<juce::MidiOutput> replacement;
-    if(!id.empty()){replacement=juce::MidiOutput::openDevice(juce::String(id));if(!replacement)return impl_->fail("Cannot open MIDI output");}
+    if(port>255)return false;std::unique_ptr<Impl::OutputDevice> replacement;
+    if(!id.empty()){replacement=impl_->openOutput(id);if(!replacement)return impl_->fail("Cannot open MIDI output");}
     impl_->installOutput(std::move(replacement),id,port);impl_->clearError();return true;
 }
 bool MidiDevices::configure(const MidiConfiguration& config,bool allowMissing){
@@ -258,13 +354,13 @@ bool MidiDevices::configure(const MidiConfiguration& config,bool allowMissing){
     const bool inputChanged=config.inputId!=state.inputId||config.inputPort!=state.inputPort;
     const bool outputChanged=config.outputId!=state.outputId||config.outputPort!=state.outputPort;
     const bool echoChanged=config.echoRoutes!=impl_->wantedEcho||inputChanged;
-    std::unique_ptr<juce::MidiInput> input;
+    std::unique_ptr<Impl::InputDevice> input;
     std::array<std::string,MidiEchoRoutes{}.size()> echoIds;
-    std::array<std::unique_ptr<juce::MidiInput>,MidiEchoRoutes{}.size()> echoReplacements;
+    std::array<std::unique_ptr<Impl::InputDevice>,MidiEchoRoutes{}.size()> echoReplacements;
     Impl::EchoPorts echoPorts;
-    std::unique_ptr<juce::MidiOutput> output;
+    std::unique_ptr<Impl::OutputDevice> output;
     if(inputChanged&&!config.inputId.empty()){
-        input=juce::MidiInput::openDevice(juce::String(config.inputId),&impl_->inputCallback);
+        input=impl_->openInput(config.inputId,impl_->inputCallback);
         if(!input&&!allowMissing)return impl_->fail("Cannot open MIDI input");
     }
     if(echoChanged){
@@ -288,12 +384,12 @@ bool MidiDevices::configure(const MidiConfiguration& config,bool allowMissing){
         for(std::size_t i=0;i<echoIds.size();++i){
             auto& slot=*impl_->echoInputs[i];
             if(echoIds[i].empty()||echoIds[i]==slot.id)continue;
-            echoReplacements[i]=juce::MidiInput::openDevice(juce::String(echoIds[i]),&slot.callback);
+            echoReplacements[i]=impl_->openInput(echoIds[i],slot.callback);
             if(!echoReplacements[i]&&!allowMissing)return impl_->fail("Cannot open Echo MIDI input");
         }
     }
     if(outputChanged&&!config.outputId.empty()){
-        output=juce::MidiOutput::openDevice(juce::String(config.outputId));
+        output=impl_->openOutput(config.outputId);
         if(!output&&!allowMissing)return impl_->fail("Cannot open MIDI output");
     }
     if(inputChanged)Impl::closeInput(impl_->inputDevice,impl_->inputListener);
@@ -326,24 +422,48 @@ void MidiDevices::poll(){
     const auto availableInputs=watchInputs?inputs():std::vector<MidiDevice>{};
     if(!impl_->wantedInput.empty()){
         const bool found=present(availableInputs,impl_->wantedInput);
-        if((!found||impl_->inputLost.exchange(false))&&impl_->inputDevice){impl_->inputDevice->removeDisconnectionListener(impl_->inputListener);impl_->inputDevice->stop();impl_->inputDevice.reset();impl_->inputWasLost=true;impl_->disconnects.fetch_add(1);impl_->panic();}
+        bool replaced = false;
+#ifdef PRODUCER_ENGINE_CORE_MIDI
+        if (found && impl_->inputDevice && impl_->inputDevice->core)
+            replaced = impl_->inputDevice->core->endpoint() != Impl::coreEndpoint(impl_->wantedInput, false);
+#endif
+        if((!found||replaced||impl_->inputLost.exchange(false))&&impl_->inputDevice){Impl::closeInput(impl_->inputDevice,impl_->inputListener);impl_->inputWasLost=true;impl_->disconnects.fetch_add(1);impl_->panic();}
         else if(found&&!impl_->inputDevice){const auto id=impl_->wantedInput;if(selectInput(id,impl_->inputPort.load())&&impl_->inputWasLost){impl_->reconnects.fetch_add(1);impl_->inputWasLost=false;}}
     }
     for(const auto& input:impl_->echoInputs){
         if(input->id.empty())continue;
         const bool found=present(availableInputs,input->id);
-        if((!found||input->lost.exchange(false))&&input->device){
+        bool replaced = false;
+#ifdef PRODUCER_ENGINE_CORE_MIDI
+        if (found && input->device && input->device->core)
+            replaced = input->device->core->endpoint() != Impl::coreEndpoint(input->id, false);
+#endif
+        if((!found||replaced||input->lost.exchange(false))&&input->device){
             impl_->installEchoDevice(*input,{});
             impl_->panic(false);
             if(impl_->outputReady.load())impl_->outputChase.store(true);
         }else if(found&&!input->device){
-            if(auto device=juce::MidiInput::openDevice(juce::String(input->id),&input->callback))
+            if(auto device=impl_->openInput(input->id,input->callback))
                 impl_->installEchoDevice(*input,std::move(device));
         }
     }
     if(!impl_->wantedOutput.empty()){
-        const bool found=present(outputs(),impl_->wantedOutput);bool connected=false;{std::lock_guard lock(impl_->outputMutex);connected=bool(impl_->outputDevice);}
-        if((!found||impl_->outputLost.exchange(false))&&connected){impl_->panic();std::lock_guard lock(impl_->outputMutex);impl_->outputDevice->removeDisconnectionListener(impl_->outputListener);impl_->outputDevice.reset();impl_->outputReady.store(false,std::memory_order_release);impl_->outputWasLost=true;impl_->disconnects.fetch_add(1);}
+        const bool found=present(outputs(),impl_->wantedOutput);
+        bool connected = false, replaced = false;
+#ifdef PRODUCER_ENGINE_CORE_MIDI
+        MIDIEndpointRef current = 0;
+#endif
+        {
+            std::lock_guard lock(impl_->outputMutex);
+            connected = bool(impl_->outputDevice);
+#ifdef PRODUCER_ENGINE_CORE_MIDI
+            if (connected && impl_->outputDevice->core) current = impl_->outputDevice->core->endpoint();
+#endif
+        }
+#ifdef PRODUCER_ENGINE_CORE_MIDI
+        replaced = found && current && current != Impl::coreEndpoint(impl_->wantedOutput, true);
+#endif
+        if((!found||replaced||impl_->outputLost.exchange(false))&&connected){impl_->panic();std::lock_guard lock(impl_->outputMutex);impl_->outputDevice->removeListener(impl_->outputListener);impl_->outputDevice.reset();impl_->outputReady.store(false,std::memory_order_release);impl_->outputWasLost=true;impl_->disconnects.fetch_add(1);}
         else if(found&&!connected){const auto id=impl_->wantedOutput;if(selectOutput(id,impl_->outputPort.load())&&impl_->outputWasLost){impl_->reconnects.fetch_add(1);impl_->outputWasLost=false;}}
     }
 }

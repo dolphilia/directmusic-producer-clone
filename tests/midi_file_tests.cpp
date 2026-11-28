@@ -4,6 +4,7 @@
 #include <producer/engine/secondary_bank.h>
 #include "../apps/desktop/src/playback/MidiPerformanceCapture.h"
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <iostream>
@@ -33,6 +34,26 @@ void codec(){
     for(std::size_t i=0;i<model.tracks.size();++i)check(decoded.tracks[i].events==model.tracks[i].events&&decoded.tracks[i].end==model.tracks[i].end,"MIDI event semantic roundtrip failed");
     model.format=2;check(smf::decode(smf::encode(model)).format==2,"Codec cannot preserve format 2");model.division=0xe728;check(smf::decode(smf::encode(model)).division==0xe728,"Codec cannot preserve SMPTE division");
     check(smf::rescale(480,480,768)==768&&smf::rescale(1,480,768)==2,"PPQ conversion wrong");rejects([]{smf::rescale(INT64_MAX,1,32767);},"Overflowing PPQ conversion accepted");
+    check(smf::rescale(3,2,1)==2&&smf::rescale(INT64_MAX,32767,32767)==INT64_MAX,
+        "PPQ half-up rounding or the maximum identity conversion changed");
+    rejects([]{smf::rescale(INT64_MAX/3*2+1,2,3);},"Overflow from rounding the fractional PPQ tick was accepted");
+
+    const std::pair<std::int64_t,f::Bytes> deltaBytes[]{
+        {0x7f,{0x7f}}, {0x80,{0x81,0}}, {0x3fff,{0xff,0x7f}},
+        {0x4000,{0x81,0x80,0}}, {0x1fffff,{0xff,0xff,0x7f}},
+        {0x200000,{0x81,0x80,0x80,0}}, {0x0fffffff,{0xff,0xff,0xff,0x7f}},
+    };
+    smf::File singleTrack;
+    singleTrack.tracks.resize(1);
+    for(const auto& [delta,expected]:deltaBytes){
+        singleTrack.tracks[0].end=delta;
+        const auto bytes=smf::encode(singleTrack);
+        check(bytes.size()==22+expected.size()+3 && std::equal(expected.begin(),expected.end(),bytes.begin()+22),
+            "Delta did not use the canonical SMF variable-length bytes");
+        check(smf::decode(bytes).tracks[0].end==delta,"SMF delta did not round-trip");
+    }
+    singleTrack.tracks[0].end=0x10000000;
+    rejects([&]{smf::encode(singleTrack);},"A five-byte SMF delta was encoded");
 }
 void malformed(){
     const auto bytes=golden();for(std::size_t n=0;n<bytes.size();++n)rejects([&]{smf::decode(f::ByteView(bytes).first(n));},"Truncated MIDI accepted");
@@ -40,6 +61,17 @@ void malformed(){
         std::optional<smf::File> parsed;try{parsed=smf::decode(changed);}catch(const std::runtime_error&){continue;}const auto again=smf::decode(smf::encode(*parsed));check(parsed->tracks.size()==again.tracks.size(),"Mutation roundtrip changed track count"); }
     auto bad=bytes;bad[14]='X';rejects([&]{smf::decode(bad);},"Missing track accepted");bad=bytes;bad[24]=0xff;rejects([&]{smf::decode(bad);},"Status byte accepted as channel data");
     bad=bytes;bad[12]=bad[13]=0;rejects([&]{smf::decode(bad);},"Zero division accepted");bad=bytes;bad[23]=0x40;rejects([&]{smf::decode(bad);},"Uninitialised running status accepted");
+    bad=bytes;std::fill_n(bad.begin()+22,4,0x80);
+    rejects([&]{smf::decode(bad);},"An unterminated four-byte SMF delta was accepted");
+    for(const std::uint8_t status:{0xff,0xf0,0xf7}){
+        f::Bytes track{0,0xc0,42,0,status};
+        if(status==0xff)track.push_back(1);
+        track.insert(track.end(),{0,0,43,0,0xff,0x2f,0});
+        bad.assign(bytes.begin(),bytes.begin()+22);
+        bad[21]=static_cast<std::uint8_t>(track.size());
+        bad.insert(bad.end(),track.begin(),track.end());
+        rejects([&]{smf::decode(bad);},"Running status survived a meta or SysEx event");
+    }
     smf::File file=source();file.tracks[1].events.push_back({0,0x90,0,{60,90}});rejects([&]{smf::encode(file);},"Unsorted events accepted");file=source();file.tracks[1].events[0].status=0xf1;rejects([&]{smf::encode(file);},"System common accepted as an SMF event");
     file=source();file.format=2;rejects([&]{f::importMidi(smf::encode(file),"Independent");},"Independent patterns flattened into a Segment");file=source();file.division=0xe728;rejects([&]{f::importMidi(smf::encode(file),"Timecode");},"SMPTE silently treated as PPQ");
     file=source();file.tracks[0].events[0].data={0,0,0};rejects([&]{f::importMidi(smf::encode(file),"Bad tempo");},"Zero tempo accepted");
@@ -124,7 +156,35 @@ void patchOrder(){
 }
 void exportNative(){
     auto root=dm::newSegment("Export");auto& band=dm::bandAt(root,{3,0});auto instrument=dm::inspectBand(band).instruments[0];instrument.flags|=3;dm::changeBandInstrument(band,0,instrument);dm::setSegmentSettings(root,{3072,0,0,0,1});dm::insertNote(root,2,{0,768,32,60,100});dm::insertNote(root,2,{768,384,0,64,90});music::Curve ramp;ramp.duration=768;ramp.start=127;ramp.end=0;ramp.flags=1;ramp.resetDuration=768;ramp.reset=100;dm::insertCurve(root,2,ramp);
+    music::Curve parameter;
+    parameter.channel=32;
+    parameter.controller={7,0,0x1234};
+    parameter.time=192;
+    parameter.duration=9;
+    parameter.start=0x1234;
+    parameter.end=0x1236;
+    parameter.flags=1;
+    parameter.resetDuration=3;
+    parameter.reset=0;
+    dm::insertCurve(root,2,parameter);
+    parameter.controller={8,0,0x7f01};
+    parameter.time=288;
+    parameter.duration=0;
+    parameter.shape=1;
+    parameter.flags=0;
+    dm::insertCurve(root,2,parameter);
     auto exported=f::exportMidi(root);const auto file=smf::decode(exported.bytes);check(file.tracks.size()==3&&exported.notes==2&&!exported.notices.empty(),"Native MIDI export missing Band, notes or notices");
+    const auto events=allChannel(file);
+    const auto hasParameter=[&](music::Tick time,std::uint8_t selector,std::uint8_t msb,std::uint8_t lsb,
+                                std::uint8_t coarse,std::uint8_t fine){
+        const std::array<smf::Event,4> sequence{{
+            {time,0xb0,0,{selector,msb}},{time,0xb0,0,{static_cast<std::uint8_t>(selector-1),lsb}},
+            {time,0xb0,0,{6,coarse}},{time,0xb0,0,{38,fine}}}};
+        return std::search(events.begin(),events.end(),sequence.begin(),sequence.end())!=events.end();
+    };
+    check(hasParameter(192,101,0x12,0x34,0x24,0x34)&&hasParameter(196,101,0x12,0x34,0x24,0x35)&&
+          hasParameter(201,101,0x12,0x34,0x24,0x36)&&hasParameter(204,101,0x12,0x34,0,0)&&
+          hasParameter(288,99,0x7f,1,0x24,0x36),"Native MIDI export changed parameter message order, ramp samples or reset time");
     const auto reimport=f::importMidi(exported.bytes,"Again");const auto view=dm::inspectSegment(reimport.segment);check(view.notes.size()==2&&view.notes[0].note.channel==32&&view.notes[1].note.channel==0,"PChannels 1 and 33 aliased");
     bool initialProgram=false;for(const auto& e:file.tracks[1].events)initialProgram|=(e.status&0xf0)==0xc0;check(initialProgram,"Embedded Band program was not exported before Sequence");
     auto notes=view.notes;std::vector<music::Note> playing;for(const auto& n:notes)playing.push_back(n.note);std::vector<music::Curve> controls;for(const auto& c:view.curves)controls.push_back(c.curve);

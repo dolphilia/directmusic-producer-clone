@@ -1784,6 +1784,34 @@ void sharedClock(){
     check(stopped[866]>0&&stopped[867]>0&&stopped[6866]>0&&stopped[6867]==0&&!primary.clockRunning()&&
         !bank.status(0).active&&bank.status(0).position==768&&bank.status(1).launch.phase==LaunchPhase::cancelled,
         "Primary-only Stop did not cancel the launch and resume the pending stop against the Secondary's own phase");
+
+    engine::SegmentPlayback denseTempos;
+    denseTempos.length=48;
+    denseTempos.tempos={{0,120},{1,480},{2,60}};
+    denseTempos.notes={{2,3,0,66,100},{1,2,1,68,100}};
+    denseTempos.notes.back().milliseconds=true;
+    auto densePlan=denseTempos.compile(8000);
+    check(densePlan.tempoPoints.size()==3&&densePlan.tempoPoints[1].frame==5&&densePlan.tempoPoints[2].frame==7,
+        "Expected two tempo changes close enough to cross in one output sample");
+    primary.setPlan(std::move(densePlan));
+    primary.start();
+    capture.count=0;
+    const std::array<double,9> shared{1620,90,90,90,90,90,90,90,90};
+    std::array<float,9> denseAudio{};
+    constexpr std::array<std::int64_t,3> positions{8,9,11};
+    for(std::size_t i=0;i<positions.size();++i){
+        audioThread=true;
+        primary.render(denseAudio.data()+i,nullptr,1,{},nullptr,nullptr,
+            {.inputTempo=std::span(shared).subspan(i,1),.outputFrameBase=i,.performanceMidi=&capture});
+        audioThread=false;
+        check(primary.position()==positions[i],"Shared tempo lost the fractional frame across a tempo interval");
+    }
+    audioThread=true;
+    primary.render(denseAudio.data()+3,nullptr,6,{},nullptr,nullptr,
+        {.inputTempo=std::span(shared).subspan(3),.outputFrameBase=3,.performanceMidi=&capture});
+    audioThread=false;
+    check(capture.saw(0,1,0x90,66)&&capture.saw(0,8,0x90,68),
+        "Crossing two local tempo points changed the score or physical note onset");
     check(!audioAllocations&&!audioDeletions,"Sharing the Primary clock allocated or freed data in the callback");
 }
 void manualControl(){
@@ -2062,6 +2090,23 @@ void directTransitionMarkers(){
     const auto throughLoop=output(*renderer,56501);
     check(throughLoop[throughLoop.size()-2]>0&&throughLoop.back()<0&&renderer->launchStatus().sourceTick==7104,
         "Direct Transition fell back while a marker was still reachable across a repeat");
+
+    repeating.playMarkers={9216};
+    repeating.settings.loopStart=1536;
+    for(const auto repeats:{1u,UINT32_MAX}){
+        repeating.settings.repeats=repeats;
+        auto atEnd=repeating.compile(rate);
+        const auto beforeEnd=atEnd.loopEnd-1;
+        const auto pass=atEnd.loopEnd-atEnd.loopStart;
+        renderer->setPlan(std::move(atEnd));
+        renderer->start();
+        output(*renderer,static_cast<int>(beforeEnd));
+        renderer->queueLaunch(destination,0,Boundary::immediate,3,false,{},{},{},0,false,{},false,true);
+        const auto endMarker=output(*renderer,repeats==1?static_cast<int>(pass+2):1);
+        check(std::all_of(endMarker.begin(),std::prev(endMarker.end()),[](float v){return v>0;})&&endMarker.back()<0&&
+            renderer->launchStatus().phase==Phase::started,
+            "A marker at the loop end was taken during a repeat or kept an infinite loop waiting");
+    }
 
     const engine::LaunchAlignment beat{Boundary::measure,engine::ValidStart::beat,false,true};
     const engine::LaunchAlignment bar{Boundary::measure,engine::ValidStart::measure,false,true};

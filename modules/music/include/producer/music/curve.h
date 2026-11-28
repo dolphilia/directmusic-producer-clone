@@ -18,9 +18,15 @@ struct Curve {
     bool resetOnCutOnly = false;
     bool milliseconds = false;
 };
+struct CurveSample {
+    Tick time;
+    int value;
+};
 bool supportedController(Controller) noexcept;
 bool supportedCurve(const Curve&) noexcept;
 int controllerMinimum(Controller) noexcept;
 int controllerMaximum(Controller) noexcept;
 double curveValue(const Curve&,double fraction) noexcept;
+std::uint32_t curveSteps(const Curve&) noexcept;
+CurveSample sampleCurve(const Curve&,std::uint32_t step,std::uint32_t steps) noexcept;
 }

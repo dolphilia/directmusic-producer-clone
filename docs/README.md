@@ -16,6 +16,7 @@
 | [後続の近代化計画](plans/macos-development-plan.md) | 先行版の後で見直すM0〜M5の構想 |
 | [リポジトリ構成](architecture/repository-layout.md) | 現在の配置、責務、依存方向 |
 | [技術スタックの採用](decisions/0001-technology-stack.md) | C++20＋JUCE 9＋CMakeを採用した判断 |
+| [C版の技術基盤と試作の受入条件](decisions/0006-c-technology-foundation.md) | 描画・IME・音声・文書処理の採用理由と試作条件。[CPU先行の実装計画](plans/c-prototype-implementation-plan.md) · [Reskiaの改修用プロンプト](plans/reskia-angle-ganesh-prompt.md) |
 | [構成案の採用](decisions/0002-repository-layout.md) | 新旧環境の分離と配置の判断 |
 | [先行再構築の採用](decisions/0003-producer-reconstruction-first.md) | 原版へ近づける方針を近代化に先行させる判断 |
 | [開発環境・ビルド](development/building.md) | 現在実行できるコマンドと未実装範囲 |

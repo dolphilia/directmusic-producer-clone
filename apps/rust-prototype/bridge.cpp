@@ -35,6 +35,7 @@
 #include <producer/formats/tool_graph.h>
 #include <producer/formats/wave_edit.h>
 #include <producer/formats/wave_track.h>
+#include <producer/music/timeline_meter.h>
 #include <producer/project/container_resolver.h>
 #include <producer/project/references.h>
 #include <producer/project/session.h>
@@ -164,6 +165,7 @@ struct ProducerPrototype {
     bool noDefaultAudioPath = false;
     std::vector<engine::MidiDevice> midiDevices;
     std::string waitingMidiInput, waitingMidiOutput;
+    engine::MidiBackend midiBackend = engine::MidiBackend::juce;
     std::vector<engine::OutputChannelStatus> channelMeters;
     std::optional<juce::ScopedJuceInitialiser_GUI> juce;
     std::unique_ptr<desktop::MidiPerformanceCapture> midiCapture;
@@ -288,7 +290,7 @@ std::filesystem::path requiredPath(const char* path) {
 engine::AudioPlayer& audioPlayer(ProducerPrototype& app) {
     if (!app.juce) app.juce.emplace();
     if (!app.audio) {
-        app.audio = std::make_shared<engine::AudioPlayer>();
+        app.audio = std::make_shared<engine::AudioPlayer>(engine::AudioPlayer::OutputBackend::juce, app.midiBackend);
         app.audio->setCallbackProfiling(app.profileCallbacks);
     }
     return *app.audio;
@@ -635,6 +637,11 @@ bool prototype_activate_document(ProducerPrototype* state, uint64_t id, bool ope
             return;
         }
         auto doc = documentFor(app, id);
+        static_assert(static_cast<uint8_t>(dm::Kind::script) == PROTOTYPE_DOCUMENT_SCRIPT);
+        if (doc->kind() == dm::Kind::script) {
+            selectDocument(app, std::move(doc));
+            return;
+        }
         auto& session = projectSession(app);
         if (opening) {
             session.reopenSegmentLinks(*doc);
@@ -5105,24 +5112,45 @@ bool prototype_edit_meter(ProducerPrototype* state, const PrototypeMeterEntry* e
     });
 }
 
+namespace {
+std::vector<ProducerMeterRegion> timelineMeter(const dm::SegmentView& view, uint64_t track) {
+    const auto selected = dm::trackMeter(view, track);
+    std::vector<ProducerMeterRegion> regions;
+    regions.reserve(selected.events().size());
+    for (const auto& event : selected.events())
+        regions.push_back({event.time, event.beats, event.denominator, event.grids, 0});
+    if (!producer_meter_prepare(regions.data(), regions.size())) throw std::runtime_error("Invalid meter");
+    return regions;
+}
+
+music::Tick timelineBoundary(const std::vector<ProducerMeterRegion>& meter, music::Tick tick,
+                             ProducerMeterPulse pulse, bool atOrAfter) {
+    music::Tick boundary;
+    if (!producer_meter_boundary(meter.data(), meter.size(), tick, pulse, atOrAfter, &boundary))
+        throw std::runtime_error("Tick addition overflow");
+    return boundary;
+}
+}
+
 bool prototype_grid_lines(ProducerPrototype* state, uint64_t id, uint64_t track, int64_t begin, int64_t end,
                           int64_t minimum_gap, PrototypeGridLine* output, size_t capacity, size_t* count) {
     return perform(state, [&](auto& app) {
         if (!count || !output || minimum_gap < 1 || begin < 0 || end < begin || end > INT32_MAX)
             throw std::runtime_error("Invalid Timeline viewport");
         const auto doc = documentFor(app, id);
-        const auto meter = dm::trackMeter(doc->segment(), track);
+        const auto meter = timelineMeter(doc->segment(), track);
         *count = 0;
-        auto tick = meter.boundaryAtOrAfter(begin, music::Pulse::grid);
+        auto tick = timelineBoundary(meter, begin, PRODUCER_METER_GRID, true);
         while (tick < end && *count < capacity) {
-            const auto position = meter.position(tick);
-            const uint8_t level = position.tick != 0 ? 0 : position.beat == 1 ? 2 : 1;
+            const auto position = producer_meter_position(meter.data(), meter.size(), tick);
+            const uint8_t level = position.tick_in_beat != 0 ? 0 : position.beat == 1 ? 2 : 1;
             output[(*count)++] = {tick, position.measure, level};
-            const auto pulse = meter.beatLength(tick) < minimum_gap ? music::Pulse::measure
-                : meter.gridLength(tick) < minimum_gap ? music::Pulse::beat : music::Pulse::grid;
-            const auto delta = pulse == music::Pulse::measure && meter.measureLength(tick) < minimum_gap
+            const auto pulse = position.beat_length < minimum_gap ? PRODUCER_METER_MEASURE
+                : position.grid_length < minimum_gap ? PRODUCER_METER_BEAT : PRODUCER_METER_GRID;
+            const auto delta = pulse == PRODUCER_METER_MEASURE && position.measure_length < minimum_gap
                 ? minimum_gap : 1;
-            tick = meter.boundaryAtOrAfter(tick + delta, pulse);
+            if (delta >= end - tick) break;
+            tick = timelineBoundary(meter, tick + delta, pulse, true);
         }
     });
 }
@@ -5204,11 +5232,18 @@ bool prototype_move_note(ProducerPrototype* state, uint64_t track, uint64_t inde
 }
 
 bool prototype_snap_sequence(ProducerPrototype* state, uint64_t track, int64_t tick, uint8_t snap, int64_t* snapped) {
+    static_assert(static_cast<int>(music::Pulse::grid) == PRODUCER_METER_GRID &&
+                  static_cast<int>(music::Pulse::beat) == PRODUCER_METER_BEAT &&
+                  static_cast<int>(music::Pulse::measure) == PRODUCER_METER_MEASURE);
     return perform(state, [&](auto& app) {
         if (!snapped) throw std::runtime_error("A snapped Timeline position is required");
         const auto pulse = sequencePulse(snap);
-        const auto meter = dm::trackMeter(document(app).segment(), track);
-        *snapped = pulse ? meter.boundaryAtOrBefore(tick, *pulse) : music::snapTime(tick, sequenceInterval(snap));
+        const auto meter = timelineMeter(document(app).segment(), track);
+        if (pulse) {
+            *snapped = timelineBoundary(meter, tick, static_cast<ProducerMeterPulse>(*pulse), false);
+        } else if (!producer_snap_fixed_grid(tick, sequenceInterval(snap), snapped)) {
+            throw std::runtime_error("Snap time overflow");
+        }
     });
 }
 
@@ -5861,6 +5896,15 @@ bool prototype_configure_synthesizer(ProducerPrototype* state, unsigned voices, 
     });
 }
 
+bool prototype_use_core_midi(ProducerPrototype* state) {
+    return perform(state, [](auto& app) {
+        if (app.audio) throw std::runtime_error("Select the MIDI backend before opening audio");
+        if (!engine::MidiDevices::backendAvailable(engine::MidiBackend::coreMidi))
+            throw std::runtime_error("Core MIDI is unavailable in this build");
+        app.midiBackend = engine::MidiBackend::coreMidi;
+    });
+}
+
 bool prototype_midi_devices(ProducerPrototype* state, bool output, const char** rows, size_t capacity, size_t* count) {
     return perform(state, [&](auto& app) {
         if (!count) throw std::runtime_error("A MIDI device count is required");
@@ -5875,6 +5919,11 @@ bool prototype_midi_devices(ProducerPrototype* state, bool output, const char** 
 
 bool prototype_configure_midi(ProducerPrototype* state, const char* input, const char* output,
                               bool echo, bool allow_missing) {
+    return prototype_configure_midi_io(state, input, output, echo, false, allow_missing);
+}
+
+bool prototype_configure_midi_io(ProducerPrototype* state, const char* input, const char* output,
+                                 bool echo, bool thru, bool allow_missing) {
     return perform(state, [&](auto& app) {
         auto& midi = audioPlayer(app).midi();
         std::string waitingInput, waitingOutput;
@@ -5890,10 +5939,21 @@ bool prototype_configure_midi(ProducerPrototype* state, const char* input, const
         const engine::MidiConfiguration next{
             .inputId = find(input, input ? midi.inputs() : std::vector<engine::MidiDevice>{}, waitingInput),
             .outputId = find(output, output ? midi.outputs() : std::vector<engine::MidiDevice>{}, waitingOutput),
-            .echo = echo};
+            .echo = echo, .thru = thru};
         if (!midi.configure(next, allow_missing)) throw std::runtime_error(midi.status().error);
         app.waitingMidiInput = std::move(waitingInput);
         app.waitingMidiOutput = std::move(waitingOutput);
+    });
+}
+
+bool prototype_midi_io_status(ProducerPrototype* state, PrototypeMidiIoStatus* output) {
+    return perform(state, [&](auto& app) {
+        if (!output) throw std::runtime_error("A MIDI I/O status output is required");
+        *output = {};
+        if (!app.audio) return;
+        const auto status = app.audio->midi().status();
+        *output = {status.received, status.sent, status.ignored, status.inputDrops, status.outputDrops,
+                   status.maximumOutputLateness, status.inputConnected, status.outputConnected};
     });
 }
 
@@ -5985,10 +6045,11 @@ bool prototype_audio_status(ProducerPrototype* state, PrototypeAudioStatus* outp
         dispatchScripts(app);
         const auto status = app.audio->stats();
         const auto position = app.audio->transportPosition();
+        const bool ready = outputReady(app, status);
         *output = {app.audio->position(), status.callbacks, status.frames, status.nonzeroFrames,
                    status.dlsFrames, status.waveFrames, status.monitorDrops,
                    status.renderDeadlineMisses, status.externalCallbackDrops, status.maximumCallbackSeconds, status.sampleRate,
-                   status.lastBlockPeak, status.bufferFrames, outputReady(app, status), app.audio->playing(),
+                   status.lastBlockPeak, status.bufferFrames, ready, ready && app.audio->playing(),
                    position.run, position.loops, position.elapsed, position.offset,
                    position.phase == engine::TransportPhase::ended, status.secondarySampleFrames,
                    app.audio->currentTempo(), app.audio->controlSecondary(), status.waveStreamMisses};
@@ -6099,7 +6160,7 @@ bool prototype_arm_midi_capture(ProducerPrototype* state, const char* path) {
         validateOutputPath(app, path);
         auto& audio = audioPlayer(app);
         const auto status = audio.stats();
-        if (!status.outputReady) throw std::runtime_error("Audio output is unavailable");
+        if (!outputReady(app, status)) throw std::runtime_error("Audio output is unavailable");
         auto capture = std::make_unique<desktop::MidiPerformanceCapture>(path, status.sampleRate, false);
         if (!audio.setMidiPerformanceCapture(capture.get(), status.sampleRate))
             throw std::runtime_error("Cannot arm MIDI capture");
@@ -6321,17 +6382,27 @@ bool prototype_poll_audio_export(ProducerPrototype* state, uint8_t* phase, doubl
     });
 }
 
-PrototypeExternalOutput* prototype_open_external_output(
-    ProducerPrototype* state, double sample_rate, int maximum_frames, const char* device) {
+namespace {
+struct ExternalOutputFormat {
+    double sampleRate;
+    int maximumFrames;
+    const char* device;
+};
+
+PrototypeExternalOutput* createExternalOutput(ProducerPrototype* state,
+                                              std::optional<ExternalOutputFormat> format) {
     std::unique_ptr<PrototypeExternalOutput> output;
     if (!perform(state, [&](auto& app) {
-            if (!device) throw std::runtime_error("An audio output name is required");
             if (app.externalAudio) throw std::runtime_error("Close the current external audio output first");
             if (!app.juce) app.juce.emplace();
-            auto audio = std::make_shared<engine::AudioPlayer>(engine::AudioPlayer::OutputBackend::external);
+            auto audio = std::make_shared<engine::AudioPlayer>(engine::AudioPlayer::OutputBackend::external, app.midiBackend);
             audio->setCallbackProfiling(app.profileCallbacks);
-            if (const auto error = audio->prepareExternalOutput(sample_rate, maximum_frames, device); !error.empty())
-                throw std::runtime_error(error);
+            if (format) {
+                if (!format->device) throw std::runtime_error("An audio output name is required");
+                if (const auto error = audio->prepareExternalOutput(format->sampleRate, format->maximumFrames, format->device);
+                    !error.empty())
+                    throw std::runtime_error(error);
+            }
             output = std::make_unique<PrototypeExternalOutput>(PrototypeExternalOutput{audio});
             if (app.audio) app.audio->stop(true);
             app.audio = std::move(audio);
@@ -6341,9 +6412,35 @@ PrototypeExternalOutput* prototype_open_external_output(
     }
     return output.release();
 }
+}
+
+PrototypeExternalOutput* prototype_open_external_output(
+    ProducerPrototype* state, double sample_rate, int maximum_frames, const char* device) {
+    return createExternalOutput(state, ExternalOutputFormat{sample_rate, maximum_frames, device});
+}
+
+PrototypeExternalOutput* prototype_create_external_output(ProducerPrototype* state) {
+    return createExternalOutput(state, std::nullopt);
+}
+
+void prototype_suspend_external_output(PrototypeExternalOutput* output) {
+    if (output) output->audio->stopExternalOutput();
+}
+
+bool prototype_prepare_external_output(ProducerPrototype* state, PrototypeExternalOutput* output,
+                                       double sample_rate, int maximum_frames, const char* device) {
+    return perform(state, [&](auto& app) {
+        if (!device || !output || !app.externalAudio || app.audio != output->audio)
+            throw std::runtime_error("An open external player and an audio output name are required");
+        if (const auto failure = app.audio->prepareExternalOutput(sample_rate, maximum_frames, device); !failure.empty())
+            throw std::runtime_error(failure);
+    });
+}
 
 void prototype_close_external_output(ProducerPrototype* state) {
     if (state && state->externalAudio) {
+        // The rack borrows the player and closes its native editors during destruction.
+        state->plugins.reset();
         state->audio->stopExternalOutput();
         state->audio.reset();
         state->externalAudio = false;
@@ -6356,9 +6453,15 @@ void prototype_destroy_external_output(PrototypeExternalOutput* output) {
 
 void prototype_render_external_output(
     const PrototypeExternalOutput* output, float* left, float* right, int frames, double playback_lead_seconds) {
+    prototype_render_external_output_at(output, left, right, frames, playback_lead_seconds, 0);
+}
+
+void prototype_render_external_output_at(
+    const PrototypeExternalOutput* output, float* left, float* right, int frames,
+    double playback_lead_seconds, double output_host_seconds) {
     if (!output) return;
     float* channels[]{left, right};
-    output->audio->renderExternalOutput(channels, right ? 2 : 1, frames, playback_lead_seconds);
+    output->audio->renderExternalOutput(channels, right ? 2 : 1, frames, playback_lead_seconds, output_host_seconds);
 }
 
 namespace {
@@ -6516,7 +6619,7 @@ bool prototype_plugin_instruments(ProducerPrototype* state, bool installed, Prot
                 const auto voice = plugins.voices.find(channel);
                 const auto problem = plugins.failures.find(channel);
                 const auto ready = voice != plugins.voices.end();
-                append(channel, assignment.description, ready, ready && voice->second->processor().hasEditor(),
+                append(channel, assignment.description, ready, ready,
                        problem == plugins.failures.end() ? std::string{} : problem->second);
             }
         }
@@ -6545,7 +6648,11 @@ bool prototype_plugin_remove(ProducerPrototype* state, uint32_t channel) {
 }
 
 bool prototype_plugin_edit(ProducerPrototype* state, uint32_t channel) {
-    return perform(state, [&](auto& app) { projectPlugins(app).edit(channel); });
+    return prototype_plugin_edit_with_focus(state, channel, nullptr, nullptr);
+}
+
+bool prototype_plugin_edit_with_focus(ProducerPrototype* state, uint32_t channel, void (*return_focus)(void*), void* context) {
+    return perform(state, [&](auto& app) { projectPlugins(app).edit(channel, return_focus, context); });
 }
 
 bool prototype_plugin_status(ProducerPrototype* state, bool* pending, const char** status) {

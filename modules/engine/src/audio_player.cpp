@@ -47,7 +47,7 @@ public:
     std::shared_ptr<InstrumentRack> instruments;
     std::atomic<bool> routePreviewInstruments{true},instrumentPanic{false},instrumentStop{false};
 
-    explicit Impl(OutputBackend outputBackend) : backend(outputBackend) {
+    Impl(OutputBackend outputBackend, MidiBackend midiBackend) : midiDevices(midiBackend), backend(outputBackend) {
         queuedMusic.reserve(Renderer::primaryQueueCapacity+2);
         renderer.setMidiSink(&midiDevices);
         if (backend == OutputBackend::external) return;
@@ -198,11 +198,12 @@ public:
     }
     void audioDeviceIOCallbackWithContext(const float* const*, int, float* const* output, int channels,
             int count, const juce::AudioIODeviceCallbackContext&) override {
-        renderBlock(output, channels, count, outputLatency.load() / rate.load());
+        renderBlock(output, channels, count,
+                    juce::Time::getMillisecondCounterHiRes() * .001 + outputLatency.load() / rate.load());
     }
-    void renderBlock(float* const* output, int channels, int count, double playbackLeadSeconds) {
+    void renderBlock(float* const* output, int channels, int count, double outputHostSeconds) {
         const auto began=juce::Time::getHighResolutionTicks();
-        const auto input=midiDevices.beginAudioBlock(juce::Time::getMillisecondCounterHiRes()*0.001+playbackLeadSeconds,rate.load(),count,renderer.tick(),renderer.completedLoops());
+        const auto input=midiDevices.beginAudioBlock(outputHostSeconds,rate.load(),count,renderer.tick(),renderer.completedLoops());
         if(midiDevices.takeLivePanic())renderer.panicLive();
         if(midiDevices.takeOutputChase())renderer.chaseMidi();
         auto* left=channels>0?output[0]:nullptr;auto* right=channels>1?output[1]:nullptr;
@@ -277,7 +278,9 @@ public:
     }
 };
 AudioPlayer::AudioPlayer() : AudioPlayer(OutputBackend::juce) {}
-AudioPlayer::AudioPlayer(OutputBackend backend) : impl_(std::make_unique<Impl>(backend)) {}
+AudioPlayer::AudioPlayer(OutputBackend backend) : AudioPlayer(backend, MidiBackend::juce) {}
+AudioPlayer::AudioPlayer(OutputBackend backend, MidiBackend midiBackend)
+    : impl_(std::make_unique<Impl>(backend, midiBackend)) {}
 AudioPlayer::~AudioPlayer() = default;
 void AudioPlayer::setMusic(std::vector<music::Note> n, std::vector<music::Tempo> t, music::Tick length, std::vector<Sample> s,std::vector<music::Curve> c,PlaybackSettings options,bool preserve,std::vector<music::TimedMidi> events,std::vector<WaveClip> clips,std::vector<music::ChannelChange> changes,std::vector<SamplerRoute> routes) {
     SegmentPlayback material;
@@ -410,6 +413,7 @@ std::string AudioPlayer::prepareExternalOutput(double rate, int maximumFrames, c
         return "Invalid external audio format";
 
     const juce::ScopedLock lock(impl_->callbackLock());
+    impl_->outputReady.store(false, std::memory_order_relaxed);
     impl_->prepareOutput(rate, maximumFrames, 0, deviceName, true);
     const auto status = stats();
     return status.outputReady ? std::string{} : status.error;
@@ -417,10 +421,12 @@ std::string AudioPlayer::prepareExternalOutput(double rate, int maximumFrames, c
 void AudioPlayer::stopExternalOutput() noexcept {
     if (impl_->backend != OutputBackend::external) return;
     const juce::ScopedLock lock(impl_->callbackLock());
+    if (!impl_->outputReady.exchange(false, std::memory_order_relaxed)) return;
     impl_->audioDeviceStopped();
+    impl_->lastPeak.store(0, std::memory_order_relaxed);
 }
 void AudioPlayer::renderExternalOutput(float* const* output, int channels, int frames,
-                                       double playbackLeadSeconds) noexcept {
+                                      double playbackLeadSeconds, double outputHostSeconds) noexcept {
     if (!output || channels < 1 || frames < 1) return;
     const juce::CriticalSection::ScopedTryLockType lock(impl_->callbackLock());
     if (lock.isLocked() && impl_->backend == OutputBackend::external
@@ -431,7 +437,10 @@ void AudioPlayer::renderExternalOutput(float* const* output, int channels, int f
         impl_->outputLatency.store(static_cast<int>(latency), std::memory_order_relaxed);
         impl_->blockFrames.store(static_cast<unsigned>(frames), std::memory_order_relaxed);
         try {
-            impl_->renderBlock(output, channels, frames, lead);
+            // On macOS the JUCE clock and Core Audio host time both use mach_absolute_time.
+            const double blockStart = std::isfinite(outputHostSeconds) && outputHostSeconds > 0
+                ? outputHostSeconds : juce::Time::getMillisecondCounterHiRes() * .001 + lead;
+            impl_->renderBlock(output, channels, frames, blockStart);
             return;
         } catch (...) {
             // Report the failed block to the control thread via the drop counter.

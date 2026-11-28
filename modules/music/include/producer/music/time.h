@@ -1,11 +1,12 @@
 #pragma once
 
+#include <producer/music/tempo_clock.h>
 #include <cstdint>
 #include <vector>
 
 namespace producer::music {
 using Tick = std::int64_t;
-inline constexpr Tick clocksPerQuarter = 768;
+inline constexpr Tick clocksPerQuarter = PRODUCER_CLOCKS_PER_QUARTER;
 
 struct Note {
     Tick time = 0;
@@ -20,7 +21,7 @@ struct Note {
     bool milliseconds = false;
 };
 
-struct Tempo { Tick time = 0; double bpm = 120.0; };
+using Tempo = ProducerTempoPoint;
 struct Meter { Tick time = 0; std::uint8_t beats = 4, denominator = 4; std::uint16_t grids = 4; };
 struct MusicalPosition { Tick measure = 1; int beat = 1; Tick tick = 0; };
 struct GridPosition {

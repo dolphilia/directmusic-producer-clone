@@ -1,6 +1,7 @@
 #include <producer/formats/dls_edit.h>
 #include <producer/formats/audio_path.h>
 #include <producer/formats/container.h>
+#include <producer/formats/pcm_wave_output.h>
 #include <producer/formats/wave_edit.h>
 #include <producer/formats/wave_track.h>
 #include <producer/project/session.h>
@@ -13,6 +14,7 @@
 #include <chrono>
 #include <cmath>
 #include <iostream>
+#include <limits>
 #include <random>
 #include <stdexcept>
 #include <thread>
@@ -999,6 +1001,53 @@ void clockLoop(){
     check(faster.length==20000&&faster.loopStart==12000&&faster.loopEnd==20000,
         "Clock Time samples did not scale with Transport speed");
 
+    engine::SegmentPlayback mixed;
+    mixed.length=3072;
+    mixed.tempos={{0,120},{768,60}};
+    mixed.settings.speed=1.25;
+    mixed.settings.clockTime=true;
+    mixed.settings.referenceLength=9000000;
+    mixed.settings.referenceStart=5000000;
+    mixed.settings.referenceLoopStart=2500000;
+    mixed.settings.referenceLoopEnd=7500000;
+    mixed.settings.repeats=1;
+    mixed.notes={{768,192,0,60,100},{500,125,1,67,100}};
+    mixed.notes.back().milliseconds=true;
+    const auto scaled=mixed.compile(48000);
+    check(scaled.length==34560 && scaled.authoredStartFrame==19200 &&
+        scaled.loopStart==9600 && scaled.loopEnd==28800,"Scaled Clock Time boundaries changed");
+    check(scaled.events.size()==4 && scaled.events[0].frame==19200 && scaled.events[1].frame==19200 &&
+        scaled.events[0].on && scaled.events[1].on && scaled.events[0].id==0 && scaled.events[1].id==1 &&
+        scaled.events[2].frame==24000 && !scaled.events[2].on && scaled.events[2].id==1 &&
+        scaled.events[3].frame==28800 && !scaled.events[3].on && scaled.events[3].id==0,
+        "Music Time and millisecond notes did not keep their onset and end across the tempo change");
+
+    mixed.notes.push_back({480,288,0,59,88});
+    mixed.midi={{768,{0,0xb0,11,85}}, {500,{0,0xb0,11,80},1,1,true}, {768,{0,0xb0,7,100},0}};
+    struct BoundaryMidi final:engine::MidiSink {
+        std::array<std::array<music::MidiMessage,6>,2> messages{};
+        std::array<std::size_t,2> counts{};
+        void send(music::MidiMessage message,int offset) noexcept override {
+            if(offset!=19200&&offset!=38400)return;
+            const auto pass=offset==19200?0u:1u;
+            if(counts[pass]<messages[pass].size())messages[pass][counts[pass]]=message;
+            ++counts[pass];
+        }
+        void reset(int) noexcept override {}
+        void input(const engine::LiveMidi&,music::Tick,std::uint64_t,bool,int) noexcept override {}
+        void boundary(engine::MidiBoundary,music::Tick,music::Tick,std::uint64_t,int) noexcept override {}
+    } capture;
+    renderer.setMidiSink(&capture);
+    renderer.setPlan(mixed.compile(48000));
+    renderer.start(0);
+    render(renderer,53761);
+    const std::array<music::MidiMessage,6> expected{{{0,0xb0,7,100},{0,0xb0,11,85},{0,0xb0,11,80},
+        {0,0x80,59,0},{0,0x90,60,100},{1,0x90,67,100}}};
+    check(capture.counts==std::array<std::size_t,2>{expected.size(),expected.size()}&&
+        capture.messages[0]==expected&&capture.messages[1]==expected,
+        "Same-frame controls, Note Off and Note On did not keep their order across the loop");
+    renderer.setMidiSink(nullptr);
+
     ExportFolder folder;
     const auto destination=folder.path/"Clock.wav";
     check(desktop::exportAudio({restored.snapshot(),{wave->snapshot()},0,48384,8000,destination}),"Clock Time range export failed");
@@ -1119,6 +1168,26 @@ void captureWave(){
     });};
 
     ExportFolder folder;
+    {
+        const auto boundary = folder.path/"PCM limits.wav";
+        const auto infinity = std::numeric_limits<float>::infinity();
+        const std::array<float,7> left{-2,2,1.0f/65536,-1.0f/65536,
+            std::numeric_limits<float>::quiet_NaN(),infinity,-infinity};
+        const std::array<float,7> right{1,-1,-1.0f/65536,1.0f/65536,0.25f,-0.25f,-0.0f};
+        formats::PcmWaveOutput writer(boundary,44100);
+        writer.append(left,right);
+        writer.seal();
+        writer.publish();
+        const auto wave = formats::Chunk::parse(formats::readFile(boundary));
+        const auto* format = wave.find("fmt ");
+        const auto* data = wave.find("data");
+        check(format && formats::read32(format->data,4)==44100 && formats::read32(format->data,8)==176400,
+            "Stereo PCM header lost the sample or byte rate");
+        check(data && data->data==formats::Bytes({
+            0,0x80,0xff,0x7f, 0xff,0x7f,0,0x80, 1,0,0xff,0xff, 0xff,0xff,1,0,
+            0,0,0,0x20, 0,0,0,0xe0, 0,0,0,0}),
+            "Stereo PCM clipping, rounding, or non-finite samples changed");
+    }
     const auto destination=folder.path/"Performance.wav";
     const formats::Bytes original{1,2,3,4};
     const std::array<float,4> left{0,0.25f,0.5f,0};

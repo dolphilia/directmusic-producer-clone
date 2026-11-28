@@ -1,10 +1,12 @@
 #pragma once
 
 #include <producer/formats/directmusic.h>
+#include <producer/project/document_history.h>
 #include <functional>
 #include <memory>
 #include <set>
 #include <span>
+#include <string_view>
 
 namespace producer::formats::directmusic { struct WavePartVisibility; }
 namespace producer::project {
@@ -62,8 +64,8 @@ public:
     bool revertToSaved();
     bool renameSegment(const std::string&);
     bool dirty() const noexcept { return dirty_; }
-    bool canUndo() const noexcept { return !undo_.empty(); }
-    bool canRedo() const noexcept { return !redo_.empty(); }
+    bool canUndo() const noexcept;
+    bool canRedo() const noexcept;
     const formats::Chunk& root() const noexcept { return *root_; }
     DocumentSnapshot snapshot() const { return {root_, path_, false, projectFileId_,duplicateSegmentGuid_,suspendedSegmentLinks_}; }
     formats::Bytes bytes() const { return current_; }
@@ -74,19 +76,27 @@ public:
     const formats::directmusic::SegmentView& segment() const;
     std::uint64_t revision() const noexcept {return revision_;}
     std::uint64_t playbackRevision() const noexcept {return playbackRevision_;}
-    const std::string& undoLabel() const;
-    const std::string& redoLabel() const;
+    // Borrowed until the document's history is changed.
+    std::string_view undoLabel() const noexcept;
+    std::string_view redoLabel() const noexcept;
     std::uint64_t saveSerial() const noexcept { return saveSerial_; }
     using ReferenceFileTransform=std::function<std::string(const formats::Chunk&,const std::string&)>;
     static bool rewriteReferenceFiles(formats::Chunk&,const ReferenceFileTransform&);
 private:
     friend class Session;
-    struct Entry { std::string label; formats::Bytes bytes; std::size_t waveCloneFrames; bool affectsPlayback; };
+    struct History {
+        ProducerDocumentHistory storage{};
+        History() = default;
+        History(const History&);
+        History(History&&) noexcept;
+        History& operator=(History) noexcept;
+        ~History();
+        bool rewrite(const std::function<std::optional<formats::Bytes>(formats::ByteView)>&);
+    };
     std::shared_ptr<const formats::Chunk> root_;
     formats::Bytes current_, saved_;
     std::optional<formats::Bytes> savedAsCopy_;
     bool dirty_ = false;
-    bool resetHistoryOnSave_ = false;
     std::uint64_t saveSerial_ = 0;
     std::uint64_t revision_ = 0, playbackRevision_ = 0;
     std::size_t waveCloneFrames_ = 0;
@@ -95,16 +105,16 @@ private:
     std::optional<formats::Guid> projectFileId_;
     std::optional<formats::Guid> duplicateSegmentGuid_;
     std::set<formats::Guid> suspendedSegmentLinks_;
-    std::vector<Entry> undo_, redo_;
+    History history_;
     static void validate(const formats::Chunk&);
     static bool rewriteReferenceFiles(formats::Bytes&,const ReferenceFileTransform&);
     bool rewriteReferenceFiles(const ReferenceFileTransform&);
     bool applyEdit(const std::string&,const std::function<void(formats::Chunk&)>&,HistoryOnSave,bool affectsPlayback,
         std::optional<std::uint64_t> previousRevision = {});
     void adopt(std::shared_ptr<const formats::Chunk>,formats::Bytes,bool affectsPlayback=true) noexcept;
+    void updateDirty() noexcept;
     bool restoreHistory(bool redo);
     void recordSave(std::filesystem::path,formats::Bytes) noexcept;
     std::optional<Document> normalizedForSave() const;
-    void trimHistory();
 };
 }

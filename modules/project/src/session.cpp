@@ -249,15 +249,16 @@ void Session::renameProject(std::string name) {
     project_.path_=std::move(destination);
 }
 void Session::editProjectFileRecords(Document& project,const std::function<void(formats::Chunk&)>& edit) {
-    const auto update=[&](formats::Bytes& bytes){
-        if(bytes.empty())return;
+    const auto rewrite=[&](formats::ByteView bytes)->std::optional<formats::Bytes>{
+        if(bytes.empty())return {};
         auto root=formats::Chunk::parse(bytes);
         edit(root);
-        bytes=root.encode();
+        return root.encode();
     };
+    const auto update=[&](formats::Bytes& bytes){if(auto next=rewrite(bytes))bytes=std::move(*next);};
     update(project.saved_);
     if(project.savedAsCopy_)update(*project.savedAsCopy_);
-    for(auto* history:{&project.undo_,&project.redo_})for(auto& revision:*history)update(revision.bytes);
+    project.history_.rewrite(rewrite);
     auto root=project.root();
     edit(root);
     auto bytes=root.encode();
@@ -383,7 +384,7 @@ void Session::moveProjectPath(const std::filesystem::path& source,const std::fil
         }
         if(changed||savedChanged||path!=destination){
             edited.path_=destination;
-            edited.dirty_=edited.current_!=edited.saved_&&(!edited.savedAsCopy_||edited.current_!=*edited.savedAsCopy_);
+            edited.updateDirty();
             ++edited.playbackRevision_;
             documents.emplace_back(&document,std::move(edited));
         }
@@ -928,11 +929,11 @@ std::optional<Document> Session::distinctSegmentIdentity(const ProjectEntry& ent
     auto next=document;
     auto root=next.root();
     dm::setSegmentGuid(root,fresh);
-    for(auto* history:{&next.undo_,&next.redo_})for(auto& edit:*history){
-        auto checkpoint=formats::Chunk::parse(edit.bytes);
+    next.history_.rewrite([&](formats::ByteView bytes){
+        auto checkpoint=formats::Chunk::parse(bytes);
         dm::setSegmentGuid(checkpoint,fresh);
-        edit.bytes=checkpoint.encode();
-    }
+        return checkpoint.encode();
+    });
     auto bytes=root.encode();
     next.adopt(std::make_shared<const formats::Chunk>(std::move(root)),std::move(bytes));
     next.duplicateSegmentGuid_=id;
@@ -1367,8 +1368,8 @@ void Session::discardDocumentChanges(Document& document) {
     auto root=std::make_shared<const formats::Chunk>(formats::Chunk::parse(saved));
     Document::validate(*root);
     next.adopt(std::move(root),saved);
-    next.undo_.clear();next.redo_.clear();next.waveCloneFrames_=0;
-    next.resetHistoryOnSave_=false;
+    producer_document_history_clear(&next.history_.storage);
+    next.waveCloneFrames_=0;
     if(next.duplicateSegmentGuid_&&identity(next)==next.duplicateSegmentGuid_){
         next.duplicateSegmentGuid_.reset();
         entry->segmentOpened=false;

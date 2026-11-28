@@ -50,14 +50,22 @@ public:
 
 class PrototypePluginProject::Editor : public juce::DocumentWindow {
 public:
-    Editor(juce::AudioProcessorEditor* content, const juce::String& title)
-        : DocumentWindow(title, juce::Colour(0xffc0c0c0), DocumentWindow::closeButton) {
+    Editor(juce::AudioProcessorEditor* content, const juce::String& title,
+           void (*returnFocus)(void*), void* focusContext)
+        : DocumentWindow(title, juce::Colour(0xffc0c0c0), DocumentWindow::closeButton),
+          focus(returnFocus), context(focusContext) {
         setUsingNativeTitleBar(true);
         setContentOwned(content, true);
         centreWithSize(getWidth(), getHeight());
         setVisible(true);
     }
-    void closeButtonPressed() override { setVisible(false); }
+    void closeButtonPressed() override {
+        setVisible(false);
+        if (focus) focus(context);
+    }
+private:
+    void (*focus)(void*);
+    void* context;
 };
 
 PrototypePluginProject::PrototypePluginProject(producer::engine::AudioPlayer& player, bool sync)
@@ -190,7 +198,7 @@ void PrototypePluginProject::remove(producer::project::Session& session, std::ui
     apply(session, std::move(next), std::move(nextVoices), channel);
 }
 
-void PrototypePluginProject::edit(std::uint32_t channel) {
+void PrototypePluginProject::edit(std::uint32_t channel, void (*returnFocus)(void*), void* context) {
     requireReady();
     if (auto found = editors.find(channel); found != editors.end() && found->second->isVisible()) {
         found->second->toFront(true);
@@ -201,8 +209,8 @@ void PrototypePluginProject::edit(std::uint32_t channel) {
     if (voice == voices.end()) throw std::runtime_error("The instrument is unavailable");
     auto& processor = voice->second->processor();
     auto* content = processor.hasEditor() ? processor.createEditorAndMakeActive() : nullptr;
-    if (!content) throw std::runtime_error("This instrument does not provide an editor");
-    editors[channel] = std::make_unique<Editor>(content, assignments.at(channel).description.name);
+    if (!content) content = new juce::GenericAudioProcessorEditor(processor);
+    editors[channel] = std::make_unique<Editor>(content, assignments.at(channel).description.name, returnFocus, context);
 }
 
 std::shared_ptr<PrototypePluginProject::Load> PrototypePluginProject::prepareOffline(double rate, bool sync) {

@@ -540,6 +540,15 @@ void nativeStyleSeedPlayback(){
 }
 
 void externalStyleVariationFunctions(){
+    music::Harmony classification;
+    classification.subChords.front().levels=8;
+    check(music::variationChordFlags({0,0},classification,3)==0x01200001u&&
+        music::variationChordFlags({},classification,0)==0,"Chord classification lost the default scale or level selection");
+    classification.subChords.front().root=1;
+    classification.subChords.front().chord=0x89000;
+    check(music::variationChordFlags({0,music::majorScale<<12},classification,3)==0x01800080u,
+        "Chord classification lost the chromatic position or upper-octave minor third");
+
     constexpr dm::StyleSettings timing{{1,4,4},120};
     auto style=dm::newStyle("Chord Functions");
     dm::changeStyleTiming(style,timing);

@@ -1,80 +1,135 @@
 #include <producer/formats/smf.h>
-#include <algorithm>
-#include <limits>
+#include <producer/formats/smf_container.h>
+#include <producer/formats/smf_track.h>
 #include <stdexcept>
 
 namespace producer::formats::smf {
 namespace {
-constexpr std::size_t maxEvents=2000000,maxTracks=1024;
+constexpr std::size_t maxEvents=2000000;
 [[noreturn]] void fail(const char* reason){throw std::runtime_error(std::string("MIDI file: ")+reason);}
-struct Reader {
-    ByteView bytes;std::size_t at=0;
-    std::size_t left() const{return bytes.size()-at;}
-    std::uint8_t byte(){if(!left())fail("truncated event or chunk");return bytes[at++];}
-    std::uint32_t be(unsigned n){std::uint32_t value=0;while(n--)value=(value<<8)|byte();return value;}
-    ByteView take(std::size_t n){if(n>left())fail("length exceeds chunk boundary");auto value=bytes.subspan(at,n);at+=n;return value;}
-    std::string id(){const auto value=take(4);return {value.begin(),value.end()};}
-    std::uint32_t vlq(){std::uint32_t value=0;for(unsigned i=0;i<4;++i){const auto b=byte();value=(value<<7)|(b&127);if(!(b&128))return value;}fail("delta or length VLQ exceeds four bytes");}
-};
-void be(Bytes& b,std::uint32_t value,unsigned n){while(n--)b.push_back(static_cast<std::uint8_t>(value>>(n*8)));}
-void vlq(Bytes& b,std::uint64_t value){if(value>0x0fffffff)fail("event gap or payload exceeds four-byte VLQ");std::uint8_t bytes[4];unsigned count=0;bytes[count++]=static_cast<std::uint8_t>(value&127);while((value>>=7))bytes[count++]=static_cast<std::uint8_t>((value&127)|128);while(count)b.push_back(bytes[--count]);}
+void writeEventHeader(Bytes& track,std::uint64_t delta,std::uint8_t status,std::uint8_t meta,std::size_t payloadSize) {
+    std::uint8_t bytes[PRODUCER_SMF_EVENT_HEADER_MAX_BYTES];
+    const auto count=producer_smf_write_event_header(delta,status,meta,payloadSize,bytes);
+    if (!count) fail("event gap or payload exceeds four-byte VLQ");
+    track.insert(track.end(),bytes,bytes+count);
+}
 void append(Bytes& b,ByteView value){if(b.size()>maxRiffBytes||value.size()>maxRiffBytes-b.size())fail("file exceeds 64 MiB capacity");b.insert(b.end(),value.begin(),value.end());}
-void chunk(Bytes& b,const std::string& id,ByteView data){if(id.size()!=4||data.size()>UINT32_MAX)fail("invalid chunk");if(b.size()>maxRiffBytes-8)fail("file exceeds 64 MiB capacity");b.insert(b.end(),id.begin(),id.end());be(b,static_cast<std::uint32_t>(data.size()),4);append(b,data);}
-void validateHeader(const File& f){
-    if(f.format>2||f.tracks.empty()||f.tracks.size()>maxTracks||(f.format==0&&f.tracks.size()!=1))fail("invalid format or track count");
-    if(f.division&0x8000){const auto fps=256-(f.division>>8);if((fps!=24&&fps!=25&&fps!=29&&fps!=30)||!(f.division&255))fail("invalid SMPTE division");}
-    else if(!f.division)fail("zero PPQ division");
+void chunk(Bytes& b,const std::string& id,ByteView data){
+    if(id.size()!=4||data.size()>UINT32_MAX)fail("invalid chunk");
+    std::uint8_t header[PRODUCER_SMF_CHUNK_HEADER_BYTES];
+    if(b.size()>maxRiffBytes-sizeof(header))fail("file exceeds 64 MiB capacity");
+    producer_smf_write_chunk_header(id.data(),static_cast<std::uint32_t>(data.size()),header);
+    b.insert(b.end(),header,header+sizeof(header));
+    append(b,data);
+}
+void checkContainer(ProducerSmfContainerStatus status){
+    switch(status){
+        case PRODUCER_SMF_CONTAINER_OK: return;
+        case PRODUCER_SMF_CONTAINER_OUT_OF_BOUNDS: fail("length exceeds chunk boundary");
+        case PRODUCER_SMF_CONTAINER_TRUNCATED_LENGTH: fail("truncated event or chunk");
+        case PRODUCER_SMF_CONTAINER_MISSING_HEADER: fail("missing MThd");
+        case PRODUCER_SMF_CONTAINER_SHORT_HEADER: fail("short MThd");
+        case PRODUCER_SMF_CONTAINER_FORMAT_TRACKS: fail("invalid format or track count");
+        case PRODUCER_SMF_CONTAINER_SMPTE: fail("invalid SMPTE division");
+        case PRODUCER_SMF_CONTAINER_ZERO_PPQ: fail("zero PPQ division");
+    }
 }
 void validateEvent(const Event& e){
-    if(e.time<0)fail("negative event time");
-    if(e.status>=0x80&&e.status<=0xef){const auto length=(e.status>>4)==0xc||(e.status>>4)==0xd?1u:2u;if(e.data.size()!=length)fail("invalid channel message length");for(auto b:e.data)if(b>127)fail("channel data must be seven-bit");}
-    else if(e.status==0xff){if(e.meta==0x2f)fail("use Track::end for End of Track");}
-    else if(e.status!=0xf0&&e.status!=0xf7)fail("system status is not valid in SMF");
+    switch(producer_smf_validate_event(e.time,e.status,e.meta,e.data.data(),e.data.size())){
+        case PRODUCER_SMF_WRITE_OK: return;
+        case PRODUCER_SMF_WRITE_NEGATIVE_TICK: fail("negative event time");
+        case PRODUCER_SMF_WRITE_CHANNEL_LENGTH: fail("invalid channel message length");
+        case PRODUCER_SMF_WRITE_CHANNEL_DATA: fail("channel data must be seven-bit");
+        case PRODUCER_SMF_WRITE_END_EVENT: fail("use Track::end for End of Track");
+        case PRODUCER_SMF_WRITE_SYSTEM_STATUS: fail("system status is not valid in SMF");
+    }
+}
+[[noreturn]] void failTrack(ProducerSmfTrackStatus status) {
+    switch(status) {
+        case PRODUCER_SMF_TRACK_END_MISSING: fail("End of Track missing");
+        case PRODUCER_SMF_TRACK_TRUNCATED: fail("truncated event or chunk");
+        case PRODUCER_SMF_TRACK_VLQ_TOO_LONG: fail("delta or length VLQ exceeds four bytes");
+        case PRODUCER_SMF_TRACK_CLOCK_OVERFLOW: fail("event clock overflow");
+        case PRODUCER_SMF_TRACK_NO_RUNNING_STATUS: fail("running status without channel status");
+        case PRODUCER_SMF_TRACK_CHANNEL_DATA: fail("channel data must be seven-bit");
+        case PRODUCER_SMF_TRACK_SYSTEM_STATUS: fail("unexpected system status");
+        case PRODUCER_SMF_TRACK_LENGTH_OUT_OF_BOUNDS: fail("length exceeds chunk boundary");
+        case PRODUCER_SMF_TRACK_INVALID_END: fail("invalid End of Track or trailing track bytes");
+        default: fail("invalid track result");
+    }
+}
+Track readTrack(ByteView data,std::size_t& events) {
+    ProducerSmfTrackCursor cursor{};
+    Track track;
+    for(;;){
+        ProducerSmfTrackEvent parsed;
+        const auto status=producer_smf_read_track_event(data.data(),data.size(),&cursor,&parsed);
+        if(status==PRODUCER_SMF_TRACK_END){
+            track.end=parsed.tick;
+            return track;
+        }
+        if(status!=PRODUCER_SMF_TRACK_EVENT)failTrack(status);
+        if(++events>maxEvents)fail("event capacity exceeded");
+        const auto payload=data.subspan(parsed.payload_offset,parsed.payload_size);
+        track.events.push_back({parsed.tick,parsed.status,parsed.meta,Bytes(payload.begin(),payload.end())});
+    }
 }
 }
 std::int64_t rescale(std::int64_t tick,unsigned from,unsigned to){
-    if(tick<0||!from||!to||from>32767||to>32767)fail("invalid tick conversion");
-    const auto whole=tick/from,remainder=tick%from;
-    if(whole>INT64_MAX/to)fail("tick conversion overflow");
-    const auto fraction=(remainder*to+from/2)/from;
-    if(whole*to>INT64_MAX-fraction)fail("tick conversion overflow");return whole*to+fraction;
+    std::int64_t converted;
+    const auto status=producer_smf_rescale_ppq(tick,from,to,&converted);
+    if(status==PRODUCER_SMF_PPQ_INVALID)fail("invalid tick conversion");
+    if(status==PRODUCER_SMF_PPQ_OVERFLOW)fail("tick conversion overflow");
+    return converted;
 }
 File decode(ByteView bytes){
-    if(bytes.size()>maxRiffBytes)fail("file exceeds 64 MiB capacity");Reader file{bytes};if(file.id()!="MThd")fail("missing MThd");
-    const auto size=file.be(4);if(size<6)fail("short MThd");Reader header{file.take(size)};File result;result.format=static_cast<std::uint16_t>(header.be(2));const auto count=header.be(2);result.division=static_cast<std::uint16_t>(header.be(2));
-    const auto extension=header.take(header.left());result.headerExtension.assign(extension.begin(),extension.end());result.tracks.resize(count);validateHeader(result);result.tracks.clear();
+    if(bytes.size()>maxRiffBytes)fail("file exceeds 64 MiB capacity");
+    ProducerSmfFileHeader header;
+    checkContainer(producer_smf_read_file_header(bytes.data(),bytes.size(),&header));
+    File result;
+    result.format=header.format;
+    result.division=header.division;
+    const auto extension=bytes.subspan(header.extension_offset,header.extension_size);
+    result.headerExtension.assign(extension.begin(),extension.end());
+    result.tracks.reserve(header.tracks);
+    auto at=header.extension_offset+header.extension_size;
     std::size_t events=0,chunks=0;
-    while(file.left()){
-        if(++chunks>100000)fail("chunk capacity exceeded");const auto id=file.id();const auto length=file.be(4);const auto data=file.take(length);
+    while(at<bytes.size()){
+        if(++chunks>100000)fail("chunk capacity exceeded");
+        ProducerSmfChunkView view;
+        checkContainer(producer_smf_read_chunk(bytes.data(),bytes.size(),at,&view));
+        const std::string id(view.id,sizeof(view.id));
+        const auto data=bytes.subspan(view.payload_offset,view.payload_size);
+        at=view.payload_offset+view.payload_size;
         if(id=="MThd")fail("duplicate MThd");
         if(id!="MTrk"){result.extraChunks.push_back({id,Bytes(data.begin(),data.end()),result.tracks.size()});continue;}
-        if(result.tracks.size()>=count)fail("undeclared MTrk");Reader track{data};Track value;unsigned running=0;std::int64_t tick=0;bool ended=false;
-        while(track.left()){
-            const auto delta=track.vlq();if(tick>INT64_MAX-delta)fail("event clock overflow");tick+=delta;
-            auto status=track.byte();Bytes payload;
-            if(status<0x80){if(!running)fail("running status without channel status");payload.push_back(status);status=static_cast<std::uint8_t>(running);}
-            Event event;event.time=tick;event.status=status;
-            if(status<0xf0){if(status<0x80)fail("invalid status");running=status;const unsigned countBytes=(status>>4)==0xc||(status>>4)==0xd?1:2;while(payload.size()<countBytes)payload.push_back(track.byte());event.data=std::move(payload);}
-            else {running=0;if(status==0xff)event.meta=track.byte();else if(status!=0xf0&&status!=0xf7)fail("unexpected system status");
-                const auto n=track.vlq();const auto raw=track.take(n);event.data.assign(raw.begin(),raw.end());
-                if(status==0xff&&event.meta==0x2f){if(n||track.left())fail("invalid End of Track or trailing track bytes");value.end=tick;ended=true;break;}
-            }
-            validateEvent(event);if(++events>maxEvents)fail("event capacity exceeded");value.events.push_back(std::move(event));
-        }
-        if(!ended)fail("End of Track missing");result.tracks.push_back(std::move(value));
+        if(result.tracks.size()>=header.tracks)fail("undeclared MTrk");
+        result.tracks.push_back(readTrack(data,events));
     }
-    if(result.tracks.size()!=count)fail("declared track missing");return result;
+    if(result.tracks.size()!=header.tracks)fail("declared track missing");return result;
 }
 Bytes encode(const File& f){
-    validateHeader(f);Bytes result,header;be(header,f.format,2);be(header,static_cast<std::uint32_t>(f.tracks.size()),2);be(header,f.division,2);append(header,f.headerExtension);chunk(result,"MThd",header);std::size_t events=0;
+    checkContainer(producer_smf_validate_file_fields(f.format,f.tracks.size(),f.division));
+    Bytes result,header(PRODUCER_SMF_FILE_FIELDS_BYTES);
+    producer_smf_write_file_fields(f.format,static_cast<std::uint16_t>(f.tracks.size()),f.division,header.data());
+    append(header,f.headerExtension);
+    chunk(result,"MThd",header);
+    std::size_t events=0;
     for(const auto& extra:f.extraChunks)if(extra.beforeTrack>f.tracks.size()||extra.id=="MTrk"||extra.id=="MThd")fail("invalid extra chunk placement");
     for(std::size_t index=0;index<=f.tracks.size();++index){
         for(const auto& extra:f.extraChunks)if(extra.beforeTrack==index)chunk(result,extra.id,extra.data);if(index==f.tracks.size())break;
         Bytes track;std::int64_t at=0;
-        for(const auto& event:f.tracks[index].events){validateEvent(event);if(event.time<at)fail("events are not sorted");if(++events>maxEvents)fail("event capacity exceeded");vlq(track,static_cast<std::uint64_t>(event.time-at));at=event.time;track.push_back(event.status);
-            if(event.status==0xff){track.push_back(event.meta);vlq(track,event.data.size());}else if(event.status==0xf0||event.status==0xf7)vlq(track,event.data.size());append(track,event.data);
+        for(const auto& event:f.tracks[index].events){
+            validateEvent(event);
+            if(event.time<at)fail("events are not sorted");
+            if(++events>maxEvents)fail("event capacity exceeded");
+            writeEventHeader(track,static_cast<std::uint64_t>(event.time-at),event.status,event.meta,event.data.size());
+            at=event.time;
+            append(track,event.data);
         }
-        if(f.tracks[index].end<at)fail("End of Track precedes events");vlq(track,static_cast<std::uint64_t>(f.tracks[index].end-at));track.insert(track.end(),{0xff,0x2f,0});chunk(result,"MTrk",track);
+        if(f.tracks[index].end<at)fail("End of Track precedes events");
+        writeEventHeader(track,static_cast<std::uint64_t>(f.tracks[index].end-at),0xff,0x2f,0);
+        chunk(result,"MTrk",track);
     }
     return result;
 }

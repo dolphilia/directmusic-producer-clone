@@ -1,4 +1,7 @@
 #include <producer/engine/renderer.h>
+#include <producer/engine/playback_event_order.h>
+#include <producer/engine/playback_loop.h>
+#include <producer/music/automation_curve.h>
 
 #include <algorithm>
 #include <bit>
@@ -39,10 +42,10 @@ constexpr std::uint32_t skipStyleRandom(std::uint32_t state,unsigned draws) noex
 bool noteOn(music::MidiMessage m) noexcept {return m.status==0x90&&m.data2!=0;}
 bool noteOff(music::MidiMessage m) noexcept {return m.status==0x80||(m.status==0x90&&m.data2==0);}
 std::int64_t referenceSample(std::uint64_t time,double rate,double speed){
-    const auto frame=static_cast<long double>(time)*rate/(10000000.0L*speed);
-    if(time>std::uint64_t(INT64_MAX)||frame>static_cast<long double>(INT64_MAX)/2)
+    std::int64_t frame;
+    if(!producer_playback_reference_frame(time,rate,speed,&frame))
         throw std::runtime_error("Clock Time exceeds the playback range");
-    return static_cast<std::int64_t>(std::llround(frame));
+    return frame;
 }
 double playbackSpeed(const PlaybackSettings& settings){
     constexpr auto defaultTempo=music::Tempo{}.bpm;
@@ -459,24 +462,18 @@ std::uint32_t channelId(const RenderPlan& plan,const detail::SynthState& state,s
 }
 template<class Send>
 void eventMidi(const Event& event,std::uint32_t channel,Send send) noexcept {
-    const auto emit=[&](unsigned status,unsigned a,unsigned b=0){
-        send({channel,static_cast<std::uint8_t>(status),static_cast<std::uint8_t>(a),static_cast<std::uint8_t>(b)});
-    };
     if(event.midi){send(*event.midi);return;}
     if(!event.control){
-        emit(event.on?0x90:0x80,event.note.pitch,event.on?event.note.velocity:event.note.releaseVelocity);
+        send({channel,static_cast<std::uint8_t>(event.on?0x90:0x80),
+            event.note.pitch,event.on?event.note.velocity:event.note.releaseVelocity});
         return;
     }
     const auto c=event.control->controller;
-    const auto v=event.control->value;
-    if(c.type==3){const auto value=v+8192;emit(0xe0,unsigned(value&127),unsigned(value>>7));}
-    else if(c.type==4)emit(0xb0,c.data,unsigned(v));
-    else if(c.type==5)emit(0xd0,unsigned(v));
-    else if(c.type==6)emit(0xa0,c.data,unsigned(v));
-    else if(c.type==7||c.type==8){
-        emit(0xb0,c.type==7?101:99,c.parameter>>8);
-        emit(0xb0,c.type==7?100:98,c.parameter&127);
-        emit(0xb0,6,unsigned(v>>7));emit(0xb0,38,unsigned(v&127));
+    ProducerControllerMessage messages[PRODUCER_CONTROLLER_MAX_MESSAGES];
+    const auto count=producer_controller_messages({c.type,c.data,c.parameter},event.control->value,messages);
+    for(std::uint8_t i=0;i<count;++i){
+        const auto m=messages[i];
+        send({channel,m.status,m.data1,m.data2});
     }
 }
 template<class Send>
@@ -764,6 +761,62 @@ bool waveNeedsChase(const WaveClip& wave) noexcept {
 bool includesLoopVariation(const RenderPlan& plan,LoopVariationMember member,std::uint64_t loop) noexcept {
     return !member.mask||(member.mask&plan.patternLoopVariations[member.group].at(loop));
 }
+void sortPlaybackEvents(std::vector<Event>& events) {
+    if(events.size()<2)return;
+    std::vector<ProducerPlaybackEventKey> keys;
+    keys.reserve(events.size());
+    for(std::size_t i=0;i<events.size();++i){
+        const auto& event=events[i];
+        keys.push_back({event.frame,event.id,i,event.priority,
+            bool(event.control)||bool(event.midi)||bool(event.transpose),event.on});
+    }
+    producer_playback_sort_events(keys.data(),keys.size());
+
+    // Apply the permutation in place; each move fills the preceding hole.
+    for(std::size_t i=0;i<events.size();++i){
+        if(keys[i].original_index==i)continue;
+        auto first=std::move(events[i]);
+        auto hole=i;
+        while(keys[hole].original_index!=i){
+            const auto source=keys[hole].original_index;
+            events[hole]=std::move(events[source]);
+            keys[hole].original_index=hole;
+            hole=source;
+        }
+        events[hole]=std::move(first);
+        keys[hole].original_index=hole;
+    }
+}
+template<class Record>
+struct PlaybackLane {
+    std::span<const Record> records;
+    std::span<const std::size_t> indices;
+};
+template<class Record>
+std::int64_t frameOnLane(const void* context,std::size_t position) noexcept {
+    const auto& lane=*static_cast<const PlaybackLane<Record>*>(context);
+    return lane.records[lane.indices.empty()?position:lane.indices[position]].frame;
+}
+template<class Record>
+std::size_t firstPlaybackRecord(const std::vector<Record>& records,std::int64_t frame,
+        std::span<const std::size_t> indices={}) noexcept {
+    const PlaybackLane<Record> lane{records,indices};
+    return producer_playback_lower_bound(indices.empty()?records.size():indices.size(),frame,frameOnLane<Record>,&lane);
+}
+template<class Record>
+const Record* nextPlaybackRecord(const std::vector<Record>& records,
+        std::span<const std::size_t> score,std::int64_t scoreFrame,std::size_t& scoreCursor,
+        std::span<const std::size_t> wall,std::int64_t wallFrame,std::size_t& wallCursor) noexcept {
+    if(wall.empty())return scoreCursor<records.size()&&records[scoreCursor].frame<=scoreFrame?&records[scoreCursor++]:nullptr;
+    const auto head=[&](std::span<const std::size_t> indices,std::size_t position)->ProducerPlaybackEventHead {
+        if(position>=indices.size())return {SIZE_MAX,0};
+        const auto index=indices[position];
+        return {index,records[index].frame};
+    };
+    const auto index=producer_playback_take_event(head(score,scoreCursor),scoreFrame,&scoreCursor,
+        head(wall,wallCursor),wallFrame,&wallCursor);
+    return index==SIZE_MAX?nullptr:&records[index];
+}
 const detail::Checkpoint& checkpointAt(const RenderPlan& plan,std::int64_t frame,std::uint64_t patternLoop) noexcept {
     // The prefix has the launch configuration on every pass. If a new plan
     // crossed a fold while compiling, replay from that common state.
@@ -816,46 +869,18 @@ void chasePlayback(const RenderPlan& plan,std::int64_t frame,detail::SynthState&
     clock.tempo=static_cast<std::size_t>(tempo-plan.tempoPoints.begin()-1);
     if(!plan.wallEvents.empty()){
         const auto after=[&](const auto& indices){return static_cast<std::size_t>(std::lower_bound(indices.begin(),indices.end(),event)-indices.begin());};
-        clock.wallEvent=static_cast<std::size_t>(std::lower_bound(plan.wallEvents.begin(),plan.wallEvents.end(),clock.wallFrame,
-            [&](auto index,auto at){return plan.events[index].frame<at;})-plan.wallEvents.begin());
+        clock.wallEvent=firstPlaybackRecord(plan.events,clock.wallFrame,plan.wallEvents);
         event=after(plan.scoreEvents);
     }
     if(!plan.wallTriggers.empty())
-        clock.wallTrigger=static_cast<std::size_t>(std::lower_bound(plan.wallTriggers.begin(),plan.wallTriggers.end(),clock.wallFrame,
-            [&](auto index,auto at){return plan.triggers[index].frame<at;})-plan.wallTriggers.begin());
+        clock.wallTrigger=firstPlaybackRecord(plan.triggers,clock.wallFrame,plan.wallTriggers);
 }
 const Event* nextPlaybackEvent(const RenderPlan& plan,std::int64_t frame,std::size_t& event,detail::PlaybackClock& clock) noexcept {
-    if(plan.wallEvents.empty())return event<plan.events.size()&&plan.events[event].frame<=frame?&plan.events[event++]:nullptr;
-    const auto score=event<plan.scoreEvents.size()?plan.scoreEvents[event]:SIZE_MAX;
-    const auto wall=clock.wallEvent<plan.wallEvents.size()?plan.wallEvents[clock.wallEvent]:SIZE_MAX;
-    const bool scoreDue=score!=SIZE_MAX&&plan.events[score].frame<=frame;
-    const bool wallDue=wall!=SIZE_MAX&&plan.events[wall].frame<=clock.wallFrame;
-    if(scoreDue&&(!wallDue||score<wall)){++event;return &plan.events[score];}
-    if(wallDue){++clock.wallEvent;return &plan.events[wall];}
-    return nullptr;
+    return nextPlaybackRecord(plan.events,plan.scoreEvents,frame,event,plan.wallEvents,clock.wallFrame,clock.wallEvent);
 }
 void advancePlayback(const RenderPlan& plan,std::int64_t& frame,detail::PlaybackClock& clock,double shared,std::int64_t limit=0) noexcept {
-    if(clock.wallFrame<INT64_MAX)++clock.wallFrame;
-    if(shared==0||plan.settings.fixedClock()){++frame;}
-    else {
-        // Advance one output sample's worth of musical time through the
-        // local tempo intervals. Sample playback phase has its own clock.
-        if(!limit)limit=plan.length;
-        while(shared>0&&frame<limit){
-            const auto bpm=plan.tempoPoints[clock.tempo].bpm;
-            const auto end=clock.tempo+1<plan.tempoPoints.size()?std::min(limit,plan.tempoPoints[clock.tempo+1].frame):limit;
-            const auto available=static_cast<double>(end-frame)-clock.fraction;
-            const auto step=clock.fraction+shared/bpm;
-            if(shared/bpm+1e-9>=available){
-                frame=end;clock.fraction=0;shared=std::max(0.0,shared-available*bpm);
-                if(clock.tempo+1<plan.tempoPoints.size())++clock.tempo;
-            }else{
-                const auto whole=static_cast<std::int64_t>(std::floor(step+1e-9));
-                frame+=whole;clock.fraction=std::max(0.0,step-whole);break;
-            }
-        }
-    }
-    while(clock.tempo+1<plan.tempoPoints.size()&&frame>=plan.tempoPoints[clock.tempo+1].frame)++clock.tempo;
+    producer_playback_advance(plan.tempoPoints.data(),plan.tempoPoints.size(),shared,plan.settings.fixedClock(),
+        limit?limit:plan.length,&frame,&clock.wallFrame,&clock.fraction,&clock.tempo);
 }
 void positionAudioPath(detail::AudioPathMixer* mixer,const RenderPlan& plan,std::int64_t frame,
     const detail::PlaybackClock& clock) noexcept {
@@ -865,20 +890,11 @@ void positionAudioPath(detail::AudioPathMixer* mixer,const RenderPlan& plan,std:
     mixer->setPosition(tick,clock.wallFrame*plan.clockSpeed/plan.sampleRate);
 }
 std::size_t triggerAt(const RenderPlan& plan,std::int64_t frame) noexcept {
-    if(!plan.wallTriggers.empty())return static_cast<std::size_t>(std::lower_bound(plan.scoreTriggers.begin(),plan.scoreTriggers.end(),frame,
-        [&](auto index,auto at){return plan.triggers[index].frame<at;})-plan.scoreTriggers.begin());
-    const auto next=std::lower_bound(plan.triggers.begin(),plan.triggers.end(),frame,[](const auto& event,auto f){return event.frame<f;});
-    return static_cast<std::size_t>(next-plan.triggers.begin());
+    if(!plan.wallTriggers.empty()&&plan.scoreTriggers.empty())return 0;
+    return firstPlaybackRecord(plan.triggers,frame,plan.scoreTriggers);
 }
 const detail::Trigger* nextPlaybackTrigger(const RenderPlan& plan,std::int64_t frame,std::size_t& next,detail::PlaybackClock& clock) noexcept {
-    if(plan.wallTriggers.empty())return next<plan.triggers.size()&&plan.triggers[next].frame<=frame?&plan.triggers[next++]:nullptr;
-    const auto score=next<plan.scoreTriggers.size()?plan.scoreTriggers[next]:SIZE_MAX;
-    const auto wall=clock.wallTrigger<plan.wallTriggers.size()?plan.wallTriggers[clock.wallTrigger]:SIZE_MAX;
-    const bool scoreDue=score!=SIZE_MAX&&plan.triggers[score].frame<=frame;
-    const bool wallDue=wall!=SIZE_MAX&&plan.triggers[wall].frame<=clock.wallFrame;
-    if(scoreDue&&(!wallDue||score<wall)){++next;return &plan.triggers[score];}
-    if(wallDue){++clock.wallTrigger;return &plan.triggers[wall];}
-    return nullptr;
+    return nextPlaybackRecord(plan.triggers,plan.scoreTriggers,frame,next,plan.wallTriggers,clock.wallFrame,clock.wallTrigger);
 }
 const detail::CommandPoint* commandAt(const RenderPlan* plan,std::int64_t frame,std::uint32_t groups) noexcept {
     if(!plan)return nullptr;
@@ -954,10 +970,10 @@ RenderPlan RenderPlan::compile(const std::vector<music::Note>& notes, const musi
     const auto clock=tempo.scaled(speed);
     const auto sampleAt=[&](music::Tick time,bool milliseconds){
         if(!milliseconds)return clock.sample(time,rate);
-        const auto frame=static_cast<long double>(time)*rate/(1000.0L*speed);
-        if(std::abs(frame)>static_cast<long double>(INT64_MAX)/2)
+        std::int64_t frame;
+        if(!producer_playback_milliseconds_frame(time,rate,speed,&frame))
             throw std::runtime_error("Clock Time exceeds the playback range");
-        return static_cast<std::int64_t>(std::llround(frame));
+        return frame;
     };
     const auto usesMilliseconds=[](const auto& items){
         return std::ranges::any_of(items,[](const auto& item){return item.milliseconds;});
@@ -1138,7 +1154,7 @@ RenderPlan RenderPlan::compile(const std::vector<music::Note>& notes, const musi
         }
         const auto c=curve.controller;
         if((c.type!=3&&(c.type!=4||(c.data!=7&&c.data!=10&&c.data!=11&&c.data!=64&&c.data!=120&&c.data!=121&&c.data!=123)))||(curve.flags&~1))++result.unsupportedControllers;
-        const auto steps=curve.shape==1?music::Tick(0):std::min<music::Tick>(65536,std::max<music::Tick>(1,curve.duration/4));
+        const auto steps=music::curveSteps(curve);
         const auto curveEvent=[&](std::int64_t frame,int value,std::int64_t begin){
             Event event{frame,0,{},false,ControlEvent{c,value,begin}};
             event.milliseconds=curve.milliseconds;
@@ -1148,9 +1164,8 @@ RenderPlan RenderPlan::compile(const std::vector<music::Note>& notes, const musi
         const auto begin=std::max<std::int64_t>(0,start);
         auto last=begin;
         int previous=INT32_MIN;std::uint32_t previousTarget=music::mutedChannel;
-        for(music::Tick i=0;i<=steps;++i) {
-            const auto value=static_cast<int>(std::lround(music::curveValue(curve,steps?static_cast<double>(i)/steps:1.0)));
-            const auto tick=curve.time+(steps?curve.duration/steps*i+(curve.duration%steps*i)/steps:0);
+        for(std::uint32_t i=0;i<=steps;++i) {
+            const auto [tick,value]=music::sampleCurve(curve,i,steps);
             const auto position=sampleAt(tick,curve.milliseconds);
             const auto target=routeAt(curve.channel,curve.groups,tick,curve.milliseconds,position);
             if(value==previous&&target==previousTarget)continue;
@@ -1218,16 +1233,8 @@ RenderPlan RenderPlan::compile(const std::vector<music::Note>& notes, const musi
         }
     }
     if(result.events.size()+result.pickupEvents.size()>2000000)throw std::runtime_error("MIDI event capacity exceeded");
-    const auto byFrame=[](const auto& a, const auto& b) {
-        if (a.frame != b.frame) return a.frame < b.frame;
-        const auto controlA=a.control.has_value()||a.midi.has_value()||a.transpose.has_value(),controlB=b.control.has_value()||b.midi.has_value()||b.transpose.has_value();
-        if(controlA!=controlB)return controlA;
-        if(a.priority!=b.priority)return a.priority<b.priority;
-        if (a.on != b.on) return !a.on;
-        return a.id < b.id;
-    };
-    std::stable_sort(result.events.begin(),result.events.end(),byFrame);
-    std::stable_sort(result.pickupEvents.begin(),result.pickupEvents.end(),byFrame);
+    sortPlaybackEvents(result.events);
+    sortPlaybackEvents(result.pickupEvents);
     if(keepRouting){
         result.muteFrames=std::move(frameRouting);result.velocityLanes=std::move(velocity);
         result.wireNoteCount=notes.size();
@@ -1470,7 +1477,7 @@ int Renderer::scriptBlockSize(int maximum,bool followsTempo) const noexcept {
     const bool triggers=score!=SIZE_MAX||wall!=SIZE_MAX;
     if(!triggers&&!plan_->hasLocalScripts&&!primaryReferenceCount_)return maximum;
     if(followsTempo||countIn_>0)return 1;
-    const bool repeat=loopEligible_&&(plan_->settings.repeats==UINT32_MAX||loops_<plan_->settings.repeats);
+    const bool repeat=producer_playback_can_repeat(loopEligible_,plan_->settings.repeats,loops_);
     const auto end=repeat?plan_->loopEnd:plan_->length;
     auto frames=std::min<std::int64_t>(maximum,end-frame_);
     if(score!=SIZE_MAX)frames=std::min(frames,plan_->triggers[score].frame-frame_);
@@ -2067,13 +2074,12 @@ void Renderer::advanceTransitionPickup(const TriggerState* controller,double sha
         pickup.synth={};
         pickup.wireCount=0;
         const auto& events=target.pickupEvents;
-        const auto start=std::lower_bound(events.begin(),events.end(),relative,
-            [](const auto& event,auto frame){return event.frame<frame;});
+        const auto start=firstPlaybackRecord(events,relative);
         // The compiler places initial Band events before the first pickup.
-        for(auto event=events.begin();event!=start&&(event->midi||event->transpose);++event){
-            dispatchTransitionPickup(*event);
+        for(std::size_t i=0;i<start&&(events[i].midi||events[i].transpose);++i){
+            dispatchTransitionPickup(events[i]);
         }
-        pickup.event=static_cast<std::size_t>(start-events.begin());
+        pickup.event=start;
     }
     while(pickup.event<target.pickupEvents.size()&&target.pickupEvents[pickup.event].frame<=relative){
         dispatchTransitionPickup(target.pickupEvents[pickup.event++]);
@@ -2628,16 +2634,7 @@ void Renderer::startTrigger(const detail::Trigger& trigger,std::int64_t elapsed,
     const auto length=scoreElapsed?plan.musicalLength:plan.length;
     const auto loopStart=scoreElapsed?plan.loopStartTick:plan.loopStart;
     const auto loopEnd=scoreElapsed?plan.loopEndTick:plan.loopEnd;
-    std::uint64_t loops=0;
-    const auto first=loopEnd-begin;
-    const auto span=loopEnd-loopStart;
-    if(plan.settings.repeats&&span>0&&first>0&&delta>=first){
-        delta-=first;
-        const auto complete=static_cast<std::uint64_t>(delta/span);
-        if(plan.settings.repeats!=UINT32_MAX&&complete>=plan.settings.repeats){
-            loops=plan.settings.repeats;delta-=static_cast<std::int64_t>(loops)*span;begin=loopEnd;
-        }else{loops=complete+1;delta%=span;begin=loopStart;}
-    }
+    const auto loops=producer_playback_fold_loop({loopStart,loopEnd,plan.settings.repeats},&begin,&delta);
     if(delta>=length-begin)return;
     std::size_t slot=authoredChildCapacity;
     if(control)slot+=control->controlSlot;
@@ -2827,7 +2824,7 @@ bool Renderer::alignTrigger(std::size_t slot) noexcept {
     auto& child=children_[slot];
     if(!child.plan)return false;
     const auto& plan=*child.plan;
-    if(child.loopEligible&&child.frame>=plan.loopEnd&&(plan.settings.repeats==UINT32_MAX||child.loops<plan.settings.repeats)){
+    if(child.frame>=plan.loopEnd&&producer_playback_can_repeat(child.loopEligible,plan.settings.repeats,child.loops)){
         continueChildWaves(child,true);
         resetNestedMidi(childMidiLayer(slot));
         ++child.loops;clearStyles(slot,true);clearReferences(slot);clearDescendants(slot);child.frame=plan.loopStart;
@@ -3314,7 +3311,7 @@ void Renderer::scheduleBoundary(StopMode mode) noexcept {
     boundaryMode_=mode;stopAfterFrame_=frame_;
     if(mode==StopMode::end){boundary_=INT64_MAX;return;}
     boundary_=plan_->length;
-    if(loopEligible_&&plan_->settings.repeats&&(plan_->settings.repeats==UINT32_MAX||loops_<plan_->settings.repeats)&&frame_<plan_->loopEnd)
+    if(frame_<plan_->loopEnd&&producer_playback_can_repeat(loopEligible_,plan_->settings.repeats,loops_))
         boundary_=std::min(boundary_,plan_->loopEnd);
 }
 void Renderer::startClick(Click& click,const RenderPlan& plan,bool accent,bool countIn) noexcept {
@@ -3373,29 +3370,17 @@ void Renderer::startCountIn() noexcept {
     countIn_=countBeat_*countBeatsPerBar_*plan_->settings.countInBars;
 }
 bool Renderer::willLoop() const noexcept {
-    return loopEligible_&&frame_>=plan_->loopEnd&&frame_<=plan_->length
-        &&(plan_->settings.repeats==UINT32_MAX||loops_<plan_->settings.repeats);
+    return frame_>=plan_->loopEnd&&frame_<=plan_->length
+        &&producer_playback_can_repeat(loopEligible_,plan_->settings.repeats,loops_);
 }
 std::optional<std::uint64_t> Renderer::nextPlayMarkerDelay() const noexcept {
     if(!running_||countIn_||pickupFrame_<0)return {};
     const auto& markers=plan_->playMarkers;
-    const auto next=markers.begin()+marker_;
-    const bool infinite=plan_->settings.repeats==UINT32_MAX;
-    const bool repeats=loopEligible_&&frame_<=plan_->length&&(infinite||loops_<plan_->settings.repeats);
-    if(!repeats||(frame_<plan_->loopEnd&&next!=markers.end()&&*next<plan_->loopEnd)){
-        if(next==markers.end())return {};
-        return static_cast<std::uint64_t>(std::max<std::int64_t>(0,*next-frame_));
-    }
-    const auto wrapped=std::lower_bound(markers.begin(),markers.end(),plan_->loopStart);
-    if(wrapped==markers.end())return {};
-    const auto toSeam=static_cast<std::uint64_t>(std::max<std::int64_t>(0,plan_->loopEnd-frame_));
-    if(*wrapped<plan_->loopEnd)return toSeam+static_cast<std::uint64_t>(*wrapped-plan_->loopStart);
-    if(infinite)return {};
-    const auto afterLoop=toSeam+static_cast<std::uint64_t>(*wrapped-plan_->loopEnd);
-    const auto loopLength=static_cast<std::uint64_t>(plan_->loopEnd-plan_->loopStart);
-    const auto remaining=plan_->settings.repeats-loops_;
-    if(loopLength>(UINT64_MAX-afterLoop)/remaining)return {};
-    return afterLoop+remaining*loopLength;
+    const ProducerPlaybackLoop loop{plan_->loopStart,plan_->loopEnd,plan_->settings.repeats};
+    std::uint64_t delay;
+    if(!producer_playback_marker_delay(markers.data(),markers.size(),marker_,frame_,loop,
+        loopEligible_&&frame_<=plan_->length,loops_,&delay))return {};
+    return delay;
 }
 void Renderer::stopTransport(LaunchBoundaries* observe,bool panic,bool keepTriggers) noexcept {
     if(observe&&stopFollowers_)observe->stopFollowers=outputOffset_;
@@ -4174,7 +4159,7 @@ void Renderer::render(float* left,float* right,int count,std::span<const LiveMid
             }
             if(running_){
                 if(scriptCallsEnabled_&&plan_->hasLocalScripts){
-                    const bool repeats=loopEligible_&&(plan_->settings.repeats==UINT32_MAX||loops_<plan_->settings.repeats);
+                    const bool repeats=producer_playback_can_repeat(loopEligible_,plan_->settings.repeats,loops_);
                     dispatchScripts(*current_,*plan_,scriptCursor_,frame_,repeats?plan_->loopEnd:plan_->length,
                         scriptInstance_,loops_,outputBase+outputFrame,true);
                 }
@@ -4234,7 +4219,7 @@ void Renderer::render(float* left,float* right,int count,std::span<const LiveMid
                     child.midiChase=false;
                 }
                 if(scriptCallsEnabled_&&plan.hasLocalScripts){
-                    const bool repeats=child.loopEligible&&(plan.settings.repeats==UINT32_MAX||child.loops<plan.settings.repeats);
+                    const bool repeats=producer_playback_can_repeat(child.loopEligible,plan.settings.repeats,child.loops);
                     dispatchScripts(*child.publication,plan,child.scriptCursor,child.frame,repeats?plan.loopEnd:plan.length,
                         child.scriptInstance,child.loops,outputBase+outputFrame,false);
                 }

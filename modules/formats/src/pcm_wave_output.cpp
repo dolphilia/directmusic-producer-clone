@@ -1,6 +1,5 @@
 #include <producer/formats/pcm_wave_output.h>
 
-#include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
@@ -13,19 +12,10 @@ std::uint32_t checkedRate(double rate) {
     return static_cast<std::uint32_t>(rate);
 }
 
-Bytes waveHeader(std::uint32_t rate, std::uint32_t bytes) {
-    Bytes header{'R','I','F','F',0,0,0,0,'W','A','V','E','f','m','t',' ',16,0,0,0,
-        1,0,2,0,0,0,0,0,0,0,0,0,4,0,16,0,'d','a','t','a',0,0,0,0};
-    put32(header, 4, 36 + bytes);
-    put32(header, 24, rate);
-    put32(header, 28, rate * 4);
-    put32(header, 40, bytes);
+auto waveHeader(std::uint32_t rate, std::uint32_t bytes) {
+    std::array<std::uint8_t, PRODUCER_PCM_WAVE_HEADER_BYTES> header;
+    producer_pcm_wave_write_header(rate, bytes, header.data());
     return header;
-}
-
-std::uint16_t quantize(float value) {
-    if (!std::isfinite(value)) return 0;
-    return static_cast<std::uint16_t>(std::lround(std::clamp(double(value), -1.0, 32767.0 / 32768) * 32768));
 }
 
 }
@@ -40,21 +30,14 @@ void PcmWaveOutput::append(std::span<const float> left, std::span<const float> r
         throw std::logic_error("Invalid WAV output block");
     if (left.size() > maximumFrames - frames_)
         throw std::runtime_error("The audio exceeds the RIFF WAV size limit");
-    for (std::size_t i = 0; i < left.size(); ++i) {
-        const auto l = quantize(left[i]);
-        const auto r = quantize(right[i]);
-        pcm_[i * 4] = static_cast<std::uint8_t>(l);
-        pcm_[i * 4 + 1] = static_cast<std::uint8_t>(l >> 8);
-        pcm_[i * 4 + 2] = static_cast<std::uint8_t>(r);
-        pcm_[i * 4 + 3] = static_cast<std::uint8_t>(r >> 8);
-    }
-    file_.append({pcm_.data(), left.size() * 4});
+    producer_pcm_wave_encode_stereo(left.data(), right.data(), left.size(), pcm_.data());
+    file_.append({pcm_.data(), left.size() * PRODUCER_PCM_WAVE_FRAME_BYTES});
     frames_ += left.size();
 }
 
 void PcmWaveOutput::seal() {
     if (frames_ == 0) throw std::runtime_error("No audio frames were recorded");
-    file_.rewritePrefix(waveHeader(sampleRate_, static_cast<std::uint32_t>(frames_ * 4)));
+    file_.rewritePrefix(waveHeader(sampleRate_, static_cast<std::uint32_t>(frames_ * PRODUCER_PCM_WAVE_FRAME_BYTES)));
     file_.seal();
 }
 

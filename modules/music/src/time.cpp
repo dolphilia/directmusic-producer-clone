@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
 #include <stdexcept>
 
 namespace producer::music {
@@ -14,9 +13,15 @@ Tick add(Tick a,Tick b) {
 Tick multiply(Tick value,Tick positive) {
     if(value>INT64_MAX/positive||value<INT64_MIN/positive)throw std::runtime_error("Tick multiplication overflow");return value*positive;
 }
-Tick rounded(long double value) {
-    constexpr long double boundary=9223372036854775808.0L;
-    value=std::round(value);if(!std::isfinite(value)||value < -boundary||value>=boundary)throw std::runtime_error("Tick capacity exceeded");return static_cast<Tick>(value);
+void checkTempoResult(ProducerTempoResult result) {
+    switch(result){
+    case PRODUCER_TEMPO_OK: return;
+    case PRODUCER_TEMPO_INVALID_SECONDS: throw std::runtime_error("Invalid seconds");
+    case PRODUCER_TEMPO_INVALID_RATE: throw std::runtime_error("Invalid sample rate");
+    case PRODUCER_TEMPO_CAPACITY_EXCEEDED: throw std::runtime_error("Tick capacity exceeded");
+    case PRODUCER_TEMPO_INVALID_MAP: break;
+    }
+    throw std::runtime_error("Invalid tempo map");
 }
 }
 Tick snapTime(Tick value,Tick grid) {
@@ -139,45 +144,22 @@ TempoMap TempoMap::scaled(double factor) const {
 }
 
 double TempoMap::seconds(Tick tick) const {
-    if (tick < 0) return static_cast<double>(tick) * 60.0 / (clocksPerQuarter * events_.front().bpm);
-    long double total = 0;
-    for (std::size_t i = 0; i < events_.size() && events_[i].time < tick; ++i) {
-        const auto end = i + 1 < events_.size() ? std::min(tick, events_[i + 1].time) : tick;
-        total += static_cast<long double>(end - events_[i].time) * 60.0L / (clocksPerQuarter * events_[i].bpm);
-    }
-    return static_cast<double>(total);
+    return producer_tempo_seconds(events_.data(),events_.size(),tick);
 }
 
 Tick TempoMap::ticks(double value) const {
-    if (!std::isfinite(value)) throw std::runtime_error("Invalid seconds");
-    long double remaining = value;
-    if (value < 0) {
-        const long double result = remaining * clocksPerQuarter * events_.front().bpm / 60.0L;
-        return rounded(result);
-    }
-    for (std::size_t i = 0; i < events_.size(); ++i) {
-        const auto rate = clocksPerQuarter * events_[i].bpm / 60.0L;
-        const auto span = i + 1 < events_.size()
-            ? static_cast<long double>(events_[i + 1].time - events_[i].time) / rate
-            : std::numeric_limits<long double>::infinity();
-        if (remaining <= span) {
-            const auto result = events_[i].time + remaining * rate;
-            return rounded(result);
-        }
-        remaining -= span;
-    }
-    throw std::runtime_error("Invalid tempo map");
+    Tick tick;
+    checkTempoResult(producer_tempo_tick(events_.data(),events_.size(),value,&tick));
+    return tick;
 }
 
 std::int64_t TempoMap::sample(Tick tick, double sampleRate) const {
-    if (!std::isfinite(sampleRate) || sampleRate <= 0) throw std::runtime_error("Invalid sample rate");
-    const long double result = static_cast<long double>(seconds(tick)) * sampleRate;
-    return rounded(result);
+    std::int64_t frame;
+    checkTempoResult(producer_tempo_frame(events_.data(),events_.size(),tick,sampleRate,&frame));
+    return frame;
 }
 
 double TempoMap::bpmAt(Tick tick) const {
-    const auto next = std::upper_bound(events_.begin(), events_.end(), tick,
-        [](auto value, auto event) { return value < event.time; });
-    return (next == events_.begin() ? events_.front() : *std::prev(next)).bpm;
+    return producer_tempo_bpm_at(events_.data(),events_.size(),tick);
 }
 }

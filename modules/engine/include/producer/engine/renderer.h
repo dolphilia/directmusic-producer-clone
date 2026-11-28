@@ -21,6 +21,7 @@
 #include <producer/engine/audio_path.h>
 #include <producer/engine/wave_stream.h>
 #include <producer/engine/output_status.h>
+#include <producer/engine/playback_clock.h>
 
 namespace producer::engine {
 struct Sample {
@@ -371,7 +372,7 @@ struct Trigger {
     std::optional<LaunchAlignment> alignment={};
 };
 struct CurveReset {std::int64_t due;Event event;};
-struct TempoPoint {std::int64_t frame;double bpm;music::Tick tick;};
+using TempoPoint = ProducerPlaybackTempoPoint;
 struct ChordLane {music::GroupedHarmony track;std::vector<std::int64_t> frames;};
 struct CommandPoint {std::int64_t frame;music::GrooveCommand command;};
 struct CommandLane {std::uint32_t groups;std::vector<CommandPoint> events;};

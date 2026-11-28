@@ -1,4 +1,5 @@
 #include <producer/formats/directmusic.h>
+#include <producer/formats/atomic_output.h>
 #include <producer/formats/dls_edit.h>
 #include <producer/formats/container.h>
 #include <producer/project/document.h>
@@ -61,6 +62,9 @@ void riffMalformed() {
         rejects([&] { (void)Chunk::parse(ByteView(bytes).first(n)); }, "Truncated RIFF accepted");
     auto broken = bytes; put32(broken, 4, UINT32_MAX);
     rejects([&] { (void)Chunk::parse(broken); }, "Out-of-container size accepted");
+    const Bytes missingChildPad{'R','I','F','F',13,0,0,0,'T','E','S','T',
+        'x','x','x','x',1,0,0,0,0x41,0xa5};
+    rejects([&] { (void)Chunk::parse(missingChildPad); }, "Parent padding accepted as child padding");
     auto nested = leaf("data", {});
     for (int i = 0; i < 66; ++i) nested = container("LIST", "deep", {nested});
     rejects([&] { (void)nested.encode(); }, "Deep generated tree accepted");
@@ -138,6 +142,25 @@ void history() {
     require(!document.dirty() && project::Document::load(output).bytes() == current, "Saved/reopened document changed");
     require(document.canUndo(), "Segment save reset history");
 
+    auto continuous=project::Document::load(output);
+    const std::string dragLabel("Drag\0Tempo",10);
+    const auto setTempo=[&](double bpm,std::optional<std::uint64_t> continuation={}){
+        return continuous.apply(dragLabel,[=](auto& root){dm::setInitialTempo(root,bpm);},
+            project::Document::HistoryOnSave::retain,continuation);
+    };
+    require(setTempo(138)&&setTempo(139,continuous.revision())&&continuous.undoLabel()==dragLabel,
+        "Continued edit lost its command label");
+    auto branch=continuous;
+    require(continuous.undo()&&continuous.bytes()==current&&!continuous.canUndo()&&continuous.canRedo(),
+        "Continued edit created more than one history entry");
+    require(branch.undo()&&branch.bytes()==current&&branch.redo()&&branch.segment().tempos[0].bpm==139,
+        "Copy did not retain independent history");
+    require(setTempo(140,continuous.revision())&&!continuous.canRedo()&&setTempo(137,continuous.revision())&&
+        continuous.bytes()==current&&!continuous.canUndo(),"Continued edit back to the checkpoint left history");
+    for(unsigned n=0;n<104;++n)require(setTempo(60+n),"Edit failed while filling history");
+    for(unsigned n=0;n<100;++n)require(continuous.undo(),"History was trimmed too early");
+    require(!continuous.undo()&&continuous.segment().tempos[0].bpm==63,"History entry limit changed");
+
     auto wave=project::Document(dm::newPcmWave("Wave",44100,std::vector<float>(64)),true);
     using HistoryOnSave=project::Document::HistoryOnSave;
     const auto moveLoop=[&](std::size_t start){
@@ -163,6 +186,41 @@ void saveFailure() {
     rejects([&] { document.save(temporary.path / "missing" / "file.sgp"); }, "Missing parent save succeeded");
     require(document.dirty() && document.path().empty(), "Failed save advanced checkpoint");
     for (const auto& entry : std::filesystem::directory_iterator(temporary.path)) require(entry.path() == file, "Temporary save file leaked");
+
+    const auto retry = temporary.path / "retry";
+    std::filesystem::create_directory(retry);
+    {
+        AtomicOutput output(retry);
+        output.append(Bytes({0,0,5}));
+        rejects([&]{output.rewritePrefix(Bytes(4));}, "Prefix grew beyond the staged file");
+        output.rewritePrefix(Bytes({3,4}));
+        output.append(Bytes({6}));
+        output.seal();
+        const auto staged = std::filesystem::path(output.stagedPath());
+        rejects([&]{output.publish();}, "Publish replaced a directory");
+        require(std::filesystem::is_directory(retry) && readFile(staged)==Bytes({3,4,5,6}),
+            "Failed publish damaged the destination or the retry data");
+        std::filesystem::remove(retry);
+        output.publish();
+        require(output.stagedPath().empty() && !std::filesystem::exists(staged) &&
+            readFile(retry)==Bytes({3,4,5,6}), "Retry lost the staged bytes");
+    }
+    {
+        AtomicOutput output(file);
+        output.append(Bytes({7}));
+        output.seal();
+        rejects([&]{output.publishNew();}, "Publish New replaced an existing destination");
+        output.rollbackNew();
+        require(readFile(file)==Bytes({1,2,3}), "Rollback removed an unrelated destination");
+        std::filesystem::remove(file);
+        output.publishNew();
+        output.rollbackNew();
+        require(!std::filesystem::exists(file), "Rollback retained the published link");
+        output.publishNew();
+        writeFileAtomic(file,Bytes({8}));
+        output.rollbackNew();
+        require(readFile(file)==Bytes({8}), "Rollback removed a newer publication");
+    }
 }
 void renderTiming() {
     engine::Renderer renderer; renderer.setPlan(plan()); renderer.start();
@@ -236,6 +294,20 @@ void projectReferences() {
     require(!project::resolveReference(projectFile,"C:\\old\\音楽.sgp").path,"Windows drive was silently guessed");
     project::PathMappings mappings{{"C:\\old\\音楽.sgp",temp.path/"曲"/"音楽.sgp"}};
     require(project::resolveReference(projectFile,"C:\\old\\音楽.sgp",mappings).path.has_value(),"Explicit remapping failed");
+    const std::string unc="\\\\server\\share\\音楽.sgp";
+    const auto originalCue=std::filesystem::canonical(temp.path/"曲"/"音楽.sgp");
+    require(!project::resolveReference(projectFile,unc).path,"UNC path was resolved without a mapping");
+    mappings.emplace(unc,originalCue);
+    require(project::resolveReference(projectFile,unc,mappings).path==originalCue,"UNC mapping was lost");
+    const std::string malformed("a\0b",3);
+    mappings.emplace(malformed,originalCue);
+    require(!project::resolveReference(projectFile,malformed,mappings).path,"Invalid filename was resolved by a mapping");
+    const auto relocated=std::filesystem::canonical(temp.path)/"移動先";
+    std::filesystem::create_directory(relocated);
+    const auto rebased=project::rebaseRelativeReference(temp.path,relocated,"曲\\音楽.sgp");
+    require(rebased=="..\\曲\\音楽.sgp"&&project::resolveReference(relocated/"作曲.pro",rebased).path==originalCue,
+        "Moved Project changed the resolved document");
+    require(project::rebaseRelativeReference(temp.path,relocated,unc)==unc,"Rebase changed a UNC reference");
     require(!project::resolveReference(projectFile,"missing.sgp").path,"Missing reference reported as resolved");
     require(Chunk::parse(original).encode()==original,"Resolution mutated original bytes");
 }

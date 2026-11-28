@@ -1,7 +1,7 @@
 #include <producer/music/channel.h>
-#include <algorithm>
 #include <cctype>
 #include <charconv>
+#include <new>
 #include <stdexcept>
 namespace producer::music {
 KeyMask parseKeyRanges(const std::string& input){
@@ -12,27 +12,18 @@ KeyMask parseKeyRanges(const std::string& input){
 }
 std::string keyRanges(const KeyMask& mask){std::string out;for(unsigned key=0;key<128;++key)if(contains(mask,key)){const auto low=key;while(key<127&&contains(mask,key+1))++key;if(!out.empty())out+=",";out+=std::to_string(low);if(key!=low)out+="-"+std::to_string(key);}return out.empty()?"none":out;}
 ChannelRouting::ChannelRouting(const std::vector<ChannelRoute>& routes) {
-    if(routes.size()>2000000)throw std::runtime_error("Mute event capacity exceeded");
-    for(std::size_t i=0;i<routes.size();++i){
-        const auto& route=routes[i];
-        if(route.channel>=0xfffffffcu||(route.target>=0xfffffffcu&&route.target!=mutedChannel))
-            throw std::runtime_error("Invalid Mute PChannel");
-        if(route.groups)changes_[{route.channel,route.groups}].push_back({route.time,route.target,i});
+    ProducerChannelRouting* routing=nullptr;
+    switch(producer_channel_routing_create(routes.data(),routes.size(),&routing)){
+        case PRODUCER_CHANNEL_ROUTING_INVALID_CHANNEL: throw std::runtime_error("Invalid Mute PChannel");
+        case PRODUCER_CHANNEL_ROUTING_CAPACITY_EXCEEDED: throw std::runtime_error("Mute event capacity exceeded");
+        case PRODUCER_CHANNEL_ROUTING_OUT_OF_MEMORY: throw std::bad_alloc();
+        case PRODUCER_CHANNEL_ROUTING_OK: break;
     }
-    for(auto& [key,changes]:changes_)
-        std::stable_sort(changes.begin(),changes.end(),[](const auto& a,const auto& b){return a.time<b.time;});
+    if(routing)routing_=std::shared_ptr<const ProducerChannelRouting>(routing,producer_channel_routing_destroy);
 }
 std::optional<std::uint32_t> ChannelRouting::lookup(std::uint32_t channel,std::uint32_t groups,Tick time) const noexcept {
-    const Change* latest=nullptr;
-    for(auto i=changes_.lower_bound({channel,0});i!=changes_.end()&&i->first.first==channel;++i){
-        if(!(i->first.second&groups))continue;
-        const auto& changes=i->second;
-        const auto after=std::upper_bound(changes.begin(),changes.end(),time,[](auto t,const auto& change){return t<change.time;});
-        if(after==changes.begin())continue;
-        const auto& change=*std::prev(after);
-        if(!latest||std::pair(change.time,change.order)>std::pair(latest->time,latest->order))latest=&change;
-    }
-    if(!latest)return {};
-    return latest->target;
+    std::uint32_t target;
+    if(!producer_channel_routing_lookup(routing_.get(),channel,groups,time,&target))return {};
+    return target;
 }
 }

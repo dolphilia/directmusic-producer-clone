@@ -1,4 +1,5 @@
 #include <producer/formats/midi_segment.h>
+#include <producer/music/automation_curve.h>
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -205,14 +206,15 @@ MidiExport exportMidi(const Chunk& root){
                 ?readPatchOrder(ByteView(curveChunk->data).subspan(4+ref.index*curveStride,curveStride),curveOrderOffset)
                 :std::nullopt;
             const auto send=[&](Tick at,int value){
-                if(controller.type==3){const auto bend=value+8192;add(at,c.channel,0xe0,unsigned(bend&127),unsigned(bend>>7));}
-                else if(controller.type==4)add(at,c.channel,0xb0,controller.data,unsigned(value),at==c.time?patchOrder:std::nullopt);
-                else if(controller.type==5)add(at,c.channel,0xd0,unsigned(value));
-                else if(controller.type==6)add(at,c.channel,0xa0,controller.data,unsigned(value));
-                else if(controller.type==7||controller.type==8){add(at,c.channel,0xb0,controller.type==7?101:99,controller.parameter>>8);add(at,c.channel,0xb0,controller.type==7?100:98,controller.parameter&127);add(at,c.channel,0xb0,6,unsigned(value>>7));add(at,c.channel,0xb0,38,unsigned(value&127));}
+                ProducerControllerMessage messages[PRODUCER_CONTROLLER_MAX_MESSAGES];
+                const auto count=producer_controller_messages({controller.type,controller.data,controller.parameter},value,messages);
+                for(std::uint8_t i=0;i<count;++i){
+                    const auto m=messages[i];
+                    add(at,c.channel,m.status,m.data1,m.data2,at==c.time?patchOrder:std::nullopt);
+                }
             };
-            const auto steps=c.shape==1?Tick(0):std::min<Tick>(65536,std::max<Tick>(1,c.duration/4));int previous=INT32_MIN;
-            for(Tick i=0;i<=steps;++i){const auto value=static_cast<int>(std::lround(music::curveValue(c,steps?double(i)/steps:1)));if(value!=previous){send(c.time+(steps?c.duration/steps*i+(c.duration%steps*i)/steps:0),value);previous=value;}}
+            const auto steps=music::curveSteps(c);int previous=INT32_MIN;
+            for(std::uint32_t i=0;i<=steps;++i){const auto [time,value]=music::sampleCurve(c,i,steps);if(value!=previous){send(time,value);previous=value;}}
             if(c.flags&1)send(c.time+c.duration+c.resetDuration,c.reset);if(c.duration&&c.shape!=1)notice(result.notices,"Controller ramps are sampled into MIDI events.");if(c.flags&~1)notice(result.notices,"From Current controller curves use their stored starting value in MIDI export.");++result.controllers;
         }
         output.tracks.push_back(routedTrack(std::move(retained),std::move(events)));

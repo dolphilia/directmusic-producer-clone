@@ -1,28 +1,23 @@
 #include <producer/project/references.h>
 #include <producer/project/document.h>
+#include <producer/project/reference_path.h>
 #include <producer/formats/container.h>
 
-#include <algorithm>
-#include <cctype>
 #include <stdexcept>
 
 namespace producer::project {
 namespace dm=formats::directmusic;
-namespace {
-bool windowsAbsolute(const std::string& path) {
-    return (path.size()>=2&&std::isalpha(static_cast<unsigned char>(path[0]))&&path[1]==':')||path.starts_with("//");
-}
-}
 Resolution resolveReference(const std::filesystem::path& projectFile,const std::string& stored,const PathMappings& mappings) {
-    if(stored.empty()||stored.find('\0')!=std::string::npos)return {{},"Empty or invalid reference"};
+    auto native=stored;
+    const auto kind=producer_reference_path_normalize(native.data(),native.size());
+    if(kind==PRODUCER_REFERENCE_PATH_INVALID)return {{},"Empty or invalid reference"};
     std::filesystem::path candidate;
     if(const auto found=mappings.find(stored);found!=mappings.end())candidate=found->second;
     else {
-        auto native=stored;std::replace(native.begin(),native.end(),'\\','/');
-        if(windowsAbsolute(native))
+        if(kind==PRODUCER_REFERENCE_PATH_WINDOWS_ABSOLUTE)
             return {{},"Windows absolute reference requires an explicit location mapping"};
         candidate=std::filesystem::path(native);
-        if(candidate.is_relative())candidate=std::filesystem::absolute(projectFile).parent_path()/candidate;
+        if(kind==PRODUCER_REFERENCE_PATH_RELATIVE)candidate=std::filesystem::absolute(projectFile).parent_path()/candidate;
     }
     std::error_code error;
     if(!std::filesystem::is_regular_file(candidate,error))return {{},error?error.message():"Referenced file is missing"};
@@ -33,13 +28,14 @@ Resolution resolveReference(const std::filesystem::path& projectFile,const std::
 std::string rebaseRelativeReference(const std::filesystem::path& oldDirectory,
     const std::filesystem::path& newDirectory,const std::string& stored) {
     auto native=stored;
-    std::replace(native.begin(),native.end(),'\\','/');
-    const std::filesystem::path path(native);
-    if(native.empty()||native.find('\0')!=std::string::npos||path.is_absolute()||windowsAbsolute(native))return stored;
-    const auto target=std::filesystem::weakly_canonical(oldDirectory/path);
-    auto relative=target.lexically_relative(newDirectory).generic_string();
-    if(relative.empty())throw std::runtime_error("Cannot rebase relative reference: "+stored);
-    std::replace(relative.begin(),relative.end(),'/','\\');
+    if(producer_reference_path_normalize(native.data(),native.size())!=PRODUCER_REFERENCE_PATH_RELATIVE)return stored;
+    const auto target=std::filesystem::weakly_canonical(oldDirectory/std::filesystem::path(native)).generic_string();
+    const auto base=newDirectory.generic_string();
+    const auto size=producer_reference_path_relative(target.c_str(),base.c_str(),nullptr,0);
+    if(!size)throw std::runtime_error("Cannot rebase relative reference: "+stored);
+    std::string relative(size,'\0');
+    producer_reference_path_relative(target.c_str(),base.c_str(),relative.data(),relative.size());
+    relative.pop_back();
     return relative;
 }
 int projectSegmentMatch(const std::optional<std::filesystem::path>& referencedPath,

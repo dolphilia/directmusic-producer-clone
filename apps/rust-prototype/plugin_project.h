@@ -15,7 +15,7 @@ public:
     void scan();
     void assign(std::uint32_t channel, std::size_t instrument);
     void remove(producer::project::Session&, std::uint32_t channel);
-    void edit(std::uint32_t channel);
+    void edit(std::uint32_t channel, void (*returnFocus)(void*), void* context);
     void requireReady() const;
 
     bool pending() const { return loading != nullptr; }

@@ -1,28 +1,5 @@
 find_program(producer_cargo cargo REQUIRED)
 
-set(playback_sources "${CMAKE_CURRENT_SOURCE_DIR}/../desktop/src/playback")
-set(editor_sources "${CMAKE_CURRENT_SOURCE_DIR}/../desktop/src/editors")
-add_library(producer_prototype_bridge SHARED
-    bridge.cpp
-    plugin_project.cpp
-    "${editor_sources}/BandInstruments.cpp"
-    "${playback_sources}/AudioExport.cpp"
-    "${playback_sources}/DlsPlayback.cpp"
-    "${playback_sources}/MidiPerformanceCapture.cpp"
-    "${playback_sources}/PluginRack.cpp"
-    "${playback_sources}/ScriptTrackPlayback.cpp"
-    "${playback_sources}/SegmentPlayback.cpp"
-    "${playback_sources}/SoundFontPlayback.cpp"
-    "${playback_sources}/StylePlayback.cpp"
-    "${playback_sources}/StylePlayer.cpp"
-    "${playback_sources}/WaveCapture.cpp"
-    "${playback_sources}/WavePlayback.cpp")
-target_include_directories(producer_prototype_bridge PRIVATE "${playback_sources}" "${editor_sources}")
-target_link_libraries(producer_prototype_bridge PRIVATE
-    producer_project producer_engine producer_warnings juce::juce_events juce::juce_audio_processors
-    juce::juce_gui_basics)
-target_compile_definitions(producer_prototype_bridge PRIVATE JUCE_PLUGINHOST_VST3=1 JUCE_PLUGINHOST_AU=1)
-
 set(cargo_directory "${CMAKE_CURRENT_BINARY_DIR}/cargo")
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
     set(cargo_profile debug)
@@ -60,11 +37,6 @@ add_custom_target(producer_rust_prototype ALL
     USES_TERMINAL VERBATIM)
 
 if(APPLE)
-    target_sources(producer_prototype_bridge PRIVATE macos_audio.cpp macos_input.mm)
-    set_source_files_properties(macos_input.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
-    target_link_libraries(producer_prototype_bridge PRIVATE
-        "-framework AppKit" "-framework AVFoundation" "-framework CoreAudio" "-framework CoreAudioKit"
-        "-framework CoreFoundation")
     find_program(producer_codesign codesign REQUIRED)
     add_custom_command(TARGET producer_rust_prototype POST_BUILD
         COMMAND "${producer_codesign}" --force --sign -

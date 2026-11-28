@@ -2,6 +2,7 @@
 #include <producer/formats/audio_path.h>
 #include <producer/formats/tool_graph.h>
 #include <producer/formats/style.h>
+#include <producer/music/timeline_meter.h>
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -184,6 +185,16 @@ void curves() {
     check(batchRoot.encode()==afterBatch,"Rejected batch edit partially overwrote the curves");
     check(std::abs(music::curveValue(bend,0.5)+0.5)<0.001,"Sine curve midpoint wrong");
     rejects([&]{auto bad=changed;bad.controller={7,0,0x8080};dm::insertCurve(root,2,bad);});
+
+    music::Curve cc;
+    cc.start=0;cc.end=64;
+    const std::array expected{16.,64.,0.25,43.75,9.37258300203048};
+    for(std::size_t shape=0;shape<expected.size();++shape){
+        cc.shape=static_cast<std::uint8_t>(shape);
+        check(std::abs(music::curveValue(cc,.25)-expected[shape])<1e-12&&
+            music::curveValue(cc,-.1)==(shape==1?64:0)&&music::curveValue(cc,1.1)==64,
+            "CC interpolation shape or clamped endpoint changed");
+    }
 
     const music::Controller expression{4,11,0};
     const auto other=dm::addSequencePart(root,1,1);
@@ -521,7 +532,48 @@ void settings() {
     dm::setSegmentLoop(wholeLoop,{3072,6144,10000000,50000000,1,true});
     rejects([&]{dm::setSegmentLength(wholeLoop,{1,{}});});
 }
+void timelineMeterParity() {
+    std::array<ProducerMeterRegion, 4> regions{{
+        {0, 4, 4, 4, 0}, {3072, 6, 8, 3, 0}, {5376, 3, 8, 5, 0}, {6387, 5, 128, 64, 0}
+    }};
+    const music::MeterMap reference({{0, 4, 4, 4}, {3072, 6, 8, 3}, {5376, 3, 8, 5}, {6387, 5, 128, 64}});
+    check(producer_meter_prepare(regions.data(), regions.size()), "C meter preparation failed");
+    constexpr std::array pulses{
+        std::pair{PRODUCER_METER_GRID, music::Pulse::grid},
+        std::pair{PRODUCER_METER_BEAT, music::Pulse::beat},
+        std::pair{PRODUCER_METER_MEASURE, music::Pulse::measure}
+    };
+    for (music::Tick tick = -4096; tick <= 9000; ++tick) {
+        const auto position = producer_meter_position(regions.data(), regions.size(), tick);
+        const auto oracle = reference.position(tick);
+        check(position.measure == oracle.measure && position.beat == oracle.beat && position.tick_in_beat == oracle.tick,
+              "C meter position differs from C++");
+        check(position.beat_length == reference.beatLength(tick) &&
+              position.measure_length == reference.measureLength(tick) && position.grid_length == reference.gridLength(tick),
+              "C meter lengths differ from C++");
+        for (const auto& [pulse, referencePulse] : pulses) {
+            music::Tick boundary;
+            check(producer_meter_boundary(regions.data(), regions.size(), tick, pulse, false, &boundary) &&
+                  boundary == reference.boundaryAtOrBefore(tick, referencePulse), "C previous boundary differs from C++");
+            check(producer_meter_boundary(regions.data(), regions.size(), tick, pulse, true, &boundary) &&
+                  boundary == reference.boundaryAtOrAfter(tick, referencePulse), "C next boundary differs from C++");
+        }
+        for (const music::Tick grid : {0, 1, 3, 96, 192, 256, 384, 768}) {
+            music::Tick snapped;
+            check(producer_snap_fixed_grid(tick, grid, &snapped) && snapped == music::snapTime(tick, grid),
+                  "C fixed snap differs from C++");
+        }
+    }
+    music::Tick result;
+    check(!producer_meter_boundary(regions.data(), regions.size(), INT64_MIN, PRODUCER_METER_MEASURE, false, &result),
+          "C previous boundary accepted an overflowing tick");
+    rejects([&]{reference.boundaryAtOrBefore(INT64_MIN, music::Pulse::measure);});
+    check(!producer_snap_fixed_grid(INT64_MAX, 192, &result), "C fixed snap accepted an overflowing tick");
+    rejects([]{music::snapTime(INT64_MAX, 192);});
+    check(producer_snap_fixed_grid(INT64_MIN, 1, &result) && result == INT64_MIN, "C fixed snap lost the minimum tick");
+}
 void meters() {
+    timelineMeterParity();
     const music::MeterMap map({{0,4,4,4},{3072,3,8,3},{5376,5,4,4}});
     check(map.position(3072).measure==2&&map.position(3456).beat==2&&map.beatLength(3072)==384&&map.gridLength(3072)==128,"3/8 map incorrect");
     check(map.position(5376).measure==4&&map.time({4,1,0})==5376,"Meter boundary incorrect");
@@ -963,6 +1015,16 @@ void mutes() {
     check(routing.at(20,1,384)==20&&routing.at(20,2,383)==20&&routing.at(20,2,384)==2
         &&routing.at(20,2,3072)==20&&routing.at(16,2,1536)==music::mutedChannel,
         "Mute timeline did not resolve by PChannel, group, and time");
+    auto overlapping=music::ChannelRouting({{-1,16,20},{0,16,21,3},{0,16,24,3},
+        {0,16,music::mutedChannel,1},{0,16,23,4},{0,16,music::mutedChannel,0},{0,17,33,4},{1,16,16}});
+    const auto retained=overlapping;
+    overlapping={};
+    check(overlapping.empty()&&!retained.empty()&&retained.lookup(16,1,-1)==20u&&
+        retained.lookup(16,1,0)==music::mutedChannel&&retained.lookup(16,2,0)==24u&&
+        retained.lookup(16,3,0)==music::mutedChannel&&retained.lookup(16,5,0)==23u&&
+        retained.lookup(16,1,1)==16u&&!retained.lookup(16,8,0)&&!retained.lookup(16,0,0)&&
+        !retained.lookup(16,1,-2)&&retained.lookup(17,4,0)==33u,
+        "Mute lookup lost authored order across overlapping groups or confused no change with a mute or self route");
     rejects([&]{document.apply("Duplicate",[&](auto& copy){dm::setMuteEvent(copy,mute,{}, {384,20,0});});});
     rejects([&]{document.apply("Reserved",[&](auto& copy){dm::setMuteEvent(copy,mute,{}, {10,0xfffffffc,0});});});
     rejects([&]{document.apply("Mixed beat",[&](auto& copy){dm::setMuteInterval(copy,mute,20,0,768,music::mutedChannel);});});

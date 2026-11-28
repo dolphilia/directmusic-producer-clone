@@ -3224,13 +3224,13 @@ public:
             case runtimeSaveAs:title="Runtime Save As...";break;
             case undo:
                 title=historyDocument&&!historyDocument->undoLabel().empty()
-                    ?ui("Undo %s",juce::String(historyDocument->undoLabel())):ui("Undo");
+                    ?ui("Undo %s",juce::String(std::string(historyDocument->undoLabel()))):ui("Undo");
                 info.addDefaultKeypress('z',juce::ModifierKeys::commandModifier);
                 info.addDefaultKeypress('z',juce::ModifierKeys::ctrlModifier);
                 break;
             case redo:
                 title=historyDocument&&!historyDocument->redoLabel().empty()
-                    ?ui("Redo %s",juce::String(historyDocument->redoLabel())):ui("Redo");
+                    ?ui("Redo %s",juce::String(std::string(historyDocument->redoLabel()))):ui("Redo");
                 info.addDefaultKeypress('z',juce::ModifierKeys::commandModifier|juce::ModifierKeys::shiftModifier);
                 info.addDefaultKeypress('y',juce::ModifierKeys::ctrlModifier);
                 break;
@@ -10128,7 +10128,7 @@ private:
         }
         showPropertiesWindow();
     }
-    static bool isPatternTrackPropertyEdit(const std::string& label){
+    static bool isPatternTrackPropertyEdit(std::string_view label){
         return label=="Pattern Track Group Assignment"||label=="Pattern Track Flags"||
                label=="Pattern Track Name"||label=="Pattern Track Length"||
                label=="Pattern Track Time Signature and Grid"||label=="Pattern Track Reset Variation Order"||

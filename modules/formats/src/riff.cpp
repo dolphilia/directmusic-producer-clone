@@ -1,4 +1,5 @@
 #include <producer/formats/riff.h>
+#include <producer/formats/riff_chunk.h>
 
 #include <algorithm>
 #include <bit>
@@ -13,25 +14,26 @@ void bounds(ByteView bytes, std::size_t at, std::size_t count) {
     if (at > bytes.size() || count > bytes.size() - at) throw std::runtime_error("Truncated binary field");
 }
 Chunk parseAt(ByteView bytes, std::size_t& at, std::size_t end, unsigned depth, std::size_t& count) {
-    if (depth > 64 || ++count > 100000 || at > end || end - at < 8)
+    if (depth > 64 || ++count > 100000)
         throw std::runtime_error("Invalid RIFF header or nesting");
+    ProducerRiffChunkBounds span;
+    const auto status = producer_riff_chunk_bounds(bytes.data(), at, end, &span);
+    if (status == PRODUCER_RIFF_CHUNK_SHORT_HEADER)
+        throw std::runtime_error("Invalid RIFF header or nesting");
+    if (status == PRODUCER_RIFF_CHUNK_OUTSIDE_CONTAINER)
+        throw std::runtime_error("RIFF chunk exceeds container");
     Chunk result;
     result.id.assign(reinterpret_cast<const char*>(bytes.data() + at), 4);
-    const auto size = read32(bytes, at + 4);
-    const auto begin = at + 8;
-    if (size > end - begin) throw std::runtime_error("RIFF chunk exceeds container");
-    const auto stop = begin + size;
+    const auto begin = span.payload_begin, stop = span.payload_end;
     if (result.container()) {
-        if (size < 4) throw std::runtime_error("Missing RIFF form");
+        if (stop - begin < 4) throw std::runtime_error("Missing RIFF form");
         result.type.assign(reinterpret_cast<const char*>(bytes.data() + begin), 4);
         auto child = begin + 4;
         while (child < stop) result.children.push_back(parseAt(bytes, child, stop, depth + 1, count));
     } else result.data.assign(bytes.begin() + static_cast<std::ptrdiff_t>(begin), bytes.begin() + static_cast<std::ptrdiff_t>(stop));
-    at = stop;
-    if (size & 1) {
-        if (at == end) throw std::runtime_error("Missing RIFF padding");
-        result.padding = bytes[at++];
-    }
+    if (span.missing_padding) throw std::runtime_error("Missing RIFF padding");
+    result.padding = span.padding;
+    at = span.next;
     return result;
 }
 Bytes encodeAt(const Chunk& chunk, unsigned depth, std::size_t& count) {
@@ -51,11 +53,11 @@ Bytes encodeAt(const Chunk& chunk, unsigned depth, std::size_t& count) {
         payload = chunk.data;
     }
     if (payload.size() > maxRiffBytes - 9) throw std::runtime_error("RIFF size limit");
-    Bytes result(chunk.id.begin(), chunk.id.end());
-    result.resize(8);
-    put32(result, 4, static_cast<std::uint32_t>(payload.size()));
+    Bytes result(8);
+    const auto padded = producer_riff_write_chunk_header(result.data(), chunk.id.data(),
+        static_cast<std::uint32_t>(payload.size()));
     result.insert(result.end(), payload.begin(), payload.end());
-    if (payload.size() & 1) result.push_back(chunk.padding);
+    if (padded) result.push_back(chunk.padding);
     return result;
 }
 void appendUtf8(std::string& result, std::uint32_t code) {

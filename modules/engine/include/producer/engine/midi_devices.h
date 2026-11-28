@@ -37,11 +37,14 @@ struct MidiStatus {
     bool enabled=true,echoInputConnected=false;
     int latencyAdjustmentMs=0;
 };
+enum class MidiBackend { juce, coreMidi };
 // Configuration, enumeration and captured-vector draining run on the UI thread.
 // The audio interface uses fixed storage, never device locks or heap allocation.
 class MidiDevices final : public MidiSink {
 public:
-    MidiDevices();~MidiDevices() override;
+    explicit MidiDevices(MidiBackend = MidiBackend::juce);
+    ~MidiDevices() override;
+    static bool backendAvailable(MidiBackend) noexcept;
     MidiDevices(const MidiDevices&)=delete;MidiDevices& operator=(const MidiDevices&)=delete;
     std::vector<MidiDevice> inputs() const;
     std::vector<MidiDevice> outputs() const;

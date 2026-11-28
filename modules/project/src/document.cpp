@@ -10,10 +10,21 @@
 #include <producer/formats/script.h>
 
 #include <algorithm>
+#include <new>
 #include <stdexcept>
+#include <utility>
 
 namespace producer::project {
 namespace {
+ProducerHistoryBytes historyBytes(formats::ByteView bytes) noexcept {
+    return {bytes.data(),bytes.size()};
+}
+
+std::string_view historyLabel(const ProducerDocumentHistory& history, bool redo) noexcept {
+    const auto* entry=producer_document_history_top(&history,redo);
+    return entry?std::string_view(entry->label,entry->label_size):std::string_view{};
+}
+
 void initializeLoadedEchoTracks(formats::Chunk& root) {
     namespace dm=formats::directmusic;
     if(dm::kind(root)!=dm::Kind::segment)return;
@@ -37,6 +48,32 @@ void initializeLoadedEchoTracks(formats::Chunk& root) {
         if(nativeEcho)dm::setTrackFlag(root,index,dm::trackPlayEnabled,true);
     }
 }
+}
+
+Document::History::History(const History& other) {
+    if(!producer_document_history_copy(&storage,&other.storage))throw std::bad_alloc();
+}
+
+Document::History::History(History&& other) noexcept : storage(std::exchange(other.storage,{})) {}
+
+Document::History& Document::History::operator=(History other) noexcept {
+    std::swap(storage,other.storage);
+    return *this;
+}
+
+Document::History::~History() {producer_document_history_dispose(&storage);}
+
+bool Document::History::rewrite(const std::function<std::optional<formats::Bytes>(formats::ByteView)>& transform) {
+    bool changed=false;
+    for(const bool redo:{false,true}){
+        for(std::size_t i=0;const auto* entry=producer_document_history_at(&storage,redo,i);++i){
+            if(auto replacement=transform({entry->bytes.data,entry->bytes.size})){
+                if(!producer_document_history_replace(&storage,redo,i,historyBytes(*replacement)))throw std::bad_alloc();
+                changed=true;
+            }
+        }
+    }
+    return changed;
 }
 
 bool Document::rewriteReferenceFiles(formats::Chunk& root,const ReferenceFileTransform& transform) {
@@ -71,8 +108,11 @@ bool Document::rewriteReferenceFiles(const ReferenceFileTransform& transform) {
         auto bytes=root.encode();
         adopt(std::make_shared<const formats::Chunk>(std::move(root)),std::move(bytes));
     }
-    for(auto* history:{&undo_,&redo_})for(auto& entry:*history)changed|=rewriteReferenceFiles(entry.bytes,transform);
-    return changed;
+    return history_.rewrite([&](formats::ByteView bytes)->std::optional<formats::Bytes>{
+        auto checkpoint=formats::Chunk::parse(bytes);
+        if(!rewriteReferenceFiles(checkpoint,transform))return {};
+        return checkpoint.encode();
+    })||changed;
 }
 void Document::validate(const formats::Chunk& root) {
     const auto type = formats::directmusic::kind(root);
@@ -110,7 +150,7 @@ Document::Document(formats::Chunk root, bool newlyCreated) {
     validate(*root_);
     current_ = root_->encode();
     if (!newlyCreated) saved_ = current_;
-    dirty_ = current_ != saved_;
+    updateDirty();
 }
 Document Document::load(const std::filesystem::path& path) {
     auto root=formats::Chunk::parse(formats::readFile(path));
@@ -153,11 +193,7 @@ void Document::recordSave(std::filesystem::path path,formats::Bytes output) noex
     path_ = std::move(path);
     dirty_ = false;
     ++saveSerial_;
-    if(resetHistoryOnSave_){
-        undo_.clear();
-        redo_.clear();
-        resetHistoryOnSave_=false;
-    }
+    producer_document_history_saved(&history_.storage);
 }
 bool Document::apply(const std::string& label, const std::function<void(formats::Chunk&)>& edit,
     HistoryOnSave historyOnSave,std::optional<std::uint64_t> previousRevision) {
@@ -173,17 +209,16 @@ bool Document::renameSegment(const std::string& name) {
     if(name==this->name())return false;
     auto renamed=*root_;
     dm::setDocumentName(renamed,name);
-    auto undo=undo_,redo=redo_;
+    auto history=history_;
     // The name belongs to the document, independently of the musical edit history.
-    for(auto* history:{&undo,&redo})for(auto& entry:*history){
-        auto root=formats::Chunk::parse(entry.bytes);
+    history.rewrite([&](formats::ByteView entry){
+        auto root=formats::Chunk::parse(entry);
         dm::setDocumentName(root,name);
-        entry.bytes=root.encode();
-    }
+        return root.encode();
+    });
     auto bytes=renamed.encode();
     adopt(std::make_shared<const formats::Chunk>(std::move(renamed)),std::move(bytes),false);
-    undo_.swap(undo);
-    redo_.swap(redo);
+    history_=std::move(history);
     return true;
 }
 bool Document::setWavePartVisibility(std::span<const formats::directmusic::WavePartVisibility> parts) {
@@ -238,29 +273,24 @@ bool Document::applyEdit(const std::string& label,const std::function<void(forma
     auto encoded = next.encode();
     if (encoded == current_) return false;
     auto adopted = std::make_shared<const formats::Chunk>(std::move(next));
-    const bool continuesEdit=previousRevision==revision_&&redo_.empty()&&!undo_.empty()&&
-        undo_.back().label==label&&undo_.back().affectsPlayback==affectsPlayback;
-    if(!continuesEdit){
-        undo_.push_back({label, bytes(), waveCloneFrames_, affectsPlayback});
-        redo_.clear();
-        trimHistory();
-    }
-    resetHistoryOnSave_|=historyOnSave==HistoryOnSave::reset;
-    waveCloneFrames_=0;
-    if(continuesEdit&&encoded==undo_.back().bytes){
-        waveCloneFrames_=undo_.back().waveCloneFrames;
-        undo_.pop_back();
-    }
+    if(!producer_document_history_edit(&history_.storage,historyBytes(current_),historyBytes(encoded),
+        label.data(),label.size(),previousRevision==revision_,affectsPlayback,historyOnSave==HistoryOnSave::reset,
+        &waveCloneFrames_))throw std::bad_alloc();
     adopt(std::move(adopted),std::move(encoded),affectsPlayback);
     return true;
 }
 void Document::adopt(std::shared_ptr<const formats::Chunk> root,formats::Bytes bytes,bool affectsPlayback) noexcept {
     root_=std::move(root);
     current_=std::move(bytes);
-    dirty_=current_!=saved_&&(!savedAsCopy_||current_!=*savedAsCopy_);
+    updateDirty();
     ++revision_;
     if(affectsPlayback)++playbackRevision_;
     segmentCache_.reset();
+}
+void Document::updateDirty() noexcept {
+    const auto savedCopy=savedAsCopy_?historyBytes(*savedAsCopy_):ProducerHistoryBytes{};
+    dirty_=producer_document_checkpoint_dirty(historyBytes(current_),historyBytes(saved_),
+        savedAsCopy_?&savedCopy:nullptr);
 }
 bool Document::cloneWaveLoop(const std::function<void(const formats::Chunk&)>& validateEdit) {
     namespace dm=formats::directmusic;
@@ -273,27 +303,21 @@ bool Document::cloneWaveLoop(const std::function<void(const formats::Chunk&)>& v
     waveCloneFrames_=frames;
     return true;
 }
-void Document::trimHistory() {
-    std::size_t retained = 0;
-    for (const auto& entry : undo_) retained += entry.bytes.size();
-    while (undo_.size() > 1 && (undo_.size() > 100 || retained > 128 * 1024 * 1024)) {
-        retained -= undo_.front().bytes.size(); undo_.erase(undo_.begin());
-    }
-}
 bool Document::undo() {return restoreHistory(false);}
 bool Document::redo() {return restoreHistory(true);}
+bool Document::canUndo() const noexcept {return producer_document_history_top(&history_.storage,false)!=nullptr;}
+bool Document::canRedo() const noexcept {return producer_document_history_top(&history_.storage,true)!=nullptr;}
 bool Document::restoreHistory(bool redo) {
-    auto& source=redo?redo_:undo_;
-    auto& destination=redo?undo_:redo_;
-    if(source.empty())return false;
-    auto& entry=source.back();
-    auto next=std::make_shared<const formats::Chunk>(formats::Chunk::parse(entry.bytes));
+    const auto* entry=producer_document_history_top(&history_.storage,redo);
+    if(!entry)return false;
+    const formats::ByteView bytes(entry->bytes.data,entry->bytes.size);
+    auto next=std::make_shared<const formats::Chunk>(formats::Chunk::parse(bytes));
     validate(*next);
-    destination.push_back({entry.label,bytes(),waveCloneFrames_,entry.affectsPlayback});
-    waveCloneFrames_=entry.waveCloneFrames;
-    adopt(std::move(next),std::move(entry.bytes),entry.affectsPlayback);
-    source.pop_back();
-    if(redo)trimHistory();
+    formats::Bytes restored(bytes.begin(),bytes.end());
+    const bool affectsPlayback=entry->affects_playback;
+    if(!producer_document_history_exchange(&history_.storage,redo,historyBytes(current_),&waveCloneFrames_))
+        throw std::bad_alloc();
+    adopt(std::move(next),std::move(restored),affectsPlayback);
     return true;
 }
 std::string Document::name() const {
@@ -302,6 +326,6 @@ std::string Document::name() const {
     return name;
 }
 const formats::directmusic::SegmentView& Document::segment() const {if(!segmentCache_)segmentCache_=formats::directmusic::inspectSegment(*root_);return *segmentCache_;}
-const std::string& Document::undoLabel() const { static const std::string empty; return undo_.empty() ? empty : undo_.back().label; }
-const std::string& Document::redoLabel() const { static const std::string empty; return redo_.empty() ? empty : redo_.back().label; }
+std::string_view Document::undoLabel() const noexcept {return historyLabel(history_.storage,false);}
+std::string_view Document::redoLabel() const noexcept {return historyLabel(history_.storage,true);}
 }

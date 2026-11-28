@@ -1,0 +1,19 @@
+# ReskiaにGaneshのGLES経路を追加するプロンプト
+
+`/Users/dolphilia/Documents/github/reskia` を作業フォルダにした別タスクで、次のコードブロックを貼り付けて使う。 [Producer C版の採用記録](../decisions/0006-c-technology-foundation.md)
+
+```text
+/Users/dolphilia/Documents/github/reskia で、macOS arm64のANGLEのEGL／OpenGL ESコンテキストをSkia Ganeshから利用できるようにしてください。目的は、DirectMusic ProducerのC17アプリからReskiaのC APIで、ANGLEのMetalバックエンドを通してSkia Canvasへ描画することです。Producer側のGLFWウィンドウ、AppleのIME、アプリへの組み込みは後続タスクで扱います。変更と検証コードはReskiaリポジトリに置いてください。
+
+最初にAGENTS.mdに従って時刻とgit statusを確認し、Skiaの固定版、vendor/skia-upstreamの公開ヘッダ、既存のGPU C APIと試験を確認してください。調査時点のReskia 3a5ced1cでは、cmake/reskia/sources-core.cmake が src/gpu/ganesh/gl/ を除外し、skia/capi/sk_surface_gpu.h の公開バックエンドはMetalとVulkanでした。作業開始時のソースを正本とし、差分があれば現在の実装に合わせてください。
+
+実装してください。
+
+1. 既存のGanesh設定に対し、GLESに必要なSkiaのソース・コンパイル定義を選べるCMake構成を追加してください。関数解決には呼出側から提供されるローダーを使い、ANGLE／EGLの生成・破棄は呼出側の責務としてください。通常構成と既存のラスタ、Metal、Vulkanの利用経路を保ってください。
+2. 公開C APIから、カレントのGLESコンテキストと呼出側の関数ローダーを使ってGaneshのコンテキストを生成できるようにしてください。既存Skia版のGrGLMakeAssembledGLESInterfaceとGrDirectContexts::MakeGLを確認し、C APIの型、所有権、カレントコンテキストとスレッドの前提、関数解決や初期化に失敗した場合の返り値を定義してください。
+3. 既存のGLフレームバッファを、Cの記述子からGaneshのSkSurfaceに包めるようにしてください。フレームバッファID、実ピクセル寸法、GL内部形式、サンプル数、ステンシルビット、原点、色型と色空間を既存APIの構造に合わせて扱ってください。既定フレームバッファのID 0も扱えるようにし、呼出側が所有するフレームバッファの寿命を明記してください。既存のSurface取得、Canvas描画、flush／submit、解放APIを再利用し、C17の翻訳単位から使える形にしてください。
+
+固定したANGLEで動作確認してください。最小のテストまたはサンプルでEGLのMetalバックエンドを明示選択し、実際のレンダラー情報を記録してください。C17から新しい公開APIを呼び、EGL surface上の既定フレームバッファを包んで、背景と図形を異なる色で描き、flush／submit後のピクセルを読み返して期待値を確認してください。EGL pbufferで確認した範囲は実ウィンドウへの表示と区別してください。可能なら別途ウィンドウへの表示とリサイズ後のSurface再生成を確認し、GLFWはサンプルの依存に限定してください。無効な寸法、関数解決失敗、機能無効時の返り値と、Surface→Ganesh→EGLの順での解放も確認してください。
+
+GLES有効・無効の構成とビルド、対象のC APIテスト、既存ラスタおよび利用できるGPUの回帰を実行してください。Producerの利用条件として、GLESと既存のSkParagraph・SVGを同時に有効化できるかも確認してください。固定版Skiaの更新は別の変更として扱い、必要なC APIカバレッジの確認はAGENTS.mdに従ってください。既存のビルド成果物の移動や署名問題がある場合は、作業ツリーの設定を変更する前にクリーン構成で切り分けてください。最後にProducer側が使うCMake設定、公開ヘッダーと呼出順、ANGLEとReskiaの固定版、試験結果、未検証の条件を報告してください。ANGLEのMetal経路の実行結果は、ビルドや他の描画経路の成功と区別してください。
+```

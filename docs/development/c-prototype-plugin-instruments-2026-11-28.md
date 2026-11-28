@@ -1,0 +1,15 @@
+# C版プロトタイプのVST3とAudio Unit音源
+
+2026-11-28（日本時間）。`Instruments` からインストール済みの音源をスキャンし、PChannelへの割り当てと解除、JUCEによるエディター表示、Projectへの状態保存を接続した。専用画面が無い音源はJUCEの汎用エディターを開く。エディターを閉じるとGLFWのメインウィンドウにフォーカスを戻す。HALを使用する場合は先に音声出力を開始し、同じプレーヤーに保存済みのラックを復元する。出力を解放するときはプレーヤーより先にラックとエディターを破棄する。
+
+## 展開候補と素材
+
+ANGLEを有効にしたmacOS arm64 Release候補 `relocated-10` をZIPから展開し、署名とCTest 157件を確認した。実行ファイルのSHA-256は `00f94087beaf715809ced3e8cdc05e8ca9deb9cf000ca51c7ef06027e44426b1`。固定JUCE 9.0.5と既存のC ABIを使用した。比較入力は `Rack comparison.pro` と `Three instruments.sgp` の作業コピー。GUIの割り当て試験のため開始時のProjectから保存済みの `pvst` チャンクだけを除いた。VST3は先行試験の合成音源Producer Routing Probeを標準ユーザーフォルダに一時配置し、試験終了後に取り除いた。AUv2は内蔵のDLSMusicDeviceを使用した。 [候補のハッシュ](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/c-prototype-2026-11-28/relocated-10/bundle.sha256) · [CTest](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/c-prototype-2026-11-28/relocated-10/ctest.log) · [入力と試験用VST3のハッシュ](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/c-prototype-2026-11-28/relocated-10/plugin-input.sha256) · [現行版での音源試験](plugin-instruments-2026-11-22.md)
+
+## 操作と結果
+
+- 明示CPUで `Instruments → Scan` を操作し、VST3とシステムAU計4個を確認した。PChannel 1にProducer Routing Probe、PChannel 2にDLSMusicDeviceを割り当てた。最初の実装では編集窓を閉じた直後にメインウィンドウへショートカットが届かなかった。修正後はVST3の汎用窓、AUの専用窓をそれぞれ閉じ、メイン画面をクリックせずにCmd＋Shift＋Sで保存できた。 [割り当てと保存のログ](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/c-prototype-2026-11-28/relocated-10/plugins-assign.log) · [VST3のエディター](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/c-prototype-2026-11-28/relocated-10/plugins-vst3-editor.png)
+- DLSMusicDeviceのVolumeを0.0 dBから−17.2 dBへ変更し、保存前後のRIFFを比較した。AUの状態が変わり、VST3の状態は同じだった。Projectの別コピーをGPU＋JUCEとCPU＋HALで別起動し、両形式の割り当て、AUエディターの音量、状態の再保存が一致した。 [変更後のAUエディター](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/c-prototype-2026-11-28/relocated-10/plugins-au-volume.png) · [HALの別起動で復元した状態](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/c-prototype-2026-11-28/relocated-10/plugins-restored-au-hal.png) · [保存状態のハッシュ](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/c-prototype-2026-11-28/relocated-10/plugin-state.json)
+- 両別起動で通常GUIの `Capture WAV` を準備し、Spaceで再生・停止した。48 kHz／512 framesのコールバックで処理期限超過0、停止後のピーク0。HALは再生開始前に外部レンダラーの欠落2を記録し、演奏・停止中は増えなかった。収録WAVを独立に読み取り、最初の発音から4秒のステレオPCMは両経路で一致した。PChannel 1の2区間は約530 Hz。PChannel 2は音量変更前の現行C++版の範囲WAVに対しRMS比0.136、PChannel 3のSF2は0.997だった。 [JUCE出力](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/c-prototype-2026-11-28/relocated-10/plugins-reopen-juce.log) · [HAL出力](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/c-prototype-2026-11-28/relocated-10/plugins-reopen-hal.log) · [独立したPCM解析](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/c-prototype-2026-11-28/relocated-10/plugin-pcm.json)
+
+AUv3、プラグインに割り当てた状態での機器変更、実音の録音・聴取は未検証。試験時のCore MIDIのSource／Destinationはともに0件で、MacBook Proは蓋を閉じた状態、内蔵スピーカーは消音だった。Core MIDIの入出力は仮想ポートを作って先に検証し、物理MIDIは接続された機器で、音響録音は内蔵マイクが使える状態または外部マイクで続ける。 [Core MIDIの列挙](/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/c-prototype-2026-11-28/relocated-10/midi-endpoints.txt)

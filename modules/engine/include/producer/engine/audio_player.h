@@ -47,6 +47,7 @@ public:
     enum class OutputBackend { juce, external };
     AudioPlayer();
     explicit AudioPlayer(OutputBackend);
+    AudioPlayer(OutputBackend, MidiBackend);
     ~AudioPlayer();
     AudioPlayer(const AudioPlayer&) = delete;
     AudioPlayer& operator=(const AudioPlayer&) = delete;
@@ -93,7 +94,8 @@ public:
     std::string prepareExternalOutput(double sampleRate, int maximumFrames, const std::string& deviceName);
     void stopExternalOutput() noexcept;
     // Only the active external device may call this. Surplus channels are silent.
-    void renderExternalOutput(float* const* output, int channels, int frames, double playbackLeadSeconds) noexcept;
+    void renderExternalOutput(float* const* output, int channels, int frames, double playbackLeadSeconds,
+                              double outputHostSeconds = 0) noexcept;
     // Attach/detach on the control thread. Detach before destroying the sink.
     void setInstrumentRack(std::shared_ptr<InstrumentRack>);
     void withAudioPaused(const std::function<void()>&);

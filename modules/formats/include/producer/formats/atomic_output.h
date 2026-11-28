@@ -1,5 +1,6 @@
 #pragma once
 
+#include <producer/formats/atomic_file.h>
 #include <producer/formats/riff.h>
 
 namespace producer::formats {
@@ -26,8 +27,7 @@ public:
 private:
     std::filesystem::path destination_;
     std::string temporary_;
-    int fd_ = -1;
-    bool sealed_ = false;
+    ProducerAtomicFile file_{};
 };
 
 }

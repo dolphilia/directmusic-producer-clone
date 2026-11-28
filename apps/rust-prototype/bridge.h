@@ -16,7 +16,7 @@ typedef enum PrototypeMicrophoneAccess {
     PROTOTYPE_MICROPHONE_RESTRICTED = 3,
 } PrototypeMicrophoneAccess;
 
-PrototypeMicrophoneAccess prototype_request_microphone_access();
+PrototypeMicrophoneAccess prototype_request_microphone_access(void);
 void prototype_deactivate_ime(void* native_view);
 bool prototype_system_prefers_japanese(void);
 void prototype_route_quit_to_window(void* native_view);
@@ -24,6 +24,8 @@ void prototype_attach_palette(void* owner_view, void* palette_view);
 void prototype_detach_palette(void* palette_view);
 uint32_t prototype_macos_output_stream_latency(const char* device_uid);
 typedef struct PrototypeExternalOutput PrototypeExternalOutput;
+
+enum { PROTOTYPE_DOCUMENT_SCRIPT = 8 };
 
 // Session and document calls run on the application thread. Project replacement
 // or document removal invalidates the affected handles. Use ID and index values
@@ -849,9 +851,18 @@ bool prototype_configure_juce_rate(ProducerPrototype*, double rate, int frames, 
 bool prototype_configure_synthesizer(ProducerPrototype*, unsigned voices, const char* soundfont);
 // MIDI names are borrowed until the next MIDI device list call.
 bool prototype_midi_devices(ProducerPrototype*, bool output, const char**, size_t, size_t*);
+bool prototype_use_core_midi(ProducerPrototype*);
 bool prototype_configure_midi(ProducerPrototype*, const char* input, const char* output,
                               bool echo, bool allow_missing);
+bool prototype_configure_midi_io(ProducerPrototype*, const char* input, const char* output,
+                                 bool echo, bool thru, bool allow_missing);
 bool prototype_poll_midi_connections(ProducerPrototype*, bool* disconnected, bool* reconnected);
+typedef struct {
+    uint64_t received, sent, ignored, input_drops, output_drops;
+    double maximum_output_lateness;
+    bool input_connected, output_connected;
+} PrototypeMidiIoStatus;
+bool prototype_midi_io_status(ProducerPrototype*, PrototypeMidiIoStatus*);
 /* UI-thread MIDI overdub. The take retains its original Project document until poll completes. */
 bool prototype_midi_record_ready(const ProducerPrototype*);
 bool prototype_begin_midi_record(ProducerPrototype*, uint64_t document, const uint64_t* track,
@@ -912,10 +923,18 @@ bool prototype_cancel_audio_export(ProducerPrototype*);
 bool prototype_poll_audio_export(ProducerPrototype*, uint8_t* phase, double* fraction);
 PrototypeExternalOutput* prototype_open_external_output(
     ProducerPrototype*, double sample_rate, int maximum_frames, const char* device);
+PrototypeExternalOutput* prototype_create_external_output(ProducerPrototype*);
+// The caller stops its previous device callback before suspending or preparing the player again.
+void prototype_suspend_external_output(PrototypeExternalOutput*);
+bool prototype_prepare_external_output(ProducerPrototype*, PrototypeExternalOutput*,
+                                       double sample_rate, int maximum_frames, const char* device);
 void prototype_close_external_output(ProducerPrototype*);
 void prototype_destroy_external_output(PrototypeExternalOutput*);
 void prototype_render_external_output(
     const PrototypeExternalOutput*, float* left, float* right, int frames, double playback_lead_seconds);
+void prototype_render_external_output_at(
+    const PrototypeExternalOutput*, float* left, float* right, int frames,
+    double playback_lead_seconds, double output_host_seconds);
 bool prototype_probe_plugin(ProducerPrototype*, const char* identifier, const char* state_file);
 const char* prototype_plugin_result(const ProducerPrototype*);
 
@@ -934,6 +953,8 @@ bool prototype_plugin_scan(ProducerPrototype*);
 bool prototype_plugin_assign(ProducerPrototype*, uint32_t channel, size_t instrument);
 bool prototype_plugin_remove(ProducerPrototype*, uint32_t channel);
 bool prototype_plugin_edit(ProducerPrototype*, uint32_t channel);
+/* Called on the UI thread after the editor is closed by the user. */
+bool prototype_plugin_edit_with_focus(ProducerPrototype*, uint32_t channel, void (*return_focus)(void*), void* context);
 bool prototype_plugin_status(ProducerPrototype*, bool* pending, const char** status);
 // Select blocking AUv2/VST3 creation before opening a Project in a CLI process.
 bool prototype_plugin_use_cli_loading(ProducerPrototype*);

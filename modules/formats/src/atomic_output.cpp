@@ -1,85 +1,60 @@
 #include <producer/formats/atomic_output.h>
 
-#include <cerrno>
-#include <cstdio>
-#include <cstdlib>
 #include <stdexcept>
 #include <system_error>
-#include <sys/stat.h>
-#include <unistd.h>
 
 namespace producer::formats {
 namespace {
-[[noreturn]] void fileError(const char* operation) {
-    throw std::system_error(errno, std::generic_category(), operation);
+void check(ProducerAtomicFileResult result) {
+    switch (result.status) {
+    case PRODUCER_ATOMIC_FILE_OK:
+        return;
+    case PRODUCER_ATOMIC_FILE_INVALID_STATE:
+        throw std::logic_error(result.message);
+    case PRODUCER_ATOMIC_FILE_INCOMPLETE_WRITE:
+        throw std::runtime_error(result.message);
+    case PRODUCER_ATOMIC_FILE_SYSTEM_ERROR:
+        throw std::system_error(result.system_error, std::generic_category(), result.message);
+    }
 }
 }
 
 AtomicOutput::AtomicOutput(const std::filesystem::path& destination)
     : destination_(std::filesystem::absolute(destination)),
       temporary_((destination_.parent_path() / ".producer-save-XXXXXX").string()) {
-    fd_ = ::mkstemp(temporary_.data());
-    if (fd_ < 0) fileError("Create temporary output");
+    check(producer_atomic_file_open(&file_, temporary_.data(), destination_.c_str()));
 }
 
 AtomicOutput::~AtomicOutput() {
-    if (fd_ >= 0) ::close(fd_);
-    if (!temporary_.empty()) ::unlink(temporary_.c_str());
+    producer_atomic_file_dispose(&file_);
 }
 
 void AtomicOutput::append(ByteView bytes) {
-    if (fd_ < 0) throw std::logic_error("Output is closed");
-    while (!bytes.empty()) {
-        const auto count = ::write(fd_, bytes.data(), bytes.size());
-        if (count < 0 && errno == EINTR) continue;
-        if (count < 0) fileError("Write output");
-        if (count == 0) throw std::runtime_error("Incomplete output write");
-        bytes = bytes.subspan(static_cast<std::size_t>(count));
-    }
+    check(producer_atomic_file_append(&file_, bytes.data(), bytes.size()));
 }
 
 void AtomicOutput::rewritePrefix(ByteView bytes) {
-    if (fd_ < 0) throw std::logic_error("Output is closed");
-    const auto end = ::lseek(fd_, 0, SEEK_CUR);
-    if (end < 0) fileError("Read output position");
-    if (bytes.size() > static_cast<std::uint64_t>(end)) throw std::logic_error("Output prefix exceeds the written data");
-    off_t offset = 0;
-    while (!bytes.empty()) {
-        const auto count = ::pwrite(fd_, bytes.data(), bytes.size(), offset);
-        if (count < 0 && errno == EINTR) continue;
-        if (count < 0) fileError("Rewrite output prefix");
-        if (count == 0) throw std::runtime_error("Incomplete output prefix write");
-        offset += count;
-        bytes = bytes.subspan(static_cast<std::size_t>(count));
-    }
+    check(producer_atomic_file_rewrite_prefix(&file_, bytes.data(), bytes.size()));
 }
 
 void AtomicOutput::seal() {
-    if (fd_ < 0) throw std::logic_error("Output is closed");
-    while (::fsync(fd_) != 0) if (errno != EINTR) fileError("Flush output");
-    const auto result = ::close(fd_);
-    fd_ = -1;
-    if (result != 0) fileError("Close output");
-    sealed_ = true;
+    check(producer_atomic_file_seal(&file_));
 }
 
 void AtomicOutput::publish() {
-    if (!sealed_ || temporary_.empty()) throw std::logic_error("No sealed output to publish");
-    if (::rename(temporary_.c_str(), destination_.c_str()) != 0) fileError("Replace output");
+    check(producer_atomic_file_publish(&file_, true));
     temporary_.clear();
 }
 
 void AtomicOutput::publishNew() {
-    if (!sealed_ || temporary_.empty()) throw std::logic_error("No sealed output to publish");
-    if (::link(temporary_.c_str(), destination_.c_str()) != 0)
-        throw std::system_error(errno, std::generic_category(), "Publish " + destination_.filename().string());
+    const auto result = producer_atomic_file_publish(&file_, false);
+    if (result.status == PRODUCER_ATOMIC_FILE_SYSTEM_ERROR)
+        throw std::system_error(result.system_error, std::generic_category(), "Publish " + destination_.filename().string());
+    check(result);
 }
 
 void AtomicOutput::rollbackNew() noexcept {
-    struct stat staged{}, published{};
-    if (::lstat(temporary_.c_str(), &staged) == 0 && ::lstat(destination_.c_str(), &published) == 0 &&
-        staged.st_dev == published.st_dev && staged.st_ino == published.st_ino)
-        ::unlink(destination_.c_str());
+    producer_atomic_file_rollback_new(&file_);
 }
 
 void writeFileAtomic(const std::filesystem::path& path, ByteView bytes) {

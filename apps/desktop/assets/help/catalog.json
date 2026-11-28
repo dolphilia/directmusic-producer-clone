@@ -1,0 +1,3553 @@
+[
+  {
+    "id": "home",
+    "parent": "",
+    "title": "DirectMusic Producer",
+    "keywords": [
+      "入門"
+    ],
+    "body": [
+      {
+        "type": "paragraph",
+        "text": "Create and audition music with Segments, instruments and reusable musical material. A Project keeps the documents and references used by an arrangement."
+      },
+      {
+        "type": "paragraph",
+        "text": "Open a topic below or expand the book in Contents. Use Index to find a topic by name or Search to look through the instructions."
+      },
+      {
+        "type": "link",
+        "target": "getting-started",
+        "text": "Getting Started"
+      },
+      {
+        "type": "link",
+        "target": "concepts",
+        "text": "Pieces of an Arrangement"
+      },
+      {
+        "type": "link",
+        "target": "projects",
+        "text": "Projects and Component Files"
+      },
+      {
+        "type": "link",
+        "target": "workspace",
+        "text": "Workspace, Menus and Project Tree"
+      },
+      {
+        "type": "link",
+        "target": "transport",
+        "text": "Transport and Audition"
+      },
+      {
+        "type": "link",
+        "target": "segment",
+        "text": "Segment"
+      },
+      {
+        "type": "link",
+        "target": "container",
+        "text": "Container"
+      },
+      {
+        "type": "link",
+        "target": "toolgraph",
+        "text": "ToolGraph"
+      },
+      {
+        "type": "link",
+        "target": "script",
+        "text": "Script Designer"
+      },
+      {
+        "type": "link",
+        "target": "message-window",
+        "text": "Message Window"
+      },
+      {
+        "type": "link",
+        "target": "file-output",
+        "text": "AudioPath FileOutput"
+      },
+      {
+        "type": "link",
+        "target": "style-designer",
+        "text": "Style Designer"
+      },
+      {
+        "type": "link",
+        "target": "band-editor",
+        "text": "Band Editor"
+      },
+      {
+        "type": "link",
+        "target": "wave-editor",
+        "text": "Wave Editor"
+      },
+      {
+        "type": "link",
+        "target": "dls-designer",
+        "text": "DLS Designer"
+      },
+      {
+        "type": "link",
+        "target": "chordmap-designer",
+        "text": "ChordMap Designer"
+      },
+      {
+        "type": "link",
+        "target": "audio-path",
+        "text": "AudioPath Designer"
+      },
+      {
+        "type": "link",
+        "target": "delivery",
+        "text": "Deliver Content"
+      },
+      {
+        "type": "link",
+        "target": "keyboard-and-accessibility",
+        "text": "Keyboard and accessibility"
+      },
+      {
+        "type": "link",
+        "target": "legacy-compatibility",
+        "text": "Open original Producer material"
+      }
+    ]
+  },
+  {
+    "id": "getting-started",
+    "parent": "home",
+    "title": "Getting Started",
+    "keywords": [
+      "はじめに",
+      "クイックスタート",
+      "Quick Start",
+      "first project",
+      "working copy",
+      "To add the QuickStart project to the project tree",
+      "Lesson 1: Getting Started",
+      "To start DirectMusic Producer",
+      "Tips"
+    ],
+    "body": [
+      {
+        "type": "paragraph",
+        "text": "Start with a new Project and a Sequence Part to hear a simple melody. The same Project can also contain reusable patterns, samples, instruments and scripts."
+      },
+      {
+        "type": "heading",
+        "anchor": "first-segment",
+        "text": "Make and play a short Segment"
+      },
+      {
+        "type": "list",
+        "items": [
+          "Choose File > New Project and give the Project a name. Choose its location when you first save.",
+          "Choose File > New Files, then Segment. Give the Segment a name, set its length and select a Sequence Track.",
+          "Open the Segment and expand the Sequence Part. Double-click at a grid position and pitch in its piano roll to add a note. Drag the body to move the note or an edge to change its duration.",
+          "Select the Segment in Transport Controls. Click Play From Start. If you are testing a particular section, set the editing position and click Play.",
+          "Choose File > Save Project. Open its .pro file again to return to the arrangement and its component files."
+        ]
+      },
+      {
+        "type": "heading",
+        "anchor": "existing-projects",
+        "text": "Work with supplied projects"
+      },
+      {
+        "type": "paragraph",
+        "text": "Use File > Open Project to open a .pro file. Keep related folders and component files together so relative references still resolve. Use a working copy of a tutorial or sample Project before saving edits. The Windows QuickStart and sample projects require their original source files."
+      },
+      {
+        "type": "link",
+        "target": "projects",
+        "text": "Projects and component files"
+      },
+      {
+        "type": "link",
+        "target": "segment",
+        "text": "Segment Designer"
+      },
+      {
+        "type": "link",
+        "target": "pattern-track",
+        "text": "Build a Pattern in a Segment"
+      },
+      {
+        "type": "link",
+        "target": "quick-lesson",
+        "text": "Continue the Quick Start"
+      },
+      {
+        "type": "link",
+        "target": "legacy-compatibility#samples",
+        "text": "Use original sample files"
+      }
+    ]
+  },
+  {
+    "id": "concepts",
+    "parent": "home",
+    "title": "Pieces of an Arrangement",
+    "keywords": [
+      "概念",
+      "用語",
+      "Overview",
+      "DirectMusic",
+      "Performance",
+      "Scenarios",
+      "responsive music",
+      "Audiopaths",
+      "Bands",
+      "Chords and Chordmaps",
+      "Components and Design Modules",
+      "Concepts",
+      "Creating Content",
+      "Custom Instruments",
+      "Effects",
+      "How DirectMusic and DirectMusic Producer Work Together",
+      "Nonrepetitive Soundscapes",
+      "Patterns",
+      "Performance Channels",
+      "Preconfigured Playback",
+      "Responsive and Variable Music",
+      "Scripted Soundtracks",
+      "Scripts",
+      "Segments",
+      "Simple Soundtracks",
+      "Sound Effects",
+      "Styles",
+      "Synthesis and Downloadable Sounds",
+      "The Power of DirectMusic Producer",
+      "Tools",
+      "Tracks",
+      "Variability",
+      "What Is DirectMusic?"
+    ],
+    "body": [
+      {
+        "type": "paragraph",
+        "text": "DirectMusic Producer was a Windows authoring application for music that could react to an interactive program. The macOS editor uses the same kinds of authoring documents and can audition many of their arrangements using its own playback engine."
+      },
+      {
+        "type": "heading",
+        "anchor": "documents",
+        "text": "Musical documents"
+      },
+      {
+        "type": "table",
+        "rows": [
+          [
+            "Document",
+            "Purpose"
+          ],
+          [
+            "Segment and Tracks",
+            "A timeline of notes, samples, tempo, meter, harmony, references and other events. Each kind of track handles a particular type of data."
+          ],
+          [
+            "Style, Pattern and Motif",
+            "A Style collects reusable musical material and Bands. Patterns supply accompaniment and rhythmic material. A Motif is a short phrase that can be triggered on its own or layered over a Segment."
+          ],
+          [
+            "Chord and ChordMap",
+            "Chords supply the harmony used by relative notes. ChordMaps describe choices for generating progressions."
+          ],
+          [
+            "Band and DLS Collection",
+            "A Band assigns instruments and mixing settings to performance channels. A DLS Collection contains sampled instruments and the PCM they use."
+          ],
+          [
+            "AudioPath, ToolGraph and Script",
+            "An AudioPath routes performance channels to output buffers and effects. A ToolGraph applies operations to performance events. A Script invokes routines to control selected content."
+          ]
+        ]
+      },
+      {
+        "type": "heading",
+        "anchor": "performance",
+        "text": "Performance and variability"
+      },
+      {
+        "type": "paragraph",
+        "text": "A PChannel identifies a performance part or route. It can be matched by a Band and an AudioPath. A track group instead connects related timing and harmony data within a Segment. Primary playback provides the main musical clock. Secondary playback can add a phrase or another Segment while the Primary continues."
+      },
+      {
+        "type": "paragraph",
+        "text": "For a linear soundtrack, use a Sequence and Wave placements. For changing accompaniment or soundscapes, use Pattern and Wave variations. For cues and sound effects, use a Wave, Secondary Segment, Motif or a Script alias. Save the Project before checking how reference-based playback behaves after reopening."
+      },
+      {
+        "type": "link",
+        "target": "track-group",
+        "text": "Track group assignment"
+      },
+      {
+        "type": "link",
+        "target": "pattern-variations",
+        "text": "Variations and controller curves"
+      },
+      {
+        "type": "link",
+        "target": "script",
+        "text": "Script Designer"
+      }
+    ]
+  },
+  {
+    "id": "projects",
+    "parent": "home",
+    "title": "Projects and Component Files",
+    "keywords": [
+      "プロジェクト",
+      "ファイル管理",
+      "Project Management",
+      "new project",
+      "add existing files",
+      "rename",
+      "save as",
+      "Creating a New Project",
+      "Managing Components",
+      "Project Properties",
+      "To add an existing component to the project tree",
+      "To change the internal name of a component",
+      "To change the name of a component file",
+      "To copy or move a component from another project",
+      "To create a new project",
+      "To create new components",
+      "To save a new version of a component"
+    ],
+    "body": [
+      {
+        "type": "heading",
+        "anchor": "new-project",
+        "text": "Create or open a Project"
+      },
+      {
+        "type": "paragraph",
+        "text": "Use File > New Project to name a new Project, or File > Open Project to open a .pro file. Choose the location for a new Project the first time you save it. The Project Tree displays its hierarchy. Use New Files to create an authoring document or Insert Files to add existing files. Keep source folders with an existing Project when moving it to another location."
+      },
+      {
+        "type": "heading",
+        "anchor": "components",
+        "text": "Select, open and identify a component"
+      },
+      {
+        "type": "paragraph",
+        "text": "A file can contain more than one document. Expand its file row to see its contents. Click an internal document to target its Properties, or double-click to open its editor. To change the internal name, use the document Properties. The name of the file on disk is a separate value."
+      },
+      {
+        "type": "paragraph",
+        "text": "To inspect the Project itself, select the root in the Project Tree and press F11 to see its name and backing path. A new Project has a path after its first save."
+      },
+      {
+        "type": "heading",
+        "anchor": "save",
+        "text": "Save, make a new version and close"
+      },
+      {
+        "type": "table",
+        "rows": [
+          [
+            "Command",
+            "Effect"
+          ],
+          [
+            "Save File",
+            "Writes the selected component. If the change affects references, Producer can save the Project as part of the operation."
+          ],
+          [
+            "Save Project",
+            "Writes the .pro and its changed components, including linked updates that need to be saved together."
+          ],
+          [
+            "Save As",
+            "Adopts a new file path for the current document while keeping its identity. Save the Project to persist updated references. Keep the old Project and its components together if you need to reopen the previous version."
+          ],
+          [
+            "Close",
+            "Closes an editor. For unsaved changes in its last editing window, choose Save, Discard or Cancel. Closing an editor leaves that component in the Project."
+          ],
+          [
+            "Close Project",
+            "Closes the whole Project after resolving pending edits. Cancel keeps it open."
+          ]
+        ]
+      },
+      {
+        "type": "link",
+        "target": "workspace#tree",
+        "text": "Project Tree and window selection"
+      },
+      {
+        "type": "link",
+        "target": "document-properties#info",
+        "text": "Information, versions and GUIDs"
+      },
+      {
+        "type": "link",
+        "target": "container",
+        "text": "Package references and embedded content in a Container"
+      },
+      {
+        "type": "heading",
+        "anchor": "transfer",
+        "text": "Rename or bring in a component"
+      },
+      {
+        "type": "paragraph",
+        "text": "Use Rename on the Project Tree file row when available, or Save As to adopt a new path. Use Open Reference Project to bring a second .pro into the tree as a reference. Copy supported document files into the working Project, then inspect their links to make sure dependencies resolve from the new location. Use Insert Files for files you already copied outside Producer."
+      }
+    ]
+  },
+  {
+    "id": "workspace",
+    "parent": "home",
+    "title": "Workspace, Menus and Project Tree",
+    "keywords": [
+      "ワークスペース",
+      "プロジェクトツリー",
+      "メニュー",
+      "Shortcut Menus",
+      "Toolbars",
+      "window arrangement",
+      "rearranging views",
+      "Add-Ins Menu",
+      "Customizing the Workspace",
+      "Drag-and-Drop",
+      "Drop-Down Menus",
+      "Editing Window",
+      "Edit Menu",
+      "File Menu",
+      "Help Menu",
+      "Main Window",
+      "Navigation Controls",
+      "Project Tree",
+      "Project Workspace",
+      "Standard Toolbar",
+      "Status Bar",
+      "To select an item and drag it",
+      "View Menu",
+      "Window Menu"
+    ],
+    "body": [
+      {
+        "type": "heading",
+        "anchor": "menus",
+        "text": "Menus and toolbars"
+      },
+      {
+        "type": "table",
+        "rows": [
+          [
+            "Menu or area",
+            "Common actions"
+          ],
+          [
+            "File",
+            "Create or open Projects and documents, insert files, save edits and choose outputs."
+          ],
+          [
+            "Edit",
+            "Undo and redo document edits, use the clipboard, and insert items or tracks for the current editor."
+          ],
+          [
+            "View",
+            "Display the Project Tree, Properties, status and toolbars. Shift+F11 toggles the Project Tree. F11 toggles Properties."
+          ],
+          [
+            "Add-Ins",
+            "Open tools such as StylePlayer when available."
+          ],
+          [
+            "Window",
+            "Cascade or tile document editors, activate another open editor, and close windows."
+          ],
+          [
+            "Help",
+            "Open Contents. F1 opens the topic for the current context."
+          ],
+          [
+            "Status Bar",
+            "Read the current document or playback status, position and notices."
+          ]
+        ]
+      },
+      {
+        "type": "heading",
+        "anchor": "tree",
+        "text": "Project Tree and document editors"
+      },
+      {
+        "type": "paragraph",
+        "text": "Open a folder or file with its disclosure control. A single click changes the selection and the active Properties target. Double-click a document to bring its editor forward. Right-click a file, track or event to see the actions available for that target. A new selection may change which Segment is next in Transport without stopping the currently playing one."
+      },
+      {
+        "type": "heading",
+        "anchor": "views",
+        "text": "Adjust the workspace"
+      },
+      {
+        "type": "paragraph",
+        "text": "Use View to hide controls when space is limited. Use Tile Horizontally or Tile Vertically to compare two document editors and Cascade to overlap them. Interface language and initial playback display are available in Settings. Track and note color settings, when offered, apply through their Properties."
+      },
+      {
+        "type": "link",
+        "target": "projects",
+        "text": "Project and file operations"
+      },
+      {
+        "type": "link",
+        "target": "timeline",
+        "text": "Time, zoom and selection"
+      },
+      {
+        "type": "link",
+        "target": "document-properties",
+        "text": "Floating Properties"
+      },
+      {
+        "type": "link",
+        "target": "message-window",
+        "text": "Script Message Window"
+      }
+    ]
+  },
+  {
+    "id": "timeline",
+    "parent": "segment",
+    "title": "Timeline, Time and Selection",
+    "keywords": [
+      "タイムライン",
+      "小節",
+      "選択範囲",
+      "挿入位置",
+      "Snap To",
+      "Insertion Marker",
+      "Zoom Buttons",
+      "Grid Divisions",
+      "Insertion Point",
+      "Real-Time Display",
+      "Segment Designer Window",
+      "Selected and Active Tracks",
+      "Selecting Regions in Segments and Patterns",
+      "Time and Beat Measurement",
+      "Timeline"
+    ],
+    "body": [
+      {
+        "type": "heading",
+        "anchor": "time",
+        "text": "Read musical and clock time"
+      },
+      {
+        "type": "paragraph",
+        "text": "The measure ruler uses bars and beats. Editing positions and event Properties can also use grids and ticks. Each beat contains the number of grids set by the time signature. Show the clock ruler or playback position when you need to read seconds. Tempo changes affect the conversion between musical time and seconds."
+      },
+      {
+        "type": "heading",
+        "anchor": "selection",
+        "text": "Select the editing target"
+      },
+      {
+        "type": "list",
+        "items": [
+          "Click a track or part header to select the editing target. Expand a part to expose its piano roll, lanes or layers.",
+          "Click the empty grid to set the editing position, or drag across the ruler to select a time range. An editing position by itself adds no event.",
+          "Click an event to edit it, or drag a rectangle in an empty area of a piano roll to select notes in that region.",
+          "For commands that operate on a time range, check both the highlighted ruler and selected part before inserting or pasting."
+        ]
+      },
+      {
+        "type": "heading",
+        "anchor": "snap-and-zoom",
+        "text": "Snap and zoom"
+      },
+      {
+        "type": "paragraph",
+        "text": "Choose a Snap To unit to move or insert on grid, beat or bar boundaries. Use None for free timing. Zoom with the controls beside the horizontal scrollbar. The piano-roll header has separate vertical pitch zoom. The playback cursor moves during audition, and the insertion position stays available for editing afterwards."
+      },
+      {
+        "type": "link",
+        "target": "pattern-track#edit",
+        "text": "Edit a Pattern in a Segment"
+      },
+      {
+        "type": "link",
+        "target": "track-group",
+        "text": "Timing and track group selection"
+      }
+    ]
+  },
+  {
+    "id": "document-properties",
+    "parent": "workspace",
+    "title": "Properties and Document Identity",
+    "keywords": [
+      "プロパティ",
+      "情報",
+      "バージョン",
+      "Info Tab",
+      "File Properties",
+      "Edit GUID",
+      "commondialogs",
+      "Common Dialog Boxes",
+      "Component File Properties",
+      "Edit GUID Dialog Box",
+      "Properties Window"
+    ],
+    "body": [
+      {
+        "type": "paragraph",
+        "text": "Press F11 or use Properties in the View menu. The floating window follows the selected document, track, part or event. Check the window title and tab names before making a change. In a single-line field, Return accepts a value and Esc restores the pending entry."
+      },
+      {
+        "type": "heading",
+        "anchor": "info",
+        "text": "Info, version and GUID"
+      },
+      {
+        "type": "table",
+        "rows": [
+          [
+            "Setting",
+            "Use"
+          ],
+          [
+            "Subject, Author and Copyright",
+            "Store descriptive information in the document."
+          ],
+          [
+            "Version",
+            "Enter four values from 0 through 65535. New Segments start at 1.0.0.0."
+          ],
+          [
+            "Information",
+            "Use Return for a new line and Command+Return to accept the field."
+          ],
+          [
+            "Edit GUID",
+            "Choose Create New GUID and then OK to change the identity. Cancel keeps the existing GUID. In the Project, supported links to the edited Segment update together. Save the Project to write those updates."
+          ]
+        ]
+      },
+      {
+        "type": "heading",
+        "anchor": "file",
+        "text": "Design and runtime files"
+      },
+      {
+        "type": "paragraph",
+        "text": "Select the file row in the Project Tree to inspect File Properties. Check the displayed design and runtime file information before exporting or sending a component. Open the internal document row to edit its content and metadata."
+      },
+      {
+        "type": "link",
+        "target": "pattern-track-properties",
+        "text": "Pattern Track Properties"
+      },
+      {
+        "type": "link",
+        "target": "projects#save",
+        "text": "Save changes and related references"
+      }
+    ]
+  },
+  {
+    "id": "bookmarks",
+    "parent": "workspace",
+    "title": "Bookmarks",
+    "keywords": [
+      "ブックマーク",
+      "Bookmark Controls",
+      "Recall",
+      "To create a bookmark"
+    ],
+    "body": [
+      {
+        "type": "paragraph",
+        "text": "Bookmarks store a rehearsal setup in a Project. Choose View > Bookmarks. Choose the Primary Segment and set up the Secondary slots, then use Add and name the Bookmark. Save the Project."
+      },
+      {
+        "type": "paragraph",
+        "text": "When stopped, select or recall the Bookmark to restore the Primary, the number of Secondary slots and their targets and settings. Use the Transport buttons to start playback. Choose Update after changing a setup. If a target is unavailable, choose a replacement in the slot and update the Bookmark."
+      },
+      {
+        "type": "link",
+        "target": "projects#save",
+        "text": "Save a Project with its bookmarks"
+      }
+    ]
+  },
+  {
+    "id": "segment",
+    "parent": "home",
+    "title": "Segment",
+    "keywords": [
+      "セグメント",
+      "タイムライン",
+      "Segment Designer"
+    ],
+    "body": [
+      {
+        "type": "paragraph",
+        "text": "Create a Segment with File > New Files. Set the length and select the tracks you want to add. Double-click a Segment in the Project Tree to open its Timeline. Expand the Sequence Part to edit notes and controller events."
+      },
+      {
+        "type": "paragraph",
+        "text": "Use Transport Controls to select the Primary Segment. Play From Start starts at the beginning. Play uses the current editing position when stopped. Use Properties to set the start, loop and boundary. Save the Project before reopening it for another audition."
+      },
+      {
+        "type": "link",
+        "target": "container",
+        "text": "Container"
+      },
+      {
+        "type": "link",
+        "target": "script",
+        "text": "Script Designer"
+      },
+      {
+        "type": "link",
+        "target": "file-output",
+        "text": "AudioPath FileOutput"
+      },
+      {
+        "type": "link",
+        "target": "pattern-track",
+        "text": "Pattern Track"
+      },
+      {
+        "type": "link",
+        "target": "segment-settings",
+        "text": "Segment settings and track creation"
+      },
+      {
+        "type": "link",
+        "target": "sequence-track",
+        "text": "Sequence Track and note editing"
+      },
+      {
+        "type": "link",
+        "target": "segment-tempo-meter",
+        "text": "Tempo and time signature"
+      },
+      {
+        "type": "link",
+        "target": "segment-cues",
+        "text": "Groove, lyric and marker cues"
+      },
+      {
+        "type": "link",
+        "target": "segment-mute",
+        "text": "Mute and remap PChannels"
+      },
+      {
+        "type": "link",
+        "target": "segment-trigger-script",
+        "text": "Segment triggers and Script events"
+      },
+      {
+        "type": "link",
+        "target": "parameter-control",
+        "text": "Parameter Control"
+      },
+      {
+        "type": "link",
+        "target": "style-track",
+        "text": "Style Track"
+      },
+      {
+        "type": "link",
+        "target": "band-track",
+        "text": "Band Track"
+      },
+      {
+        "type": "link",
+        "target": "wave-track",
+        "text": "Wave Track"
+      },
+      {
+        "type": "link",
+        "target": "chord-track",
+        "text": "Chord Track and chord properties"
+      },
+      {
+        "type": "link",
+        "target": "compose-chords",
+        "text": "Signposts and Compose Chords"
+      }
+    ]
+  },
+  {
+    "id": "container",
+    "parent": "home",
+    "title": "Container",
+    "keywords": [
+      "コンテナ",
+      "Add/Remove Container Files Dialog Box",
+      "Container Properties",
+      "Container Reference Properties",
+      "Containers"
+    ],
+    "body": [
+      {
+        "type": "paragraph",
+        "text": "Expand the Container in the Project Tree to see Embed Runtime and Reference Runtime. Use Add/Remove Files to assign Project documents. A design-time link can be embedded or referenced when you save a runtime copy."
+      },
+      {
+        "type": "paragraph",
+        "text": "Open Script Content under a Script to edit the identifiers used by its routines. Select a row and use Locate in Tree to find the referenced document. For a missing reference, restore the target and refresh the Script."
+      },
+      {
+        "type": "link",
+        "target": "segment",
+        "text": "Segment"
+      },
+      {
+        "type": "link",
+        "target": "script",
+        "text": "Script Designer"
+      },
+      {
+        "type": "heading",
+        "anchor": "files",
+        "text": "Add or remove content"
+      },
+      {
+        "type": "paragraph",
+        "text": "Open Add/Remove Files and move Project documents into Embed Runtime or Reference Runtime. Reset restores the selection present when the dialog opened. Accept with OK. Select a reference to inspect its design or runtime destination and Keep setting. Locate in Tree selects the referenced Project document."
+      },
+      {
+        "type": "heading",
+        "anchor": "runtime",
+        "text": "Save a runtime copy"
+      },
+      {
+        "type": "paragraph",
+        "text": "Save the authoring document first. Export Runtime produces a .con file. Embedded content is stored with the copy; external content must still be available at its resolved path. Keep records the original loader cache preference. On macOS, test references on a separate launch and restore or update any missing target in the Project."
+      },
+      {
+        "type": "link",
+        "target": "delivery",
+        "text": "Deliver project or runtime files"
+      }
+    ]
+  },
+  {
+    "id": "toolgraph",
+    "parent": "home",
+    "title": "ToolGraph",
+    "keywords": [
+      "ツールグラフ",
+      "Managing Tools",
+      "Toolgraph Designer",
+      "Toolgraph Designer Window",
+      "Toolgraph Properties",
+      "Tool Properties"
+    ],
+    "body": [
+      {
+        "type": "paragraph",
+        "text": "Open a ToolGraph from the Project Tree or from its Segment or AudioPath. Select a PChannel Group on the left. Insert a supported tool from the Tool Palette and use the cells in the middle to assign it to the group."
+      },
+      {
+        "type": "paragraph",
+        "text": "Drag a tool column to change the order. Use the tool's Properties to edit its parameters. Audition different PChannels to compare the result. Saved data for unsupported tools remains available in the graph."
+      },
+      {
+        "type": "link",
+        "target": "segment",
+        "text": "Segment"
+      },
+      {
+        "type": "link",
+        "target": "file-output",
+        "text": "AudioPath FileOutput"
+      },
+      {
+        "type": "heading",
+        "anchor": "properties",
+        "text": "Set graph and tool properties"
+      },
+      {
+        "type": "paragraph",
+        "text": "Use F11 for Graph and Info. Add a PChannel Group before assigning the built-in Velocity Tool there. Set gain in Tool Properties. Use the middle cells to turn assignments on or off and the column headers to reorder processing. Legacy custom Windows tools remain in the document but pass through on macOS."
+      },
+      {
+        "type": "link",
+        "target": "parameter-control",
+        "text": "Drive a tool parameter from the Timeline"
+      }
+    ]
+  },
+  {
+    "id": "script",
+    "parent": "home",
+    "title": "Script Designer",
+    "keywords": [
+      "スクリプト",
+      "Embedding and Referencing Files in a Script",
+      "Script Designer Window",
+      "Script Properties"
+    ],
+    "body": [
+      {
+        "type": "paragraph",
+        "text": "Open a Script from the Project Tree. Edit Source and use Refresh to update Routines and resolve current references. Call a routine by double-clicking its name or by using Call Routine(s). With the list focused, Ctrl+R calls the selection in list order."
+      },
+      {
+        "type": "paragraph",
+        "text": "Click a Value cell or press Ctrl+E in Variables to edit a value. Reinitialize clears the current variables. The next routine call initializes them from Source. Use Script Content for Segment aliases. Script Track can call a routine at a position in a Segment."
+      },
+      {
+        "type": "link",
+        "target": "container",
+        "text": "Container"
+      },
+      {
+        "type": "link",
+        "target": "message-window",
+        "text": "Message Window"
+      },
+      {
+        "type": "link",
+        "target": "segment",
+        "text": "Segment"
+      },
+      {
+        "type": "heading",
+        "anchor": "properties",
+        "text": "Set the language and content"
+      },
+      {
+        "type": "paragraph",
+        "text": "Open Script Properties to edit the name, choose the supported language setting and check Load all content. Use Script Content to add a Project Segment under Embed Runtime or Reference Runtime, then use Change Content Identifier to set the alias called by routines. Use identifiers that match Source."
+      },
+      {
+        "type": "link",
+        "target": "script-language",
+        "text": "Supported script syntax"
+      },
+      {
+        "type": "link",
+        "target": "script-playback",
+        "text": "Playback calls and compatibility"
+      }
+    ]
+  },
+  {
+    "id": "message-window",
+    "parent": "home",
+    "title": "Message Window",
+    "keywords": [
+      "メッセージウィンドウ"
+    ],
+    "body": [
+      {
+        "type": "paragraph",
+        "text": "Choose Add-Ins > Message Window to read Trace and error messages. The window collects results from Script Designer and Script Track. Track messages include the event position. For an error with a line number, use it to find the statement in Source."
+      },
+      {
+        "type": "paragraph",
+        "text": "Edit Source or restore a missing reference, then use Refresh and call the routine again. Clear removes the displayed messages. Closing the window clears its current messages. New messages generated while it is hidden appear when you open it again."
+      },
+      {
+        "type": "link",
+        "target": "script",
+        "text": "Script Designer"
+      },
+      {
+        "type": "link",
+        "target": "container",
+        "text": "Container"
+      }
+    ]
+  },
+  {
+    "id": "file-output",
+    "parent": "home",
+    "title": "AudioPath FileOutput",
+    "keywords": [
+      "書き出し",
+      "録音",
+      "File Output in an Audiopath"
+    ],
+    "body": [
+      {
+        "type": "paragraph",
+        "text": "Open an AudioPath and add FileOutput to the Effects List of each buffer to be recorded. Place it after the effects whose output should be captured. Assign the AudioPath to the Segment you want to audition."
+      },
+      {
+        "type": "paragraph",
+        "text": "Show View > Wave/MIDI Export Toolbar and choose a WAV name. In the start button's menu, select AudioPath FileOutput. Start capture, play the Segment and stop WAV capture to write the files. Multiple buffers use the chosen name and numbered copies. Use Mix Output to record the combined performance."
+      },
+      {
+        "type": "link",
+        "target": "segment",
+        "text": "Segment"
+      },
+      {
+        "type": "link",
+        "target": "toolgraph",
+        "text": "ToolGraph"
+      },
+      {
+        "type": "link",
+        "target": "script",
+        "text": "Script Designer"
+      },
+      {
+        "type": "link",
+        "target": "audio-path#effects",
+        "text": "Effects and buffer routing"
+      }
+    ]
+  },
+  {
+    "id": "pattern-track",
+    "parent": "segment",
+    "title": "Pattern Track",
+    "keywords": [
+      "Embedded Pattern",
+      "Piano Roll",
+      "パターントラック",
+      "ピアノロール"
+    ],
+    "body": [
+      {
+        "type": "paragraph",
+        "text": "A Pattern Track holds a pattern inside a Segment. Its parts contain notes and controller curves, and each part can have more than one display. Open a Segment containing a Pattern Track, or add one in the Segment Designer."
+      },
+      {
+        "type": "heading",
+        "anchor": "edit",
+        "text": "Open and edit a pattern"
+      },
+      {
+        "type": "list",
+        "items": [
+          "Open the Segment from the Project Tree. To add a track, right-click a track header and choose Add Track(s), then select Pattern Track. Click the square at the right edge of the new Pattern row to expand it.",
+          "Click in the piano roll to set the editing position. Use Insert Note from the Pattern header menu to add a note, or drag an existing note to edit it.",
+          "Use Add Pattern Part(s) from the header menu to create a part, link an existing part, or add another display of a part.",
+          "Select a Pattern header and open Properties to change track and part settings. Save the containing Segment to keep the changes."
+        ]
+      },
+      {
+        "type": "link",
+        "target": "pattern-track-properties",
+        "text": "Pattern Track Properties"
+      },
+      {
+        "type": "link",
+        "target": "pattern-variations",
+        "text": "Variations, switch points and controller curves"
+      }
+    ]
+  },
+  {
+    "id": "pattern-track-properties",
+    "parent": "pattern-track",
+    "title": "Pattern Track Properties",
+    "keywords": [
+      "Pattern Tab",
+      "Part Tab",
+      "Inversion Boundaries",
+      "パターントラックのプロパティ",
+      "パターン設定",
+      "パート",
+      "Set Time Signature and Grid Dialog Box"
+    ],
+    "body": [
+      {
+        "type": "paragraph",
+        "text": "Select a Pattern track or part header in a Segment and open Properties. Use the Track Group Assignment, Flags, Pattern and Part tabs. The Part tab applies to the selected part and display, which can differ from those in another row of the same track."
+      },
+      {
+        "type": "heading",
+        "anchor": "pattern",
+        "text": "Pattern tab"
+      },
+      {
+        "type": "table",
+        "rows": [
+          [
+            "Setting",
+            "How to use it"
+          ],
+          [
+            "Pattern Name",
+            "Identifies the pattern in the editor. Press Return to accept an edited name."
+          ],
+          [
+            "Length",
+            "Opens the pattern length dialog. The value is measured in bars."
+          ],
+          [
+            "Time Signature and Grid",
+            "Sets the pattern meter and how many editing divisions fit in each beat."
+          ],
+          [
+            "Reset Variation Order on Play",
+            "Restarts the variation selection sequence at the beginning of a new playback."
+          ]
+        ]
+      },
+      {
+        "type": "heading",
+        "anchor": "part",
+        "text": "Part tab"
+      },
+      {
+        "type": "table",
+        "rows": [
+          [
+            "Setting",
+            "How to use it"
+          ],
+          [
+            "Name and PChannel",
+            "Identify the part and choose its performance channel."
+          ],
+          [
+            "Inversion Boundaries",
+            "Define the pitch range for relative notes. The automatic option derives the range from the notes in the part."
+          ],
+          [
+            "Variations",
+            "Choose a lock and play order for variation selection."
+          ],
+          [
+            "Note Color",
+            "Set the selected and unselected colors for this display."
+          ],
+          [
+            "Default Play Mode",
+            "Choose how the part interprets pitches. Chord Level identifies the harmony layer for modes that use it."
+          ]
+        ]
+      },
+      {
+        "type": "link",
+        "target": "track-group",
+        "text": "Track Group Assignment"
+      },
+      {
+        "type": "link",
+        "target": "track-flags",
+        "text": "Flags"
+      },
+      {
+        "type": "link",
+        "target": "pattern-variations",
+        "text": "Variations and controller curves"
+      }
+    ]
+  },
+  {
+    "id": "track-group",
+    "parent": "pattern-track-properties",
+    "title": "Track Group Assignment",
+    "keywords": [
+      "Track Group",
+      "Group Mask",
+      "トラックグループ",
+      "To assign a track to a track group or groups",
+      "Track Group Assignment Tab",
+      "Track Groups"
+    ],
+    "body": [
+      {
+        "type": "paragraph",
+        "text": "Track groups associate tracks that work together. The group in a track header determines which compatible events the editor and playback can use. On a Pattern Track, the Track Group list selects one group from 1 through 32."
+      },
+      {
+        "type": "paragraph",
+        "text": "Use the Track Group Assignment tab to change the group. Check the grouped chord, meter and instrument tracks before auditioning the result."
+      },
+      {
+        "type": "link",
+        "target": "pattern-track-properties",
+        "text": "Pattern Track Properties"
+      }
+    ]
+  },
+  {
+    "id": "track-flags",
+    "parent": "pattern-track-properties",
+    "title": "Flags",
+    "keywords": [
+      "Enable Play",
+      "Enable Control",
+      "Send Notifications",
+      "トラックフラグ",
+      "Flags Tab"
+    ],
+    "body": [
+      {
+        "type": "paragraph",
+        "text": "The Flags tab holds playback and control settings for a track. Enable Play determines whether its musical data can contribute to playback. Enable Control and Send Notifications store the track’s control and notification flags."
+      },
+      {
+        "type": "paragraph",
+        "text": "Dimmed controls are unavailable in the current editor. Use the Segment to audition changes and save the Segment to keep them."
+      },
+      {
+        "type": "link",
+        "target": "pattern-track-properties",
+        "text": "Pattern Track Properties"
+      }
+    ]
+  },
+  {
+    "id": "pattern-variations",
+    "parent": "pattern-track",
+    "title": "Variations and Controller Curves",
+    "keywords": [
+      "Variations",
+      "Var Switch Point",
+      "CC",
+      "Pitch Bend",
+      "バリエーション",
+      "バリエーション切替",
+      "コントローラーカーブ",
+      "Variation Switch Point Properties",
+      "Variation Switch Points"
+    ],
+    "body": [
+      {
+        "type": "paragraph",
+        "text": "Use the numbered buttons above an expanded Pattern part to choose which variations to display. A note or curve can belong to more than one variation. The same part in a different display can show a different set of variations."
+      },
+      {
+        "type": "heading",
+        "anchor": "switches",
+        "text": "Variation switch points"
+      },
+      {
+        "type": "paragraph",
+        "text": "Use the Var Switch Point row to mark allowed entry and exit positions. A switch point can apply to selected variations and can carry chord-related entry or exit conditions."
+      },
+      {
+        "type": "heading",
+        "anchor": "curves",
+        "text": "Controller curves"
+      },
+      {
+        "type": "paragraph",
+        "text": "Expand CC on the Pattern part to inspect or edit controller curves. Choose a controller such as Pitch Bend or Expression, add a curve to its lane, and use Properties to check its endpoints and variation membership."
+      },
+      {
+        "type": "link",
+        "target": "pattern-track-properties#part",
+        "text": "Variation settings in the Part tab"
+      }
+    ]
+  },
+  {
+    "id": "transport",
+    "parent": "home",
+    "title": "Transport and Audition",
+    "keywords": [
+      "再生",
+      "トランスポート",
+      "Play From Start",
+      "Stop at Boundary",
+      "Alternate Tempo",
+      "Panic",
+      "Alternate Tempo Dialog Box",
+      "Current Tempo Box",
+      "Playback and Recording",
+      "Play Button",
+      "Play From Start Button",
+      "Secondary Segment Audition Options",
+      "Secondary Segment Toolbar",
+      "Stop at Boundary Button",
+      "Stop Immediate Button",
+      "Tempo Modifier Button",
+      "Transport Controls",
+      "Transport List"
+    ],
+    "body": [
+      {
+        "type": "heading",
+        "anchor": "primary",
+        "text": "Play and stop the Primary Segment"
+      },
+      {
+        "type": "paragraph",
+        "text": "Choose a Segment in the Primary Segment list on Transport Controls. Play From Start uses the Segment’s saved Start. Play starts from the current editing position and toggles playback when the editor has focus. Space is the keyboard shortcut outside text fields. If you select another Primary while playing, the new choice is used for the next start. Read the status line to see which Segment is actually playing."
+      },
+      {
+        "type": "paragraph",
+        "text": "Use Stop Immediately to stop the current performance without waiting. To stop on a beat or bar, use the corresponding stop action with a running Primary. Panic (All Notes Off) clears active and queued playback, including Secondary cues."
+      },
+      {
+        "type": "heading",
+        "anchor": "tempo",
+        "text": "Change the audition tempo"
+      },
+      {
+        "type": "paragraph",
+        "text": "Current Tempo and the Tempo Modifier change the audition. Use the Tempo Track to write a tempo change into the Segment. Right-click the tempo multiplier to set an alternate tempo or multiplier, then toggle it for comparison."
+      },
+      {
+        "type": "heading",
+        "anchor": "secondary",
+        "text": "Launch a Secondary cue"
+      },
+      {
+        "type": "paragraph",
+        "text": "Show the Secondary Segment Toolbar from View. Choose a Segment or Motif in a slot and click that slot’s play button. Use its context menu for Secondary Segment Audition Options, including the start boundary and Quick Response or After Prepare Time. Use the slot’s own stop control to end that cue without stopping other slots."
+      },
+      {
+        "type": "link",
+        "target": "transport-transitions",
+        "text": "Transitions and playback boundaries"
+      },
+      {
+        "type": "link",
+        "target": "playback-devices",
+        "text": "Audio device, metronome and output"
+      },
+      {
+        "type": "link",
+        "target": "capture-and-export",
+        "text": "MIDI recording and WAV or MIDI output"
+      },
+      {
+        "type": "link",
+        "target": "bookmarks",
+        "text": "Recall a rehearsal setup"
+      }
+    ]
+  },
+  {
+    "id": "transport-transitions",
+    "parent": "transport",
+    "title": "Transitions, Boundaries and Invalidation",
+    "keywords": [
+      "切り替え",
+      "境界",
+      "アライン",
+      "Transition Options",
+      "Don’t Cut Off",
+      "Response Time",
+      "Valid Start",
+      "Align Options",
+      "Boundaries and Segment Alignment",
+      "Cut Off and Invalidation of Notes or Waves",
+      "Invalidation Options",
+      "Performance Boundary Options",
+      "Timing Options",
+      "Transition Button",
+      "Transition Options: Align Options",
+      "Transition Options Dialog Box",
+      "Transition Options: Don't Cut Off",
+      "Don't Cut Off",
+      "Transition Options: Performance Boundary",
+      "Performance Boundary",
+      "Transition Options: Response Time",
+      "Transition Options: Transition Segment",
+      "Transition Segment",
+      "Transitions"
+    ],
+    "body": [
+      {
+        "type": "heading",
+        "anchor": "boundaries",
+        "text": "When playback starts or changes"
+      },
+      {
+        "type": "paragraph",
+        "text": "Open Segment Properties > Boundary for the defaults used by the Segment. A trigger or Transport operation can specify a boundary of its own. Immediate starts at the request time. A grid, beat or measure boundary waits for that musical position. Segment End waits for the applicable end. A valid-start option constrains where an aligned Segment can enter. Enter and Play Markers can supply authored positions for supported start and exit options."
+      },
+      {
+        "type": "heading",
+        "anchor": "routing",
+        "text": "Switch the Primary"
+      },
+      {
+        "type": "paragraph",
+        "text": "Start the current Primary and choose the next Segment. Use the Transition button’s context menu to set the boundary, timing and response options. A direct transition starts the target; a bridge first plays the selected Transition Segment. When the bridge finishes, playback continues from the target’s saved start. If the request uses preparation time, the first eligible boundary can be later than the next beat."
+      },
+      {
+        "type": "heading",
+        "anchor": "cut-off",
+        "text": "Choose what can continue across a boundary"
+      },
+      {
+        "type": "paragraph",
+        "text": "The invalidation or cut-off settings control which existing sounds can remain when the music changes. Use the Segment or transition settings to decide whether notes are released or allowed to continue. A Wave placement can have its own Ignore Segment Loops and No Invalidate settings. Use Stop Immediately or Panic to end an ongoing performance when checking these options."
+      },
+      {
+        "type": "link",
+        "target": "transport#secondary",
+        "text": "Timing for Secondary cues"
+      },
+      {
+        "type": "link",
+        "target": "segment",
+        "text": "Segment Properties"
+      }
+    ]
+  },
+  {
+    "id": "playback-devices",
+    "parent": "transport",
+    "title": "Playback Devices and Monitoring",
+    "keywords": [
+      "再生デバイス",
+      "メトロノーム",
+      "シンセサイザー",
+      "Synth Status",
+      "All Notes Off",
+      "Output Status",
+      "Voice Allocation",
+      "Microsoft Synthesizer",
+      "All Notes Off Button",
+      "Audiopath List",
+      "DLS Conditions Toolbar",
+      "Metronome Options Dialog Box",
+      "MIDI/Performance Options Button",
+      "MIDI/Performance Options Dialog Box",
+      "Output Status Toolbar",
+      "Playback Devices",
+      "Synthesizer Status Window",
+      "Toggle Metronome Button",
+      "Toggle MIDI Button",
+      "Toggle Play Cursor Button",
+      "Transport Options Toolbar"
+    ],
+    "body": [
+      {
+        "type": "heading",
+        "anchor": "devices",
+        "text": "Select audio and MIDI devices"
+      },
+      {
+        "type": "paragraph",
+        "text": "Show Transport Options in View and open MIDI/Performance Options. Stop playback before changing Audio Initialization. Choose a Core Audio device, sample rate, buffer size and voice limit. The default General MIDI bank is GeneralUser GS. The Default Synthesizer setting can select a compatible SoundFont or the built-in Producer tones. A Band can assign a DLS instrument to a particular PChannel."
+      },
+      {
+        "type": "paragraph",
+        "text": "Select connected Core MIDI inputs and outputs in the same dialog. Toggle MIDI controls device input and output. Choose the echo input and monitoring or Thru options for live playing. Select an AudioPath in Transport Options to test a different routing configuration."
+      },
+      {
+        "type": "heading",
+        "anchor": "click",
+        "text": "Set the metronome and play cursor"
+      },
+      {
+        "type": "paragraph",
+        "text": "Use the Metronome button to toggle the click. Open its context menu to set the first-beat and other-beat sounds, PChannel, count-in bars and whether count-in applies to recording or all playback. Toggle Play Cursor controls the display of the moving playhead."
+      },
+      {
+        "type": "heading",
+        "anchor": "monitor",
+        "text": "Monitor synthesis and output channels"
+      },
+      {
+        "type": "paragraph",
+        "text": "Use Synth Status to inspect active and peak voices, PCM use and Core Audio latency. Lowering the voice limit can cause voices to be reclaimed in a dense passage. Use Output Status to inspect each PChannel and test Mute or Solo. Panic sends All Notes Off and stops queued playback. DLS Conditions changes the conditions used to audition DLS regions."
+      },
+      {
+        "type": "link",
+        "target": "capture-and-export#record-input",
+        "text": "Record a MIDI take"
+      }
+    ]
+  },
+  {
+    "id": "capture-and-export",
+    "parent": "transport",
+    "title": "Record, Capture and Export",
+    "keywords": [
+      "録音",
+      "収録",
+      "書き出し",
+      "WAV Capture",
+      "MIDI Capture",
+      "Wave and MIDI Export Toolbar",
+      "continuous controller data",
+      "SMF",
+      "Capturing a Performance",
+      "Capturing MIDI Data",
+      "MIDI Export",
+      "Real-Time Recording",
+      "Recording Continuous Controller Data",
+      "Set MIDI Export Start Time Dialog Box",
+      "Toggle Recording Button",
+      "To insert new notes by using real-time recording",
+      "Wave Export"
+    ],
+    "body": [
+      {
+        "type": "heading",
+        "anchor": "record-input",
+        "text": "Record MIDI into a Segment"
+      },
+      {
+        "type": "paragraph",
+        "text": "In MIDI/Performance Options, select a connected input and enable MIDI. Choose the Segment and Sequence target. Press Ctrl+R or Record MIDI to begin an overdub. Stop recording or stop the performance to commit the take. Undo removes the take in one step. Save the Segment or Project to retain it."
+      },
+      {
+        "type": "heading",
+        "anchor": "wave-capture",
+        "text": "Capture a performance as audio"
+      },
+      {
+        "type": "paragraph",
+        "text": "Show View > Wave/MIDI Export Toolbar, choose the WAV destination and click Start WAV Capture. Play or rehearse the arrangement, including any Secondary cues you want in the mix. Stopping playback leaves WAV capture active. Click Stop WAV Capture to finish the file or Cancel Capture to discard the pending take."
+      },
+      {
+        "type": "heading",
+        "anchor": "midi-capture",
+        "text": "Capture the MIDI generated during a performance"
+      },
+      {
+        "type": "paragraph",
+        "text": "On the Wave/MIDI Export Toolbar, choose a .mid or .midi destination while stopped. Choose Start at bar 1 or Save lead-in measure from the capture button’s context menu, then Arm MIDI Capture. Start playback. The captured MIDI can include notes, controllers, and tempo and meter data from the performance. Rendered Wave audio and audio effects go into a WAV capture. Stop MIDI Capture saves the file while playback can continue. Playback ending also finalizes the capture."
+      },
+      {
+        "type": "heading",
+        "anchor": "file-export",
+        "text": "Export a repeatable timeline file"
+      },
+      {
+        "type": "paragraph",
+        "text": "File > Export Audio renders the selected Segment range to stereo 16-bit WAV at the chosen sample rate. Its timeline pass excludes the Transport speed, count-in and repeat performance. File > Export MIDI File writes the Segment’s MIDI data, and File > Import MIDI File creates a Producer Segment from a supported SMF. Save the new authoring document with its own filename."
+      },
+      {
+        "type": "link",
+        "target": "file-output",
+        "text": "Write individual AudioPath buffers to WAV"
+      },
+      {
+        "type": "link",
+        "target": "transport",
+        "text": "Transport controls and audition"
+      }
+    ]
+  },
+  {
+    "id": "segment-settings",
+    "parent": "segment",
+    "title": "Segment Settings and Tracks",
+    "keywords": [
+      "セグメントのプロパティ",
+      "トラック追加",
+      "Segment Properties",
+      "Loop Tab",
+      "Length",
+      "Start",
+      "Belongs to Beat",
+      "Padding",
+      "Add Tracks",
+      "Boundary Tab",
+      "Common Track Properties",
+      "Controlling Segments",
+      "Creating a New Segment",
+      "Editing Data in a Segment Track",
+      "Entering Data in a Segment Track",
+      "Imported MIDI Segment Structure",
+      "Imported PChannels",
+      "Importing a MIDI File as a Segment",
+      "Importing a Wave File as a Segment",
+      "Positioning Data in a Segment Track",
+      "Preempted Primary Segments",
+      "Primary and Secondary Segments",
+      "Segment Tab",
+      "Segment Tracks",
+      "To add tracks to a segment",
+      "To audition a secondary segment as a controlling segment",
+      "To create a new segment",
+      "To import a MIDI file as a segment",
+      "To import a wave file as a segment"
+    ],
+    "body": [
+      {
+        "type": "heading",
+        "anchor": "create",
+        "text": "Create or import a Segment"
+      },
+      {
+        "type": "paragraph",
+        "text": "Use File > New Files, choose Segment, and set the name, length and initial tracks. For MIDI, use File > Import MIDI File. Supported SMF events are split into Segment tracks and Sequence parts. Check the import report for unsupported events. For audio, open a supported WAV as a Wave document and use Insert in Primary or place it from the Project Tree into a Wave Track. This preserves a separate source Wave for future editing."
+      },
+      {
+        "type": "heading",
+        "anchor": "tracks",
+        "text": "Add tracks and enter events"
+      },
+      {
+        "type": "paragraph",
+        "text": "Use Edit > Add Tracks to select the track types needed for the arrangement. Select a track or part and use its context menu to insert data. An event can have a musical position that associates it with a beat and a physical start offset that changes when it sounds. Open Properties to inspect whichever positions the selected event exposes. Track Group Assignment pairs a track with timing and harmony data."
+      },
+      {
+        "type": "heading",
+        "anchor": "properties",
+        "text": "Segment, Loop and Boundary settings"
+      },
+      {
+        "type": "table",
+        "rows": [
+          [
+            "Tab",
+            "Settings"
+          ],
+          [
+            "Segment",
+            "Edit the name, Length and Start. Length is displayed in bars and can use a time-based option. Start sets the first position used by Play From Start. The time-signature group resolves the grid for the document."
+          ],
+          [
+            "Loop",
+            "Choose music or clock time, set the loop endpoints and enter a Repeat Count. The count is the number of additional repetitions. Infinite continues until stopped."
+          ],
+          [
+            "Boundary",
+            "Choose the default start boundary, valid start, marker handling and timing options used by callers that select Default."
+          ],
+          [
+            "Info",
+            "Edit descriptive metadata, version and GUID. Save the Project if the GUID change also updates references."
+          ],
+          [
+            "Tracks",
+            "Check the tracks belonging to the Segment. Select a Timeline track and open its own Properties to set group and playback flags."
+          ]
+        ]
+      },
+      {
+        "type": "heading",
+        "anchor": "playback-roles",
+        "text": "Primary, Secondary and Controlling playback"
+      },
+      {
+        "type": "paragraph",
+        "text": "A Primary sets the main performance clock. An ordinary Secondary plays alongside it and can be stopped independently. A Segment Trigger can mark a Secondary as controlling so supported timing and musical state are shared with the Primary. A Primary transition can replace the running Primary at the boundary selected by the caller."
+      },
+      {
+        "type": "link",
+        "target": "transport-transitions",
+        "text": "Schedule a start or transition"
+      },
+      {
+        "type": "link",
+        "target": "track-group",
+        "text": "Track groups"
+      },
+      {
+        "type": "link",
+        "target": "track-flags",
+        "text": "Flags"
+      }
+    ]
+  },
+  {
+    "id": "sequence-track",
+    "parent": "segment",
+    "title": "Sequence Track and Note Editing",
+    "keywords": [
+      "シーケンス",
+      "音符",
+      "ノート編集",
+      "Piano Roll",
+      "Pitch Guide",
+      "Quantize",
+      "Velocity",
+      "Grid Divisions",
+      "To add a note",
+      "To edit a note",
+      "Editing Notes by Dragging",
+      "Editing Notes by Using the Properties Window",
+      "End Time Cursor",
+      "Entering Data in the Sequence Track",
+      "Entering Notes by Using the Mouse and Computer Keyboard",
+      "Move Cursor",
+      "Moving and Copying Notes by Dragging",
+      "Moving and Copying Notes by Using the Clipboard",
+      "Note Editing Windows",
+      "Note Entry and Editing",
+      "Pitch Names and MIDI Numbers",
+      "Quantize Dialog Box",
+      "Quantizing",
+      "Selecting Notes",
+      "Sequence Properties Window",
+      "Sequence Track",
+      "Sequence Track Properties",
+      "Start Time Cursor",
+      "To cut or copy notes to the Clipboard",
+      "To move notes by dragging",
+      "To paste notes from the Clipboard",
+      "To quantize notes in a part or sequence"
+    ],
+    "body": [
+      {
+        "type": "heading",
+        "anchor": "parts",
+        "text": "Open or add a Sequence Part"
+      },
+      {
+        "type": "paragraph",
+        "text": "Expand a Sequence Part in the Timeline to show the piano roll and controller summary. Choose Edit > Add Sequence Part(s) to add another PChannel. The same PChannel used by a Band identifies the instrument during playback. Use the keyboard on the left to audition pitches, and the pitch zoom and scrollbar to bring the desired octave into view. In the Producer octave labels, C5 is MIDI note 60."
+      },
+      {
+        "type": "heading",
+        "anchor": "edit-notes",
+        "text": "Insert and edit notes"
+      },
+      {
+        "type": "paragraph",
+        "text": "Double-click an empty grid position to add a note at that time and pitch. The Snap To setting determines where the note is placed. Drag the middle of a note to move it in time or pitch, drag the left edge to change its start, or drag the right edge to change its duration. Escape cancels an active drag. Press Delete to remove the selected notes."
+      },
+      {
+        "type": "paragraph",
+        "text": "Select notes with Shift-click or Command-click, or drag a rectangle inside the piano roll. Open Properties with F11 to edit the selected notes, including start, end, velocity and belongs-to position where offered. The values that agree across a multiple selection remain visible."
+      },
+      {
+        "type": "heading",
+        "anchor": "clipboard",
+        "text": "Copy and replace a passage"
+      },
+      {
+        "type": "paragraph",
+        "text": "Select notes or a ruler range in the relevant part and use Cut or Copy. Set the destination editing position and choose Paste > Merge to add events, or Paste > Overwrite to replace corresponding events in the destination interval. The right edge of that interval is excluded. Use Undo in the destination document to restore its previous state."
+      },
+      {
+        "type": "heading",
+        "anchor": "quantize",
+        "text": "Adjust timing or velocity in a batch"
+      },
+      {
+        "type": "paragraph",
+        "text": "Choose Quantize in Edit, set the target scope, beat division and strength, and check whether to quantize starts or durations. Quantize to Snap uses the current grid setting for selection timing. Use Edit Velocity to change velocity without manually dragging every note. Inspect a few notes in Properties and audition the passage after applying the change."
+      },
+      {
+        "type": "link",
+        "target": "sequence-controller-curves",
+        "text": "Continuous controllers and reset"
+      },
+      {
+        "type": "link",
+        "target": "capture-and-export#record-input",
+        "text": "Record MIDI input"
+      },
+      {
+        "type": "link",
+        "target": "timeline#snap-and-zoom",
+        "text": "Snap and zoom"
+      },
+      {
+        "type": "heading",
+        "anchor": "property-mapping",
+        "text": "Sequence and part Properties"
+      },
+      {
+        "type": "paragraph",
+        "text": "Choose a Sequence header for track or part settings. Use its Track Group, Flags or part controls as available. Check PChannel before entering or copying notes. Use note Properties for velocity and time values when the keyboard or mouse gesture alone does not give the precision you need."
+      }
+    ]
+  },
+  {
+    "id": "sequence-controller-curves",
+    "parent": "sequence-track",
+    "title": "Continuous Controllers and Curve Properties",
+    "keywords": [
+      "CC",
+      "コントローラー",
+      "ピッチベンド",
+      "エクスプレッション",
+      "Draw Curve",
+      "RPN",
+      "NRPN",
+      "Reset Curves",
+      "Continuous Controllers",
+      "Curve Properties",
+      "Curve(s) Tab",
+      "Reset Tab",
+      "Special Controller Types",
+      "To insert a continuous controller curve",
+      "Variations Tab"
+    ],
+    "body": [
+      {
+        "type": "heading",
+        "anchor": "lanes",
+        "text": "Add a controller lane"
+      },
+      {
+        "type": "paragraph",
+        "text": "Right-click the CC summary in a Sequence Part and choose a type such as Pitch Bend or a numbered controller such as Expression. RPN or NRPN also needs a parameter number. A part can show several lanes at once. Use its CC summary to expand or collapse the lanes."
+      },
+      {
+        "type": "heading",
+        "anchor": "curve",
+        "text": "Draw or adjust a curve"
+      },
+      {
+        "type": "paragraph",
+        "text": "Open the lane’s context menu and select Draw Curve. Drag from the starting time and value to the ending time and value. Select the resulting curve and press F11. Use Curve(s) to set the start, end, duration, values or shape supported by the lane. Drag the curve body or handles to adjust them on the Timeline. Different controller types use different value ranges."
+      },
+      {
+        "type": "heading",
+        "anchor": "reset",
+        "text": "Control the value left after a curve"
+      },
+      {
+        "type": "paragraph",
+        "text": "In Reset, enable reset and enter the reset value and period in ticks. Turning reset off keeps the settings available for re-enabling. In a Pattern, the Variations settings control which variations include that curve."
+      },
+      {
+        "type": "link",
+        "target": "pattern-variations#curves",
+        "text": "Curves within a Pattern"
+      },
+      {
+        "type": "link",
+        "target": "capture-and-export#midi-capture",
+        "text": "Capture performance controller data"
+      }
+    ]
+  },
+  {
+    "id": "segment-tempo-meter",
+    "parent": "segment",
+    "title": "Tempo and Time Signature Tracks",
+    "keywords": [
+      "テンポトラック",
+      "拍子トラック",
+      "グリッド",
+      "Tempo Properties",
+      "Time Signature Properties",
+      "BPM",
+      "Meter",
+      "To change the value of the first tempo mark",
+      "Tempo Track",
+      "Tempo Track Properties",
+      "Time Signature Track",
+      "Time Signature Track Properties"
+    ],
+    "body": [
+      {
+        "type": "heading",
+        "anchor": "tempo",
+        "text": "Set the authored tempo"
+      },
+      {
+        "type": "paragraph",
+        "text": "Add a Tempo Track in the Segment. Select where you want a change, then insert a Tempo event from the Timeline or its context menu. Select an existing event and open Properties to edit its value in beats per minute and verify its position. To choose between multiple values in the same beat, use the selected event rather than typing in the Transport tempo field."
+      },
+      {
+        "type": "heading",
+        "anchor": "time-signature",
+        "text": "Set meter and grid divisions"
+      },
+      {
+        "type": "paragraph",
+        "text": "Add or select the Time Signature Track and insert an event at the desired musical position. Open Properties and set numerator, denominator and the number of grids per beat. The grid used by a Part depends on its track group. In 6/8 the denominator changes the duration of a beat, and the grid count divides each of those beats."
+      },
+      {
+        "type": "link",
+        "target": "track-group",
+        "text": "Match tracks with the right meter"
+      },
+      {
+        "type": "link",
+        "target": "transport#tempo",
+        "text": "Compare tempo during audition"
+      }
+    ]
+  },
+  {
+    "id": "segment-cues",
+    "parent": "segment",
+    "title": "Groove, Lyric and Marker Tracks",
+    "keywords": [
+      "グルーヴ",
+      "歌詞",
+      "マーカー",
+      "Groove Level",
+      "Embellishment",
+      "Play Marker",
+      "Enter Switch Point",
+      "Mark Range",
+      "Groove Level Properties",
+      "Groove Track",
+      "Groove Track Properties",
+      "Inserting and Deleting Markers and Enter Switch Points",
+      "Lyric Properties",
+      "Lyric Track",
+      "Lyric Track Properties",
+      "Marker/Enter Switch Point Properties",
+      "Marker Track",
+      "Marker Track Properties"
+    ],
+    "body": [
+      {
+        "type": "heading",
+        "anchor": "groove",
+        "text": "Change the feel of Style playback"
+      },
+      {
+        "type": "paragraph",
+        "text": "An embedded or referenced Style uses Groove commands to choose musical material. In a Groove Track, choose a Timeline position and insert an event. Use Properties to edit Groove Level and the embellishment or command, such as a Fill. Cycle or related selection settings apply when supported by the Style and its Patterns."
+      },
+      {
+        "type": "heading",
+        "anchor": "lyric",
+        "text": "Display a timed lyric"
+      },
+      {
+        "type": "paragraph",
+        "text": "Insert a Lyric event in a Lyric Track and enter its text. Edit its time in Properties if the lyric should appear within the beat or on a different beat. During playback the status area displays the active lyric. Lyrics also remain in the Segment for later editing."
+      },
+      {
+        "type": "heading",
+        "anchor": "markers",
+        "text": "Set exits and entrances"
+      },
+      {
+        "type": "paragraph",
+        "text": "Use the upper Marker lane for a Play Marker and the lower lane for an Enter Switch Point. Double-click or use Insert on the desired lane. The marker Properties show the type and musical position. Use Mark All or Mark Range to add markers by bar, beat or grid. For Mark Range, use a ruler selection to limit the operation. Choose the matching boundary or valid-start option to use the markers in a transition."
+      },
+      {
+        "type": "link",
+        "target": "transport-transitions#boundaries",
+        "text": "Transitions and marker boundaries"
+      }
+    ]
+  },
+  {
+    "id": "segment-mute",
+    "parent": "segment",
+    "title": "Mute and Remap Tracks",
+    "keywords": [
+      "ミュート",
+      "再割り当て",
+      "Add/Remove PChannels",
+      "Clear Remap",
+      "Mute Track",
+      "Add/Remove PChannels Dialog Box",
+      "Mute Track Properties",
+      "To clear all remappings and mute marks for a PChannel",
+      "To delete remappings",
+      "To mute or unmute a PChannel for an entire segment",
+      "To mute or unmute a PChannel for a single beat",
+      "To remap a beat or group of beats to a different PChannel"
+    ],
+    "body": [
+      {
+        "type": "paragraph",
+        "text": "A Mute Track changes which PChannels play at specific positions. Add the track, open its PChannel list and use Add/Remove PChannels if the needed row is missing."
+      },
+      {
+        "type": "heading",
+        "anchor": "mute",
+        "text": "Mute the whole row or individual beats"
+      },
+      {
+        "type": "paragraph",
+        "text": "Use the row context menu to mute or clear the whole channel. Click cells in the row to switch mute for individual beats. Expand the track, replay across the edited range, and check that events on the intended PChannel are affected."
+      },
+      {
+        "type": "heading",
+        "anchor": "remap",
+        "text": "Send a channel to another PChannel"
+      },
+      {
+        "type": "paragraph",
+        "text": "Use Remap in the context menu of a PChannel cell and choose the destination. The remap is active until a later routing change or the end of the Segment. Use Clear Remap at the selected location or the row’s clear command to remove its changes. Save and reopen the Segment to check that the PChannel numbers and muted beats are correct."
+      },
+      {
+        "type": "link",
+        "target": "playback-devices#monitor",
+        "text": "Monitor output channels during playback"
+      }
+    ]
+  },
+  {
+    "id": "segment-trigger-script",
+    "parent": "segment",
+    "title": "Segment Triggers and Script Events",
+    "keywords": [
+      "トリガー",
+      "セグメント参照",
+      "スクリプトトラック",
+      "Script Routine Properties",
+      "Belongs To",
+      "At Time Stamp",
+      "Script Track",
+      "Script Track Properties",
+      "Segment/Motif Trigger Properties",
+      "Segment Trigger Track",
+      "Segment Trigger Track Properties"
+    ],
+    "body": [
+      {
+        "type": "heading",
+        "anchor": "triggers",
+        "text": "Trigger a Segment or Motif"
+      },
+      {
+        "type": "paragraph",
+        "text": "Add a Segment Trigger Track. Insert an item and open its Properties. Choose Segment or Motif and select the target. For a Motif, choose its Style before its name. A Primary trigger switches the main performance. A Secondary trigger plays alongside it. The Boundary tab can override the target’s default start behavior."
+      },
+      {
+        "type": "heading",
+        "anchor": "scripts",
+        "text": "Call a Script routine from the timeline"
+      },
+      {
+        "type": "paragraph",
+        "text": "Insert an event in a Script Track, then choose an available Script and its Routine. Quick Response, Before Time Stamp and At Time Stamp determine how the event is dispatched relative to its time. Start Time is the actual event time and Belongs To is the logical musical position. An empty cell can remain unassigned and does not call a routine."
+      },
+      {
+        "type": "paragraph",
+        "text": "Open Message Window to see notifications and errors when the Segment plays. Use the track’s Flags tab to check Enable Play if a configured event does not run."
+      },
+      {
+        "type": "link",
+        "target": "script",
+        "text": "Write and test a Script routine"
+      },
+      {
+        "type": "link",
+        "target": "message-window",
+        "text": "Inspect the Message Window"
+      }
+    ]
+  },
+  {
+    "id": "parameter-control",
+    "parent": "segment",
+    "title": "Parameter Control Track",
+    "keywords": [
+      "パラメーター制御",
+      "オートメーション",
+      "Add New Parameter",
+      "Velocity Gain",
+      "Parameter Properties",
+      "Draw Curve",
+      "Parameter Control Track Properties",
+      "To add a parameter to the parameter control track",
+      "To delete a parameter from the parameter control track",
+      "To insert a parameter control curve"
+    ],
+    "body": [
+      {
+        "type": "heading",
+        "anchor": "target",
+        "text": "Select what to control"
+      },
+      {
+        "type": "paragraph",
+        "text": "Add a Parameter Control Track. Use Add New Parameter from the track’s context menu and choose the stage, object, PChannels and parameter. A Velocity Tool can expose Velocity Gain. Supported effect targets include Echo parameters and compatible Waves Reverb selections. The choices depend on which effects or tools are present at the stage. Existing curves for a missing effect can remain visible in gray for later recovery."
+      },
+      {
+        "type": "heading",
+        "anchor": "automation",
+        "text": "Draw and edit the parameter changes"
+      },
+      {
+        "type": "paragraph",
+        "text": "Select the parameter, choose Draw Curve and drag across the desired time and value range. Use Curve(s) Properties to inspect start, end, duration, values, shape and start mode for the supported tool. Check the stage and PChannel assignment while auditioning. Save the Segment, reopen it and confirm that the curve affects the same tool."
+      },
+      {
+        "type": "link",
+        "target": "toolgraph",
+        "text": "Configure a ToolGraph"
+      },
+      {
+        "type": "heading",
+        "anchor": "delete",
+        "text": "Remove a parameter"
+      },
+      {
+        "type": "paragraph",
+        "text": "Select the parameter lane and choose Delete Parameter(s) from its context menu. This removes its automation from the track. An absent object can leave its original curve data visible. Remove it deliberately or restore the missing object to audition the existing curves."
+      }
+    ]
+  },
+  {
+    "id": "style-designer",
+    "parent": "home",
+    "title": "Style Designer",
+    "keywords": [
+      "スタイル",
+      "スタイルデザイナー",
+      "Pattern list",
+      "Groove Range",
+      "Embellishments",
+      "Chord Rhythm",
+      "About Styles",
+      "Creating Patterns and Motifs in the Project Tree",
+      "Default New Pattern",
+      "Default New Style",
+      "Groove Ranges",
+      "Managing Patterns and Motifs in Style Designer",
+      "Pattern Properties",
+      "Set Pattern Chord Rhythm Dialog Box",
+      "Setting a Style's Band",
+      "Setting a Style's Tempo",
+      "Setting a Style's Time Signature and Grid",
+      "Style Designer Window",
+      "Style Properties in the Project Tree",
+      "Style Tab"
+    ],
+    "body": [
+      {
+        "type": "heading",
+        "anchor": "setup",
+        "text": "Create a Style"
+      },
+      {
+        "type": "paragraph",
+        "text": "Use File > New Files and choose Style. Open the Style from the Project Tree. Its Bands, Motifs and Patterns folders track the material owned by the Style. A newly created Style contains a default Band and a short starting Pattern. Use the Style controls or Properties for name, tempo and time signature. Set the number of grids per beat when adjusting the meter."
+      },
+      {
+        "type": "heading",
+        "anchor": "bands",
+        "text": "Choose the Band for the Style"
+      },
+      {
+        "type": "paragraph",
+        "text": "Select a Band in the Style Designer and set it as Default to use it for Style playback. Double-click a Band to edit its PChannels. Changing a Band stored in the Style affects that Style’s audition. A Motif can own a separate Band."
+      },
+      {
+        "type": "heading",
+        "anchor": "patterns",
+        "text": "Manage Patterns and Motifs"
+      },
+      {
+        "type": "paragraph",
+        "text": "Use the Pattern and Motif lists or the corresponding Project Tree folders to add material. Select an item to see it in both the list and tree. Double-click it to open the Pattern Editor. Open its Properties for settings such as name and length."
+      },
+      {
+        "type": "heading",
+        "anchor": "groove",
+        "text": "Choose which accompaniment is eligible"
+      },
+      {
+        "type": "paragraph",
+        "text": "Set the Pattern’s Groove and destination ranges and its embellishment, such as Intro, Fill or Ending. During Style playback, groove and command events select from those Patterns. The Chord Rhythm setting describes where the Pattern expects chord changes. Inspect the bars and beats shown in the Pattern list when editing that setting."
+      },
+      {
+        "type": "link",
+        "target": "pattern-editor",
+        "text": "Parts, notes and variations"
+      },
+      {
+        "type": "link",
+        "target": "motifs",
+        "text": "Motifs and independent playback"
+      },
+      {
+        "type": "link",
+        "target": "style-track",
+        "text": "Reference a Style inside a Segment"
+      }
+    ]
+  },
+  {
+    "id": "pattern-editor",
+    "parent": "style-designer",
+    "title": "Pattern Editor and Part Displays",
+    "keywords": [
+      "パターンエディター",
+      "パート表示",
+      "Add New Part Display",
+      "Variation Choices",
+      "Inversion Bounds",
+      "Chord Level",
+      "Pedal Point",
+      "To add a variation to a pattern",
+      "Adding a New Part to a Pattern",
+      "Add New Part Display Dialog Box",
+      "Auditioning Variations",
+      "Choosing Chords for Composition",
+      "Chords for Composition",
+      "Chords for Composition Track Properties",
+      "Creating Additional Part Displays",
+      "IMA Variation Choices Settings",
+      "Inversion Boundaries",
+      "Keep Constant Option",
+      "Linking Parts",
+      "Merging and Copying Variations",
+      "Note Properties",
+      "Note(s) Tab",
+      "Part Length",
+      "Part Properties",
+      "Part Variations",
+      "Pattern Editor",
+      "Pedal Point Play Mode",
+      "Play Mode",
+      "Silent Variations",
+      "To create a duplicate display of a part",
+      "To insert a new, independent part in a pattern",
+      "independent part in a pattern",
+      "To insert a new, linked part in a pattern",
+      "linked part in a pattern",
+      "Variation Buttons",
+      "Variation Choices Settings",
+      "Variation Choices Window",
+      "Variation Locking",
+      "Variations/Flags Tab",
+      "Working with Multiple Variations"
+    ],
+    "body": [
+      {
+        "type": "heading",
+        "anchor": "parts",
+        "text": "Add, link and display parts"
+      },
+      {
+        "type": "paragraph",
+        "text": "Open a Pattern or Motif from the Style. Add a part for the desired PChannel. An additional display can point at an existing part, so editing notes in either display affects the same underlying data. A linked part shares musical content. Make a part independent before editing a copy that should have its own notes and curves. Properties apply to the selected part and display."
+      },
+      {
+        "type": "heading",
+        "anchor": "part-properties",
+        "text": "Choose how a Part plays"
+      },
+      {
+        "type": "table",
+        "rows": [
+          [
+            "Setting",
+            "Effect"
+          ],
+          [
+            "PChannel and length",
+            "The channel selects the performance route or Band instrument. Part length determines its musical extent."
+          ],
+          [
+            "Inversion Boundaries",
+            "The lower and upper pitches constrain relative note placement. Automatic boundaries follow the note content."
+          ],
+          [
+            "Play Mode and Chord Level",
+            "Choose fixed pitches or a relative mode and the subchord level that supplies harmony. Pedal-point modes may retain a tonal center while chords change."
+          ],
+          [
+            "Variation Lock and Play Mode",
+            "Parts with the same lock can coordinate their variation choice. Set the selection order in Part Properties."
+          ]
+        ]
+      },
+      {
+        "type": "heading",
+        "anchor": "notes",
+        "text": "Edit notes and their memberships"
+      },
+      {
+        "type": "paragraph",
+        "text": "Choose a part and edit on the piano roll. Open Note Properties to inspect pitch, timing and velocity. Use Variations/Flags to assign selected material to one or more variations and check playback flags. For relative notes, audition with different chords to verify the musical effect."
+      },
+      {
+        "type": "heading",
+        "anchor": "variations",
+        "text": "Select, audition and constrain variations"
+      },
+      {
+        "type": "paragraph",
+        "text": "The 32 variation buttons choose the editing set. To compare variations, select an individual one and audition the Pattern. A variation can intentionally contain no notes. Use Variation Choices to edit the conditions used to choose variations, and choose the appropriate mode for the data you are editing. Use switch points to control which positions accept entries or exits during changes."
+      },
+      {
+        "type": "link",
+        "target": "pattern-variations#switches",
+        "text": "Variation switch points and curves"
+      },
+      {
+        "type": "link",
+        "target": "pattern-track-properties#part",
+        "text": "Part settings on a Segment Pattern Track"
+      },
+      {
+        "type": "link",
+        "target": "sequence-track#edit-notes",
+        "text": "Piano-roll editing and selection"
+      },
+      {
+        "type": "heading",
+        "anchor": "composition-chords",
+        "text": "Use composition chords during editing"
+      },
+      {
+        "type": "paragraph",
+        "text": "Use Chords for Composition to see the harmony for relative notes. In a Segment with an embedded Pattern, use the Chord row’s Keep Constant menu to choose MIDI Notes (M) or Functionality (F). Choose the first when you intend to preserve absolute pitches through a harmony edit, or the second when the notes should retain their relative function. Match the Chord Track group to the Pattern."
+      },
+      {
+        "type": "heading",
+        "anchor": "copying",
+        "text": "Copy or merge variation content"
+      },
+      {
+        "type": "paragraph",
+        "text": "Use the variation buttons to choose the visible set and select the notes or curves to copy. In Note or Curve Properties, assign their memberships to the target variations. Where Merge Variations is available, select compatible displayed variations before merging. Audition each variation separately afterwards to check the result."
+      }
+    ]
+  },
+  {
+    "id": "motifs",
+    "parent": "style-designer",
+    "title": "Motif Properties and Audition",
+    "keywords": [
+      "モチーフ",
+      "Motif Band",
+      "Saved Boundary",
+      "Motif Loop",
+      "Play Motif",
+      "Motif Bands",
+      "Motif Properties",
+      "Motifs",
+      "Playing Motifs"
+    ],
+    "body": [
+      {
+        "type": "paragraph",
+        "text": "A Motif is a short phrase you can audition alone or trigger during a running Segment. Select it in the Style tree and open Properties."
+      },
+      {
+        "type": "heading",
+        "anchor": "playback",
+        "text": "Set start, loop and boundary"
+      },
+      {
+        "type": "table",
+        "rows": [
+          [
+            "Tab",
+            "Use"
+          ],
+          [
+            "Motif",
+            "Set the name, start, length and whether to reset the variation order at playback. Accept a multi-field start time with Return."
+          ],
+          [
+            "Loop",
+            "Set the endpoints and the number of additional repetitions. Endpoints can be unavailable while the repeat count is zero."
+          ],
+          [
+            "Boundary",
+            "Set the default start boundary, response and alignment used when the caller uses the saved setting."
+          ]
+        ]
+      },
+      {
+        "type": "heading",
+        "anchor": "band",
+        "text": "Choose instruments and audition"
+      },
+      {
+        "type": "paragraph",
+        "text": "A Motif’s own Band takes precedence when present. Otherwise the Style’s Band supplies its instruments. Audition in the Pattern Editor, or choose the Motif in a Secondary slot and start it over a Primary Segment. Stop the selected slot to end just that Motif. Save the Style to retain changes."
+      },
+      {
+        "type": "link",
+        "target": "transport#secondary",
+        "text": "Secondary Segment Toolbar"
+      }
+    ]
+  },
+  {
+    "id": "style-track",
+    "parent": "segment",
+    "title": "Style Track and StylePlayer",
+    "keywords": [
+      "スタイルトラック",
+      "スタイル参照",
+      "Compose",
+      "Compose and Play",
+      "Seed",
+      "Style-based Segment",
+      "Style Properties",
+      "Style Track",
+      "Style Track Properties"
+    ],
+    "body": [
+      {
+        "type": "heading",
+        "anchor": "reference",
+        "text": "Play a Style from the Timeline"
+      },
+      {
+        "type": "paragraph",
+        "text": "Add a Style Track, insert a Style reference and select a Style already in the Project. Check the track group for the Style, Chords and Groove commands that should work together. The Style reference options can import Band and Tempo settings. After import, edit the Segment’s copy independently of the reference source. Choose the next Pattern during playback through Groove and embellishment changes."
+      },
+      {
+        "type": "heading",
+        "anchor": "style-player",
+        "text": "Generate an editable Segment"
+      },
+      {
+        "type": "paragraph",
+        "text": "Choose Add-Ins > StylePlayer. Pick a Style and optionally select a ChordMap or a Segment as a template. Set the shape, measures, variations, band and any Motif you want to place. Use a fixed seed if you need to repeat the same choice, and choose Compose or Compose & Play."
+      },
+      {
+        "type": "paragraph",
+        "text": "The result is a Segment. Edit or save it like any other. After reopening the Project, select the generated Segment and open StylePlayer to inspect its saved settings or recompose it. Use regular Transport when you only want to replay the generated timeline."
+      },
+      {
+        "type": "link",
+        "target": "segment-cues#groove",
+        "text": "Groove commands and embellishments"
+      },
+      {
+        "type": "link",
+        "target": "style-designer#groove",
+        "text": "Pattern selection in the Style"
+      }
+    ]
+  },
+  {
+    "id": "band-editor",
+    "parent": "home",
+    "title": "Band Editor and PChannel Instruments",
+    "keywords": [
+      "バンド",
+      "音色セット",
+      "音色",
+      "パフォーマンスチャンネル",
+      "PChannel Properties",
+      "Other DLS",
+      "Volume and Pan",
+      "Bank Select",
+      "About Bands",
+      "Always Use the Default GM Set",
+      "Auditioning a Band",
+      "Band Editor",
+      "Band Editor Add/Remove PChannels Dialog Box",
+      "Band Editor Window",
+      "Band Properties in the Project Tree",
+      "Choose DLS Instrument Dialog Box",
+      "Conflicts Between Bands",
+      "Conflicts Between Bands and Continuous Controllers",
+      "Creating a Band",
+      "Default New Band",
+      "Patch Numbers and Bank Select",
+      "PChannel Instrument Assignment",
+      "PChannel List",
+      "PChannel Name",
+      "PChannel Number",
+      "PChannel Octave and Interval Transposition",
+      "PChannel Pitch Bend Range",
+      "PChannel Priority",
+      "PChannel Range",
+      "PChannel Volume and Pan",
+      "To add a PChannel to a band",
+      "To assign an instrument sound to a PChannel",
+      "To audition a band using a segment",
+      "To delete one or more PChannels from a band",
+      "To play a style using one of its bands",
+      "Volume and Pan Graphical Interface"
+    ],
+    "body": [
+      {
+        "type": "heading",
+        "anchor": "open",
+        "text": "Open or create a Band"
+      },
+      {
+        "type": "paragraph",
+        "text": "Create a Band with File > New Files or open one owned by a Segment, Style or Motif. In the editor, the PChannel list is on the left and the volume/pan grid on the right. Use Add/Remove PChannels to assign the channels you plan to play. Each PChannel’s properties apply to music routed there."
+      },
+      {
+        "type": "heading",
+        "anchor": "instrument",
+        "text": "Assign an instrument"
+      },
+      {
+        "type": "paragraph",
+        "text": "Open the PChannel’s properties, enable its Instrument setting, then choose a program or the desired kit for a drum channel. For sampled instruments, choose Other DLS and select a Collection and instrument from the Project. General MIDI programs, bank settings and DLS patch numbers identify the instruments used when the Band is active. The macOS default General MIDI sound bank is GeneralUser GS."
+      },
+      {
+        "type": "heading",
+        "anchor": "channel",
+        "text": "Set channel settings and test them"
+      },
+      {
+        "type": "paragraph",
+        "text": "Double-click a PChannel row to view its available settings. Use volume and pan controls or drag its marker in the grid. Configure octave and interval transposition, supported pitch bend range and permitted keyboard notes in the channel settings. Use the keyboard or an assigned Segment or Style to audition the channel."
+      },
+      {
+        "type": "paragraph",
+        "text": "Two Bands can address the same PChannel. During playback the effective Band depends on the track and musical time. A later controller event can change the volume or pan in effect after the Band assignment. Check the Band at the audition position when the instrument or mix seems different."
+      },
+      {
+        "type": "link",
+        "target": "band-track",
+        "text": "Schedule Band assignments in a Segment"
+      },
+      {
+        "type": "link",
+        "target": "dls-designer",
+        "text": "Create and audition a DLS instrument"
+      },
+      {
+        "type": "heading",
+        "anchor": "legacy-fields",
+        "text": "Inspect legacy Band settings"
+      },
+      {
+        "type": "paragraph",
+        "text": "A legacy Band can contain stored priority and General MIDI override settings. Consult the PChannel list and instrument assignment to see the current route. Use the macOS synthesizer setting for the default bank. Audition priority-dependent or legacy-bank material in the runtime where you intend to use it."
+      }
+    ]
+  },
+  {
+    "id": "band-track",
+    "parent": "segment",
+    "title": "Band Track and Timed Instrument Changes",
+    "keywords": [
+      "バンドトラック",
+      "音色セットトラック",
+      "Band Properties",
+      "Locate Band",
+      "Multiple Band Tracks",
+      "Band Track",
+      "Band Track Properties",
+      "Editing a Segment Band",
+      "Ensuring Timely Band Changes"
+    ],
+    "body": [
+      {
+        "type": "paragraph",
+        "text": "Add a Band Track, insert a Band at the desired time and choose its Track Group in Properties. You can open an embedded Band by double-clicking the Band event or by choosing Open Band Editor from a Sequence Part using that Band. Locate Band selects the relevant Band event."
+      },
+      {
+        "type": "paragraph",
+        "text": "Use the event Properties to check its musical location and actual change time. For a change that should apply to the next note, audition the boundary and place the Band before that note if necessary. When several Band Tracks are present, their groups and positions affect which Band supplies the instrument. Changing an embedded Band saves as part of the Segment."
+      },
+      {
+        "type": "link",
+        "target": "band-editor",
+        "text": "Edit a Band’s instruments and mix"
+      }
+    ]
+  },
+  {
+    "id": "dls-designer",
+    "parent": "home",
+    "title": "DLS Designer, Samples and Regions",
+    "keywords": [
+      "DLS",
+      "DLSデザイナー",
+      "リージョン",
+      "コレクション",
+      "DLS Level 1",
+      "DLS Level 2",
+      "Articulation",
+      "DLS Conditions",
+      "GM.dls",
+      "Adding Instruments to a DLS Collection",
+      "Adding Waves to a DLS Collection",
+      "Articulation Settings",
+      "Articulations List Properties",
+      "Audition Options",
+      "Basic Steps in Creating a DLS Collection",
+      "Conditional Regions and Articulations",
+      "DLS Collection Properties",
+      "DLS Designer",
+      "DLS Designer Window",
+      "DLS Level 1 and Level 2",
+      "DLS Patch Conflicts",
+      "Instrument Graphical Interface",
+      "Instrument Properties",
+      "Instrument Settings",
+      "Managing DLS Collections",
+      "Patch Conflict Warnings",
+      "Pitch",
+      "Region Properties",
+      "Regions and Layers",
+      "Region Settings",
+      "Replacing Waves in a DLS Collection",
+      "To insert a new region in an instrument",
+      "Volume"
+    ],
+    "body": [
+      {
+        "type": "heading",
+        "anchor": "collection",
+        "text": "Create a playable Collection"
+      },
+      {
+        "type": "paragraph",
+        "text": "Choose File > New Files > DLS Collection. Import a Wave or add a Wave document already in the Project to the sample pool. Add an Instrument and a Region that uses one of the samples. Assign a patch or bank identifier as needed, then add the instrument to a Band PChannel and save the Collection and Project."
+      },
+      {
+        "type": "heading",
+        "anchor": "regions",
+        "text": "Map note and velocity ranges"
+      },
+      {
+        "type": "paragraph",
+        "text": "In the Instrument view, select a region or use Add or Duplicate to create another. Set the playable key range, velocity range and source Wave. Set the sample’s unity note and loop points for pitch and sustain. The Instrument keyboard lets you check the playable ranges and which samples respond."
+      },
+      {
+        "type": "heading",
+        "anchor": "articulation",
+        "text": "Set articulation and test conditions"
+      },
+      {
+        "type": "paragraph",
+        "text": "The volume envelope controls how loudness develops and releases. A region can use the instrument articulation or its own settings. DLS files may contain Level 1 and Level 2 data and modulators beyond the playback controls implemented here. Audition unfamiliar instruments and compare the rendered output before relying on their saved articulation."
+      },
+      {
+        "type": "paragraph",
+        "text": "View > DLS Conditions (Audition) selects the capabilities used for conditions when auditioning. A missing or unresolved condition can exclude a sample or articulation from playback. Normal performance uses the playback device’s conditions. Inspect the audition status if matching Regions produce no sound."
+      },
+      {
+        "type": "heading",
+        "anchor": "pcm",
+        "text": "Edit, copy or reuse PCM"
+      },
+      {
+        "type": "paragraph",
+        "text": "Select a pool Wave and open its PCM tools. Select frames to cut, copy, trim or scale and use the controls for region loop settings. A Wave document and DLS sample can exchange PCM when their sample rates, channel counts and bit depths agree. Create Wave Document makes a separate authoring document from an existing DLS sample."
+      },
+      {
+        "type": "link",
+        "target": "wave-editor",
+        "text": "Edit a Wave document"
+      },
+      {
+        "type": "link",
+        "target": "band-editor#instrument",
+        "text": "Assign a DLS instrument to a Band PChannel"
+      },
+      {
+        "type": "heading",
+        "anchor": "sample-management",
+        "text": "Inspect a Collection and replace samples"
+      },
+      {
+        "type": "paragraph",
+        "text": "Select the Collection row in the Project Tree to inspect its Properties. Replace a Region’s sample by selecting another pool Wave. Check the patch, bank and percussion settings when two instruments would use the same assignment. Changing a shared pool sample can affect more than one Region. Select the Region and audition the surrounding pitch and velocity ranges after the change."
+      }
+    ]
+  },
+  {
+    "id": "wave-editor",
+    "parent": "home",
+    "title": "Wave Editor and Sample Loops",
+    "keywords": [
+      "ウェーブ",
+      "波形",
+      "ループポイント",
+      "PCM",
+      "Stereo Waves",
+      "Compression/Streaming",
+      "Snap to Zero",
+      "Compression/Streaming Tab",
+      "Cutting and Pasting Portions of a Wave",
+      "Setting Loop Points",
+      "Wave Component Properties",
+      "Wave Editor",
+      "Wave Properties Info Tab",
+      "Wave Tab"
+    ],
+    "body": [
+      {
+        "type": "heading",
+        "anchor": "source",
+        "text": "Open and audition a Wave"
+      },
+      {
+        "type": "paragraph",
+        "text": "Open a supported WAV to make a Wave authoring document, or create a Wave with New Files. A new Wave has one second of silent PCM and can be filled using Generate Tone. Save authoring changes to a Wave document. Choose the Wave editor’s play control to audition the sample independently of the Segment."
+      },
+      {
+        "type": "heading",
+        "anchor": "edit",
+        "text": "Select and edit PCM"
+      },
+      {
+        "type": "paragraph",
+        "text": "Use the waveform and frame inputs to select a range. Use Zoom, horizontal scroll and Fit to inspect its edges. Cut and Copy act on the current selection. Paste inserts at the chosen frame and requires matching rate, channels and bit depth. Trim to Range keeps the selected PCM, and Scale PCM adjusts its level. Export PCM writes the selected source frames. Stereo edits apply to both channels."
+      },
+      {
+        "type": "heading",
+        "anchor": "loop",
+        "text": "Set an instrument or Wave sample loop"
+      },
+      {
+        "type": "paragraph",
+        "text": "Select the loop region in the Waveform and choose Set Loop From Selection. Use Snap to Zero and Find Best Loop End From Selection to reduce edge discontinuities. Clone Loop repeats the source loop in the PCM; Clear Sample Loop clears its loop metadata. Check the layer or placement settings separately from the underlying sample loop."
+      },
+      {
+        "type": "heading",
+        "anchor": "stream",
+        "text": "Stream a longer sample"
+      },
+      {
+        "type": "paragraph",
+        "text": "In Sample / Loop, open Streaming to set streaming, read-ahead time and Preroll. A Wave Track placement can override some of these choices. Use audition and test the Segment from a clean start before delivering a streaming arrangement."
+      },
+      {
+        "type": "link",
+        "target": "wave-track",
+        "text": "Place and vary a Wave on a Timeline"
+      },
+      {
+        "type": "heading",
+        "anchor": "info",
+        "text": "Check Wave design information"
+      },
+      {
+        "type": "paragraph",
+        "text": "Open Properties for the Wave document to read its sample information and authoring metadata. Save a separate authoring copy before editing a shared Wave source. Export PCM when you need sample frames for another editor."
+      }
+    ]
+  },
+  {
+    "id": "wave-track",
+    "parent": "segment",
+    "title": "Wave Track, Layers and Placement Properties",
+    "keywords": [
+      "ウェーブトラック",
+      "レイヤー",
+      "Wave Track Properties",
+      "Wave Variations",
+      "Music Time",
+      "Clock Time",
+      "Sync to Pattern",
+      "Inserting Waves in the Wave Track",
+      "Parts and Layers in the Wave Track",
+      "Replacing Waves in Multiple Wave Tracks",
+      "Wave Properties",
+      "Wave Track"
+    ],
+    "body": [
+      {
+        "type": "heading",
+        "anchor": "placements",
+        "text": "Place Waves in a Segment"
+      },
+      {
+        "type": "paragraph",
+        "text": "Add a Wave Track and select or add a Part. Drag a Wave document from the Project Tree into the intended row and time, or use Insert in Primary from its Wave editor. A Part can hold layers for overlapping events on its PChannel. Drag a placement to change its time or layer, or drag its end to change its length. Select a placement and open Properties to change the reference or its settings."
+      },
+      {
+        "type": "heading",
+        "anchor": "time",
+        "text": "Choose the timing and source range"
+      },
+      {
+        "type": "paragraph",
+        "text": "Use Music Time for positions measured in ticks and Clock Time for fixed seconds. The raw reference-time fields use 100 ns units. Source Offset selects where reading starts in the sample. Placement duration and source loop length are separate. Use the Wave and Loop tabs to check endpoints, fixed length options and whether the sample loops."
+      },
+      {
+        "type": "heading",
+        "anchor": "performance",
+        "text": "Adjust playback and variation"
+      },
+      {
+        "type": "paragraph",
+        "text": "Use Performance to adjust level and pitch and their random ranges. A zero range keeps the value fixed. Use Variations to choose the placement’s memberships, and use the Part settings to control selection and locking. Sync to Pattern uses the variation selected by a Style Track with a matching track group and PChannel."
+      },
+      {
+        "type": "paragraph",
+        "text": "Ignore Segment Loops lets a placement continue across the Segment loop. No Invalidate also covers supported transitions or edits while playing. Use the placement streaming option for long samples where appropriate. Save the Segment and verify the arrangement with its referenced Wave files present."
+      },
+      {
+        "type": "link",
+        "target": "wave-editor#loop",
+        "text": "Edit the source sample loop"
+      },
+      {
+        "type": "link",
+        "target": "capture-and-export#file-export",
+        "text": "Export the Segment to WAV"
+      },
+      {
+        "type": "heading",
+        "anchor": "replace",
+        "text": "Replace the reference used by a placement"
+      },
+      {
+        "type": "paragraph",
+        "text": "Select a placement and change its Wave reference in Properties or use the Wave Track editor. Check source offset and length against the replacement sample. For several independent placements, verify the reference for each; editing the contents of a shared Wave instead affects all placements that use it."
+      }
+    ]
+  },
+  {
+    "id": "chord-track",
+    "parent": "segment",
+    "title": "Chord Track and Chord Properties",
+    "keywords": [
+      "コードトラック",
+      "コードプロパティ",
+      "和音",
+      "SubChord",
+      "Chord Scale",
+      "Chord Inversion",
+      "Chord Level",
+      "Assigning All Parts to Level 1",
+      "Chord Inversion Tab",
+      "Chord Level Effects",
+      "Chord Properties",
+      "Chord/Scale Tab",
+      "Chord Structure Guidelines",
+      "Chord Track",
+      "Chord Track Properties",
+      "Using a 6th in Place of a 7th",
+      "Duplicating Chords and Scales on Multiple Levels",
+      "Encountering Complex Chords",
+      "Encountering Simple Chords",
+      "How a Pattern Interacts with a Chord",
+      "Inserting and Editing Chords in a Segment",
+      "Purpose of Chord Level Range Restrictions",
+      "Simple and Complex Chord Structures",
+      "To choose inversions for a chord",
+      "Using Complex Chords"
+    ],
+    "body": [
+      {
+        "type": "heading",
+        "anchor": "insert",
+        "text": "Place a chord in a Segment"
+      },
+      {
+        "type": "paragraph",
+        "text": "Add a Chord Track and choose its Track Group. Insert a chord at the selected Timeline position and open Properties. If you are auditioning a relative Pattern, use a matching group so it receives those chord changes."
+      },
+      {
+        "type": "heading",
+        "anchor": "structure",
+        "text": "Edit the chord and scale"
+      },
+      {
+        "type": "paragraph",
+        "text": "Choose Level 1–4 and edit Chord Structure and Scale. Click keys or focus a keyboard and use the arrows and Return to toggle pitches. The Root controls move all levels in semitone steps. Sharps and Flats change the display. Editing one level can change the pitches relative notes choose when their Part uses that level."
+      },
+      {
+        "type": "heading",
+        "anchor": "voicing",
+        "text": "Use levels and inversions"
+      },
+      {
+        "type": "paragraph",
+        "text": "A simple chord can share a structure across levels. For extended chords you can set another structure or scale on a separate level and use it from a selected Part. Use the inversion settings and the Part’s inversion bounds to describe the intended voicing, then audition relative notes across different chord roots. Use the saved levels directly when you need to verify the structure independently of playback."
+      },
+      {
+        "type": "link",
+        "target": "pattern-editor#part-properties",
+        "text": "Choose the Pattern Part’s chord level"
+      },
+      {
+        "type": "link",
+        "target": "chordmap-designer",
+        "text": "Design a ChordMap"
+      }
+    ]
+  },
+  {
+    "id": "chordmap-designer",
+    "parent": "home",
+    "title": "ChordMap Designer",
+    "keywords": [
+      "コードマップデザイナー",
+      "コードパレット",
+      "和声",
+      "Chord Palette",
+      "Chord Path",
+      "Underlying Scale",
+      "Connection Properties",
+      "Cadence",
+      "Audition Tab",
+      "Beginning and End Signpost Pairs",
+      "Cadence Chords",
+      "Chordmap Designer Window",
+      "Chordmap Properties",
+      "Chordmap Tab",
+      "Chord Names",
+      "Chord Paths",
+      "Chord Path Window",
+      "Chromatic Shift",
+      "Drawing Connections Between Chords",
+      "Editing Chords in the Palette",
+      "Fixed and Variable Connection Lengths",
+      "Inserting Chords in the Chord Path Window",
+      "Inserting Signpost Pairs",
+      "Linear Chordmaps",
+      "Maintaining Chord Consistency",
+      "Segment Key Changes and Chordmaps",
+      "Signpost Groups",
+      "Signpost List",
+      "To enter an underlying scale",
+      "Underlying Scale Tab",
+      "Using the Chord Palette Command to Create a New Palette"
+    ],
+    "body": [
+      {
+        "type": "heading",
+        "anchor": "map",
+        "text": "Create the map and its palette"
+      },
+      {
+        "type": "paragraph",
+        "text": "Create a ChordMap with File > New Files and open it in the Project Tree. Use the palette to choose a chord and Add Chord to place a node. Use the map’s scale controls to edit the underlying pitch classes. In the Chord and Palette views, choose the layer you want to edit and use its keys for the chord and scale. Maintain consistent harmonic definitions for nodes and their Signposts."
+      },
+      {
+        "type": "heading",
+        "anchor": "connections",
+        "text": "Draw a path of allowed changes"
+      },
+      {
+        "type": "paragraph",
+        "text": "In Connections, select the start and destination, set the weight and the minimum and maximum number of beats, then choose Add Connection. Equal minimum and maximum make the connection fixed in length. Select an existing connection and apply edited settings to change it. A zero weight excludes that connection when choosing a path. Drag nodes to arrange the view."
+      },
+      {
+        "type": "heading",
+        "anchor": "signposts",
+        "text": "Give a path harmonic destinations"
+      },
+      {
+        "type": "paragraph",
+        "text": "Choose a node in Signposts and assign the group it can satisfy. Add cadence chords that should lead up to the destination. Match the groups in the Segment’s Signpost Track to those in your ChordMap. A linear map has a single forward path. Branches let the composer select among candidates that can reach the next required destination."
+      },
+      {
+        "type": "link",
+        "target": "compose-chords",
+        "text": "Generate the Segment’s Chord Track"
+      },
+      {
+        "type": "heading",
+        "anchor": "audition",
+        "text": "Check a progression while auditioning"
+      },
+      {
+        "type": "paragraph",
+        "text": "Verify the underlying Key Scale and selected nodes before auditioning in a Segment. Relative Pattern notes respond to the chord and scale of the selected layer. If the music changes key, use the intended Chord or map reference for the section and check the generated Chord Track. Compare the selected key and the resulting pitches in the Timeline and by audition."
+      }
+    ]
+  },
+  {
+    "id": "compose-chords",
+    "parent": "segment",
+    "title": "Signposts and Compose Chords",
+    "keywords": [
+      "サインポスト",
+      "コード進行を生成",
+      "Chordmap Track",
+      "Signpost Group",
+      "Cadence",
+      "Compose Chords",
+      "Chord Composition Example: Placement of a Single Chord Path",
+      "Placement of a Single Chord Path",
+      "Chord Composition Example: Unmatched Signpost Chords",
+      "Unmatched Signpost Chords",
+      "Chordmap Reference Properties",
+      "Chordmap Track Properties",
+      "Compose Chords Button",
+      "How Chord Composition Works",
+      "Placing Signpost Group Markers",
+      "Signpost Group Properties",
+      "Signpost Track",
+      "Signpost Track Properties",
+      "Using Chordmaps with Segments"
+    ],
+    "body": [
+      {
+        "type": "heading",
+        "anchor": "reference",
+        "text": "Assign a ChordMap"
+      },
+      {
+        "type": "paragraph",
+        "text": "Add a ChordMap Track and place a reference. Select an available map in Properties. Set the same group on the ChordMap and Signpost Tracks, and make sure the Segment contains a Style reference or embedded Pattern for the generated chords to drive."
+      },
+      {
+        "type": "heading",
+        "anchor": "markers",
+        "text": "Place Signpost groups and cadences"
+      },
+      {
+        "type": "paragraph",
+        "text": "Add a Signpost Track and insert markers on the Timeline. In Properties, set the Group and Cadence option. Markers are positioned at bar boundaries. A group must be available at a reachable node in the map. Use a cadence when you want the defined approach chords before that marker."
+      },
+      {
+        "type": "heading",
+        "anchor": "compose",
+        "text": "Generate, inspect and save"
+      },
+      {
+        "type": "paragraph",
+        "text": "Open Compose Chords from Edit or use the button on the Signpost Track. Check the chosen map, target and seed. On success, the generated chords are written to the relevant Chord Track in one undoable edit. If no path matches the markers, verify the groups, lengths and connections before retrying. Save the Segment to preserve the generated progression."
+      },
+      {
+        "type": "link",
+        "target": "style-track#style-player",
+        "text": "Use a ChordMap in StylePlayer"
+      }
+    ]
+  },
+  {
+    "id": "audio-path",
+    "parent": "home",
+    "title": "AudioPath Designer",
+    "keywords": [
+      "オーディオパス",
+      "ミックスグループ",
+      "Mix Group",
+      "Buffer Properties",
+      "Bus",
+      "Send",
+      "Waves Reverb",
+      "DirectSound",
+      "Add/Remove Buses Dialog Box",
+      "Audiopath Designer Window",
+      "Audiopath Properties",
+      "Auditioning an Audiopath",
+      "Buses and Buffers",
+      "Bus Types",
+      "Creating an Audiopath",
+      "DirectSound Buffer Settings in Audiopaths",
+      "Edit Synth Settings Dialog Box",
+      "Effect Properties",
+      "Embedding an Audiopath in a Segment",
+      "Managing Buses and Buffers",
+      "Managing Effects",
+      "Managing Mix Groups",
+      "Mix Group Properties",
+      "Pitfalls of Embedded Audiopaths",
+      "Resource Usage and Buffers",
+      "Reverb Send and Chorus Send Buses",
+      "Send Effects",
+      "Sharing Buffers",
+      "Standard Audiopaths",
+      "Standard Buffer Types",
+      "Standard Environmental Reverb Buffer",
+      "To create a mix group",
+      "To create an audiopath based on an existing audiopath",
+      "To create an empty audiopath",
+      "To embed a new audiopath in a segment",
+      "To embed an existing audiopath in a segment",
+      "To insert a Send effect",
+      "To rename a mix group",
+      "To share a buffer between mix groups or audiopaths",
+      "User Defined Buffers"
+    ],
+    "body": [
+      {
+        "type": "heading",
+        "anchor": "create",
+        "text": "Create, assign and audition a path"
+      },
+      {
+        "type": "paragraph",
+        "text": "Choose File > New Files > AudioPath. Open the file to see Mix Group, Bus, Buffer and Effects List. Assign to Primary or use Edit > Assign AudioPath to embed a copy for a Segment. You can start from an existing path by opening and saving a copy. The authoring path and the Segment’s embedded copy can be edited separately."
+      },
+      {
+        "type": "heading",
+        "anchor": "routes",
+        "text": "Connect PChannels, buffers and mix groups"
+      },
+      {
+        "type": "paragraph",
+        "text": "Select a Mix Group and set its PChannel routes. Use Buffer Properties for gain, pan, and the supported buffer types. Input buffers receive the group’s PChannels. Mix-in buffers receive Sends. Check that each audible PChannel is routed. An unconnected channel can be silent. The Bus column shows the path data associated with the buffer."
+      },
+      {
+        "type": "heading",
+        "anchor": "effects",
+        "text": "Insert effects in order"
+      },
+      {
+        "type": "paragraph",
+        "text": "Drag a supported effect from the Effect Palette to a buffer’s Effects List or use the context menu. Edit the effect’s Properties and move it to change the order. For Send, select the destination buffer and set attenuation. A Send branches from its position in the list; a send loop is rejected. Test each affected PChannel and let any reverb tail decay when checking an effect."
+      },
+      {
+        "type": "heading",
+        "anchor": "compatibility",
+        "text": "Read back original routing data"
+      },
+      {
+        "type": "paragraph",
+        "text": "The macOS engine uses Core Audio and implemented stereo effects. DirectSound device details, custom DMO plug-ins and Windows spatialization can require the original environment. Imported unsupported effects can be retained and bypassed. Deliberately compare the resulting mix after opening an original path, especially shared buffers and special bus types."
+      },
+      {
+        "type": "link",
+        "target": "file-output",
+        "text": "Capture individual buffers"
+      },
+      {
+        "type": "link",
+        "target": "playback-devices#devices",
+        "text": "Set the audition device and default AudioPath"
+      }
+    ]
+  },
+  {
+    "id": "script-language",
+    "parent": "script",
+    "title": "Script Language and Routine Syntax",
+    "keywords": [
+      "スクリプト言語",
+      "VBScript",
+      "AudioVBScript",
+      "Variables",
+      "Constants",
+      "Statements and Comments",
+      "Conditional statements",
+      "Select Case",
+      "AudioVBScript Language",
+      "AudioVBScript Limitations",
+      "Calling into Another Script",
+      "Calling into the DirectMusic Library",
+      "Routines",
+      "Scripting Basics",
+      "Variables and Constants"
+    ],
+    "body": [
+      {
+        "type": "heading",
+        "anchor": "routines",
+        "text": "Write and test a routine"
+      },
+      {
+        "type": "paragraph",
+        "text": "Define a routine with Sub and End Sub. Put each statement on its own line. An apostrophe begins a comment. Use Option Explicit and Dim for variables, Const for constants, assignment for values, and If / Then / Else / End If to branch. The VBScript mode supports a subset of Select Case. AudioVBScript rejects Select Case."
+      },
+      {
+        "type": "paragraph",
+        "text": "For a simple test, write Sub CheckCue on one line, Trace \"Cue ready\" on the next and End Sub on the last. Refresh the Script, call CheckCue and look for the message in Message Window. Existing scripts can use Performance.Trace for the same reporting operation."
+      },
+      {
+        "type": "heading",
+        "anchor": "references",
+        "text": "Call code and use content safely"
+      },
+      {
+        "type": "paragraph",
+        "text": "Call another routine by its name in the same Script. The editor executes an audition subset of VBScript and AudioVBScript. Calls into other scripts, external applications and Windows runtime libraries require the original environment. Keep or revise the source and use diagnostics to identify statements outside the supported subset."
+      },
+      {
+        "type": "link",
+        "target": "message-window",
+        "text": "Read script diagnostics"
+      },
+      {
+        "type": "link",
+        "target": "script-playback",
+        "text": "Call and stop an audition"
+      }
+    ]
+  },
+  {
+    "id": "script-playback",
+    "parent": "script",
+    "title": "Script Playback Calls and Runtime Compatibility",
+    "keywords": [
+      "再生スクリプト",
+      "Segment.Play",
+      "Segment.Stop",
+      "Segment.Load",
+      "PlayingSegment",
+      "Performance.Trace",
+      "AudioPathConfig",
+      "DirectMusic Scripting Reference",
+      "Audiopath.GetVolume",
+      "Audiopath.SetVolume",
+      "AudiopathConfig.Create",
+      "AudiopathConfig.Load",
+      "AudiopathConfig Object",
+      "Audiopath Object",
+      "Performance.GetMasterGrooveLevel",
+      "Performance.GetMasterTempo",
+      "Performance.GetMasterTranspose",
+      "Performance.GetMasterVolume",
+      "Performance.Rand",
+      "Performance.SetMasterGrooveLevel",
+      "Performance.SetMasterTempo",
+      "Performance.SetMasterTranspose",
+      "Performance.SetMasterVolume",
+      "Performance Object",
+      "PlayingSegment.IsPlaying",
+      "PlayingSegment.Stop",
+      "PlayingSegment Object",
+      "Segment.DownloadSoundData",
+      "Segment.Recompose",
+      "Segment.UnloadSoundData",
+      "Segment Object"
+    ],
+    "body": [
+      {
+        "type": "heading",
+        "anchor": "segments",
+        "text": "Load, play and stop a Segment alias"
+      },
+      {
+        "type": "paragraph",
+        "text": "Use alias.Load to resolve a Segment for audition. Use alias.Play to start it and alias.Stop to stop playback. Play can use one supported boundary and a Secondary option. Stop is immediate. Use Set variable = alias.Play(...) to retain a PlayingSegment handle for .IsPlaying and .Stop. Use Content identifiers that resolve to the expected Segment."
+      },
+      {
+        "type": "heading",
+        "anchor": "performance",
+        "text": "Inspect what the script does"
+      },
+      {
+        "type": "paragraph",
+        "text": "Use Trace or Performance.Trace for diagnostic output. For tempo, transposition, groove and volume controls, use the authored Tempo and Groove Tracks, Band settings and AudioPath. The original Performance methods for reading or setting those global values and its random method require the Windows scripting runtime."
+      },
+      {
+        "type": "heading",
+        "anchor": "legacy",
+        "text": "Open scripts that use other DirectMusic objects"
+      },
+      {
+        "type": "paragraph",
+        "text": "AudioPath and AudioPathConfig operations such as creating or loading a path and getting or setting its volume belong to the Windows script object model. Use AudioPath Designer and Transport to create and audition the equivalent route on macOS. Segment sound-data download and unload operations and Segment.Recompose also require the original runtime; use the Band, DLS and StylePlayer workflows for interactive testing here."
+      },
+      {
+        "type": "link",
+        "target": "audio-path",
+        "text": "Adjust AudioPath settings in the editor"
+      },
+      {
+        "type": "link",
+        "target": "style-track#style-player",
+        "text": "Recompose a Style-based Segment in StylePlayer"
+      },
+      {
+        "type": "link",
+        "target": "segment-trigger-script#scripts",
+        "text": "Schedule a supported routine from a Script Track"
+      }
+    ]
+  },
+  {
+    "id": "delivery",
+    "parent": "home",
+    "title": "Deliver Content and Runtime Files",
+    "keywords": [
+      "配布",
+      "実行用ファイル",
+      "ランタイム保存",
+      "Runtime Save As",
+      "Embedded and Referenced Components",
+      "Delivering Content",
+      "To convert a file to a DirectMusic run-time file",
+      "To convert all files in a project to DirectMusic run-time files"
+    ],
+    "body": [
+      {
+        "type": "heading",
+        "anchor": "authoring",
+        "text": "Share an editable Project"
+      },
+      {
+        "type": "paragraph",
+        "text": "Save the .pro and all component files. Keep linked resources at their expected relative paths, and open a copy from a separate directory to verify references. If you only need a finished audio or MIDI file, use the corresponding export or performance capture."
+      },
+      {
+        "type": "heading",
+        "anchor": "runtime",
+        "text": "Prepare supported runtime files"
+      },
+      {
+        "type": "paragraph",
+        "text": "Select a supported authoring document and choose Runtime Save As where available. For all runtime files, check the types, names and output paths individually, and ensure every reference resolves. The runtime copy can contain embedded components or links to external files. Copy those external dependencies as part of delivery. Test a runtime build in the interpreter that will use it."
+      },
+      {
+        "type": "paragraph",
+        "text": "macOS audition follows the reconstruction’s supported playback and scripting subset. Windows-specific loaders, registered plug-ins and features such as DirectSound are evaluated in their own runtime."
+      },
+      {
+        "type": "link",
+        "target": "container#runtime",
+        "text": "Configure and export a Container"
+      },
+      {
+        "type": "link",
+        "target": "capture-and-export#file-export",
+        "text": "Export audio or MIDI for delivery"
+      }
+    ]
+  },
+  {
+    "id": "quick-lesson",
+    "parent": "getting-started",
+    "title": "Quick Start with a Project Copy",
+    "keywords": [
+      "クイックスタート",
+      "レッスン",
+      "QuickStart",
+      "Demo MIDI",
+      "Loop Playback",
+      "Import MIDI File as Pattern",
+      "To add grooves and embellishments",
+      "To change the instrument",
+      "To change the pan and volume",
+      "To change the PChannel",
+      "To change the start point for segment playback",
+      "To create a segment based on the style",
+      "To extract a short pattern from a longer one",
+      "To import a MIDI file",
+      "To import a MIDI file as a single pattern",
+      "To insert a new band",
+      "To insert a new tempo mark",
+      "To insert an existing band",
+      "Lesson 10: Breaking a Long Pattern into Patterns with Variations",
+      "Breaking a Long Pattern into Patterns with Variations",
+      "Lesson 11: Testing Style Playback",
+      "Testing Style Playback",
+      "Lesson 12: Creating a Style-Based Segment",
+      "Creating a Style-Based Segment",
+      "Lesson 2: Importing a MIDI File into a Segment",
+      "Importing a MIDI File into a Segment",
+      "Lesson 3: Saving the Segment",
+      "Saving the Segment",
+      "Lesson 4: Playing the Segment",
+      "Playing the Segment",
+      "Lesson 5: Viewing and Editing Sequences",
+      "Viewing and Editing Sequences",
+      "Lesson 6: Changing the Tempo",
+      "Changing the Tempo",
+      "Lesson 7: Changing Band Settings",
+      "Changing Band Settings",
+      "Lesson 8: Inserting a New Band",
+      "Inserting a New Band",
+      "Lesson 9: Importing a MIDI File into a Style",
+      "Importing a MIDI File into a Style",
+      "To listen to the patterns of the DemoMIDI style",
+      "To loop playback of the segment",
+      "To move a tempo mark",
+      "To open and play the pattern",
+      "To play a pitch",
+      "To play the DemoMIDI segment",
+      "To resize the timeline",
+      "To save the run-time file",
+      "To save the working file",
+      "To select parts for playback",
+      "To zoom in on a sequence track"
+    ],
+    "body": [
+      {
+        "type": "heading",
+        "anchor": "midi",
+        "text": "Import or enter a short passage"
+      },
+      {
+        "type": "paragraph",
+        "text": "Open your Project or create a new one. Use File > Import MIDI File to bring in a short SMF. To work without supplied files, create a Segment with a Sequence Track and double-click several pitches in its piano roll. Zoom horizontally with the controls near the scrollbar and audition notes with the keyboard on the left."
+      },
+      {
+        "type": "heading",
+        "anchor": "save",
+        "text": "Save and replay the arrangement"
+      },
+      {
+        "type": "paragraph",
+        "text": "Use Save Project for the working Project and its Segment. For a playable export, use the appropriate rendering command or Runtime Save As. Select the Segment in Transport. Set its Start or Loop in Properties, then play from the start and listen across the boundary. Use Output Status to audition selected PChannels."
+      },
+      {
+        "type": "heading",
+        "anchor": "band",
+        "text": "Add tempo changes and instruments"
+      },
+      {
+        "type": "paragraph",
+        "text": "Add a Tempo Track and insert a different value at a later beat. Move the event on the Timeline or adjust its position in Properties, then replay from the beginning. Place an existing Band or create one in the Segment. Assign instruments for the relevant PChannels and adjust pan and volume in the Band Editor."
+      },
+      {
+        "type": "heading",
+        "anchor": "style",
+        "text": "Try a Pattern and a Style"
+      },
+      {
+        "type": "paragraph",
+        "text": "Open an existing Style or create one. The original Quick Start imports MIDI directly as a Pattern. For a macOS workflow, import it as a Segment and use the notes as a guide while creating a Pattern in the Style. Choose the relevant part and variation, then edit a short phrase and audition it. Try a different variation or a different Groove level."
+      },
+      {
+        "type": "paragraph",
+        "text": "Add a Style Track to a Segment, select the Style and add Groove or embellishment commands. You can also make a complete timeline from the Style in StylePlayer. Compare the audition and the final Segment before delivery."
+      },
+      {
+        "type": "link",
+        "target": "sequence-track",
+        "text": "Edit the imported Sequence"
+      },
+      {
+        "type": "link",
+        "target": "style-track",
+        "text": "Work with a Style-based Segment"
+      },
+      {
+        "type": "link",
+        "target": "capture-and-export",
+        "text": "Export the music"
+      }
+    ]
+  },
+  {
+    "id": "legacy-compatibility",
+    "parent": "home",
+    "title": "Original Files, Samples and Compatibility",
+    "keywords": [
+      "互換性",
+      "原版",
+      "サンプル",
+      "Windows",
+      "Sample Files",
+      "Demo8",
+      "QuickStart",
+      "What’s New",
+      "Microsoft Synthesizer",
+      "GM.dls",
+      "Changing Colors",
+      "Changing the Background",
+      "Condition Script Editor",
+      "Creating Fades",
+      "Default GM Sound Set",
+      "Edit Configuration Dialog Box",
+      "Exporting and Importing Configurations",
+      "Extra Measures",
+      "Filter",
+      "Inserting Silence",
+      "Instruments in the GM.dls Collection",
+      "Legal Notice",
+      "Mod Low Frequency Oscillator",
+      "Note Editing Cursors",
+      "Pitch Guide Views",
+      "Resampling",
+      "Sample Conditions",
+      "Step-Time Recording",
+      "To add a layer to an instrument",
+      "To copy notes by dragging",
+      "To copy notes from more than one note editing window at a time",
+      "To insert new notes by using step-time recording",
+      "To open the Demo8 project",
+      "To view a set of sample files",
+      "Transition Options: Transition Pattern",
+      "Transition Pattern",
+      "Velocity Cursor",
+      "Vib Low Frequency Oscillator",
+      "What's New in This Release"
+    ],
+    "body": [
+      {
+        "type": "heading",
+        "anchor": "samples",
+        "text": "Open a supplied original sample Project"
+      },
+      {
+        "type": "paragraph",
+        "text": "The original QuickStart, MIDI examples and Demo8 material use separate source files. If you have those files, keep their folder structure and open the .pro in a copy. Locate the associated .mid or Producer document in the Project Tree. Use the current Getting Started tutorial to build a sample with your own material."
+      },
+      {
+        "type": "heading",
+        "anchor": "editor",
+        "text": "Translate older editor commands"
+      },
+      {
+        "type": "paragraph",
+        "text": "The Windows workspace background and color commands differ from the current View and Settings options. Use supported view visibility, dock controls, window arrangement and note or track colors. For step-time recording, enter notes in the piano roll, or use real-time MIDI overdub. For copying between editing windows, copy one part or selection, switch to the destination and paste. Drag a selected note to move it and use the clipboard when you need a duplicate."
+      },
+      {
+        "type": "paragraph",
+        "text": "Pitch-guide and drag cursors vary by editing mode. Use the piano-roll keyboard and Properties to identify and edit pitches. Select Edit Velocity to adjust a group’s velocity. Original extra-measure and transition-pattern workflows can need the Windows runtime; for a macOS audition, use a Segment of the desired length or a bridge Segment to represent the transition."
+      },
+      {
+        "type": "heading",
+        "anchor": "samples-and-devices",
+        "text": "Adapt Windows audio and sample settings"
+      },
+      {
+        "type": "paragraph",
+        "text": "Microsoft Synthesizer and GM.dls refer to the Windows sound set. This app’s default is GeneralUser GS, and a compatible SoundFont or a Project DLS Collection can supply alternatives. DLS Conditions applies audition capabilities to imported conditions. Original configuration import/export, authoring conditions and advanced Layer or LFO controls can require another editor. Check loaded conditions, supported volume envelope behavior and actual playback."
+      },
+      {
+        "type": "paragraph",
+        "text": "To prepare PCM needing a new sample rate, fades or silent sections, process a copy in an audio editor and bring the resulting uncompressed WAV back into Producer. Inspect the sample loop and each placement after replacing the source."
+      },
+      {
+        "type": "heading",
+        "anchor": "original-release",
+        "text": "Original release information"
+      },
+      {
+        "type": "paragraph",
+        "text": "Original release notes, license notices and vendor contact information belong to the Windows package. Use the documentation shipped with each package to determine its release and terms. The embedded Mac help describes the current Producer reconstruction and its supported features."
+      },
+      {
+        "type": "link",
+        "target": "getting-started",
+        "text": "Start with the current editor"
+      },
+      {
+        "type": "link",
+        "target": "playback-devices",
+        "text": "Choose playback devices and instruments"
+      },
+      {
+        "type": "link",
+        "target": "keyboard-and-accessibility",
+        "text": "Accessibility on macOS"
+      }
+    ]
+  },
+  {
+    "id": "keyboard-and-accessibility",
+    "parent": "home",
+    "title": "Keyboard and Accessibility",
+    "keywords": [
+      "キーボード",
+      "アクセシビリティ",
+      "ショートカット",
+      "VoiceOver",
+      "keyboard shortcuts",
+      "assistive technology",
+      "Accessibility for people with disabilities",
+      "Accessibility in Microsoft Windows",
+      "Accessible products and services from Microsoft",
+      "Microsoft products and services",
+      "Adjusting Microsoft products for people with accessibility needs",
+      "Assistive technology for Windows",
+      "Customer service for people who are deaf or hard-of-hearing",
+      "Getting more accessibility information",
+      "Microsoft documentation in alternative formats",
+      "Free step-by-step tutorials"
+    ],
+    "body": [
+      {
+        "type": "heading",
+        "anchor": "keyboard",
+        "text": "Move and edit with the keyboard"
+      },
+      {
+        "type": "paragraph",
+        "text": "Use F1 for the current Help topic and F11 for Properties. Shift+F11 toggles Project Tree. Outside text fields, Space controls playback. Command+Z undoes a document edit, and Command+W closes the active editing or Help window. While typing in Properties, use Return to accept or Escape to cancel an entry where the field supports it."
+      },
+      {
+        "type": "heading",
+        "anchor": "help",
+        "text": "Read articles without a mouse"
+      },
+      {
+        "type": "paragraph",
+        "text": "Use Tab and Shift+Tab to move between Help controls, text blocks, table cells and links. In a results list use the arrow keys to select an article and Return to open it. Use the arrow and page keys to scroll the article. Use Hide to give the text more width, and A− or A+ to change text size. Use Back and Forward to revisit a reading position. Print or Command+P opens the macOS print dialog for the entire article. Close Help to return to the original editor or Properties field."
+      },
+      {
+        "type": "heading",
+        "anchor": "assistive",
+        "text": "Use macOS accessibility controls"
+      },
+      {
+        "type": "paragraph",
+        "text": "Turn on VoiceOver from macOS Accessibility or with Command+F5. Use its navigation controls to read the current topic and activate links or buttons. The original help’s Windows accessibility utilities, training, alternative media and vendor contacts describe services for that environment. On macOS, use the operating system’s accessibility controls for screen reading, system zoom and input assistance."
+      },
+      {
+        "type": "link",
+        "target": "workspace",
+        "text": "Menus and navigation"
+      },
+      {
+        "type": "link",
+        "target": "timeline#selection",
+        "text": "Keyboard and Timeline selection"
+      }
+    ]
+  }
+]

@@ -8,6 +8,8 @@
 
 [macOS版の縦型Segment実験機能](macos-vertical-segment-plan.md)は、同じSegmentウィンドウ内で時間が下から上へ進む表示と編集を追加する。添付の配置図、トラック別の引継ぎ、実施順と受入条件を扱う。[継続用プロンプト](macos-vertical-segment-prompt.md)
 
+[macOS C++版のヘルプ再構築計画](macos-help-reconstruction-plan.md)は、原版Helpに対応する記事、目次・索引・検索、F1での案内、配布時の受入を扱う。最初にPattern Trackの説明とPropertiesを確認する。[継続用プロンプト](macos-help-reconstruction-prompt.md)
+
 [MicrosoftのDirectMusic Producer原版をmacOSで動かす計画](original-producer-macos-runtime-plan.md)は、原版の取得とWine／Windows VMでの起動・編集・発音の手順と受入条件を扱う。[調査メモ](../development/original-producer-macos-research-2026-11-21.md)
 
 [旧UIF計画](macos-original-gui-refinement-plan.md)と[原版GUIの資料台帳](macos-original-gui-source-register.md)は、従来の資料・実施記録・残件を参照する入口。先行再構築は一時中断し、以下のR0〜R7・GUI-01〜07の記録を比較と回帰に引き継ぐ。

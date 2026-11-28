@@ -1671,7 +1671,7 @@ enum Command { newFile=100,openFile,saveFile,saveAs,undo,redo,play,fromStart,sto
     playSecondary,stopSecondary,transition,composeSegmentChords,showStylePlayer,assignAudioPath,defaultAudioPath,
     standardToolbar,bookmarksToolbar,statusBar,transportControls,transportOptions,outputStatus,secondaryToolbar,
     synthStatus,exportToolbar,dlsConditions,tileVertically,minimiseChild,resizeChild,stopBoundary,showScriptMessages,helpContents,insertProjectFiles,runtimeSaveAs,importWaveFile,workspaceToolbar,sequenceToolbar,showPluginInstruments,
-    closeChild,nextChild,openSettings };
+    closeChild,nextChild,openSettings,helpContext };
 constexpr juce::CommandID firstSecondaryShortcut=250;
 bool isSecondaryShortcut(juce::CommandID id) {
     return id>=firstSecondaryShortcut&&id<firstSecondaryShortcut+desktop::SecondaryToolbar::shortcutRows;
@@ -2505,6 +2505,7 @@ public:
         metronomeOptionsWindow.reset();
         alternateTempoWindow.reset();
         messageWindow.reset();
+        finishHelpFocusTransfer();
         helpWindow.reset();
 #if JUCE_MAC
         juce::MenuBarModel::setMacMainMenu(nullptr);
@@ -3125,6 +3126,7 @@ public:
         list.add(minimiseChild);list.add(resizeChild);list.add(closeChild);list.add(nextChild);
         list.add(showScriptMessages);
         list.add(helpContents);
+        list.add(helpContext);
         list.add(insertProjectFiles);
         list.add(importWaveFile);
         list.add(runtimeSaveAs);
@@ -3260,7 +3262,8 @@ public:
             case zoomOut:title="Zoom Out";break;
             case closeDocument:title="Close";info.addDefaultKeypress('w',juce::ModifierKeys::commandModifier);break;
             case quit:title="Quit";info.addDefaultKeypress('q',juce::ModifierKeys::commandModifier);break;
-            case helpContents:title="Contents";info.addDefaultKeypress(juce::KeyPress::F1Key,0);break;
+            case helpContents:title="Contents";break;
+            case helpContext:title="Context Help";info.addDefaultKeypress(juce::KeyPress::F1Key,0);break;
             case about:title="About DirectMusic Producer...";break;
             default:break;
         }
@@ -3315,6 +3318,11 @@ public:
     bool perform(const InvocationInfo& invocation) override {
         if(invocation.commandID==openSettings){
             showApplicationSettings();
+            return true;
+        }
+        if(invocation.commandID==helpContents||invocation.commandID==helpContext){
+            openHelp(invocation.commandID==helpContext);
+            commands.commandStatusChanged();
             return true;
         }
         commitLoopComposition();
@@ -3496,7 +3504,6 @@ public:
                 else closeActiveEditor();
                 break;
             case quit:juce::JUCEApplication::getInstance()->systemRequestedQuit();break;
-            case helpContents:openHelp();break;
             case about:juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,"DirectMusic Producer","macOS reconstruction\nC++20 / JUCE 9\nOriginal-style authoring, under development.");break;
             default:return false;
         }
@@ -4263,13 +4270,125 @@ private:
         return helpWindow&&helpWindow->isVisible()
             &&(helpWindow->isActiveWindow()||helpWindow->hasKeyboardFocus(true));
     }
-    void openHelp() {
-        if(auto* focus=juce::Component::getCurrentlyFocusedComponent();focus&&!helpHasFocus())helpFocus=focus;
-        if(!helpWindow){
-            helpWindow=std::make_unique<desktop::HelpWindow>(*this);
-            helpWindow->closed=[this]{restoreWindowFocus(helpFocus);};
+    juce::String helpTopicForFocus() const {
+        if(propertiesHasFocus()&&propertySheet.showsPatternTrackProperties())
+            return "pattern-track-properties";
+        if(messagesHaveFocus())
+            return "message-window";
+        const auto* active=workspace.getActiveDocument();
+        if(const auto* view=currentView()){
+            if(view->hasPatternCCFocus()||view->selectionKind()==Timeline::Selection::patternSwitch)
+                return "pattern-variations";
+            if(view->selectedPatternNote()||view->selectedPatternPart())
+                return "pattern-track";
+            using Selection=Timeline::Selection;
+            switch(view->selectionKind()){
+                case Selection::note:return "sequence-track#edit-notes";
+                case Selection::curve:return "sequence-controller-curves";
+                case Selection::tempo:return "segment-tempo-meter#tempo";
+                case Selection::meter:return "segment-tempo-meter#time-signature";
+                case Selection::wave:return "wave-track";
+                case Selection::band:return "band-track";
+                case Selection::chord:return "chord-track";
+                case Selection::signpost:case Selection::chordMapRef:case Selection::chordMapHeader:return "compose-chords";
+                case Selection::command:return "segment-cues#groove";
+                case Selection::marker:return "segment-cues#markers";
+                case Selection::lyric:return "segment-cues#lyric";
+                case Selection::mute:return "segment-mute";
+                case Selection::parameter:return "parameter-control";
+                case Selection::segmentRef:return "segment-trigger-script#triggers";
+                case Selection::scriptCall:return "segment-trigger-script#scripts";
+                case Selection::styleRef:return "style-track";
+                case Selection::segment:case Selection::trackHeader:case Selection::patternSwitch:break;
+            }
+            if(const auto selected=view->selectedTrackHeader()){
+                const auto& segment=view->document->segment();
+                if(const auto track=std::ranges::find(segment.tracks,*selected,&dm::TrackInfo::index);track!=segment.tracks.end()){
+                    switch(track->classId){
+                        case dm::patternTrackClass:return "pattern-track";
+                        case dm::sequenceTrackClass:return "sequence-track";
+                        case dm::tempoTrackClass:return "segment-tempo-meter#tempo";
+                        case dm::meterTrackClass:return "segment-tempo-meter#time-signature";
+                        case dm::waveTrackClass:return "wave-track";
+                        case dm::bandTrackClass:return "band-track";
+                        case dm::chordTrackClass:return "chord-track";
+                        case dm::signpostTrackClass:case dm::chordMapTrackClass:return "compose-chords";
+                        case dm::commandTrackClass:return "segment-cues#groove";
+                        case dm::markerTrackClass:return "segment-cues#markers";
+                        case dm::lyricTrackClass:return "segment-cues#lyric";
+                        case dm::muteTrackClass:return "segment-mute";
+                        case dm::paramTrackClass:return "parameter-control";
+                        case dm::segmentTriggerClass:return "segment-trigger-script#triggers";
+                        case dm::scriptTrackClass:return "segment-trigger-script#scripts";
+                        case dm::styleTrackClass:return "style-track";
+                    }
+                }
+            }
+            return propertiesHasFocus()?"segment-settings#properties":"segment";
         }
-        helpWindow->show();
+        if(const auto* pattern=dynamic_cast<const PatternEditor*>(active)){
+            if(pattern->embeddedTrack)return "pattern-track";
+            if(pattern->isMotif())return "motifs";
+            return "pattern-editor";
+        }
+        if(dynamic_cast<const StyleEditor*>(active))return "style-designer";
+        if(dynamic_cast<const BandEditor*>(active))return "band-editor";
+        if(dynamic_cast<const DlsEditor*>(active))return "dls-designer";
+        if(dynamic_cast<const WaveEditor*>(active))return "wave-editor";
+        if(dynamic_cast<const WaveTrackEditor*>(active))return "wave-track";
+        if(dynamic_cast<const ChordMapEditor*>(active))return "chordmap-designer";
+        if(dynamic_cast<const AudioPathEditor*>(active))return "audio-path";
+        if(dynamic_cast<const ScriptEditor*>(active))
+            return "script";
+        if(dynamic_cast<const ToolGraphEditor*>(active))
+            return "toolgraph";
+        if(dynamic_cast<const ObjectGraphEditor*>(active))
+            return "container";
+        return "home";
+    }
+    void openHelp(bool contextual) {
+        const auto topic=contextual&&!helpHasFocus()?helpTopicForFocus():juce::String{};
+        if(!helpWindow){
+            try{helpWindow=std::make_unique<desktop::HelpWindow>(*this,japaneseUI);}
+            catch(const std::exception& e){error(e.what());return;}
+            helpWindow->closed=[this]{restoreHelpFocus();};
+        }
+        if(!helpHasFocus()){
+            finishHelpFocusTransfer();
+            helpFocus=juce::Component::getCurrentlyFocusedComponent();
+            if(auto* editor=dynamic_cast<juce::TextEditor*>(helpFocus.getComponent())){
+                helpTextFocus=editor;
+                helpText=editor->getText();
+                helpSelection=editor->getHighlightedRegion();
+                editor->getProperties().set(desktop::helpFocusTransfer,true);
+                if(editor->onFocusLost){
+                    // JUCE posts the editor's focus-loss callback asynchronously.
+                    // Suppress that notification once while Help takes focus.
+                    const juce::Component::SafePointer<juce::TextEditor> safe(editor);
+                    editor->onFocusLost=[safe,callback=std::move(editor->onFocusLost)]() mutable {
+                        auto original=std::move(callback);
+                        if(auto* field=safe.getComponent()){
+                            const bool intoHelp=field->getProperties()[desktop::helpFocusTransfer];
+                            field->onFocusLost=original;
+                            if(!intoHelp)original();
+                        }
+                    };
+                }
+            }
+        }
+        helpWindow->show(topic);
+    }
+    void finishHelpFocusTransfer() {
+        if(helpTextFocus)helpTextFocus->getProperties().remove(desktop::helpFocusTransfer);
+        helpTextFocus=nullptr;
+    }
+    void restoreHelpFocus() {
+        const auto editor=helpTextFocus;
+        finishHelpFocusTransfer();
+        restoreWindowFocus(helpFocus);
+        if(editor&&editor->hasKeyboardFocus(false)&&editor->getText()==helpText)
+            editor->setHighlightedRegion(helpSelection);
+        helpText.clear();
     }
     void rememberProjectPath() {
         const auto& path=projectSession->project().path();
@@ -5042,6 +5161,9 @@ private:
     juce::Component::SafePointer<juce::Component> messageFocus;
     std::unique_ptr<desktop::HelpWindow> helpWindow;
     juce::Component::SafePointer<juce::Component> helpFocus;
+    juce::Component::SafePointer<juce::TextEditor> helpTextFocus;
+    juce::String helpText;
+    juce::Range<int> helpSelection;
     OptionsButton transportTransition{"Transition",ToolbarIcon::transition};
     desktop::TransitionOptions transitionOptions;
     std::weak_ptr<ProducerDocument> transitionBridge;
@@ -12356,6 +12478,12 @@ public:
     Main* content=nullptr;
     void closeButtonPressed() override {juce::JUCEApplication::getInstance()->systemRequestedQuit();}
 private:
+    bool keyPressed(const juce::KeyPress& key) override {
+        // Without a focused child JUCE sends the key directly to this window.
+        if(key==juce::KeyPress(juce::KeyPress::F1Key,0,0))
+            return content->perform(juce::ApplicationCommandTarget::InvocationInfo(helpContext));
+        return juce::DocumentWindow::keyPressed(key);
+    }
     void activeWindowStatusChanged() override {
         juce::DocumentWindow::activeWindowStatusChanged();
         if(isActiveWindow()&&content)content->focusOpenedProjectTree();

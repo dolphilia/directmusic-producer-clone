@@ -3,11 +3,13 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 namespace desktop {
+inline const juce::Identifier helpFocusTransfer{"producerHelpFocusTransfer"};
+
 class HelpWindow final : public juce::DocumentWindow {
 public:
-    explicit HelpWindow(juce::Component& owner);
+    HelpWindow(juce::Component& owner, bool japanese);
     ~HelpWindow() override;
-    void show();
+    void show(const juce::String& topic = {});
     void closeButtonPressed() override;
     bool keyPressed(const juce::KeyPress&) override;
     std::function<void()> closed;

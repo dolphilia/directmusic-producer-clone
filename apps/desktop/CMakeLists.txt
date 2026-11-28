@@ -10,6 +10,10 @@ target_sources(producer_desktop PRIVATE src/editors/NoteColourDialog.cpp src/edi
 target_sources(producer_desktop PRIVATE src/editors/TimedEventDialogs.cpp)
 target_sources(producer_desktop PRIVATE src/editors/BandInstruments.cpp)
 target_sources(producer_desktop PRIVATE src/appearance/Workspace.cpp src/appearance/SecondaryToolbar.cpp src/appearance/OutputStatusToolbar.cpp src/appearance/HelpWindow.cpp)
+juce_add_binary_data(producer_help_data NAMESPACE ProducerHelpData SOURCES
+    assets/help/catalog.json assets/help/catalog_ja.json)
+target_sources(producer_desktop PRIVATE src/appearance/HelpCatalog.cpp)
+target_link_libraries(producer_desktop PRIVATE producer_help_data)
 target_sources(producer_desktop PRIVATE src/appearance/TransportOptions.cpp src/appearance/DlsConditionsToolbar.cpp)
 target_sources(producer_desktop PRIVATE src/appearance/FloatingStatusWindow.cpp)
 target_sources(producer_desktop PRIVATE src/appearance/ApplicationSettings.cpp)
@@ -29,7 +33,7 @@ set_source_files_properties("${producer_soundfont}" "${producer_soundfont_licens
 target_sources(producer_desktop PRIVATE "${producer_soundfont}" "${producer_soundfont_license}")
 
 if(APPLE)
-  target_sources(producer_desktop PRIVATE src/editors/ProjectFiles_mac.mm src/appearance/DragCursor_mac.mm)
+  target_sources(producer_desktop PRIVATE src/editors/ProjectFiles_mac.mm src/appearance/DragCursor_mac.mm src/appearance/HelpPrint_mac.mm)
   find_library(producer_core_audio_kit CoreAudioKit REQUIRED)
   target_link_libraries(producer_desktop PRIVATE "${producer_core_audio_kit}")
 endif()

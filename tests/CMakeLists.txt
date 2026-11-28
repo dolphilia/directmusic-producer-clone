@@ -1,3 +1,10 @@
+if(TARGET producer_help_data)
+  add_executable(producer_help_tests help_catalog_tests.cpp ../apps/desktop/src/appearance/HelpCatalog.cpp)
+  target_link_libraries(producer_help_tests PRIVATE producer_help_data juce::juce_core producer_warnings)
+  target_compile_definitions(producer_help_tests PRIVATE JUCE_USE_CURL=0)
+  add_test(NAME help_catalog COMMAND producer_help_tests "${PROJECT_SOURCE_DIR}/docs/reference/original-help-topics.tsv")
+endif()
+
 add_executable(producer_core_tests core_tests.cpp)
 target_link_libraries(producer_core_tests PRIVATE producer_project producer_engine producer_warnings)
 target_compile_definitions(producer_core_tests PRIVATE PRODUCER_SOURCE_DIR="${PROJECT_SOURCE_DIR}")

@@ -1,4 +1,5 @@
 #include "ScriptEditor.h"
+#include "../appearance/HelpWindow.h"
 
 #include <producer/formats/script.h>
 #include <producer/project/references.h>
@@ -339,7 +340,9 @@ bool ScriptEditor::keyPressed(const juce::KeyPress& key) {
     }
     return false;
 }
-void ScriptEditor::timerCallback(){flushSource();}
+void ScriptEditor::timerCallback(){
+    if(!source_.getProperties().contains(desktop::helpFocusTransfer)||source_.hasKeyboardFocus(false))flushSource();
+}
 bool ScriptEditor::flushSource() {
     stopTimer();
     if(!draft_)return true;

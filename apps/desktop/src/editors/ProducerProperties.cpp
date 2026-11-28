@@ -1,4 +1,5 @@
 #include "ProducerProperties.h"
+#include "../appearance/HelpWindow.h"
 #include "../appearance/IconAssets.h"
 #include "BandInstruments.h"
 #include "ChordMapEditor.h"
@@ -710,6 +711,7 @@ namespace {
         }
         void focusLost(FocusChangeType cause) override {
             TextEditor::focusLost(cause);
+            if(getProperties().contains(desktop::helpFocusTransfer))return;
             setCaretPosition(getCaretPosition());
             if(submitOnFocusLoss&&submit)submit(0);
         }

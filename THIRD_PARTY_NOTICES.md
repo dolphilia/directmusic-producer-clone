@@ -24,3 +24,7 @@ The desktop build verifies the source archive hash and includes the unmodified b
 ## VST 3 SDK
 
 The plug-in host uses the VST 3 SDK distributed in the fixed JUCE submodule. The Steinberg SDK is licensed under the [MIT License](third_party/JUCE/modules/juce_audio_processors_headless/format_types/VST3_SDK/LICENSE.txt), which is included under `Contents/Resources/VST3-SDK/`.
+
+## Clay
+
+The C prototype GUI uses Clay [v0.14](https://github.com/nicbarker/clay/releases/tag/v0.14) at commit `b25a31c1a152915cd7dd6796e6592273e5a10aac`. CMake verifies the upstream source archive against SHA-256 `1cba69296adf4efb57dbabc46076f0d50912319ed703d372c655e6a45c47129d`. The [zlib/libpng license](https://github.com/nicbarker/clay/blob/b25a31c1a152915cd7dd6796e6592273e5a10aac/LICENSE.md), copyright 2024 Nic Barker, is included under `Contents/Resources/Clay/`.

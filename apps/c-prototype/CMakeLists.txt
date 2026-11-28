@@ -46,12 +46,12 @@ FetchContent_Declare(producer_glfw
     URL https://codeload.github.com/glfw/glfw/tar.gz/a74efa0d5628b74adc0426af4c5710e287fa7c2c
     URL_HASH SHA256=7e85e39ade1efdda00734d323a0230b5c938074e9fb2ddbe453bdbb281064d2c
     TLS_VERIFY TRUE)
-FetchContent_Declare(producer_yoga
-    URL https://codeload.github.com/react/yoga/tar.gz/042f5013152eb81c1552dec945b88f7b95ca350f
-    URL_HASH SHA256=4742f41722a16f181e3da37abf943390db1e928f00f26402cb154662ae7f110f
+FetchContent_Declare(producer_clay
+    URL https://codeload.github.com/nicbarker/clay/tar.gz/b25a31c1a152915cd7dd6796e6592273e5a10aac
+    URL_HASH SHA256=1cba69296adf4efb57dbabc46076f0d50912319ed703d372c655e6a45c47129d
     TLS_VERIFY TRUE
-    SOURCE_SUBDIR yoga)
-FetchContent_MakeAvailable(producer_glfw producer_yoga)
+    SOURCE_SUBDIR header-only)
+FetchContent_MakeAvailable(producer_glfw producer_clay)
 
 add_library(producer_reskia SHARED IMPORTED)
 set_target_properties(producer_reskia PROPERTIES
@@ -61,13 +61,15 @@ set_target_properties(producer_reskia PROPERTIES
 include("${PROJECT_SOURCE_DIR}/cmake/GeneralUserGS.cmake")
 producer_generaluser_gs_assets(producer_soundfont producer_soundfont_license)
 set(producer_vst3_license "${PROJECT_SOURCE_DIR}/third_party/JUCE/modules/juce_audio_processors_headless/format_types/VST3_SDK/LICENSE.txt")
+set(producer_clay_license "${producer_clay_SOURCE_DIR}/LICENSE.md")
 set_source_files_properties("${producer_soundfont}" "${producer_soundfont_license}" PROPERTIES
     MACOSX_PACKAGE_LOCATION "Resources/SoundFonts")
 set_source_files_properties("${producer_vst3_license}" PROPERTIES MACOSX_PACKAGE_LOCATION "Resources/VST3-SDK")
+set_source_files_properties("${producer_clay_license}" PROPERTIES MACOSX_PACKAGE_LOCATION "Resources/Clay")
 
-add_executable(producer_c_prototype MACOSX_BUNDLE main.c raster.c angle.c field_edit.c script_view.c instrument_panel.c
+add_executable(producer_c_prototype MACOSX_BUNDLE main.c layout.c raster.c angle.c field_edit.c script_view.c instrument_panel.c
     macos_window.m macos_text_input.m macos_hal.c
-    "${producer_soundfont}" "${producer_soundfont_license}" "${producer_vst3_license}")
+    "${producer_soundfont}" "${producer_soundfont_license}" "${producer_vst3_license}" "${producer_clay_license}")
 set_target_properties(producer_c_prototype PROPERTIES
     OUTPUT_NAME "Producer C Prototype"
     MACOSX_BUNDLE_GUI_IDENTIFIER "org.producer-reconstruction.c-prototype"
@@ -76,7 +78,8 @@ set_target_properties(producer_c_prototype PROPERTIES
 set_source_files_properties(macos_window.m macos_text_input.m PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 target_compile_options(producer_c_prototype PRIVATE
     $<$<COMPILE_LANGUAGE:C>:-Wall;-Wextra;-Wpedantic;-Wstrict-prototypes>)
-target_link_libraries(producer_c_prototype PRIVATE producer_prototype_bridge glfw yogacore producer_reskia
+target_include_directories(producer_c_prototype SYSTEM PRIVATE "${producer_clay_SOURCE_DIR}")
+target_link_libraries(producer_c_prototype PRIVATE producer_prototype_bridge glfw producer_reskia
     "-framework AppKit" "-framework QuartzCore" "-framework CoreGraphics" "-framework CoreText" "-framework CoreAudio")
 target_compile_definitions(producer_c_prototype PRIVATE PRODUCER_C_PROTOTYPE_GLES=$<BOOL:${PRODUCER_C_PROTOTYPE_ENABLE_ANGLE}>)
 set_target_properties(producer_c_prototype PROPERTIES

@@ -1,4 +1,5 @@
 #include <producer/formats/directmusic.h>
+#include "sequence_records.h"
 #include <bit>
 #include <producer/formats/style_player.h>
 #include <producer/formats/style.h>
@@ -31,7 +32,7 @@ std::uint32_t stride(const Chunk& events,std::uint32_t minimum) {
     const auto s=read32(events.data,0);
     if(s<minimum||s>4096||s%4||(events.data.size()-4)%s)throw std::runtime_error("Unsupported event record size");return s;
 }
-bool noteRecord(ByteView b) {return (b[14]&0xf0)==0x90&&b[16];}
+bool noteRecord(ByteView b) {return producer_sequence_sounding(b.data());}
 struct Record {Bytes bytes;std::size_t original=SIZE_MAX;bool pasted=false;};
 std::vector<Record> records(const Chunk& c,std::uint32_t minimum,bool notes=false) {
     const auto s=stride(c,minimum);std::vector<Record> result;std::size_t index=0;
@@ -80,19 +81,25 @@ Chunk& ensureCurve(Chunk& parts) {
     if(auto* p=optional(parts,"curl"))return *p;
     Bytes b(4);put32(b,0,32);parts.children.push_back(leaf("curl",b));return parts.children.back();
 }
-void signed32(Bytes& b,std::size_t at,music::Tick v) {if(v<INT32_MIN||v>INT32_MAX)throw std::runtime_error("32-bit event time capacity");put32(b,at,static_cast<std::uint32_t>(v));}
+std::int32_t checkedSigned32(music::Tick value) {
+    if (value < INT32_MIN || value > INT32_MAX) throw std::runtime_error("32-bit event time capacity");
+    return static_cast<std::int32_t>(value);
+}
+void signed32(Bytes& b,std::size_t at,music::Tick v) {put32(b,at,static_cast<std::uint32_t>(checkedSigned32(v)));}
 void validateNote(const music::Note& note) {
     if(note.time<music::Tick(INT32_MIN)-32768||note.time>music::Tick(INT32_MAX)+32767||note.duration<1||note.duration>INT32_MAX||
        note.channel>=0xfffffffcu||note.pitch>127||note.velocity<1||note.velocity>127)throw std::runtime_error("Invalid note");
 }
-void writeCurve(Bytes& b,const music::Curve& c) {
+void writeCurve(Bytes& b,const music::Curve& c,std::int16_t offset) {
     if(!music::supportedCurve(c))throw std::runtime_error("Unsupported or invalid controller curve");
     if(b.size()<32&&(c.controller.parameter||c.merge))throw std::runtime_error("Curve stride cannot hold extended fields");
-    signed32(b,0,c.time-readSigned16(b,16));signed32(b,4,c.duration);signed32(b,8,c.resetDuration);put32(b,12,c.channel);
-    const int bias=c.controller.type==3?8192:0;
-    put16(b,18,static_cast<std::uint16_t>(c.start+bias));put16(b,20,static_cast<std::uint16_t>(c.end+bias));put16(b,22,static_cast<std::uint16_t>(c.reset+bias));
-    b[24]=c.controller.type;b[25]=c.shape;b[26]=c.controller.data;b[27]=c.flags;
-    if(b.size()>=32){put16(b,28,c.controller.parameter);put16(b,30,c.merge);}
+    const ProducerSequenceCurve curve{
+        .logical_time = checkedSigned32(c.time - offset), .duration = checkedSigned32(c.duration),
+        .reset_duration = checkedSigned32(c.resetDuration), .channel = c.channel, .offset = offset,
+        .start = c.start, .end = c.end, .reset = c.reset, .parameter = c.controller.parameter, .merge = c.merge,
+        .type = c.controller.type, .shape = c.shape, .controller = c.controller.data, .flags = c.flags
+    };
+    producer_sequence_write_curve(b.data(), b.size(), &curve);
 }
 void checkSelection(const std::vector<std::size_t>& selection,std::size_t count) {
     std::set<std::size_t> seen;for(const auto i:selection)if(i>=count||!seen.insert(i).second)throw std::runtime_error("Invalid or duplicate selection");
@@ -677,12 +684,19 @@ std::vector<std::size_t> changeNotes(Chunk& root,std::size_t track,const std::ve
         if(found==list.end())throw std::runtime_error("Note edit index out of range");
         auto& b=found->bytes;auto offset=readSigned16(b,12);
         if(change.belongsTo) {
+            if(*change.belongsTo<INT32_MIN||*change.belongsTo>INT32_MAX)
+                throw std::runtime_error("Belongs to Beat offset exceeds signed SHORT");
             const auto difference=change.note.time-*change.belongsTo;
-            if(*change.belongsTo<INT32_MIN||*change.belongsTo>INT32_MAX||difference<INT16_MIN||difference>INT16_MAX)throw std::runtime_error("Belongs to Beat offset exceeds signed SHORT");
-            offset=static_cast<std::int16_t>(difference);put16(b,12,static_cast<std::uint16_t>(offset));
+            if(difference<INT16_MIN||difference>INT16_MAX)throw std::runtime_error("Belongs to Beat offset exceeds signed SHORT");
+            offset=static_cast<std::int16_t>(difference);
         }
         const auto logical=change.note.time-offset;moved|=logical!=readSigned32(b,0);
-        signed32(b,0,logical);signed32(b,4,change.note.duration);put32(b,8,change.note.channel);b[15]=change.note.pitch;b[16]=change.note.velocity;
+        const ProducerSequenceEvent event{
+            .logical_time = checkedSigned32(logical), .duration = checkedSigned32(change.note.duration),
+            .channel = change.note.channel, .offset = offset, .status = b[14],
+            .data1 = change.note.pitch, .data2 = change.note.velocity
+        };
+        producer_sequence_write_event(b.data(), &event);
     }
     writeRecords(events,list,s,moved);std::vector<std::size_t> result;std::vector<std::size_t> mapping;
     std::size_t n=0;for(const auto& r:list)if(r.original!=SIZE_MAX){if(mapping.size()<=r.original)mapping.resize(r.original+1);mapping[r.original]=n++;}
@@ -690,18 +704,30 @@ std::vector<std::size_t> changeNotes(Chunk& root,std::size_t track,const std::ve
 }
 std::vector<CurveRef> inspectSequenceCurves(const Chunk& root,std::size_t track) {
     const auto parts=sequence(root,track);const auto* curves=optional(parts,"curl");if(!curves)return {};
-    const auto s=stride(*curves,28);std::vector<CurveRef> result;
-    for(std::size_t at=4;at<curves->data.size();at+=s) {
-        const auto& b=curves->data;music::Curve c;c.offset=readSigned16(b,at+16);c.time=music::Tick(readSigned32(b,at))+c.offset;
-        c.duration=readSigned32(b,at+4);c.resetDuration=readSigned32(b,at+8);c.channel=read32(b,at+12);
-        const int bias=b[at+24]==3?8192:0;c.start=static_cast<std::int16_t>(readSigned16(b,at+18)-bias);c.end=static_cast<std::int16_t>(readSigned16(b,at+20)-bias);c.reset=static_cast<std::int16_t>(readSigned16(b,at+22)-bias);
-        c.controller={b[at+24],b[at+26],s>=32?read16(b,at+28):std::uint16_t(0)};c.shape=b[at+25];c.flags=b[at+27];if(s>=32)c.merge=read16(b,at+30);
-        result.push_back({c,track,result.size(),music::supportedCurve(c)});
-    }return result;
+    std::size_t width;
+    const auto status = producer_sequence_stride(curves->data.data(), curves->data.size(),
+                                                   PRODUCER_SEQUENCE_CURVE_BYTES, &width);
+    if (status == PRODUCER_SEQUENCE_TRUNCATED_FIELD)
+        throw std::runtime_error("Truncated binary field");
+    if (status != PRODUCER_SEQUENCE_OK)
+        throw std::runtime_error("Unsupported event record size");
+
+    std::vector<CurveRef> result;
+    for (std::size_t at = 4; at < curves->data.size(); at += width) {
+        const auto event = producer_sequence_read_curve(curves->data.data() + at, width);
+        const music::Curve curve{
+            .time = event.time, .duration = event.duration, .resetDuration = event.reset_duration,
+            .channel = event.channel, .start = event.start, .end = event.end, .reset = event.reset,
+            .offset = event.offset, .controller = {event.type, event.controller, event.parameter},
+            .shape = event.shape, .flags = event.flags, .merge = event.merge
+        };
+        result.push_back({curve, track, result.size(), music::supportedCurve(curve)});
+    }
+    return result;
 }
 std::size_t insertCurve(Chunk& root,std::size_t track,const music::Curve& c) {
     auto parts=sequence(root,track);auto& chunk=ensureCurve(parts);const auto s=stride(chunk,28);auto list=records(chunk,28);
-    Bytes b(s);put16(b,16,static_cast<std::uint16_t>(c.offset));writeCurve(b,c);list.push_back({std::move(b),SIZE_MAX,true});writeRecords(chunk,list,s,true);
+    Bytes b(s);writeCurve(b,c,c.offset);list.push_back({std::move(b),SIZE_MAX,true});writeRecords(chunk,list,s,true);
     const auto at=std::find_if(list.begin(),list.end(),[](const auto& r){return r.pasted;})-list.begin();commitSequence(root,track,parts);return static_cast<std::size_t>(at);
 }
 std::size_t changeCurve(Chunk& root,std::size_t track,std::size_t index,const music::Curve& c) {
@@ -714,7 +740,8 @@ std::vector<std::size_t> changeCurves(Chunk& root,std::size_t track,const std::v
     for(const auto& change:changes){
         if(change.index>=list.size()||!seen.insert(change.index).second)
             throw std::runtime_error("Invalid or duplicate Curve edit index");
-        writeCurve(list[change.index].bytes,change.curve);
+        auto& record = list[change.index].bytes;
+        writeCurve(record,change.curve,readSigned16(record,16));
     }
     writeRecords(chunk,list,s,true);
     std::vector<std::size_t> positions(list.size()),result;
@@ -803,8 +830,8 @@ SequenceSelection pasteSequence(Chunk& root,std::size_t track,const SequenceClip
         if(incoming.empty()&&!removed)continue;
         const bool sorting=!incoming.empty();
         for(auto& r:incoming){
-            signed32(r.bytes,0,music::Tick(readSigned32(r.bytes,0))+at-clip.anchor);
-            if(channel)put32(r.bytes,channelOffset(curve),*channel);
+            const auto logical = checkedSigned32(music::Tick(readSigned32(r.bytes,0)) + at - clip.anchor);
+            producer_sequence_place_record(r.bytes.data(), curve, logical, channel ? &*channel : nullptr);
             r.pasted=true;list.push_back(std::move(r));
         }
         writeRecords(*target,list,s,sorting);std::size_t n=0;

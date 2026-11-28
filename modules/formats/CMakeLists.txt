@@ -2,7 +2,8 @@ add_library(producer_formats STATIC src/riff.cpp src/atomic_output.cpp src/direc
 target_sources(producer_formats PRIVATE src/command.cpp src/cues.cpp src/mute.cpp src/param_control.cpp src/tool_graph.cpp src/segment_trigger.cpp)
 target_sources(producer_formats PRIVATE src/audio_path.cpp src/container.cpp src/script.cpp src/script_track.cpp)
 target_sources(producer_formats PRIVATE
-  src/riff_chunk.c src/smf_vlq.c src/smf_track.c src/smf_container.c src/pcm_wave_encoding.c src/atomic_file.c src/pcm_wave_output.cpp
+  src/riff_chunk.c src/sequence_records.c src/smf_vlq.c src/smf_track.c src/smf_container.c
+  src/pcm_wave_encoding.c src/atomic_file.c src/pcm_wave_output.cpp
   src/dls_conditions.cpp src/sound_font.cpp)
 target_include_directories(producer_formats PUBLIC include)
 target_link_libraries(producer_formats PUBLIC producer_music PRIVATE producer_warnings)

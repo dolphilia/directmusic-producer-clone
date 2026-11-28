@@ -1,5 +1,6 @@
 #include <producer/formats/midi_segment.h>
 #include <producer/music/automation_curve.h>
+#include "sequence_records.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -22,21 +23,39 @@ Bytes joined(const std::vector<Chunk>& chunks){Bytes value;for(const auto& c:chu
 struct NativeRecord {Tick time;std::size_t order;Bytes bytes;};
 constexpr std::size_t sequenceRecordSize=28,curveRecordSize=32;
 constexpr std::size_t eventOrderOffset=20,curveOrderOffset=curveRecordSize,orderFieldSize=8;
-constexpr std::uint32_t patchOrderTag=0x314f506d; // mPO1
 bool isBankSelect(unsigned status,unsigned controller){return status==0xb0&&(controller==0||controller==32);}
 void writePatchOrder(Bytes& bytes,std::size_t offset,std::uint32_t order){
-    put32(bytes,offset,patchOrderTag);
-    put32(bytes,offset+4,order);
+    producer_sequence_write_patch_order(bytes.data() + offset, order);
 }
 std::optional<std::uint32_t> readPatchOrder(ByteView record,std::size_t offset){
-    if(record.size()<offset+orderFieldSize||read32(record,offset)!=patchOrderTag)return {};
-    return read32(record,offset+4);
+    if (record.size() < offset + orderFieldSize) return {};
+    std::uint32_t order;
+    if (!producer_sequence_read_patch_order(record.data() + offset, record.size() - offset, &order)) return {};
+    return order;
 }
 Bytes record(Tick time,std::uint32_t channel,unsigned status,unsigned a,unsigned b,Tick duration=0,unsigned release=0){
-    if(time<0||time>INT32_MAX||duration<0||duration>INT32_MAX)fail("time exceeds native Segment capacity");Bytes bytes(sequenceRecordSize);put32(bytes,0,static_cast<std::uint32_t>(time));put32(bytes,4,static_cast<std::uint32_t>(duration));put32(bytes,8,channel);bytes[14]=static_cast<std::uint8_t>(status);bytes[15]=static_cast<std::uint8_t>(a);bytes[16]=static_cast<std::uint8_t>(b);
-    if(status==0x90&&b){bytes[20]='m';bytes[21]='N';bytes[22]='1';bytes[23]=' ';bytes[24]=static_cast<std::uint8_t>(release);}return bytes;
+    if(time<0||time>INT32_MAX||duration<0||duration>INT32_MAX)fail("time exceeds native Segment capacity");
+    Bytes bytes(sequenceRecordSize);
+    const ProducerSequenceEvent event{
+        .logical_time = static_cast<std::int32_t>(time), .duration = static_cast<std::int32_t>(duration),
+        .channel = channel, .status = static_cast<std::uint8_t>(status),
+        .data1 = static_cast<std::uint8_t>(a), .data2 = static_cast<std::uint8_t>(b)
+    };
+    producer_sequence_write_event(bytes.data(), &event);
+    if (status == 0x90 && b)
+        producer_sequence_write_release_velocity(bytes.data(), static_cast<std::uint8_t>(release));
+    return bytes;
 }
-Bytes curveRecord(const music::Curve& c,std::size_t stride){Bytes b(stride);put32(b,0,static_cast<std::uint32_t>(c.time));put32(b,12,c.channel);const auto bias=c.controller.type==3?8192:0;put16(b,18,static_cast<std::uint16_t>(c.start+bias));put16(b,20,static_cast<std::uint16_t>(c.end+bias));put16(b,22,static_cast<std::uint16_t>(c.reset+bias));b[24]=c.controller.type;b[25]=1;b[26]=c.controller.data;return b;}
+Bytes curveRecord(const music::Curve& c,std::size_t stride) {
+    Bytes bytes(stride);
+    const ProducerSequenceCurve curve{
+        .logical_time = static_cast<std::int32_t>(c.time), .channel = c.channel,
+        .start = c.start, .end = c.end, .reset = c.reset,
+        .type = c.controller.type, .shape = 1, .controller = c.controller.data
+    };
+    producer_sequence_write_curve(bytes.data(), bytes.size(), &curve);
+    return bytes;
+}
 smf::Event channelEvent(Tick time,unsigned status,std::uint32_t channel,unsigned a,unsigned b=0){if(time<0)fail("negative pickup time must be shifted before MIDI export");if(channel>4095)fail("PChannel exceeds the SMF port/channel range");smf::Event e{time,static_cast<std::uint8_t>(status|(channel%16)),0,{static_cast<std::uint8_t>(a)}};if(status!=0xc0&&status!=0xd0)e.data.push_back(static_cast<std::uint8_t>(b));return e;}
 constexpr int programPriority=2;
 int priority(const smf::Event& e){if(e.status==0xff)return 0;const auto type=e.status>>4;if(type==0xb&&isBankSelect(0xb0,e.data[0]))return 1;if(type==0xc)return programPriority;if(type==8||(type==9&&!e.data[1]))return 4;return type==9?5:3;}

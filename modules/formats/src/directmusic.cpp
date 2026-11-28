@@ -4,6 +4,7 @@
 #include <producer/formats/dls_edit.h>
 #include <producer/formats/wave_track.h>
 #include <producer/formats/wave_edit.h>
+#include "sequence_records.h"
 
 #include <algorithm>
 #include <bit>
@@ -74,16 +75,19 @@ Bytes join(const std::vector<Chunk>& children) {
     return bytes;
 }
 std::size_t sequenceStride(const Chunk& events) {
-    const auto stride = read32(events.data, 0);
-    if (stride < 20 || stride > 4096 || stride % 4 || (events.data.size() - 4) % stride)
+    std::size_t stride;
+    const auto status = producer_sequence_stride(events.data.data(), events.data.size(),
+                                                  PRODUCER_SEQUENCE_EVENT_BYTES, &stride);
+    if (status == PRODUCER_SEQUENCE_TRUNCATED_FIELD)
+        throw std::runtime_error("Truncated binary field");
+    if (status != PRODUCER_SEQUENCE_OK)
         throw std::runtime_error("Unsupported Sequence record size");
     return stride;
 }
-bool sounding(ByteView data, std::size_t at) { return (data[at + 14] & 0xf0) == 0x90 && data[at + 16] != 0; }
 std::size_t noteOffset(const Chunk& events, std::size_t index) {
     const auto stride = sequenceStride(events);
     for (std::size_t at = 4; at < events.data.size(); at += stride)
-        if (sounding(events.data, at) && index-- == 0) return at;
+        if (producer_sequence_sounding(events.data.data() + at) && index-- == 0) return at;
     throw std::out_of_range("Sequence note index");
 }
 void validateNote(const music::Note& note) {
@@ -91,13 +95,20 @@ void validateNote(const music::Note& note) {
         note.pitch > 127 || note.velocity == 0 || note.velocity > 127 || note.channel >= 0xfffffffcu)
         throw std::runtime_error("Invalid Sequence note");
 }
+void writeNewNote(std::uint8_t* record, std::int32_t logical, const music::Note& note) {
+    const ProducerSequenceEvent event{
+        .logical_time = logical, .duration = static_cast<std::int32_t>(note.duration),
+        .channel = note.channel, .offset = note.offset, .status = 0x90, .data1 = note.pitch, .data2 = note.velocity
+    };
+    producer_sequence_write_event(record, &event);
+}
 std::size_t insertRecord(Chunk& events, Bytes record) {
     const auto stride = sequenceStride(events);
     const auto time = readSigned32(record, 0);
     std::size_t insert = 4, selected = 0;
     for (; insert < events.data.size(); insert += stride) {
         if (readSigned32(events.data, insert) > time) break;
-        if (sounding(events.data, insert)) ++selected;
+        if (producer_sequence_sounding(events.data.data() + insert)) ++selected;
     }
     events.data.insert(events.data.begin() + static_cast<std::ptrdiff_t>(insert), record.begin(), record.end());
     return selected;
@@ -335,20 +346,22 @@ SegmentView inspectSegment(const Chunk& root) {
             Chunk list = container("LIST", "seqt", std::move(parts));
             const auto& events = required(list, "evtl"); const auto stride = sequenceStride(events);
             std::size_t noteIndex = 0;
-            for (std::size_t at = 4; at < events.data.size(); at += stride) if (sounding(events.data, at)) {
-                const auto logical = readSigned32(events.data, at), duration = readSigned32(events.data, at + 4);
-                const auto offset = readSigned16(events.data, at + 12);
-                music::Note note{music::Tick(logical) + offset, duration, read32(events.data, at + 8), events.data[at + 15], events.data[at + 16], logical, offset};
-                if (duration <= 0 || note.pitch > 127 || note.velocity > 127) throw std::runtime_error("Invalid Sequence event");
-                if(stride>=28&&events.data[at+20]=='m'&&events.data[at+21]=='N'&&events.data[at+22]=='1'&&events.data[at+23]==' ')note.releaseVelocity=events.data[at+24];
-                if(note.releaseVelocity>127)throw std::runtime_error("Invalid release velocity");
-                note.groups=groups;
-                note.milliseconds=milliseconds;
-                result.notes.push_back({note, index, noteIndex++});
-            }
-            for(std::size_t at=4;at<events.data.size();at+=stride)if(!sounding(events.data,at)) {
-                music::MidiMessage message{read32(events.data,at+8),static_cast<std::uint8_t>(events.data[at+14]&0xf0),events.data[at+15],static_cast<std::uint8_t>((events.data[at+14]&0xe0)==0xc0?0:events.data[at+16])};
-                if(music::validMidi(message))result.midi.push_back({music::Tick(readSigned32(events.data,at))+readSigned16(events.data,at+12),message,1,groups,milliseconds});
+            for (std::size_t at = 4; at < events.data.size(); at += stride) {
+                ProducerSequenceEvent event;
+                const auto status = producer_sequence_read_event(events.data.data() + at, stride, &event);
+                if (status == PRODUCER_SEQUENCE_INVALID_NOTE)
+                    throw std::runtime_error("Invalid Sequence event");
+                if (status == PRODUCER_SEQUENCE_INVALID_RELEASE_VELOCITY)
+                    throw std::runtime_error("Invalid release velocity");
+                if (event.sounding) {
+                    const music::Note note{event.time, event.duration, event.channel, event.data1, event.data2,
+                                           event.logical_time, event.offset, event.release_velocity, groups, milliseconds};
+                    result.notes.push_back({note, index, noteIndex++});
+                } else {
+                    const music::MidiMessage message{event.channel, event.status, event.data1, event.data2};
+                    if (music::validMidi(message))
+                        result.midi.push_back({event.time, message, 1, groups, milliseconds});
+                }
             }
             auto curves=inspectSequenceCurves(root,index);
             for(auto& ref:curves){
@@ -433,9 +446,8 @@ std::size_t insertNote(Chunk& root, std::size_t trackIndex, const music::Note& n
     auto parts = container("LIST", "seqt", Chunk::parseChunks(payload)); auto& events = required(parts, "evtl");
     const auto logical=note.time-note.offset;
     if(logical<INT32_MIN||logical>INT32_MAX)throw std::runtime_error("Sequence logical time capacity");
-    Bytes record(sequenceStride(events)); put32(record, 0, static_cast<std::uint32_t>(logical));put16(record,12,static_cast<std::uint16_t>(note.offset));
-    put32(record, 4, static_cast<std::uint32_t>(note.duration)); put32(record, 8, note.channel);
-    record[14] = 0x90; record[15] = note.pitch; record[16] = note.velocity;
+    Bytes record(sequenceStride(events));
+    writeNewNote(record.data(), static_cast<std::int32_t>(logical), note);
     const auto selected = insertRecord(events, std::move(record)); payload = join(parts.children); return selected;
 }
 void fillSequenceTrack(Chunk& root,std::size_t track,std::vector<music::Note> notes) {
@@ -454,11 +466,7 @@ void fillSequenceTrack(Chunk& root,std::size_t track,std::vector<music::Note> no
     events.data.resize(4+notes.size()*stride);
     for(std::size_t i=0;i<notes.size();++i){
         const auto& note=notes[i];
-        const auto at=4+i*stride;
-        put32(events.data,at,static_cast<std::uint32_t>(note.time-note.offset));
-        put32(events.data,at+4,static_cast<std::uint32_t>(note.duration));
-        put32(events.data,at+8,note.channel);put16(events.data,at+12,static_cast<std::uint16_t>(note.offset));
-        events.data[at+14]=0x90;events.data[at+15]=note.pitch;events.data[at+16]=note.velocity;
+        writeNewNote(events.data.data() + 4 + i * stride, static_cast<std::int32_t>(note.time - note.offset), note);
     }
     payload=join(parts.children);
 }

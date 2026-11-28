@@ -1,6 +1,7 @@
 #include "angle.h"
 #include "bridge.h"
 #include "instrument_panel.h"
+#include "layout.h"
 #include "macos_hal.h"
 #include "macos_window.h"
 #include "raster.h"
@@ -8,7 +9,6 @@
 
 #define GLFW_INCLUDE_NONE
 #include <GLFW/glfw3.h>
-#include <yoga/Yoga.h>
 
 #include "capi/sk_canvas.h"
 #include "capi/sk_rect.h"
@@ -29,10 +29,6 @@ static const char *const action_names[action_count] = {
     "Open Project", "Save", "Undo", "Redo", "Play", "Stop", "Save Project", "Capture WAV", "Capture MIDI", "Instruments"
 };
 static const float ruler_width = 44, ruler_height = 24, row_height = 12, tabs_height = 25;
-
-typedef struct {
-    YGNodeRef root, toolbar, body, tree, splitter, timeline, properties, status, buttons[action_count];
-} Layout;
 
 typedef struct {
     bool active;
@@ -60,8 +56,9 @@ typedef struct {
     PrototypeHalOutput *hal;
     PrototypeAngle *angle;
     PrototypeRaster raster;
-    Layout layout;
-    PrototypeRect tree, splitter, tabs, timeline, properties, name_field, buttons[action_count];
+    PrototypeLayout layout;
+    PrototypeRect tree, splitter, tabs, timeline, properties, status_bar, name_field, buttons[action_count];
+    float button_widths[action_count];
     DocumentView *views;
     size_t view_count, view_capacity;
     Capture captures[2];
@@ -91,66 +88,20 @@ static bool apply_pending_text(App *app);
 static void close_document_view(App *app, GLFWwindow *window, size_t index);
 static void activate(App *app, GLFWwindow *window, Action action);
 
-static YGNodeRef child(YGNodeRef parent, size_t position)
-{
-    YGNodeRef node = YGNodeNew();
-    YGNodeInsertChild(parent, node, position);
-    return node;
-}
-
-static void initialize_layout(App *app)
-{
-    Layout *layout = &app->layout;
-    layout->root = YGNodeNew();
-    YGNodeStyleSetFlexDirection(layout->root, YGFlexDirectionColumn);
-    layout->toolbar = child(layout->root, 0);
-    YGNodeStyleSetFlexDirection(layout->toolbar, YGFlexDirectionRow);
-    YGNodeStyleSetFlexWrap(layout->toolbar, YGWrapWrap);
-    YGNodeStyleSetPadding(layout->toolbar, YGEdgeAll, 6);
-    YGNodeStyleSetGap(layout->toolbar, YGGutterAll, 5);
-    for (size_t i = 0; i < action_count; ++i) {
-        layout->buttons[i] = child(layout->toolbar, i);
-        YGNodeStyleSetWidth(layout->buttons[i], ceilf(prototype_painter_label_width(app->painter, action_names[i])) + 23);
-        YGNodeStyleSetHeight(layout->buttons[i], 27);
-    }
-    layout->body = child(layout->root, 1);
-    YGNodeStyleSetFlexDirection(layout->body, YGFlexDirectionRow);
-    YGNodeStyleSetFlexGrow(layout->body, 1);
-    layout->tree = child(layout->body, 0);
-    layout->splitter = child(layout->body, 1);
-    YGNodeStyleSetWidth(layout->splitter, 6);
-    layout->timeline = child(layout->body, 2);
-    YGNodeStyleSetFlexGrow(layout->timeline, 1);
-    layout->properties = child(layout->body, 3);
-    YGNodeStyleSetWidth(layout->properties, 196);
-    layout->status = child(layout->root, 2);
-    YGNodeStyleSetHeight(layout->status, 24);
-}
-
-static PrototypeRect layout_rect(YGNodeRef node, float x, float y)
-{
-    return (PrototypeRect){x + YGNodeLayoutGetLeft(node), y + YGNodeLayoutGetTop(node),
-                           YGNodeLayoutGetWidth(node), YGNodeLayoutGetHeight(node)};
-}
-
 static void arrange(App *app, float width, float height)
 {
-    Layout *layout = &app->layout;
-    YGNodeStyleSetWidth(layout->tree, fminf(app->tree_width, width - 365));
-    YGNodeCalculateLayout(layout->root, width, height, YGDirectionLTR);
-    const PrototypeRect body = layout_rect(layout->body, 0, 0);
-    const PrototypeRect toolbar = layout_rect(layout->toolbar, 0, 0);
-    for (size_t i = 0; i < action_count; ++i)
-        app->buttons[i] = layout_rect(layout->buttons[i], toolbar.x, toolbar.y);
-    app->tree = layout_rect(layout->tree, body.x, body.y);
-    app->splitter = layout_rect(layout->splitter, body.x, body.y);
-    app->timeline = layout_rect(layout->timeline, body.x, body.y);
+    const PrototypeLayoutRects bounds = prototype_layout_arrange(&app->layout, width, height,
+        app->tree_width, app->button_widths, action_count, app->buttons);
+    app->tree = bounds.tree;
+    app->splitter = bounds.splitter;
+    app->timeline = bounds.documents;
     app->tabs = (PrototypeRect){app->timeline.x, app->timeline.y, app->timeline.width, app->open ? tabs_height : 0};
     app->timeline.y += app->tabs.height;
     app->timeline.height -= app->tabs.height;
     if (app->active_script)
         prototype_script_view_layout(&app->script_view, app->timeline);
-    app->properties = layout_rect(layout->properties, body.x, body.y);
+    app->properties = bounds.properties;
+    app->status_bar = bounds.status;
     app->name_field = (PrototypeRect){app->properties.x + 8, app->properties.y + 73,
                                      app->properties.width - 16, 22};
 }
@@ -947,8 +898,9 @@ static void draw(App *app, GLFWwindow *window)
         snprintf(status, sizeof(status), "%s   |   Playing: %s", app->status, playing);
     else
         snprintf(status, sizeof(status), "%s", app->status);
+    const PrototypeRect bar = app->status_bar;
     prototype_painter_label(app->painter, canvas,
-        (PrototypeRect){8, height - 20, width - 16, 20}, status, 0xff16171a);
+        (PrototypeRect){bar.x + 8, bar.y + 4, bar.width - 16, bar.height - 4}, status, 0xff16171a);
     if (app->instruments.visible)
         prototype_instrument_draw(&app->instruments, app->project, app->painter, canvas, (float)width, (float)height);
     SkCanvas_restore(canvas);
@@ -1251,15 +1203,16 @@ int main(int argc, char **argv)
     App app = {.window = window, .project = prototype_create(), .painter = prototype_painter_create(),
                .tree_width = 202, .zoom = 0.35f, .redraw = true, .audio_log = audio_log, .frame_log = frame_log,
                .gpu_required = backend == gpu_backend};
-    if (!app.project || !app.painter) {
-        fprintf(stderr, "Cannot initialize the project bridge or the Reskia painter\n");
+    if (!app.project || !app.painter || !prototype_layout_init(&app.layout)) {
+        fprintf(stderr, "Cannot initialize the project bridge, Reskia painter, or Clay layout\n");
         prototype_painter_destroy(app.painter);
         prototype_destroy(app.project);
         glfwDestroyWindow(window);
         glfwTerminate();
         return EXIT_FAILURE;
     }
-    initialize_layout(&app);
+    for (size_t i = 0; i < action_count; ++i)
+        app.button_widths[i] = ceilf(prototype_painter_label_width(app.painter, action_names[i])) + 23;
     glfwSetWindowUserPointer(window, &app);
     glfwSetFramebufferSizeCallback(window, frame_changed);
     glfwSetWindowSizeCallback(window, frame_changed);
@@ -1337,7 +1290,7 @@ int main(int argc, char **argv)
     prototype_angle_close(app.angle);
     prototype_raster_dispose(&app.raster);
     free(app.views);
-    YGNodeFreeRecursive(app.layout.root);
+    prototype_layout_dispose(&app.layout);
     finish_text_edit(&app, false);
     prototype_script_view_dispose(&app.script_view);
     prototype_painter_destroy(app.painter);

@@ -8,8 +8,8 @@
 | --- | --- |
 | 言語・ビルド | アプリ本体と移植する処理はC17。ルートCMakeの任意ターゲットとして `apps/c-prototype` に試作を置き、CTestで検証する。AppKitとの接続は小さなObjective-C実装をC ABIで呼ぶ。既存のC ABIを使うことで、GUIと文書・再生処理を段階的に差し替えられる。 [既存C ABI](../../apps/rust-prototype/bridge.h) |
 | ウィンドウ | **GLFW**でウィンドウ、イベントループ、ポインター、リサイズ、表示倍率を扱う。macOSではGLFWのネイティブAPIから `NSWindow` を取得し、描画用レイヤーとIME用ビューを接続する。 [GLFWのネイティブアクセス](https://www.glfw.org/docs/latest/group__native.html) |
-| 文字・図形・SVG | **Reskia**のC APIを使う。SkiaのCanvas、SkParagraph、SVG DOMをGPU描画とCPUラスタ描画で共有し、文字幅、折り返し、キャレット位置と入力判定に同じ計算結果を使う。参照するローカルチェックアウトは `/Users/dolphilia/Documents/github/reskia`。 [Reskia](https://github.com/dolphilia/reskia) |
-| レイアウト | **Yoga**を公開C APIから使う。Project Tree、文書領域、Properties、フォーム、ツールバーの伸縮と行送りを担当し、必要な文字寸法はReskiaで測る。Splitterの状態や、Timelineのtick・拍・ズーム・ドラッグ判定はアプリ側で管理する。 [YogaのC API](https://github.com/react/yoga/blob/v3.2.1/yoga/YGNode.h) · [外部計測との接続](https://www.yogalayout.dev/docs/advanced/external-layout-systems) |
+| 文字・図形・SVG | **Reskia**のC APIを使う。Ganesh GLES改修を取り込んだ上流最新版 `b7e15639ead362c657bc63224b20539c536ae0b5`（2026-11-28確認）を採用コミットに固定する。SkiaのCanvas、SkParagraph、SVG DOMをGPU描画とCPUラスタ描画で共有し、文字幅、折り返し、キャレット位置と入力判定に同じ計算結果を使う。参照するローカルチェックアウトは `/Users/dolphilia/Documents/github/reskia`。 [Reskiaの採用コミット](https://github.com/dolphilia/reskia/commit/b7e15639ead362c657bc63224b20539c536ae0b5) · [構成と検証](../plans/c-prototype-implementation-plan.md#3-reskiaの採用版とangle-metal接続) |
+| レイアウト | **Clay**をC17のGUIに組み込み、Project Tree、文書領域、Properties、ツールバーの各行、ステータスバーの矩形を計算する。行・列と固定・伸縮サイズの組み合わせで共通画面を構成でき、要素IDで得た矩形を既存の描画と入力判定で共有できる。Yogaで行っていたツールバーの自動行送りは、Reskiaで測ったボタン幅からCで行を組み、行内の配置をClayに渡す。Splitterのドラッグと幅の制約、Timelineのtick・拍・ズームと操作位置はCで扱う。 [ClayのレイアウトAPI](https://github.com/nicbarker/clay#clay_layoutconfig) · [既存Yoga箇所の移行計画](../plans/c-prototype-implementation-plan.md#clayへの移行) |
 | 日本語IME | **AppKitの `NSTextInputClient` を実装するビューとCラッパー**を使う。Ultimate EditorのP1方式に沿って、表示と編集状態をアプリ側に置いたまま、OSの入力ソース、周辺文字列、置換範囲、候補位置を扱う。 [Appleの入力プロトコル](https://developer.apple.com/documentation/appkit/nstextinputclient) |
 | 文書・音楽処理 | `music`、`formats`、`project`、`engine` の責務と依存方向を保ってCへ移植する。時刻・拍子・和声から始め、RIFF／SMF／WAV、互換文書と履歴・参照、再生処理へ進む。既存のProject表現、未知RIFFチャンクとパディング、固定Seedの生成、保存失敗後の再試行を比較できるようにする。 [リポジトリ構成](../architecture/repository-layout.md) · [RIFF実装](../../modules/formats/src/riff.cpp) |
 | 音声・MIDI | macOSの本経路は **Core Audio HAL＋Core MIDI**。音声フレームの出力時刻とMIDIのホスト時刻を対応づけ、機器変更時の遅延を確認する。他OS向けの共通音声I/Oが必要になった段階で **PortAudio** を使う。出力バッファ先頭の推定再生時刻とアンダーラン等の状態を取得できるため、外部MIDIとの同期を照合しやすい。各OSのMIDI実装は音声I/Oと独立させる。 [Rust版の実測](../development/rust-prototype-cpal-2026-11-26.md#音声と仮想midiの送出時刻の照合) · [PortAudioのC API](https://portaudio.com/docs/v19-doxydocs/portaudio_8h.html) |
@@ -17,11 +17,13 @@
 
 ## 描画経路とmacOS連携
 
-- **GPUを標準にする。** ReskiaのGaneshからOpenGL ESを呼び、ANGLEのEGLでMetalバックエンドを明示選択して `CAMetalLayer` に表示する。参照したReskiaの `3a5ced1c` ではGaneshのGLソースがCMakeから除外されている。GLESのビルド設定、関数ローダーからのコンテキスト生成、GLフレームバッファからのSurface生成をReskia側で接続する。 [ANGLEのMetal拡張](https://chromium.googlesource.com/angle/angle/+/main/extensions/EGL_ANGLE_platform_angle_metal.txt) · [Reskia側の改修用プロンプト](../plans/reskia-angle-ganesh-prompt.md)
+- **GPUを標準にする。** 採用版のGanesh GLES公開C APIに関数ローダーを渡し、GLフレームバッファをSkiaのSurfaceにする。ProducerはANGLEのEGLでMetalバックエンドを明示選択し、`CAMetalLayer` に表示する。この接続は採用コミットのProducer展開候補で確認済み。 [Reskiaの利用手順](https://github.com/dolphilia/reskia/blob/b7e15639ead362c657bc63224b20539c536ae0b5/docs/ja/guides/angle-ganesh.md) · [Producerの展開試験](../development/c-prototype-angle-2026-11-28.md#描画とgui)
 - **CPUは選択式の代替経路にする。** ReskiaがCPUメモリへラスタ描画し、その画像を `CGImage`／`CALayer` 経由で同じGLFWウィンドウに表示する。GLFWで `GLFW_NO_API` のウィンドウを作り、GPUでは描画側がEGLを管理する構成を試す。起動時に両経路を明示指定でき、通常起動でGPU初期化が失敗したときはCPUで操作を続けられることを確かめる。 [GLFWのコンテキストとウィンドウ](https://www.glfw.org/docs/latest/context_guide.html) · [CALayerの画像表示](https://developer.apple.com/documentation/quartzcore/calayer/contents)
 - **IME用ビューはGLFWのCocoaビュー配下に置く。** 編集時のキーはAppKitに渡し、選択範囲、変換中の文字列、確定・取消し、周辺文字列、候補矩形をCの編集状態とやり取りする。AppKitのUTF-16範囲とC側のUTF-8位置を変換し、画面座標へ変換する候補矩形にはReskiaのキャレット位置を使う。IME確定時の入力欄内のUndoと、項目を文書へ反映したときの文書別Undoの境界を保つ。参照元は `/Users/dolphilia/Documents/github/reml-history/tooling/experiments/ultimate-editor-macos` の `docs/adr-002-p1-responsibility.md` と `prototypes/p1-custom-canvas-editor/native/input_bridge.m`（`288267df`）。
 
 ## 試作の受入条件
+
+変更ごとのテストは直接影響する範囲に絞り、影響のない合格結果を引き継ぐ。以下の条件をまとめて再確認する時期は、実装計画の終盤の統合監査とする。物理MIDIと実音の試験は実装計画に記録した再開条件に従う。 [変更ごとのテスト](../plans/c-prototype-implementation-plan.md#変更ごとのテスト) · [終盤の統合監査](../plans/c-prototype-implementation-plan.md#8-終盤の統合監査) · [後続の実機受入](../plans/c-prototype-implementation-plan.md#後続の実機受入)
 
 | 試作 | 確認する操作と結果 |
 | --- | --- |

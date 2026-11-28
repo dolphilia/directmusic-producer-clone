@@ -41,7 +41,9 @@ open "build/macos-debug/apps/desktop/producer_desktop_artefacts/Debug/DirectMusi
 
 ## C版プロトタイプ
 
-JUCE submoduleを取得し、外部ディスク上の専用ビルド先に構成する。`reskia_source`、`reskia_library`、`angle_headers`、`angle_runtime` に固定したソース、ビルド済み `libreskia.dylib`、EGL／GLESのヘッダー、`libEGL.dylib` と `libGLESv2.dylib` のディレクトリをそれぞれ指定する。展開試験用のReskiaは、PNGなどの非システム依存を静的リンクしたものを使う。 [固定リビジョンと構成の記録](c-prototype-angle-2026-11-28.md#固定依存と展開候補) · [外部ディスクの手順](external-storage.md)
+現在のGUIビルドはYogaを取得して使う。C版のClayへの切替と、CMakeからYogaの依存を外す順序は実装計画に記載する。 [Clayへの移行](../plans/c-prototype-implementation-plan.md#clayへの移行)
+
+JUCE submoduleを取得し、外部ディスク上の専用ビルド先に構成する。`reskia_source` には実装計画の採用コミットのソースを、`reskia_library` には同じコミットからビルドした `libreskia.dylib` を指定する。`angle_headers`、`angle_runtime` には固定したEGL／GLESのヘッダー、`libEGL.dylib` と `libGLESv2.dylib` のディレクトリをそれぞれ指定する。展開試験用のReskiaは、PNGなどの非システム依存を静的リンクしたものを使う。 [Reskiaの採用版](../plans/c-prototype-implementation-plan.md#3-reskiaの採用版とangle-metal接続) · [固定リビジョンと構成の記録](c-prototype-angle-2026-11-28.md#固定依存と展開候補) · [外部ディスクの手順](external-storage.md)
 
 ```sh
 cmake --preset macos-release -B "$build_dir" \
@@ -52,7 +54,6 @@ cmake --preset macos-release -B "$build_dir" \
   -DPRODUCER_C_PROTOTYPE_ANGLE_HEADERS="$angle_headers" \
   -DPRODUCER_C_PROTOTYPE_ANGLE_RUNTIME="$angle_runtime"
 cmake --build "$build_dir" --parallel 4
-ctest --test-dir "$build_dir" --output-on-failure --no-tests=error
 app="$build_dir/apps/c-prototype/Producer C Prototype.app"
 codesign --verify --strict --deep "$app"
 "$app/Contents/MacOS/Producer C Prototype" --gpu
@@ -61,6 +62,8 @@ codesign --verify --strict --deep "$app"
 `--cpu` はCPU描画を明示する。既定モードではANGLE Metalを起動し、失敗時はCPUで開く。`--angle-library` に存在しないパスを渡すと初期化失敗を再現できる。CPUだけで構成する場合は `PRODUCER_C_PROTOTYPE_ENABLE_ANGLE=OFF` にしてANGLEの2つのパスを省く。`PRODUCER_C_PROTOTYPE_BUILD_GUI=OFF` の構成ではC ABI接続確認用の `producer_c_bridge_probe` をビルドできる。
 
 `BUILD_TESTING=ON` では `producer_c_project_test` をビルドし、`ctest --test-dir "$build_dir" -R '^c_prototype_project_roundtrip$' --output-on-failure` で実行できる。テストが2文書のProjectを作り、C ABIでの編集・履歴、保存失敗後の再試行、別プロセスでの再読込、欠落参照の復帰、混在拍子のグリッドとスナップを確認する。GUIと音声・MIDI機器は不要で、`PRODUCER_C_PROTOTYPE_BUILD_GUI=OFF` でも実行できる。
+
+C版の通常の変更では `ctest -R` などで直接影響するケースを選ぶ。全件のCTestは終盤の統合監査でCPU専用とANGLE有効の各ビルド先に対して `ctest --test-dir "$build_dir" --output-on-failure --no-tests=error` を実行する。 [変更ごとのテスト](../plans/c-prototype-implementation-plan.md#変更ごとのテスト) · [終盤の統合監査](../plans/c-prototype-implementation-plan.md#8-終盤の統合監査)
 
 既定の音声出力はCore Audio HAL、MIDIはCore MIDIを使う。HALで特定の機器を追跡する場合は `--hal-device UID` を指定する。比較では `--juce-audio` と `--juce-midi` を個別に指定できる。MIDIは `--midi-in NAME` と `--midi-out NAME` でポートを選び、試聴は `--midi-echo`、転送は `--midi-thru` で有効にする。 [HALの出力切替](c-prototype-hal-recovery-2026-11-28.md) · [Core MIDIの検証](c-prototype-core-midi-2026-11-28.md)
 

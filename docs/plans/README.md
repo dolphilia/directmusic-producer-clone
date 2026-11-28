@@ -4,7 +4,7 @@
 
 [Rust版再構築計画](rust-reconstruction-plan.md)は、[完了した試作とCPAL検証](rust-prototype-cpal-validation-plan.md#7-最終判定)を引き継ぐ。現行Mac版との比較、Windowsクラシックスタイルの適用、2文書の共通画面から統合受入までの順序を扱う。[継続用プロンプト](rust-reconstruction-prompt.md)
 
-[C版プロトタイプの実装計画](c-prototype-implementation-plan.md)は、CPU描画で先に進める共通画面・編集・再生と、ReskiaのGLES対応を受け取った後のANGLE接続の順序を扱う。[継続用プロンプト](c-prototype-implementation-prompt.md) · [Reskiaの改修用プロンプト](reskia-angle-ganesh-prompt.md)
+[C版プロトタイプの実装計画](c-prototype-implementation-plan.md)は、Ganesh GLES対応済みReskiaの採用、Clayへの移行、文書・音楽処理のC移植と受入条件を扱う。[継続用プロンプト](c-prototype-implementation-prompt.md) · [Reskiaの採用版とANGLE Metal接続](c-prototype-implementation-plan.md#3-reskiaの採用版とangle-metal接続)
 
 [macOS版の縦型Segment実験機能](macos-vertical-segment-plan.md)は、同じSegmentウィンドウ内で時間が下から上へ進む表示と編集を追加する。添付の配置図、トラック別の引継ぎ、実施順と受入条件を扱う。[継続用プロンプト](macos-vertical-segment-prompt.md)
 

@@ -1,12 +1,18 @@
 # C版プロトタイプの実装計画
 
-2026-11-28（日本時間）策定。最初の対象はmacOS arm64。現行Mac版と同じProjectを開き、Timelineの編集、履歴、再生、保存、別起動をCのアプリで通す。**まず既存のReskiaのラスタ描画で動く試作を作り、ANGLEの接続だけを別タスクのGanesh GLES対応に依存させる。** 採用技術と最終的な移植範囲は採用記録に従う。 [C版の技術基盤](../decisions/0006-c-technology-foundation.md) · [継続用プロンプト](c-prototype-implementation-prompt.md) · [Reskia側の改修プロンプト](reskia-angle-ganesh-prompt.md)
+2026-11-28（日本時間）策定。最初の対象はmacOS arm64。現行Mac版と同じProjectを開き、Timelineの編集、履歴、再生、保存、別起動をCのアプリで通す。**描画にはGanesh GLES改修を取り込んだReskiaの最新版を採用する。** C版で確認済みのANGLE MetalとCPUラスタの両経路を引き継ぐ。 [C版の技術基盤](../decisions/0006-c-technology-foundation.md) · [Reskiaの採用版](#3-reskiaの採用版とangle-metal接続) · [継続用プロンプト](c-prototype-implementation-prompt.md)
 
 **実機試験の延期中もC移植を継続する。** 物理MIDIの送受信・切断復帰と実音の録音・聴取は「未検証・延期」。機材準備の確認や再開指示を待たず、第7節で着手できるソフトウェア項目を順に進める。実機試験はユーザーから再開の指示を受けた項目から行う。 [後続の実機受入](#後続の実機受入) · [C移植の通過条件](#7-機材を待たずに進めるc移植)
 
+**変更ごとのテストは直接影響する範囲に絞る。** 影響のない合格済みテストは既存の結果を引き継ぎ、全件のCTestや共通のGUI・音声回帰は計画終盤の統合監査でまとめて実施する。 [変更ごとのテスト](#変更ごとのテスト) · [終盤の統合監査](#8-終盤の統合監査)
+
+**C版のレイアウトはClayへ移行する。** 既存のYogaによる画面の枠組みをClayへ置き換え、ボタンの行送りとアプリ固有の座標・操作はCで実装する。レイアウト移行はSequenceのC移植と独立して着手できる。 [Clayへの移行](#clayへの移行)
+
 **現在の再開点はDirectMusic Sequenceの `evtl`／`curl` レコードの読み取り。** 時刻・拍子、和声、RIFFのチャンク境界とパディング、SMFの可変長整数、WAVの書き出し、Project保存・参照パス・文書履歴、Music TimeとClock Timeのフレーム変換、同じフレームにある再生イベントの順序と配送、共有テンポに従う再生位置の更新、有限・無限ループの境界判定とPlay Markerの待ち時間、MuteとPChannel再割り当ての検索、MIDIコントローラーの値域とCC・Parameter曲線の評価、MIDIコントローラーイベントのサンプリングとエンコード、SMFトラックのイベント読み取り・書き出し、PPQ換算、SMFコンテナのヘッダーとチャンク処理のC17移植と照合を通過した。 [現在の受入状況](#6-受入条件と照合先) · [次に着手する作業](#7-機材を待たずに進めるc移植)
 
-## 1. GLES改修と並行して進める作業
+## 1. GLES改修と並行して進めた初期試作
+
+この節はYogaで組んだ初期試作の順序と比較条件を記録する。現行のレイアウト採用方針と既存箇所の移行は第2節に従う。 [Clayへの移行](#clayへの移行)
 
 | 順序 | 実装する作業 | 次へ進む条件 |
 | --- | --- | --- |
@@ -20,27 +26,39 @@
 
 ## 2. 先に決める実装の境界
 
-- **ビルドと依存。** 現在のネイティブブリッジはCargoを必須とする `apps/rust-prototype/CMakeLists.txt` に定義され、`producer_engine` のJUCE音声・MIDI実装は既存アプリのビルド条件に連動している。共用ターゲットには必要なJUCE・再生コードだけを接続し、Cargoの実行条件と分ける。C17とObjective-Cの設定は必要なターゲットに適用する。Reskiaは、別タスクの変更が混ざらない固定ソースと新規ビルド領域から取り込む。CPU試作では既存のラスタ、SVG、SkParagraphを有効にし、アプリに必要な共有ライブラリとフォントが起動時に解決されることを確認する。 [ルートCMake](../../CMakeLists.txt) · [Rust試作のCMake](../../apps/rust-prototype/CMakeLists.txt) · [engineのビルド条件](../../modules/engine/CMakeLists.txt)
+- **ビルドと依存。** 現在のネイティブブリッジはCargoを必須とする `apps/rust-prototype/CMakeLists.txt` に定義され、`producer_engine` のJUCE音声・MIDI実装は既存アプリのビルド条件に連動している。共用ターゲットには必要なJUCE・再生コードだけを接続し、Cargoの実行条件と分ける。C17とObjective-Cの設定は必要なターゲットに適用する。Reskiaは第3節の採用コミットから作ったライブラリと、同じコミットの公開ヘッダーを組み合わせる。 [ルートCMake](../../CMakeLists.txt) · [Rust試作のCMake](../../apps/rust-prototype/CMakeLists.txt) · [engineのビルド条件](../../modules/engine/CMakeLists.txt)
 - **描画と入力。** アプリ側は同じレイアウト矩形、文字組版、表示順と入力判定を使ってReskiaのCanvasへ描く。CPUとGPUが持つのは描画面の取得、リサイズ、表示、解放に必要な状態とする。CPU先行では、色形式と行バイト数、`CGImage` が参照するピクセルの寿命、ウィンドウを閉じる順序を確認する。GPU用の関数名や構造体は、受け取った公開APIに合わせて実装する。 [採用した描画経路](../decisions/0006-c-technology-foundation.md#描画経路とmacos連携)
 - **文書とIME。** 文書・履歴・保存の正本は既存セッションに置く。C側は文書IDで前面・編集・再生対象を扱い、スナップショットの借用データはAPIの寿命に従ってコピーする。入力欄のUTF-8、選択と変換中の範囲はC側で管理し、AppKitのUTF-16範囲と相互変換する。候補位置は描画済みのキャレットを使う。IMEの確定と項目の文書への適用を区別し、それぞれのUndo単位とフォーカス復帰を確認する。 [C ABIの契約](../../apps/rust-prototype/bridge.h) · [Script Sourceの受入記録](../development/rust-reconstruction-script-viewport-2026-11-28.md)
 - **音声とMIDI。** 最初は既存の外部出力APIにHALのサンプルと出力予定時刻を渡し、同じエンジンでJUCE出力との比較を行う。このAPIでの検証時は既存のJUCE MIDI経路を使い、Core MIDIへ交換した条件で送受信を再照合する。機器の変更通知と切替は制御側で処理し、コールバックには準備済みのデータを渡す。停止・機器消失時は、コールバックの終了、外部MIDIの消音、参照解放が競合しない順序を確認する。 [外部出力API](../../apps/rust-prototype/bridge.h#L913) · [MIDI時刻の基準](../development/rust-prototype-cpal-2026-11-26.md#音声と仮想midiの送出時刻の照合) · [停止時の消音の回帰](../development/rust-reconstruction-midi-teardown-2026-11-28.md)
 
-## 3. Reskia GLES対応の受け入れとANGLE接続
+### Clayへの移行
 
-CPU描画の最小ウィンドウと共通のCanvas描画が動けば、以下の手順でANGLE接続を始められる。2文書画面とHALの実装は並行して進められる。
+現行のYoga利用箇所は `apps/c-prototype/main.c` のレイアウト計算と、`apps/c-prototype/CMakeLists.txt` のGUI依存にある。既存の画面と操作を比較基準にして、以下の順序で置き換える。 [現行のレイアウト計算](../../apps/c-prototype/main.c#L101) · [現行のビルド定義](../../apps/c-prototype/CMakeLists.txt#L49)
 
-1. **依存を固定する。** ReskiaとANGLEの固定リビジョン、構成オプション、公開ヘッダー、リンクに必要なライブラリ、試験結果を受け取る。GLESとSVG・SkParagraphを同じビルドで使え、C17から関数ローダーを渡してGaneshコンテキストを作り、既定フレームバッファ（ID 0を含む）を `SkSurface` へ包めることを確認する。Reskia側のpbuffer試験結果は、Producerでのウィンドウ表示と区別する。 [Reskia側の受入範囲](reskia-angle-ganesh-prompt.md)
-2. **最小ウィンドウにGPUを接続する。** 既存のGLFWウィンドウ内でEGLと `CAMetalLayer` を管理する。ANGLEのMetalバックエンドを明示し、実際のレンダラーを記録する。CPUと同じ日本語・図形・SVGを描き、リサイズと倍率変更でSurfaceを再生成する。ウィンドウを閉じるときはSkiaのSurfaceとコンテキストをEGLより先に解放する。
-3. **描画モードと障害を確認する。** GPU、明示CPU、GPU初期化失敗後にCPUで起動するモードを比較する。ANGLEをロードできない場合にもCPUモードが起動できる構成で確認する。両経路で表示寸法、ノート・拍線とクリックの位置、IME候補位置、保存値がそろうことを確認する。色、向き、クリップ、フォントの欠落は画面と必要なピクセル採取で確認する。
-4. **同じReleaseで統合する。** CPUで通した `EditPosition`、`Close Study`、`Stage` をGPUでも実行する。音声出力を固定してGPU／CPUを比較し、描画を固定してJUCE／HALを比較する。Core MIDIへの切替結果も明記し、描画の差、コールバックの期限超過や欠落、音声とMIDIのずれの原因を切り分けられるようにする。
+1. **比較基準と依存を固定する。** 現行Yoga候補から、窓寸法ごとのペインとボタンの矩形、行の境界、Splitterの操作位置を採取する。Clayの採用コミット、取得元と取得物のハッシュ、ライセンスを記録し、C版GUIのターゲットにだけ追加する。`CLAY_IMPLEMENTATION` は1つのC翻訳単位で定義し、C17のビルドで確認する。 [Clayの導入手順](https://github.com/nicbarker/clay)
+2. **共通画面の配置をClayに移す。** ルートの縦構造と、Project Tree・Splitter・文書領域・Propertiesの横構造をClayで組む。ステータスバーは固定高、文書領域は残りの幅と高さに伸縮させる。ツールバーの各行と行内のボタン配置もClayが担当する。要素IDに対応する矩形を論理ptの `PrototypeRect` に変換し、ReskiaのCPU・ANGLE描画と既存のクリック判定で共有する。タブやフォームなどのペイン内の処理には、Clayで確定した親矩形を渡す。 [Clayのサイズ指定](https://github.com/nicbarker/clay#clay_layoutconfig) · [要素の矩形を取得するAPI](https://github.com/nicbarker/clay#clay_getelementdata)
+3. **自動行送りと編集用の座標計算をCで扱う。** Clayのレイアウト設定にはYogaの `flex-wrap` に相当する子要素の自動行送りがないため、Reskiaで測ったボタン幅と既存の余白・間隔から収まる範囲をCで順番に行へ分け、Clayに各行を宣言する。Splitterのドラッグ中の幅、狭い窓での幅の制約、Timelineのtick・拍・ズームとスクロール・ドラッグの座標変換、ScriptとIMEのキャレット・候補位置はアプリ側のC・AppKit処理で扱う。ほかにClayの行・列で既存の操作や表示を再現しにくい箇所が見つかった場合も、該当部分の矩形だけをCで計算し、Clayが決めた親領域内に配置する。 [Clayのレイアウト設定](https://github.com/nicbarker/clay/blob/main/clay.h)
+4. **Yogaの依存を外して影響範囲を確認する。** レイアウトの初期化から解放までをClayへ切り替え、Yogaのinclude・ノード操作・FetchContent・`yogacore` へのリンクをC版GUIから取り除く。既存の900／1280 ptと最小幅600 ptで、Retina 2倍の表示、ツールバーが行をまたぐ幅の前後、Splitter、タブ、スクロール後のクリック位置を照合する。CPU・ANGLEで共通の矩形が描画と入力に使われることを確認し、候補位置など矩形の変更が直接影響するIME操作を試す。変更前後の比較を実施記録に残し、広範な回帰は第8節の監査で行う。 [変更ごとのテスト](#変更ごとのテスト)
+
+## 3. Reskiaの採用版とANGLE Metal接続
+
+2026-11-28に確認したReskiaの上流 `main` の先端 `b7e15639ead362c657bc63224b20539c536ae0b5` を採用コミットとして固定する。Ganesh GLESの公開C APIを追加したコミットで、ProducerのANGLE統合候補とCPU専用候補が検証に使った版と一致する。Skiaはこの版が指定する `92b1f4ed4c32e0d52ef09690da4d7c015d74dace` を使い、ANGLEのヘッダーとランタイムは統合候補で固定した組み合わせを使う。 [Reskiaの採用コミット](https://github.com/dolphilia/reskia/commit/b7e15639ead362c657bc63224b20539c536ae0b5) · [ANGLEの固定構成](../development/c-prototype-angle-2026-11-28.md#固定依存と展開候補) · [CPU専用Releaseの実施記録](../development/c-prototype-clean-release-2026-11-28.md#gles無効のcpu専用release)
+
+ANGLE統合では `RESKIA_DEPS_MODE=source`、`RESKIA_ENABLE_GPU_GANESH=ON`、`RESKIA_ENABLE_GPU_GLES=ON`、`RESKIA_ENABLE_SKPARAGRAPH=ON` を基準に、SVGも同じビルドに含める。CPU専用では同じソースからGaneshとGLESを無効にしたライブラリを用いる。ProducerはGLFWウィンドウの `CAMetalLayer` とANGLEのEGLを管理し、`Reskia_GaneshContext_MakeGLES` に関数ローダーを渡し、`Reskia_GaneshSurface_WrapGLFramebuffer` で既定FBO 0を描画面にする。実ピクセル寸法の変更に合わせてSurfaceを作り直し、終了時はSurfaceとGaneshのコンテキストをEGLより先に解放する。 [Reskiaのビルドと公開C API](https://github.com/dolphilia/reskia/blob/b7e15639ead362c657bc63224b20539c536ae0b5/docs/ja/guides/angle-ganesh.md)
+
+同じ依存・ビルド構成と試験条件の合格結果を参照し、Reskia側のpbuffer試験とProducerのGLFWウィンドウでの試験をそれぞれ引き継ぐ。将来Reskiaを更新するときは、採用時点の上流リビジョンを確認してコミットを固定し、構成、公開ヘッダーとライブラリの対応、取得元を記録する。ビルドや描画経路に変更がある場合は、影響に応じてANGLE Metalの実レンダラー、FBO・Surface再生成、文字・SVG・クリップ、明示CPUまたはGPU初期化失敗後のCPU起動の該当項目を確認する。共通GUI・音声の一式の組み合わせは第8節の統合監査で行う。 [既存のpbuffer・GLFW試験](../development/c-prototype-angle-2026-11-28.md#描画とgui) · [変更ごとのテスト](#変更ごとのテスト)
 
 ## 4. 試作の判定とC移植への接続
 
-固定した依存からmacOS arm64のReleaseを構成し、展開した別バンドルで起動する。CPU先行の受入と、ANGLEを組み込んだ受入をそれぞれ記録する。比較には同じ現行Release、Project作業コピー、音源、機器、表示倍率を使い、コミット・必要なソース差分・入力と実行ファイルのSHA-256、操作、保存物、計測と判定を `docs/development/` に記録する。外部ディスクの手順に沿って、比較入力と候補を既存の作業領域へ配置する。 [開発環境](../development/building.md) · [外部ディスクの手順](../development/external-storage.md) · [現行の統合受入](../development/wgui-17-01-2026-11-21.md)
+第1・3節の試作受入では、固定依存で作ったmacOS arm64 Releaseを別展開し、CPU専用とANGLE統合を確認した。その結果を第7節の比較基準に使う。比較では現行Release、Project作業コピー、音源、機器、表示倍率をそろえ、候補のコミット・必要なソース差分・入力と実行ファイルのSHA-256、操作、保存物、計測と判定を `docs/development/` に記録する。外部ディスクの手順に沿って、比較入力と候補を既存の作業領域へ配置する。 [開発環境](../development/building.md) · [外部ディスクの手順](../development/external-storage.md) · [現行の統合受入](../development/wgui-17-01-2026-11-21.md)
 
-ソフトウェア検証では、構成・ビルド・CTest、通常GUIとmacOS上の日本語IME、HALコールバック上の発音と出力経路の復帰、WAV／SMF、仮想MIDIを照合する。CPU専用とANGLE統合の検証を通過したら第7節へ進み、以降は変更範囲に応じた回帰と表の通過条件で各段階を判定する。仮想MIDIの切断・復帰とアプリ内収録の結果はソフトウェア検証として記録する。 [受入条件と照合先](#6-受入条件と照合先)
+### 変更ごとのテスト
 
-第7節の通過条件を満たせば、実機試験が延期中でも次へ進める。全段階を通過した時点でソフトウェア段階を完了とする。試作全体の受入は、ソフトウェア段階と第6節の実機受入の両方の結果がそろった時点で判定する。 [C移植の通過条件](#7-機材を待たずに進めるc移植) · [後続の実機受入](#後続の実機受入)
+差分から、変わる処理とその処理を通る入口・確認結果を特定し、直接影響するテストだけを実施する。既存のビルド構成を再利用し、必要なターゲットとCTestのケースを選ぶ。GUI・描画・音声経路の変更は、影響する操作・構成・出力条件を選んで確認する。たとえばSMFの読み書きなら関連するCTestと保存バイトの比較を行い、取り込み・書き出しの入口に影響する場合はその操作を確認する。クリーンReleaseの作成・別展開は、構成・配布・起動そのものに影響する変更と第8節の監査で行う。 [ビルドとテストの入口](../development/building.md#c版プロトタイプ)
+
+合格済みのテストは、対象の処理・入口・依存や比較入力・期待値に直接影響があるときに限って監査前にやり直す。変更の直接の影響範囲外にあるテストは、元の候補・入力での合格結果を参照する。そこで生じた失敗を修正した場合も、失敗したケースと修正が直接影響するケースを再試験する。通常の移植では選んだテストと結果を記録し、全件のCTest、描画・音声経路をまたぐ一式の比較、共通のGUI・IME・音声回帰は終盤の統合監査にまとめる。 [受入条件と照合先](#6-受入条件と照合先) · [終盤の統合監査](#8-終盤の統合監査)
+
+各項目の通過条件を満たせば、実機試験が延期中でも次へ進める。第2節のClay移行、第7節のC移植、第8節の監査を通過した時点でソフトウェア段階を完了とする。試作全体の受入は、第8節と第6節の実機受入の両方の結果がそろった時点で判定する。 [C移植の通過条件](#7-機材を待たずに進めるc移植) · [後続の実機受入](#後続の実機受入)
 
 C移植は、既存のfixtureとC++版の結果を使って保存バイト・イベント時刻・PCMを段階ごとに照合する。PortAudioの導入は他OSで共通音声I/Oが必要になった段階に進める。 [依存方向](../architecture/repository-layout.md) · [C移植と音声I/Oの採用方針](../decisions/0006-c-technology-foundation.md#採用技術と理由)
 
@@ -103,6 +121,16 @@ Release候補、比較入力と実機試験の補助ツールはCT2000X8に保�
 | 2. 和声（通過） | コードによるVariation分類と、Music ValueとMIDI音高の相互変換をC17へ移し、通常の編集・再生経路につないだ。 | 対象の和声変換・生成結果とイベント時刻、固定Seedでの再生成を照合した。ヘッドレスの編集後のSTPと、展開候補 `c17-music-value` のGUI再生で得たSMFとPCMを移植前と照合した。 [Variation分類の移植と検証](../development/c-prototype-c17-harmony-2026-11-28.md) · [Music Valueの移植と検証](../development/c-prototype-c17-music-value-2026-11-28.md) |
 | 3. 形式・文書・再生（進行中） | `formats`、`project`、`engine` の順に移植範囲を広げる。展開候補 `c17-riff` でRIFFのチャンク境界とパディング、`c17-smf` でSMFの可変長整数、`c17-wav` でWAVのヘッダーとステレオPCM、`c17-atomic` で一時ファイル処理と原子的置換、`c17-references` でProject参照と欠落参照の復旧、`c17-history` でUndo／Redoと保存チェックポイント、`c17-playback-clock` でMusic TimeとClock Timeのフレーム変換を照合した。展開候補 `c17-event-order` で同じフレームの制御・Note Off・Note Onの順序、Music TimeとClock Timeが混在する再生とSegmentRefの配送、起動・ループ境界での再演奏を照合した。展開候補 `c17-shared-clock` で共有テンポを受けてテンポ区間をまたぐ再生位置とMusic Time・Clock Timeの時計の更新を照合した。展開候補 `c17-loop-boundaries` で有限・無限ループの境界、子Segmentの復元、ループ後のTransitionと元の演奏を停止したあとのEndingの起動時刻を照合した。展開候補 `c17-channel-routing` でMuteとPChannel再割り当ての検索、重なるグループと同時刻の変更順、共有Muteの配送先とNote Offを照合した。展開候補 `c17-automation-curves` でMIDIコントローラーの種類・値域、CC・Parameter曲線の形状と端点、Velocity Toolの発音とAudioPathのEchoを照合した。展開候補 `c17-midi-controller-events` で曲線のサンプリング時刻、Reset、RPN／NRPNのデータ順、SMFの書き出しと再生のMIDI・PCMを照合した。展開候補 `c17-smf-events` で、SMFトラックのランニングステータス、メタイベント・SysEx、End of Trackと不正入力の境界、GUIからの取込み・保存と再書き出しを照合した。展開候補 `c17-smf-writing` でSMFトラックのイベント書き出しとPPQ換算を照合した。展開候補 `c17-smf-container` でSMFの `MThd`／`MTrk` ヘッダーと未知チャンクの範囲、通常GUIでの取込み・再書き出しと回帰を照合した。次はDirectMusic Sequenceの `evtl`／`curl` レコードの読み取りを移し、stride、ノートとMIDI、オフセット、release velocity、曲線、未対応値と不正レコードを照合する。 | RIFF／SMF／WAVの保存内容、文書の履歴・参照・保存と再読込、保存失敗後の再試行、再生のイベント時刻とPCMを、変更した範囲に応じて照合する。 [RIFFの移植と検証](../development/c-prototype-c17-riff-chunk-2026-11-28.md) · [SMFの移植と検証](../development/c-prototype-c17-smf-vlq-2026-11-28.md) · [WAVの移植と検証](../development/c-prototype-c17-wav-encoding-2026-11-28.md) · [保存処理の移植と検証](../development/c-prototype-c17-atomic-save-2026-11-28.md) · [Project参照の移植と検証](../development/c-prototype-c17-project-reference-2026-11-28.md) · [編集履歴の移植と検証](../development/c-prototype-c17-document-history-2026-11-28.md) · [再生フレーム変換の移植と検証](../development/c-prototype-c17-playback-clock-2026-11-28.md) · [再生イベントの順序と配送の移植・検証](../development/c-prototype-c17-playback-event-order-2026-11-28.md) · [共有テンポによる再生位置の移植・検証](../development/c-prototype-c17-shared-clock-2026-11-28.md) · [ループ境界とPlay Markerの移植・検証](../development/c-prototype-c17-loop-boundaries-2026-11-28.md) · [MuteとPChannel再割り当ての移植・検証](../development/c-prototype-c17-channel-routing-2026-11-28.md) · [MIDIコントローラーとParameter曲線の移植・検証](../development/c-prototype-c17-automation-curves-2026-11-28.md) · [MIDIコントローラーイベントの移植・検証](../development/c-prototype-c17-midi-controller-events-2026-11-28.md) · [SMFトラックのイベント読み取りの移植・検証](../development/c-prototype-c17-smf-events-2026-11-28.md) · [SMFイベントの書き出しとPPQ換算の移植・検証](../development/c-prototype-c17-smf-writing-2026-11-28.md) · [SMFコンテナの移植・検証](../development/c-prototype-c17-smf-container-2026-11-28.md) |
 
-各段階は実装、ビルド、回帰試験、通常の入口での確認、結果の記録まで進め、表の通過条件で判定する。影響範囲に応じて既存のCPU・ANGLE・GUIなしの構成を使う。ある項目に必要なソフトウェア依存や比較素材がそろわない場合は、未検証の範囲と再開条件を記録し、独立して進められる次の項目に着手する。
+各項目は実装、必要なビルド、直接影響するテストと操作の確認、結果の記録まで進める。表の通過条件は今回の結果と引き継いだ合格結果を使って判定する。ある項目に必要なソフトウェア依存や比較素材がそろわない場合は、未検証の範囲と再開条件を記録し、独立して進められる次の項目に着手する。 [変更ごとのテスト](#変更ごとのテスト)
 
-節目では通過した段階、展開候補、証拠、次の作業を実施記録に残し、計画書の再開点を更新する。第7節の全段階を通過した時点でソフトウェア段階の完了を報告する。着手できる項目をすべて進めても未完了のソフトウェア項目が残る場合は、その項目と再開に必要な条件を記録する。物理MIDIと実音の「未検証・延期」は第6節の残件として引き継ぐ。 [後続の実機受入](#後続の実機受入)
+節目では通過した段階、候補、実施したテスト、参照した過去の結果、次の作業を実施記録に残し、計画書の再開点を更新する。第2節のClay移行と第7節の全段階を通過したら第8節へ進む。着手できる項目をすべて進めても未完了のソフトウェア項目が残る場合は、その項目と再開に必要な条件を記録する。物理MIDIと実音の「未検証・延期」は第6節の残件として引き継ぐ。 [後続の実機受入](#後続の実機受入)
+
+## 8. 終盤の統合監査
+
+第2節のClay移行、第7節のC移植と、それぞれの変更に直接関係するテストがそろった時点で、監査候補のソースと依存を固定する。macOS arm64のCPU専用・ANGLE統合Releaseをクリーン構成でビルドし、別展開して起動する。合格済みのケースも含め、以下を監査候補でまとめて確認する。
+
+- CPU専用・ANGLE統合の構成、ビルドと全件のCTest。C ABIの編集、保存失敗後の再試行、欠落参照の復帰を含める。
+- `EditPosition` と `Close Study` の編集・履歴・保存・別起動、Retina 2倍の900／1280 ptの表示と入力位置、ANGLE MetalとCPUへの切替、日本語IME、VST3／AUの発音・状態復元・フォーカス。
+- `Stage` の48 kHz／256・512 framesで描画・音声経路を一条件ずつ替え、HALコールバック上の発音と出力復帰、音声と仮想MIDIのホスト時刻、処理期限超過・欠落、停止時の消音、WAV／SMFと仮想MIDIの送受信・切断復帰を照合する。 [受入条件と照合先](#6-受入条件と照合先)
+
+候補と比較入力・条件・判定を実施記録に残す。監査で修正が入ったら、失敗項目と修正が直接影響する項目を修正候補で確認し、影響のない結果は監査で実行した候補にひも付けて引き継ぐ。ソフトウェアの受入条件がそろった時点で監査を通過とする。物理MIDIと実音の試験は第6節の再開条件に従う。 [後続の実機受入](#後続の実機受入)

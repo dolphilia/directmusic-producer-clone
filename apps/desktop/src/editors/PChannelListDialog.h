@@ -1,5 +1,6 @@
 #pragma once
 #include "../appearance/ProducerLook.h"
+#include "../appearance/ReskiaRaster.h"
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <algorithm>
 #include <cstdint>
@@ -120,7 +121,7 @@ public:
         setCandidate(0);
         setContentNonOwned(&form_,true);
         centreAroundComponent(&owner,getWidth(),getHeight());
-        addToDesktop();
+        desktop::addAppOwnedWindowToDesktop(*this, "PChannel list");
     }
     ~PChannelListDialog() override {clearContentComponent();list_.setModel(nullptr);}
     void focusCandidate(){input_.grabKeyboardFocus();input_.selectAll();}
@@ -169,14 +170,13 @@ private:
         const auto number=channelNumber(value);
         return layout_==Layout::band?number:number+" - "+channelName(value);
     }
-    void paintListBoxItem(int row,juce::Graphics& g,int width,int height,bool selected) override {
-        if(selected){
-            g.setColour(juce::Colour(layout_==Layout::mute?0xff0078d7:0xff0067b8));
-            g.fillAll();
-        }
-        g.setColour(selected?juce::Colours::white:juce::Colours::black);
-        g.setFont(juce::FontOptions(11.0f));
-        g.drawText(getNameForRow(row),3,0,width-6,height,juce::Justification::centredLeft);
+    void paintListBoxItem(int row, juce::Graphics& output, int width, int height, bool selected) override {
+        desktop::paintClassicControl(output, {0, 0, width, height}, "PChannel choice rows", [&](juce::Graphics& g) {
+            if (selected) g.fillAll(juce::Colour(layout_ == Layout::mute ? 0xff0078d7 : 0xff0067b8));
+            g.setColour(selected ? juce::Colours::white : juce::Colours::black);
+            g.setFont(juce::FontOptions(11.0f));
+            g.drawText(getNameForRow(row), 3, 0, width - 6, height, juce::Justification::centredLeft);
+        });
     }
     void selectedRowsChanged(int) override {updateButtons();}
     static juce::String channelNumber(std::uint32_t value){return juce::String(static_cast<juce::int64>(value)+1);}

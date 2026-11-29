@@ -1,4 +1,21 @@
+#include "../appearance/ProducerLook.h"
 #include "ScriptMessageWindow.h"
+#include "../appearance/ReskiaRaster.h"
+
+void ScriptMessageWindow::MessageList::paint(juce::Graphics& output) {
+    desktop::paintEditorRegion(output, getLocalBounds(), "Script message list background",
+                               [this](juce::Graphics& g) { ListBox::paint(g); });
+}
+
+void ScriptMessageWindow::MessageLabel::paint(juce::Graphics& output) {
+    desktop::paintEditorRegion(output, getLocalBounds(), "Script message pane label",
+                               [this](juce::Graphics& g) { Label::paint(g); });
+}
+
+void ScriptMessageWindow::paint(juce::Graphics& output) {
+    desktop::paintEditorRegion(output, getLocalBounds(), "Script message window background",
+                               [this](juce::Graphics& g) { DocumentWindow::paint(g); });
+}
 
 ScriptMessageWindow::ScriptMessageWindow(juce::Component& owner)
     :DocumentWindow("Message Window",juce::Colour(0xffc0c0c0),closeButton,false) {
@@ -31,7 +48,7 @@ void ScriptMessageWindow::resized() {
     list_.setBounds(area);
 }
 void ScriptMessageWindow::show() {
-    if(!isOnDesktop())addToDesktop();
+    if(!isOnDesktop())desktop::addAppOwnedWindowToDesktop(*this, "Script Message Window");
     setVisible(true);
     toFront(true);
 }
@@ -66,9 +83,11 @@ juce::String ScriptMessageWindow::getNameForRow(int row) {
     return juce::isPositiveAndBelow(row,getNumRows())?messages_[static_cast<std::size_t>(row)]:juce::String{};
 }
 juce::String ScriptMessageWindow::getTooltipForRow(int row) {return getNameForRow(row);}
-void ScriptMessageWindow::paintListBoxItem(int row,juce::Graphics& g,int w,int h,bool selected) {
-    g.fillAll(selected?juce::Colour(0xff000080):juce::Colour(0xfff4f4f4));
-    g.setColour(selected?juce::Colours::white:juce::Colours::black);
-    g.setFont(juce::FontOptions(12));
-    g.drawText(getNameForRow(row),5,0,w-10,h,juce::Justification::centredLeft);
+void ScriptMessageWindow::paintListBoxItem(int row,juce::Graphics& output,int w,int h,bool selected) {
+    desktop::paintEditorRegion(output, {0, 0, w, h}, "Script message rows", [&](juce::Graphics& g) {
+        g.fillAll(selected?juce::Colour(0xff000080):juce::Colour(0xfff4f4f4));
+        g.setColour(selected?juce::Colours::white:juce::Colours::black);
+        g.setFont(juce::FontOptions(12));
+        g.drawText(getNameForRow(row),5,0,w-10,h,juce::Justification::centredLeft);
+    });
 }

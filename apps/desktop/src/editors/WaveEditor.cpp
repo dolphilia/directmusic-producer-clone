@@ -1,5 +1,7 @@
 #include "WaveEditor.h"
+#include "../appearance/ProducerLook.h"
 #include "../appearance/IconAssets.h"
+#include "../appearance/ReskiaRaster.h"
 #include <producer/formats/container.h>
 #include <algorithm>
 #include <cmath>
@@ -73,43 +75,51 @@ class WavePropertiesTabLook final : public juce::LookAndFeel_V2 {
         constexpr std::array widths{49,46,79,66};
         return widths.at(static_cast<std::size_t>(button.getIndex()));
     }
-    void drawTabAreaBehindFrontButton(juce::TabbedButtonBar&,juce::Graphics& g,int w,int h) override {
-        g.setColour(juce::Colours::white);
-        g.fillRect(0,h-1,w,1);
+    void drawTabAreaBehindFrontButton(juce::TabbedButtonBar&,juce::Graphics& output,int w,int h) override {
+        const juce::Rectangle<int> edge{0, h - 1, w, 1};
+        desktop::paintClassicControl(output, edge, "Wave property tab strip", [&](juce::Graphics& g) {
+            g.setColour(juce::Colours::white);
+            g.fillRect(edge);
+        });
     }
-    void drawTabButton(juce::TabBarButton& button,juce::Graphics& g,bool,bool down) override {
+    void drawTabButton(juce::TabBarButton& button,juce::Graphics& output,bool,bool down) override {
         const auto bounds=button.getLocalBounds().withTrimmedTop(button.isFrontTab()?0:2);
-        g.setColour(juce::Colour(down?0xffdddddd:0xffededed));
-        g.fillRect(bounds);
-        g.setColour(juce::Colours::white);
-        g.fillRect(bounds.withHeight(1));
-        g.fillRect(bounds.withWidth(1));
-        g.setColour(juce::Colour(0xff858585));
-        g.fillRect(bounds.withLeft(bounds.getRight()-1));
-        g.setColour(juce::Colours::black);
-        g.setFont(juce::FontOptions(12.0f));
-        g.drawText(button.getButtonText(),bounds.reduced(4,0),juce::Justification::centred);
-        if(button.hasKeyboardFocus(false))drawProducerFocusDots(g,bounds.reduced(2));
+        desktop::paintClassicControl(output, bounds, "Wave property tabs", [&](juce::Graphics& g) {
+            g.setColour(juce::Colour(down?0xffdddddd:0xffededed));
+            g.fillRect(bounds);
+            g.setColour(juce::Colours::white);
+            g.fillRect(bounds.withHeight(1));
+            g.fillRect(bounds.withWidth(1));
+            g.setColour(juce::Colour(0xff858585));
+            g.fillRect(bounds.withLeft(bounds.getRight()-1));
+            g.setColour(juce::Colours::black);
+            g.setFont(juce::FontOptions(12.0f));
+            g.drawText(button.getButtonText(),bounds.reduced(4,0),juce::Justification::centred);
+            if(button.hasKeyboardFocus(false))drawProducerFocusDots(g,bounds.reduced(2));
+        });
     }
 };
 
 class WavePropertiesSliderLook final : public juce::LookAndFeel_V2 {
     int getSliderThumbRadius(juce::Slider&) override {return 4;}
-    void drawLinearSlider(juce::Graphics& g,int x,int y,int w,int h,float value,float,float,
+    void drawLinearSlider(juce::Graphics& output,int x,int y,int w,int h,float value,float,float,
         juce::Slider::SliderStyle,juce::Slider& slider) override {
         const auto centre=y+h/2;
-        g.setColour(juce::Colour(0xff808080));
-        g.fillRect(x,centre,w,1);
-        g.setColour(juce::Colours::white);
-        g.fillRect(x,centre+1,w,1);
+        const juce::Rectangle<int> track{x, y, w, h};
         const juce::Rectangle<int> thumb{juce::roundToInt(value)-2,centre-5,5,11};
-        g.setColour(juce::Colour(0xffb8b8b8));
-        g.fillRect(thumb);
-        g.setColour(juce::Colours::white);
-        g.fillRect(thumb.withWidth(1));
-        g.setColour(juce::Colour(0xff707070));
-        g.fillRect(thumb.withLeft(thumb.getRight()-1));
-        if(slider.hasKeyboardFocus(false))drawProducerFocusDots(g,{x,y,w,h});
+        desktop::paintClassicControl(output, track.getUnion(thumb), "Wave property sliders", [&](juce::Graphics& g) {
+            g.setColour(juce::Colour(0xff808080));
+            g.fillRect(x,centre,w,1);
+            g.setColour(juce::Colours::white);
+            g.fillRect(x,centre+1,w,1);
+            g.setColour(juce::Colour(0xffb8b8b8));
+            g.fillRect(thumb);
+            g.setColour(juce::Colours::white);
+            g.fillRect(thumb.withWidth(1));
+            g.setColour(juce::Colour(0xff707070));
+            g.fillRect(thumb.withLeft(thumb.getRight()-1));
+            if(slider.hasKeyboardFocus(false))drawProducerFocusDots(g,track);
+        });
     }
 };
 
@@ -188,7 +198,15 @@ public:
     double scale() const {
         return owner.toolsVisible_?static_cast<double>(owner.visibleFrames_)/std::max(1,area().getWidth()):owner.framesPerPoint_;
     }
-    void paint(juce::Graphics& g) override {
+    void paint(juce::Graphics& output) override {
+#if PRODUCER_DESKTOP_RESKIA
+        desktop::paintWithOptionalReskia(output, getLocalBounds(), "PRODUCER_RESKIA_EDITORS", "Wave waveform",
+            [this](juce::Graphics& g){paintWaveform(g);});
+#else
+        paintWaveform(output);
+#endif
+    }
+    void paintWaveform(juce::Graphics& g) const {
         g.fillAll(juce::Colour(0xffeeeeee));
         const auto a=area();
         g.setColour(juce::Colours::white);g.fillRect(a);
@@ -422,7 +440,13 @@ WaveEditor::WaveEditor(std::shared_ptr<producer::project::Document> source,bool 
     visibleRange_.setFont(juce::FontOptions(12));
     scroll_.setTitle("Waveform horizontal scroll");scroll_.setAutoHide(false);scroll_.addListener(this);
     page_.setTitle("Wave property page");page_.addItemList({"Sample / Loop","PCM Edit"},1);page_.setSelectedId(1,juce::dontSendNotification);page_.onChange=[this]{configure();};
-    for(std::size_t i=0;i<fields_.size();++i){field(*this,labels_[i],fields_[i]);fields_[i].onReturnKey=[this,i]{if(page_.getSelectedId()==1)applySample();else if(i==2)scale();else fields_[i].giveAwayKeyboardFocus();};fields_[i].onEscapeKey=[this]{configure();};fields_[i].onTextChange=[this,i]{if(!configuring_&&page_.getSelectedId()==2){try{if(i==3){insertion_=pcmInsertion();canvas_->repaint();}else if(i<2)selection();}catch(...){}}};}
+    for(std::size_t i=0;i<fields_.size();++i){
+        field(*this,labels_[i],fields_[i]);
+        useReskiaTextEditor(fields_[i], "Wave sample and PCM fields");
+        fields_[i].onReturnKey=[this,i]{if(page_.getSelectedId()==1)applySample();else if(i==2)scale();else fields_[i].giveAwayKeyboardFocus();};
+        fields_[i].onEscapeKey=[this]{configure();};
+        fields_[i].onTextChange=[this,i]{if(!configuring_&&page_.getSelectedId()==2){try{if(i==3){insertion_=pcmInsertion();canvas_->repaint();}else if(i<2)selection();}catch(...){}}};
+    }
     tone_.onClick=[this]{change("Generate Wave Tone",[&](auto& root){for(const auto* id:{"PEAK","levl"})if(root.find(id))throw std::runtime_error("Tone generation cannot rebuild peak metadata");auto& data=root.find("data")->data;for(std::size_t i=0;i<info_.frames;++i){const auto v=.5*std::sin(i*440*2*std::numbers::pi/info_.sampleRate);for(unsigned ch=0;ch<info_.channels;++ch){const auto at=i*info_.blockAlign+ch*(info_.bits/8);if(info_.bits==8)data[at]=static_cast<std::uint8_t>(std::lround(v*128)+128);else producer::formats::put16(data,at,static_cast<std::uint16_t>(static_cast<std::int16_t>(std::lround(v*32768))));}}});};
     apply_.onClick=[this]{applySample();};trim_.onClick=[this]{trim();};scale_.onClick=[this]{scale();};
     play_.onClick=[this]{try{if(page_.getSelectedId()==2)selection();if(audition)audition(desktop::auditionWave(document->root(),begin_,end_,page_.getSelectedId()==1&&begin_==0&&end_==info_.frames));}catch(const std::exception& e){if(failure)failure(e.what());}};
@@ -700,7 +724,7 @@ void WaveEditor::setStreaming(const dm::WaveStreaming& settings){
 void WaveEditor::editStreaming(){
     try{
         const auto settings=dm::waveStreaming(document->root());
-        streamingDialog_=std::make_unique<juce::AlertWindow>("Wave Streaming","Set how this Wave is loaded for playback.",
+        streamingDialog_=std::make_unique<AppOwnedAlertWindow>("Wave Streaming","Set how this Wave is loaded for playback.",
                                                              juce::MessageBoxIconType::NoIcon,this);
         auto* window=streamingDialog_.get();
         window->setLookAndFeel(&getLookAndFeel());
@@ -766,7 +790,11 @@ void WaveEditor::applySample(){change("Wave Sample / Loop",[&](auto& root){auto 
 void WaveEditor::trim(){change("Trim Wave PCM",[&](auto& root){selection();dm::trimPcmWave(root,begin_,end_);});}
 void WaveEditor::scale(){change("Scale Wave PCM",[&](auto& root){dm::scalePcmWave(root,static_cast<unsigned>(whole(fields_[2],0,400)));});}
 void WaveEditor::exportPcm(){try{if(page_.getSelectedId()==2)selection();const auto output=dm::copyPcmFrames(document->root(),begin_,end_).encode();const auto folder=document->path().empty()?juce::File::getSpecialLocation(juce::File::userDocumentsDirectory):juce::File(document->path().string()).getParentDirectory();chooser_=std::make_unique<juce::FileChooser>("Export selected PCM frames",folder.getChildFile(document->name()+".wav"),"*.wav");chooser_->launchAsync(juce::FileBrowserComponent::saveMode|juce::FileBrowserComponent::canSelectFiles|juce::FileBrowserComponent::warnAboutOverwriting,[safe=juce::Component::SafePointer<WaveEditor>(this),output](const auto& chooser){if(!safe||chooser.getResult()==juce::File{})return;try{producer::formats::writeFileAtomic(chooser.getResult().withFileExtension(".wav").getFullPathName().toStdString(),output);}catch(const std::exception& e){if(safe->failure)safe->failure(e.what());}});}catch(const std::exception& e){if(failure)failure(e.what());}}
-void WaveEditor::paint(juce::Graphics& g){g.fillAll(juce::Colour(0xffc0c0c0));}
+void WaveEditor::paint(juce::Graphics& output){
+    desktop::paintEditorRegion(output,getLocalBounds(),"Wave editor background",[](juce::Graphics& g){
+        g.fillAll(juce::Colour(0xffc0c0c0));
+    });
+}
 void WaveEditor::resized(){
     if(!toolsVisible_){
         const auto bottom=std::max(0,getHeight()-17);
@@ -931,25 +959,27 @@ private:
     Display mode_=Display::preciseClock;
 };
 
-void WaveTrackEditor::RangeLockButton::paintButton(juce::Graphics& g,bool over,bool down){
-    if(!compact_){juce::ToggleButton::paintButton(g,over,down);return;}
+void WaveTrackEditor::RangeLockButton::paintButton(juce::Graphics& output,bool over,bool down){
+    if(!compact_){juce::ToggleButton::paintButton(output,over,down);return;}
     const auto area=getLocalBounds();
-    g.fillAll(juce::Colour(down?0xffd5d5d5:0xffededed));
-    g.setColour(juce::Colours::white);
-    g.fillRect(area.withHeight(1));
-    g.fillRect(area.withWidth(1));
-    g.setColour(juce::Colour(0xff808080));
-    g.fillRect(area.withTop(area.getBottom()-1));
-    g.fillRect(area.withLeft(area.getRight()-1));
-    if(!isEnabled()){
-        g.setColour(juce::Colour(0xffb7b7b7));
-        g.fillRect(area.reduced(2));
-        return;
-    }
-    const auto body=area.withSizeKeepingCentre(12,9).translated(0,3);
-    desktop::drawControlIcon(g, getToggleState() ? "range-locked" : "range-unlocked",
-                             body.getX() - 1, body.getY() - 7);
-    if(hasKeyboardFocus(false))drawProducerFocusDots(g,area.reduced(2));
+    desktop::paintClassicControl(output, area, "Wave range locks", [&](juce::Graphics& g) {
+        g.fillAll(juce::Colour(down?0xffd5d5d5:0xffededed));
+        g.setColour(juce::Colours::white);
+        g.fillRect(area.withHeight(1));
+        g.fillRect(area.withWidth(1));
+        g.setColour(juce::Colour(0xff808080));
+        g.fillRect(area.withTop(area.getBottom()-1));
+        g.fillRect(area.withLeft(area.getRight()-1));
+        if(!isEnabled()){
+            g.setColour(juce::Colour(0xffb7b7b7));
+            g.fillRect(area.reduced(2));
+            return;
+        }
+        const auto body=area.withSizeKeepingCentre(12,9).translated(0,3);
+        desktop::drawControlIcon(g, getToggleState() ? "range-locked" : "range-unlocked",
+                                 body.getX() - 1, body.getY() - 7);
+        if(hasKeyboardFocus(false))drawProducerFocusDots(g,area.reduced(2));
+    });
 }
 
 WaveTrackEditor::~WaveTrackEditor(){
@@ -1185,9 +1215,11 @@ WaveTrackEditor::WaveTrackEditor(std::shared_ptr<producer::project::Document> so
     const char* partNames[]{"Part PChannel","Part Volume (0.01 dB)","Part Variations (hex)"};
     for(std::size_t i=0;i<partFields_.size();++i){
         field(*this,partLabels_[i],partFields_[i]);partLabels_[i].setText(partNames[i],juce::dontSendNotification);partFields_[i].setTitle(partNames[i]);
+        useReskiaTextEditor(partFields_[i], partNames[i]);
         partFields_[i].onReturnKey=[this]{changePart(PartAction::apply);};partFields_[i].onEscapeKey=[this]{configure();};
     }
     field(*this,lockLabel_,variationLock_);
+    useReskiaTextEditor(variationLock_, "Wave Variation Lock");
     lockLabel_.setText("Variation Lock",juce::dontSendNotification);variationLock_.setTitle("Variation Lock");
     variationLock_.setTooltip("Parts with the same nonzero lock select the same Variation in Auto");
     variationLock_.onReturnKey=[this]{changePart(PartAction::apply);};variationLock_.onEscapeKey=[this]{configure();};
@@ -1946,8 +1978,17 @@ void WaveTrackEditor::change(bool remove){
     }catch(const std::exception& e){configure();if(failure)failure(e.what());}
 }
 
-void WaveTrackEditor::paint(juce::Graphics& g){
-    g.fillAll(propertiesOnly_ ? ProducerPropertyTabLook::windowColour() : juce::Colour(0xffc0c0c0));
+void WaveTrackEditor::paint(juce::Graphics& output){
+    desktop::paintClassicControl(output, getLocalBounds(), "Wave item property background", [&](juce::Graphics& g) {
+        g.fillAll(propertiesOnly_ ? ProducerPropertyTabLook::windowColour() : juce::Colour(0xffc0c0c0));
+    });
+}
+void WaveTrackEditor::InsetLabel::paintOverChildren(juce::Graphics& output){
+    if(!inset)return;
+    const auto bounds=getLocalBounds();
+    desktop::paintClassicControl(output,bounds,"Wave property readout frame",[&](juce::Graphics& g){
+        drawProducerInsetTextFrame(g,bounds,true);
+    });
 }
 void WaveTrackEditor::resized(){
     const auto w=getWidth();
@@ -2359,7 +2400,11 @@ void WaveTrackProperties::refreshDocument(){
         playback_[i].setToggleState((flags&playbackBits[i])!=0,juce::dontSendNotification);
 }
 
-void WaveTrackProperties::paint(juce::Graphics& g){g.fillAll(ProducerPropertyTabLook::windowColour());}
+void WaveTrackProperties::paint(juce::Graphics& output){
+    desktop::paintClassicControl(output, getLocalBounds(), "Wave track property background", [](juce::Graphics& g) {
+        g.fillAll(ProducerPropertyTabLook::windowColour());
+    });
+}
 
 void WaveTrackProperties::resized(){
     tabs_.setBounds(getLocalBounds().reduced(6,4));

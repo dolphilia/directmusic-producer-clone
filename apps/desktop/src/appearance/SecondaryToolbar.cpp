@@ -1,5 +1,6 @@
 #include "SecondaryToolbar.h"
 #include "ProducerLook.h"
+#include "ReskiaRaster.h"
 #include <algorithm>
 
 namespace desktop {
@@ -41,6 +42,11 @@ constexpr std::array boundaryChoices{
 };
 
 class SlotCountLook final : public juce::LookAndFeel_V2 {
+    void drawLabel(juce::Graphics& output, juce::Label& label) override {
+        paintClassicControl(output, label.getLocalBounds(), "Secondary slot count label", [&](juce::Graphics& g) {
+            juce::LookAndFeel_V2::drawLabel(g, label);
+        });
+    }
     juce::Slider::SliderLayout getSliderLayout(juce::Slider& slider) override {
         auto inner=slider.getLocalBounds().reduced(1);
         auto text=inner.removeFromLeft(slider.getTextBoxWidth());
@@ -52,6 +58,10 @@ class SlotCountLook final : public juce::LookAndFeel_V2 {
         label->setFont(juce::FontOptions(12.0f));
         label->setJustificationType(juce::Justification::centredLeft);
         label->setBorderSize({0,3,0,1});
+        label->onEditorShow = [label] {
+            if (auto* editor = label->getCurrentTextEditor())
+                useReskiaTextEditor(*editor, "Secondary slot count editor");
+        };
         return label;
     }
     juce::Button* createSliderButton(juce::Slider&,bool increase) override {
@@ -179,7 +189,7 @@ public:
         centreAroundComponent(owner.getTopLevelComponent(),getWidth(),getHeight());
         form.ok.onClick=[this]{exitModalState(1);};
         form.cancel.onClick=[this]{closeButtonPressed();};
-        addToDesktop();
+        desktop::addAppOwnedWindowToDesktop(*this, "Secondary slot settings");
     }
 
     ~AuditionDialog() override {clearContentComponent();}
@@ -227,14 +237,18 @@ class SecondaryToolbar::Row final : public juce::Component {
     public:
         using TextButton::TextButton;
     private:
-        void paintButton(juce::Graphics& g,bool over,bool down) override {
-            g.fillAll(juce::Colour(down?0xffd5d5d5:over?0xfff9f9f9:0xffeeeeee));
+        void paintButton(juce::Graphics& output,bool over,bool down) override {
             const auto bounds=getLocalBounds();
-            drawProducerInsetTextFrame(g,bounds,true);
-            g.setColour(juce::Colours::black);
-            g.setFont(juce::FontOptions(12.0f));
-            g.drawText(getButtonText(),bounds,juce::Justification::centred);
-            if(hasKeyboardFocus(false))drawProducerFocusDots(g,bounds.reduced(2));
+            paintClassicControl(output, bounds, "Secondary slot number background", [&](juce::Graphics& g) {
+                g.fillAll(juce::Colour(down?0xffd5d5d5:over?0xfff9f9f9:0xffeeeeee));
+            });
+            drawProducerInsetTextFrame(output,bounds,true);
+            paintClassicControl(output, bounds, "Secondary slot number and focus", [&](juce::Graphics& g) {
+                g.setColour(juce::Colours::black);
+                g.setFont(juce::FontOptions(12.0f));
+                g.drawText(getButtonText(),bounds,juce::Justification::centred);
+                if(hasKeyboardFocus(false))drawProducerFocusDots(g,bounds.reduced(2));
+            });
         }
     };
     class PlayButton final : public ProducerToolbarButton {
@@ -301,11 +315,14 @@ public:
         play.setBounds(area.removeFromRight(25));
         choice.setBounds(area);
     }
-    void paint(juce::Graphics& g) override {
+    void paint(juce::Graphics& output) override {
         if (index_+1 >= static_cast<std::size_t>(owner_.rowCount())) return;
         auto bounds = getLocalBounds();
-        if (owner_.floating_) drawSeparator(g, bounds.removeFromBottom(2).reduced(3, 0), false);
-        else drawSeparator(g, bounds.removeFromRight(2).reduced(0, 5), true);
+        const auto separator = owner_.floating_ ? bounds.removeFromBottom(2).reduced(3, 0)
+                                                : bounds.removeFromRight(2).reduced(0, 5);
+        paintClassicControl(output, separator, "Secondary slot separators", [&](juce::Graphics& g) {
+            drawSeparator(g, separator, !owner_.floating_);
+        });
     }
     bool isPlayButton(const juce::Component& component) const {return &component==&play;}
     juce::String hoverStatus() const {
@@ -380,17 +397,19 @@ juce::String SecondaryToolbar::hoverStatus() const {
     if(row&&isParentOf(row)&&row->isPlayButton(*component))return row->hoverStatus();
     return {};
 }
-void SecondaryToolbar::paint(juce::Graphics& g) {
-    g.setColour(juce::Colour(0xff888888));
-    g.drawRect(count_.getBounds());
+void SecondaryToolbar::paint(juce::Graphics& output) {
+    const auto countBounds = count_.getBounds();
+    paintClassicControl(output, countBounds, "Secondary slot count frame", [&](juce::Graphics& g) {
+        g.setColour(juce::Colour(0xff888888));
+        g.drawRect(countBounds);
+    });
     auto bounds = getLocalBounds();
-    if (floating_) {
-        auto controls = bounds.removeFromTop(rowHeight);
-        drawSeparator(g, controls.removeFromBottom(2).reduced(3, 0), false);
-    } else {
-        auto controls = bounds.removeFromLeft(controlsWidth).withHeight(rowHeight);
-        drawSeparator(g, controls.removeFromRight(2).reduced(0, 5), true);
-    }
+    auto controls = floating_ ? bounds.removeFromTop(rowHeight) : bounds.removeFromLeft(controlsWidth).withHeight(rowHeight);
+    const auto separator = floating_ ? controls.removeFromBottom(2).reduced(3, 0)
+                                     : controls.removeFromRight(2).reduced(0, 5);
+    paintClassicControl(output, separator, "Secondary toolbar separator", [&](juce::Graphics& g) {
+        drawSeparator(g, separator, !floating_);
+    });
 }
 void SecondaryToolbar::resized(){
     auto area=getLocalBounds();

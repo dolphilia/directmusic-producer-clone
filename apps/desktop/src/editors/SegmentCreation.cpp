@@ -1,5 +1,6 @@
 #include "SegmentCreation.h"
 #include "../appearance/ProducerLook.h"
+#include "../appearance/ReskiaRaster.h"
 
 #include <producer/formats/style.h>
 #include <producer/formats/wave_track.h>
@@ -29,16 +30,19 @@ class SegmentLengthForm final : public juce::Component, private juce::KeyListene
         explicit ModeButton(const juce::String& name) : ToggleButton(name) {}
 
     private:
-        void paintButton(juce::Graphics& g, bool, bool down) override {
-            const juce::Rectangle<float> circle(5.0f, (getHeight() - 11.0f) / 2.0f, 11.0f, 11.0f);
-            drawProducerRadioIndicator(g, circle, isEnabled(), getToggleState(), down);
-            const auto label = getLocalBounds().withTrimmedLeft(21);
-            const juce::Font font{juce::FontOptions(11.0f)};
-            g.setFont(font);
-            g.setColour(juce::Colours::black);
-            g.drawText(getButtonText(), label, juce::Justification::centredLeft);
-            if (hasKeyboardFocus(false))
-                drawProducerFocusDots(g, label.withWidth(juce::GlyphArrangement::getStringWidthInt(font, getButtonText())).reduced(0, 3));
+        void paintButton(juce::Graphics& output, bool, bool down) override {
+            const auto bounds = getLocalBounds();
+            paintClassicControl(output, bounds, "Segment length mode", [&](juce::Graphics& g) {
+                const juce::Rectangle<float> circle(5.0f, (bounds.getHeight() - 11.0f) / 2.0f, 11.0f, 11.0f);
+                drawProducerRadioIndicator(g, circle, isEnabled(), getToggleState(), down);
+                const auto label = bounds.withTrimmedLeft(21);
+                const juce::Font font{juce::FontOptions(11.0f)};
+                g.setFont(font);
+                g.setColour(juce::Colours::black);
+                g.drawText(getButtonText(), label, juce::Justification::centredLeft);
+                if (hasKeyboardFocus(false))
+                    drawProducerFocusDots(g, label.withWidth(juce::GlyphArrangement::getStringWidthInt(font, getButtonText())).reduced(0, 3));
+            });
         }
     };
 
@@ -377,7 +381,7 @@ public:
             if (result) exitModalState(1);
         };
         form_.onCancel = [this]{ closeButtonPressed(); };
-        addToDesktop();
+        desktop::addAppOwnedWindowToDesktop(*this, "Segment length");
     }
     ~SegmentLengthWindow() override { clearContentComponent(); }
     void focusLength() { form_.focusLength(); }
@@ -521,7 +525,7 @@ public:
         centreAroundComponent(&owner, getWidth(), getHeight());
         form.onAccept = [this]{ if (form.selected()) exitModalState(1); };
         form.onCancel = [this]{ closeButtonPressed(); };
-        addToDesktop();
+        desktop::addAppOwnedWindowToDesktop(*this, "Sequence controllers");
     }
 
     ~SequenceControllerWindow() override { clearContentComponent(); }
@@ -604,7 +608,7 @@ public:
         setResizeLimits(270,96,270,32768);
         setContentNonOwned(&form,true);
         centreAroundComponent(&owner,getWidth(),getHeight());
-        addToDesktop();
+        desktop::addAppOwnedWindowToDesktop(*this, "Pattern length");
     }
     ~PatternLengthWindow() override {clearContentComponent();}
     std::optional<unsigned> value() const {
@@ -731,21 +735,27 @@ private:
         focusBeats();
         validate();
     }
-    void paint(juce::Graphics& g) override {
-        const auto background=juce::Colour(0xffefefef);
-        g.fillAll(background);
-        const auto frame=[&](juce::Rectangle<int> area,const juce::String& caption){
-            g.setColour(juce::Colours::white);g.drawRect(area.translated(1,1));
-            g.setColour(juce::Colour(0xffa0a0a0));g.drawRect(area);
-            const juce::Font font(juce::FontOptions(11.0f));
-            const auto width=juce::GlyphArrangement::getStringWidthInt(font,caption)+6;
-            const juce::Rectangle<int> title(area.getX()+7,area.getY()-6,width,12);
-            g.setColour(background);g.fillRect(title);
-            g.setColour(juce::Colours::black);g.setFont(font);
-            g.drawText(caption,title.reduced(2,0),juce::Justification::centredLeft);
-        };
-        frame({12,14,240,67},"Time Signature");
-        frame({12,106,240,43},"Grid");
+    void paint(juce::Graphics& output) override {
+        paintClassicControl(output, getLocalBounds(), "Time signature dialog frames", [&](juce::Graphics& g) {
+            const auto background = juce::Colour(0xffefefef);
+            g.fillAll(background);
+            const auto frame = [&](juce::Rectangle<int> area, const juce::String& caption) {
+                g.setColour(juce::Colours::white);
+                g.drawRect(area.translated(1, 1));
+                g.setColour(juce::Colour(0xffa0a0a0));
+                g.drawRect(area);
+                const juce::Font font(juce::FontOptions(11.0f));
+                const auto width = juce::GlyphArrangement::getStringWidthInt(font, caption) + 6;
+                const juce::Rectangle<int> title(area.getX() + 7, area.getY() - 6, width, 12);
+                g.setColour(background);
+                g.fillRect(title);
+                g.setColour(juce::Colours::black);
+                g.setFont(font);
+                g.drawText(caption, title.reduced(2, 0), juce::Justification::centredLeft);
+            };
+            frame({12, 14, 240, 67}, "Time Signature");
+            frame({12, 106, 240, 43}, "Grid");
+        });
     }
     void resized() override {
         beatsLabel.setBounds(47,32,110,16);beats.setBounds(162,32,38,16);
@@ -775,7 +785,7 @@ public:
         centreAroundComponent(&owner,getWidth(),getHeight());
         form.onAccept=[this]{if(form.value())exitModalState(1);};
         form.onCancel=[this]{closeButtonPressed();};
-        addToDesktop();
+        desktop::addAppOwnedWindowToDesktop(*this, "Time signature");
     }
     ~TimeSignatureWindow() override {clearContentComponent();}
     TimeSignatureForm form;
@@ -839,12 +849,14 @@ private:
         const auto name = TRANS(trackChoices[row].name);
         return available(row) ? name : name + " (" + TRANS("Unavailable") + ")";
     }
-    void paintListBoxItem(int row, juce::Graphics& g, int width, int height, bool selected) override {
+    void paintListBoxItem(int row, juce::Graphics& output, int width, int height, bool selected) override {
         const auto enabled = available(row);
-        if (selected && enabled) g.fillAll(juce::Colour(0xff0066b8));
-        g.setColour(enabled ? (selected ? juce::Colours::white : juce::Colours::black) : juce::Colours::grey);
-        g.setFont(juce::FontOptions(11.0f));
-        g.drawText(getNameForRow(row), 2, 0, width - 4, height, juce::Justification::centredLeft);
+        paintClassicControl(output, {0, 0, width, height}, "New track choice rows", [&](juce::Graphics& g) {
+            if (selected && enabled) g.fillAll(juce::Colour(0xff0066b8));
+            g.setColour(enabled ? (selected ? juce::Colours::white : juce::Colours::black) : juce::Colours::grey);
+            g.setFont(juce::FontOptions(11.0f));
+            g.drawText(getNameForRow(row), 2, 0, width - 4, height, juce::Justification::centredLeft);
+        });
     }
 
     using juce::Component::keyPressed;
@@ -895,7 +907,7 @@ public:
         centreAroundComponent(&owner, getWidth(), getHeight());
         form_.onAccept = [this]{ if (form_.hasSelection()) exitModalState(1); };
         form_.onCancel = [this]{ closeButtonPressed(); };
-        addToDesktop();
+        desktop::addAppOwnedWindowToDesktop(*this, "Segment tracks");
     }
     ~SegmentTracksWindow() override { clearContentComponent(); }
 

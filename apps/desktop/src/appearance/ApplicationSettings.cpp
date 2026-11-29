@@ -1,5 +1,6 @@
 #include "ApplicationSettings.h"
 #include "ProducerLook.h"
+#include "ReskiaRaster.h"
 
 #include <array>
 
@@ -26,6 +27,14 @@ constexpr int fieldHeight = 24;
 const auto face = juce::Colour(0xffefefef);
 const auto selection = juce::Colour(0xff0066b8);
 
+class SettingsLabel final : public juce::Label {
+    void paint(juce::Graphics& output) override {
+        paintClassicControl(output, getLocalBounds(), "Settings page labels", [this](juce::Graphics& g) {
+            juce::Label::paint(g);
+        });
+    }
+};
+
 void styleLabel(juce::Label& label, const juce::String& text) {
     label.setText(text, juce::dontSendNotification);
     label.setColour(juce::Label::textColourId, juce::Colours::black);
@@ -43,15 +52,19 @@ public:
     int getNumRows() override { return ids.size(); }
     juce::String getCellTooltip(int row, int column) override { return cellText(row, column); }
 
-    void paintRowBackground(juce::Graphics& g, int, int, int, bool selected) override {
-        g.fillAll(selected ? selection : juce::Colours::white);
+    void paintRowBackground(juce::Graphics& output, int, int width, int height, bool selected) override {
+        paintClassicControl(output, {0, 0, width, height}, "Settings shortcut row background", [&](juce::Graphics& g) {
+            g.fillAll(selected ? selection : juce::Colours::white);
+        });
     }
 
-    void paintCell(juce::Graphics& g, int row, int column, int width, int height, bool selected) override {
+    void paintCell(juce::Graphics& output, int row, int column, int width, int height, bool selected) override {
         const auto value = cellText(row, column);
-        g.setColour(selected ? juce::Colours::white : juce::Colours::black);
-        g.setFont(juce::FontOptions(producerJapaneseTextHeight(value, 12.0f, 11.0f)));
-        g.drawText(value, 5, 0, width - 10, height, juce::Justification::centredLeft);
+        paintClassicControl(output, {0, 0, width, height}, "Settings shortcut cells", [&](juce::Graphics& g) {
+            g.setColour(selected ? juce::Colours::white : juce::Colours::black);
+            g.setFont(juce::FontOptions(producerJapaneseTextHeight(value, 12.0f, 11.0f)));
+            g.drawText(value, 5, 0, width - 10, height, juce::Justification::centredLeft);
+        });
     }
 
 private:
@@ -240,12 +253,14 @@ private:
     int getNumRows() override { return names.size(); }
     juce::String getNameForRow(int row) override { return names[row]; }
 
-    void paintListBoxItem(int row, juce::Graphics& g, int width, int height, bool selected) override {
+    void paintListBoxItem(int row, juce::Graphics& output, int width, int height, bool selected) override {
         if (!juce::isPositiveAndBelow(row, names.size())) return;
-        g.fillAll(selected ? selection : juce::Colours::white);
-        g.setColour(selected ? juce::Colours::white : juce::Colours::black);
-        g.setFont(juce::FontOptions(producerJapaneseTextHeight(names[row], 13.0f, 11.0f)));
-        g.drawText(names[row], 6, 0, width - 12, height, juce::Justification::centredLeft);
+        paintClassicControl(output, {0, 0, width, height}, "Settings category rows", [&](juce::Graphics& g) {
+            g.fillAll(selected ? selection : juce::Colours::white);
+            g.setColour(selected ? juce::Colours::white : juce::Colours::black);
+            g.setFont(juce::FontOptions(producerJapaneseTextHeight(names[row], 13.0f, 11.0f)));
+            g.drawText(names[row], 6, 0, width - 12, height, juce::Justification::centredLeft);
+        });
     }
 
     auto pages() -> std::array<juce::Component*, 4> { return {&general, &experiments, &shortcuts, &audio}; }
@@ -256,10 +271,12 @@ private:
             items[static_cast<std::size_t>(index)]->setVisible(index == selected);
     }
 
-    void paint(juce::Graphics& g) override {
-        g.fillAll(face);
-        drawProducerBevelEdges(g, categories.getBounds().expanded(1), juce::Colour(0xff808080), juce::Colours::white);
-        drawProducerBevelEdges(g, general.getBounds().expanded(panelInset), juce::Colours::white, juce::Colour(0xff909090));
+    void paint(juce::Graphics& output) override {
+        paintClassicControl(output, getLocalBounds(), "Settings page background and frame", [&](juce::Graphics& g) {
+            g.fillAll(face);
+            drawProducerBevelEdges(g, categories.getBounds().expanded(1), juce::Colour(0xff808080), juce::Colours::white);
+            drawProducerBevelEdges(g, general.getBounds().expanded(panelInset), juce::Colours::white, juce::Colour(0xff909090));
+        });
     }
 
     void resized() override {
@@ -309,7 +326,7 @@ private:
     juce::StringArray names;
     juce::ListBox categories;
     juce::Component general, experiments, shortcuts, audio;
-    juce::Label languageLabel, restartHint, playbackLabel, playbackHint, shortcutHint, audioHint;
+    SettingsLabel languageLabel, restartHint, playbackLabel, playbackHint, shortcutHint, audioHint;
     ProducerClassicComboBox languageChoice{20}, playbackChoice{20};
     ProducerCheckBox reopen, vertical, workspaceToolbar, sequenceToolbar;
     ProducerDialogButton close{""}, assign{""}, remove{""}, defaults{""}, audioOptionsButton{""};
@@ -329,7 +346,7 @@ ApplicationSettingsWindow::ApplicationSettingsWindow(juce::Component& owner, juc
     setContentNonOwned(content.get(), true);
     content->applyClassicScrollbar();
     centreAroundComponent(&owner, getWidth(), getHeight());
-    addToDesktop();
+    desktop::addAppOwnedWindowToDesktop(*this, "Application settings");
 }
 
 ApplicationSettingsWindow::~ApplicationSettingsWindow() {

@@ -1,5 +1,6 @@
 #include "NewFileDialog.h"
 #include "../appearance/ProducerLook.h"
+#include "../appearance/ReskiaRaster.h"
 
 namespace dm = producer::formats::directmusic;
 namespace desktop {
@@ -107,11 +108,13 @@ private:
     int getNumRows() override { return static_cast<int>(std::size(fileTypes))-firstType_; }
     void selectedRowsChanged(int) override { types_.repaint(); ok_.setEnabled(canAccept()); }
     juce::String getNameForRow(int row) override { return TRANS(fileTypes[firstType_+row].name); }
-    void paintListBoxItem(int row, juce::Graphics& g, int width, int height, bool selected) override {
-        if (selected) g.fillAll(juce::Colour(0xff0066b8));
-        g.setColour(selected ? juce::Colours::white : juce::Colours::black);
-        g.setFont(juce::FontOptions(11.0f));
-        g.drawText(getNameForRow(row), 2, 0, width - 4, height, juce::Justification::centredLeft);
+    void paintListBoxItem(int row, juce::Graphics& output, int width, int height, bool selected) override {
+        paintClassicControl(output, {0, 0, width, height}, "New file choice rows", [&](juce::Graphics& g) {
+            if (selected) g.fillAll(juce::Colour(0xff0066b8));
+            g.setColour(selected ? juce::Colours::white : juce::Colours::black);
+            g.setFont(juce::FontOptions(11.0f));
+            g.drawText(getNameForRow(row), 2, 0, width - 4, height, juce::Justification::centredLeft);
+        });
     }
 
     using juce::Component::keyPressed;
@@ -140,7 +143,7 @@ public:
         centreAroundComponent(&owner, getWidth(), getHeight());
         form.onAccept = [this]{ if (form.canAccept()) exitModalState(1); };
         form.onCancel = [this]{ closeButtonPressed(); };
-        addToDesktop();
+        desktop::addAppOwnedWindowToDesktop(*this, "New file");
     }
     ~NewFileWindow() override { clearContentComponent(); }
 

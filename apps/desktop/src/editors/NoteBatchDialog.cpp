@@ -51,7 +51,7 @@ private:
         down.setBounds(spins);
     }
     void enablementChanged() override { entry.invalidateAccessibilityHandler(); }
-    juce::TextEditor entry;
+    ProducerInsetTextEditor entry;
     ProducerSpinButton up{true},down{false};
     const int low, high;
 };
@@ -61,7 +61,7 @@ public:
     NoteBatchWindow(juce::Component& owner, NoteBatchAction action, bool hasSelection, const NoteBatchOptions& initial)
         : DialogWindow(action==NoteBatchAction::velocity?"Edit Velocity":"Quantize",juce::Colour(0xffefefef),false,false),
           velocity(action==NoteBatchAction::velocity),
-          scopeBox("",velocity?"Edit Velocity Target":"Quantize Target") {
+          scopeBox(velocity?"Edit Velocity Target":"Quantize Target") {
         setAssociatedComponent(&owner);
         setLookAndFeel(&owner.getLookAndFeel());
         setUsingNativeTitleBar(true);
@@ -81,6 +81,8 @@ public:
         form.addAndMakeVisible(cancel);
         ok.setBounds(326,20,97,25);
         cancel.setBounds(326,51,97,25);
+        ok.isDefault = [this] { return !cancel.hasKeyboardFocus(false); };
+        cancel.isDefault = [this] { return cancel.hasKeyboardFocus(false); };
         ok.onClick=[this]{ accept(); };
         cancel.onClick=[this]{ closeButtonPressed(); };
         if (velocity) initialiseVelocity(initial);
@@ -88,7 +90,7 @@ public:
         sync();
         setContentNonOwned(&form,true);
         centreAroundComponent(&owner,getWidth(),getHeight());
-        addToDesktop();
+        desktop::addAppOwnedWindowToDesktop(*this, "Batch note edit");
     }
 
     ~NoteBatchWindow() override { clearContentComponent(); }
@@ -194,14 +196,14 @@ private:
 
     const bool velocity;
     juce::Component form;
-    juce::GroupComponent scopeBox, changeBox{"","Change"};
-    juce::ToggleButton selected{"Selected Notes"},part{"Part"},all{"All Parts in Sequence"};
-    juce::TextButton ok{"OK"},cancel{"Cancel"};
-    juce::ToggleButton offset{"Offset"},limit{"Limit Range"},percent{"%"},linear{"linear"};
+    ProducerGroupFrame scopeBox, changeBox{"Change"};
+    ProducerRadioButton selected{"Selected Notes"},part{"Part"},all{"All Parts in Sequence"};
+    ProducerDialogButton ok{"OK"},cancel{"Cancel"};
+    ProducerRadioButton offset{"Offset"},limit{"Limit Range"},percent{"%"},linear{"linear"};
     juce::Label startLabel{"","Start"},endLabel{"","End"},minLabel{"","Min"},maxLabel{"","Max"};
     IntegerField start{"Start Offset",-1000,1000},end{"End Offset",-1000,1000};
     IntegerField minimum{"Min Velocity",1,127},maximum{"Max Velocity",1,127};
-    juce::ToggleButton starts{"Start Time(s)"},durations{"Duration(s)"};
+    ProducerCheckBox starts{"Start Time(s)"},durations{"Duration(s)"};
     juce::Label divisionLabel{"","Divide Beat into"},strengthLabel{"","Strength"};
     juce::ComboBox divisions;
     IntegerField strength{"Strength",0,100};

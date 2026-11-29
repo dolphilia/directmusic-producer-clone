@@ -1,5 +1,5 @@
 #include "TimedEventDialogs.h"
-#include "../appearance/ProducerLook.h"
+#include "../appearance/ReskiaRaster.h"
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -113,16 +113,18 @@ public:
             field.setColour(juce::TextEditor::backgroundColourId,juce::Colour(propertySurface));
         }
     }
-    void paintOverChildren(juce::Graphics& g) override {
+    void paintOverChildren(juce::Graphics& output) override {
         if(isEnabled())return;
-        for(const auto& field:fields_){
-            const auto bounds=field.getBounds();
-            g.setColour(juce::Colour(0xffa0a0a0));
-            g.fillRect(bounds.withHeight(1));
-            g.fillRect(bounds.withWidth(1));
-            g.setColour(juce::Colours::white);
-            g.fillRect(bounds.withTop(bounds.getBottom()-1));
-        }
+        paintClassicControl(output, getLocalBounds(), "Disabled timed event fields", [&](juce::Graphics& g) {
+            for(const auto& field:fields_){
+                const auto bounds=field.getBounds();
+                g.setColour(juce::Colour(0xffa0a0a0));
+                g.fillRect(bounds.withHeight(1));
+                g.fillRect(bounds.withWidth(1));
+                g.setColour(juce::Colours::white);
+                g.fillRect(bounds.withTop(bounds.getBottom()-1));
+            }
+        });
     }
     std::function<void()> committed;
 private:
@@ -611,7 +613,7 @@ private:
 
 SegmentTriggerDialog::SegmentTriggerDialog(juce::Component& owner,dm::SegmentTrigger event,music::MeterMap meter,
     std::vector<TriggerSource> segments,std::vector<TriggerSource> styles,juce::String title)
-    : AlertWindow(TRANS(title),{},juce::MessageBoxIconType::NoIcon,&owner) {
+    : AppOwnedAlertWindow(TRANS(title),{},juce::MessageBoxIconType::NoIcon,&owner) {
     setLookAndFeel(&owner.getLookAndFeel());
     setColour(juce::AlertWindow::backgroundColourId, ProducerPropertyTabLook::windowColour());
     addButton("OK",1,juce::KeyPress(juce::KeyPress::returnKey));
@@ -825,7 +827,7 @@ private:
 
 ScriptRoutineDialog::ScriptRoutineDialog(juce::Component& owner,dm::ScriptTrackEvent event,music::MeterMap meter,Tick length,
     std::vector<ScriptSource> scripts)
-    : AlertWindow("Script Routine Properties",{},juce::MessageBoxIconType::NoIcon,&owner) {
+    : AppOwnedAlertWindow("Script Routine Properties",{},juce::MessageBoxIconType::NoIcon,&owner) {
     setLookAndFeel(&owner.getLookAndFeel());
     addButton("OK",1,juce::KeyPress(juce::KeyPress::returnKey));
     addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey));

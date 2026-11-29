@@ -8,6 +8,13 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <span>
 
+class StylePaneLabel final : public juce::Label {
+public:
+    using Label::Label;
+private:
+    void paint(juce::Graphics&) override;
+};
+
 class StyleForm final:public juce::Component {
 public:
     void clear();
@@ -19,7 +26,7 @@ public:
 private:
     struct Row {
         Row(const juce::String& title);
-        juce::Label label;
+        StylePaneLabel label;
         juce::TextEditor text;
         std::unique_ptr<ProducerListComboBox> choice;
     };
@@ -55,7 +62,7 @@ private:
     };
     std::unique_ptr<List> patterns_,motifs_;
     StyleForm form_;
-    juce::Label tempoLabel_{"","Tempo:"},bandLabel_{"","Bands:"};
+    StylePaneLabel tempoLabel_{"","Tempo:"},bandLabel_{"","Bands:"};
     ProducerInsetTextEditor tempo_;
     ProducerSpinButton tempoUp_{true},tempoDown_{false};
     BandChoice bands_;
@@ -118,8 +125,8 @@ private:
     PatternRoll roll_;
     std::unique_ptr<PatternVariationTable> variationTable_;
     std::unique_ptr<EmbeddedVariationChoices> embeddedChoices_;
-    juce::Label status_;
-    juce::Label motifSwitchCaption_{"","Var Switch Point"},motifCCSummary_;
+    StylePaneLabel status_;
+    StylePaneLabel motifSwitchCaption_{"","Var Switch Point"},motifCCSummary_;
     juce::String motifPartCaption_;
     std::function<juce::String(std::uint32_t)> channelName_;
     juce::TextButton apply_{"Apply"},unique_{"Make Part Unique"},addNote_{"Add Note"},cloneNote_{"Clone Note"},deleteNote_{"Delete Note"};
@@ -132,7 +139,7 @@ private:
     ProducerDialogButton styleVariationChoices_{"?"};
     std::array<ProducerVariationButton,32> styleVariations_;
     juce::TextButton allowAll_{"Allow All"},disableVariation_{"Disable"},convertChoices_{"Use DirectMusic Flags"};
-    juce::Label membershipLabel_;
+    StylePaneLabel membershipLabel_;
     std::array<juce::ToggleButton,32> membership_;
     juce::ToggleButton loop_{"Loop"};
     juce::ToggleButton resetVariation_{"Reset Variation Order on Play"},enablePlay_{"Enable Play"},notifications_{"Send Notifications"};
@@ -146,7 +153,7 @@ private:
     int motifVariationCount_=16;
     double motifTicksPerPoint_=8;
     producer::music::Tick motifFirstTick_=0;
-    void paintMotifTimeline(juce::Graphics&);
+    void paintMotifTimeline(juce::Graphics&,juce::Rectangle<int> rows);
     juce::Rectangle<int> motifTimelineBounds() const;
     int motifPartHeaderHeight() const;
     int motifKeyboardHeight() const;

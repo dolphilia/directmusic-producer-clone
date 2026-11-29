@@ -1,6 +1,6 @@
 #pragma once
 
-#include <juce_gui_basics/juce_gui_basics.h>
+#include "../appearance/ProducerLook.h"
 #include <deque>
 
 class ScriptMessageWindow final : public juce::DocumentWindow, private juce::ListBoxModel {
@@ -15,6 +15,19 @@ public:
     std::function<void()> closed;
 
 private:
+    class MessageList final : public juce::ListBox {
+    public:
+        using ListBox::ListBox;
+    private:
+        void paint(juce::Graphics&) override;
+    };
+    class MessageLabel final : public juce::Label {
+    public:
+        using Label::Label;
+    private:
+        void paint(juce::Graphics&) override;
+    };
+    void paint(juce::Graphics&) override;
     int getNumRows() override;
     juce::String getNameForRow(int row) override;
     juce::String getTooltipForRow(int row) override;
@@ -22,7 +35,7 @@ private:
 
     std::deque<juce::String> messages_;
     juce::Component content_;
-    juce::ListBox list_{"Messages",this};
-    juce::Label label_{"Messages","Messages"};
-    juce::TextButton clear_{"Clear"};
+    MessageList list_{"Messages",this};
+    MessageLabel label_{"Messages","Messages"};
+    ProducerDialogButton clear_{"Clear"};
 };

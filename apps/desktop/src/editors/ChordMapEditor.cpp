@@ -1,6 +1,7 @@
 #include "ChordMapEditor.h"
 #include "../appearance/IconAssets.h"
 #include "../appearance/ProducerLook.h"
+#include "../appearance/ReskiaRaster.h"
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -86,18 +87,20 @@ private:
     juce::String getNameForRow(int row) override {
         return row>=0&&row<getNumRows()?chordLabel(chordAt(row),true):juce::String{};
     }
-    void paintListBoxItem(int row,juce::Graphics& g,int width,int height,bool selected) override {
+    void paintListBoxItem(int row,juce::Graphics& output,int width,int height,bool selected) override {
         if(row<0||row>=getNumRows())return;
         const auto& chord=chordAt(row);
         const auto pitch=chord.subChords.empty()?0:chord.subChords.front().harmony.root;
         constexpr unsigned blackKeys=(1u<<1)|(1u<<3)|(1u<<6)|(1u<<8)|(1u<<10);
         const bool black=(blackKeys&(1u<<(pitch%12)))!=0;
-        g.fillAll(selected?juce::Colour(0xff0066b8):black?juce::Colours::black:juce::Colour(0xfffbfbe7));
-        g.setColour(juce::Colours::black);
-        g.fillRect(0,height-1,width,1);
-        g.setColour(black||selected?juce::Colours::white:juce::Colours::black);
-        g.setFont(juce::FontOptions(14.0f));
-        g.drawText(getNameForRow(row),4,0,width-6,height,juce::Justification::centredLeft);
+        desktop::paintEditorRegion(output,{0,0,width,height},"ChordMap palette",[&](juce::Graphics& g){
+            g.fillAll(selected?juce::Colour(0xff0066b8):black?juce::Colours::black:juce::Colour(0xfffbfbe7));
+            g.setColour(juce::Colours::black);
+            g.fillRect(0,height-1,width,1);
+            g.setColour(black||selected?juce::Colours::white:juce::Colours::black);
+            g.setFont(juce::FontOptions(14.0f));
+            g.drawText(getNameForRow(row),4,0,width-6,height,juce::Justification::centredLeft);
+        });
     }
     void selectedRowsChanged(int row) override {
         if(row>=0&&row<getNumRows())editor_.paletteIndex_=static_cast<std::size_t>(paletteIndex(row));
@@ -119,36 +122,42 @@ private:
 
 class ChordMapEditor::SignpostTable final : public juce::TableListBox, private juce::TableListBoxModel {
     class HeaderLook final : public juce::LookAndFeel_V2 {
-        void drawTableHeaderBackground(juce::Graphics& g,juce::TableHeaderComponent&) override {
-            g.fillAll(signpostBackground);
+        void drawTableHeaderBackground(juce::Graphics& output,juce::TableHeaderComponent& header) override {
+            desktop::paintEditorRegion(output,header.getLocalBounds(),"ChordMap signpost header background",
+                [](juce::Graphics& g){g.fillAll(signpostBackground);});
         }
-        void drawTableHeaderColumn(juce::Graphics& g,juce::TableHeaderComponent&,const juce::String& name,
+        void drawTableHeaderColumn(juce::Graphics& output,juce::TableHeaderComponent&,const juce::String& name,
                                    int,int width,int height,bool,bool,int) override {
             const juce::Rectangle<int> cell(0,0,width,height);
-            g.setColour(juce::Colour(0xffededed));
-            g.fillRect(cell);
-            g.setColour(juce::Colours::white);
-            g.fillRect(cell.withHeight(1));
-            g.fillRect(cell.withWidth(1));
-            g.setColour(juce::Colours::black);
-            g.fillRect(cell.withLeft(width-1));
-            g.fillRect(cell.withTop(height-1));
-            g.setFont(juce::FontOptions(11.0f));
-            g.drawText(name,cell.reduced(1,0),juce::Justification::centred);
+            desktop::paintEditorRegion(output,cell,"ChordMap signpost headers",[&](juce::Graphics& g){
+                g.setColour(juce::Colour(0xffededed));
+                g.fillRect(cell);
+                g.setColour(juce::Colours::white);
+                g.fillRect(cell.withHeight(1));
+                g.fillRect(cell.withWidth(1));
+                g.setColour(juce::Colours::black);
+                g.fillRect(cell.withLeft(width-1));
+                g.fillRect(cell.withTop(height-1));
+                g.setFont(juce::FontOptions(11.0f));
+                g.drawText(name,cell.reduced(1,0),juce::Justification::centred);
+            });
         }
     };
     class NewSignpostCell final : public juce::Button {
     public:
         NewSignpostCell():juce::Button(newSignpostText){setTitle("New Signpost");}
     private:
-        void paintButton(juce::Graphics& g,bool over,bool down) override {
-            g.fillAll(down?juce::Colour(0xffd4d0c8):over?juce::Colour(0xffeeeeee):juce::Colours::white);
-            g.setColour(juce::Colours::black);
-            g.fillRect(getLocalBounds().removeFromRight(1));
-            g.fillRect(getLocalBounds().removeFromBottom(1));
-            g.setFont(juce::FontOptions(10.0f,juce::Font::italic));
-            g.drawText(getButtonText(),getLocalBounds(),juce::Justification::centred);
-            if(hasKeyboardFocus(false))drawProducerFocusDots(g,getLocalBounds().reduced(2));
+        void paintButton(juce::Graphics& output,bool over,bool down) override {
+            const auto bounds=getLocalBounds();
+            desktop::paintEditorRegion(output,bounds,"ChordMap new signpost",[&](juce::Graphics& g){
+                g.fillAll(down?juce::Colour(0xffd4d0c8):over?juce::Colour(0xffeeeeee):juce::Colours::white);
+                g.setColour(juce::Colours::black);
+                g.fillRect(bounds.withLeft(bounds.getRight()-1));
+                g.fillRect(bounds.withTop(bounds.getBottom()-1));
+                g.setFont(juce::FontOptions(10.0f,juce::Font::italic));
+                g.drawText(getButtonText(),bounds,juce::Justification::centred);
+                if(hasKeyboardFocus(false))drawProducerFocusDots(g,bounds.reduced(2));
+            });
         }
     };
     class GroupCell final : public juce::Button {
@@ -217,10 +226,15 @@ public:
 private:
     int getNumRows() override { return static_cast<int>(editor_.view_.signposts.size())+1; }
     bool newRow(int row) const { return row==static_cast<int>(editor_.view_.signposts.size()); }
-    void paintRowBackground(juce::Graphics& g,int,int,int,bool) override {
-        g.fillAll(signpostBackground);
+    void paintRowBackground(juce::Graphics& output,int,int width,int height,bool) override {
+        desktop::paintEditorRegion(output,{0,0,width,height},"ChordMap signpost row background",
+            [](juce::Graphics& g){g.fillAll(signpostBackground);});
     }
-    void paintCell(juce::Graphics& g,int row,int column,int width,int height,bool) override {
+    void paintCell(juce::Graphics& output,int row,int column,int width,int height,bool) override {
+        desktop::paintEditorRegion(output,{0,0,width,height},"ChordMap signpost cells",
+            [&](juce::Graphics& g){paintSignpostCell(g,row,column,width,height);});
+    }
+    void paintSignpostCell(juce::Graphics& g,int row,int column,int width,int height) {
         const bool focused=row==focusRow_&&column==focusColumn_;
         g.fillAll(focused?juce::Colour(0xff0066b8):juce::Colours::white);
         g.setColour(juce::Colours::black);
@@ -373,15 +387,17 @@ class ChordMapEditor::Graph final:public juce::Component,public juce::DragAndDro
             setState(buttonNormal);
             graph_.finishConnection(address_,event.getEventRelativeTo(&graph_).getPosition());
         }
-        void paintButton(juce::Graphics& g,bool,bool) override {
+        void paintButton(juce::Graphics& output,bool,bool) override {
             const auto bounds=getLocalBounds();
-            g.fillAll(juce::Colour(getToggleState()?0xffffea00:0xffc9c6d8));
-            g.setColour(juce::Colours::white);
-            g.fillRect(bounds.withHeight(1));
-            g.fillRect(bounds.withWidth(1));
-            g.setColour(juce::Colours::black);
-            g.fillRect(bounds.withLeft(bounds.getRight()-1));
-            g.fillRect(bounds.withTop(bounds.getBottom()-1));
+            desktop::paintEditorRegion(output,bounds,"ChordMap connection ports",[&](juce::Graphics& g){
+                g.fillAll(juce::Colour(getToggleState()?0xffffea00:0xffc9c6d8));
+                g.setColour(juce::Colours::white);
+                g.fillRect(bounds.withHeight(1));
+                g.fillRect(bounds.withWidth(1));
+                g.setColour(juce::Colours::black);
+                g.fillRect(bounds.withLeft(bounds.getRight()-1));
+                g.fillRect(bounds.withTop(bounds.getBottom()-1));
+            });
         }
         Graph& graph_;
         const ConnectionAddress address_;
@@ -466,10 +482,14 @@ class ChordMapEditor::Graph final:public juce::Component,public juce::DragAndDro
         }
     private:
         bool isEndSignpost() const {return designer_&&(roles_&dm::chordMapEndSignpost);}
-        void paintButton(juce::Graphics& g,bool over,bool down) override {
-            if(!designer_){juce::TextButton::paintButton(g,over,down);return;}
-            const auto selected=getToggleState()||(graph_.marquee_&&graph_.marquee_->contains(pathBody()));
+        void paintButton(juce::Graphics& output,bool over,bool down) override {
+            if(!designer_){juce::TextButton::paintButton(output,over,down);return;}
             const auto body=juce::Rectangle<int>{0,0,pathNodeWidth,nodeHeight};
+            desktop::paintEditorRegion(output,body,"ChordMap chord nodes",
+                [&](juce::Graphics& g){paintNode(g,body);});
+        }
+        void paintNode(juce::Graphics& g,juce::Rectangle<int> body) const {
+            const auto selected=getToggleState()||(graph_.marquee_&&graph_.marquee_->contains(pathBody()));
             g.setColour(juce::Colour(selected?0xffff0000:0xff004079));
             g.fillRect(body);
             g.setColour(juce::Colours::black);
@@ -563,7 +583,11 @@ public:
         setSize(canvasWidth,canvasHeight);
         repaint();
     }
-    void paint(juce::Graphics& g) override {
+    void paint(juce::Graphics& output) override {
+        desktop::paintEditorRegion(output,getLocalBounds(),"ChordMap graph",
+            [this](juce::Graphics& g){paintGraph(g);});
+    }
+    void paintGraph(juce::Graphics& g) const {
         const auto clip=g.getClipBounds();
         if(editor_.detailsVisible_){
             g.fillAll(juce::Colour(0xfff0f0f0));
@@ -729,8 +753,13 @@ private:
         if(!editor_.detailsVisible_&&event.mods.isPopupMenu()&&!event.mouseWasDraggedSinceMouseDown())
             openPathMenu(event,std::nullopt);
     }
-    void paintOverChildren(juce::Graphics& g) override {
+    void paintOverChildren(juce::Graphics& output) override {
         if(editor_.detailsVisible_)return;
+        if(!selectedConnection_&&!preview_&&!marquee_&&!cursor_)return;
+        desktop::paintEditorRegion(output,getLocalBounds(),"ChordMap graph selection",
+            [this](juce::Graphics& g){paintGraphSelection(g);});
+    }
+    void paintGraphSelection(juce::Graphics& g) const {
         if(const auto selected=pathConnection()){
             const auto destination=nodes_.find(selected->connection.destination);
             if(selected->connection.destination&&destination!=nodes_.end()){
@@ -1254,9 +1283,15 @@ void ChordMapEditor::toggleChordTone(unsigned note,bool scale){
         dm::setChordMapSubChord(root,selection->address,layerIndex_,sub);
     });
 }
-void ChordMapEditor::paint(juce::Graphics& g){
-    g.fillAll(juce::Colour(0xffc0c0c0));
+void ChordMapEditor::paint(juce::Graphics& output){
+    desktop::paintEditorRegion(output,getLocalBounds(),"ChordMap editor background",[](juce::Graphics& g){
+        g.fillAll(juce::Colour(0xffc0c0c0));
+    });
     if(detailsVisible_)return;
+    const auto bounds=pathRuler_.getUnion(paletteHeading_.withHeight(paletteHeading_.getHeight()+paletteLead));
+    desktop::paintEditorRegion(output,bounds,"ChordMap ruler",[this](juce::Graphics& g){paintPathRuler(g);});
+}
+void ChordMapEditor::paintPathRuler(juce::Graphics& g) {
     g.setColour(juce::Colour(0xffdfdcf5));
     g.fillRect(paletteHeading_.withHeight(paletteHeading_.getHeight()+paletteLead));
     g.setColour(juce::Colours::black);

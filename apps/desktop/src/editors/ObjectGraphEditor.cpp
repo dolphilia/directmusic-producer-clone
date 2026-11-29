@@ -1,6 +1,7 @@
 #include "ObjectGraphEditor.h"
 #include "FilePropertyDetails.h"
 #include "../appearance/ProducerLook.h"
+#include "../appearance/ReskiaRaster.h"
 
 #include <producer/formats/container.h>
 #include <producer/project/container_resolver.h>
@@ -47,6 +48,7 @@ public:
         membership_.setText(TRANS(item.referenceAtRuntime?"Reference Runtime":"Embed Runtime"),juce::dontSendNotification);
         aliasLabel_.setText(TRANS(script?"Content Identifier":"Alias"),juce::dontSendNotification);
         alias_.setTitle(aliasLabel_.getText());
+        useReskiaTextEditor(alias_, script ? "Script content identifier" : "Container reference alias");
         alias_.setText(item.alias,false);
         alias_.setReadOnly(script);
         keep_.setToggleState(item.flags&dm::containedKeep,juce::dontSendNotification);
@@ -181,12 +183,14 @@ private:
         int getNumRows() override{return getNumRowsValue();}
         juce::String getNameForRow(int i) override{return rows[static_cast<std::size_t>(i)].label;}
         void selectedRowsChanged(int) override {owner_.sync();}
-        void paintListBoxItem(int i,juce::Graphics& g,int w,int h,bool selected) override {
+        void paintListBoxItem(int i,juce::Graphics& output,int w,int h,bool selected) override {
             if(!juce::isPositiveAndBelow(i,getNumRowsValue()))return;
-            g.fillAll(selected?juce::Colour(0xff000080):juce::Colour(0xfffafafa));
-            g.setColour(!isEnabled()?juce::Colours::grey:selected?juce::Colours::white:juce::Colours::black);
-            g.setFont(juce::FontOptions(12));
-            g.drawText(getNameForRow(i),5,0,w-10,h,juce::Justification::centredLeft);
+            desktop::paintEditorRegion(output, {0, 0, w, h}, "Container file chooser rows", [&](juce::Graphics& g) {
+                g.fillAll(selected?juce::Colour(0xff000080):juce::Colour(0xfffafafa));
+                g.setColour(!isEnabled()?juce::Colours::grey:selected?juce::Colours::white:juce::Colours::black);
+                g.setFont(juce::FontOptions(12));
+                g.drawText(getNameForRow(i),5,0,w-10,h,juce::Justification::centredLeft);
+            });
         }
         ContainerFiles& owner_;
         juce::Label label_;
@@ -305,6 +309,7 @@ ObjectGraphEditor::ObjectGraphEditor(std::shared_ptr<project::Document> source,L
     list_.setRowHeight(24);
     list_.setColour(juce::ListBox::backgroundColourId,juce::Colour(0xfff4f4f4));
     name_.setName("Container Name");
+    useReskiaTextEditor(name_, "Container name");
     name_.setColour(juce::TextEditor::textColourId,juce::Colours::black);
     name_.onReturnKey=[this]{
         const auto name=name_.getText().trim().toStdString();
@@ -415,11 +420,14 @@ void ObjectGraphEditor::selectedRowsChanged(int row) {
     sync();
 }
 void ObjectGraphEditor::listBoxItemDoubleClicked(int,const juce::MouseEvent&){if(selected_)properties();}
-void ObjectGraphEditor::paintListBoxItem(int row,juce::Graphics& g,int width,int height,bool selected) {
-    if(selected)g.fillAll(juce::Colour(0xff000080));
-    g.setColour(selected?juce::Colours::white:juce::Colours::black);
-    g.setFont(juce::FontOptions(12));
-    g.drawText(rows_[row],5,0,width-10,height,juce::Justification::centredLeft);
+void ObjectGraphEditor::paintListBoxItem(int row,juce::Graphics& output,int width,int height,bool selected) {
+    if(!juce::isPositiveAndBelow(row,getNumRows()))return;
+    desktop::paintEditorRegion(output, {0, 0, width, height}, "Container object rows", [&](juce::Graphics& g) {
+        if(selected)g.fillAll(juce::Colour(0xff000080));
+        g.setColour(selected?juce::Colours::white:juce::Colours::black);
+        g.setFont(juce::FontOptions(12));
+        g.drawText(rows_[row],5,0,width-10,height,juce::Justification::centredLeft);
+    });
 }
 bool ObjectGraphEditor::commit(const std::string& label,const Mutation& mutation) {
     const auto previous=selected_;
@@ -437,7 +445,7 @@ bool ObjectGraphEditor::commit(const std::string& label,const Mutation& mutation
 }
 void ObjectGraphEditor::show(const juce::String& title,const juce::String& message,
     const std::function<void(juce::AlertWindow&)>& setup,DialogAction apply) {
-    dialog_=std::make_unique<juce::AlertWindow>(title,message,juce::MessageBoxIconType::NoIcon,this);
+    dialog_=std::make_unique<AppOwnedAlertWindow>(title,message,juce::MessageBoxIconType::NoIcon,this);
     dialog_->setLookAndFeel(&getLookAndFeel());
     setup(*dialog_);
     dialog_->addButton("OK",1,juce::KeyPress(juce::KeyPress::returnKey));
@@ -476,7 +484,7 @@ std::unique_ptr<juce::AlertWindow> ObjectGraphEditor::openFilesDialog(
     const auto named=owner->kind()==dm::Kind::segment||owner->kind()==dm::Kind::container;
     const auto title=named?
         "Add/Remove "+juce::String(owner->name())+" Container Files":juce::String("Add/Remove Container Files");
-    auto window=std::make_unique<juce::AlertWindow>(title,juce::String{},
+    auto window=std::make_unique<ProducerAlertWindow>(title,juce::String{},
         juce::MessageBoxIconType::NoIcon,&parent);
     window->setLookAndFeel(&parent.getLookAndFeel());
     window->addCustomComponent(panel.get());

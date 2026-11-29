@@ -142,7 +142,11 @@ DLS窓はInstrument／Region／Waveを選び、ページ切替でrange・sample�
 
 `--audio-probe`は新規の8音のSequenceを合成音で再生し、Stop→再開→Stopを行う。出力デバイス、sample rate、callback数、非ゼロframe数、Stop後のpeakをJSONへ書き、失敗時は終了codeを非ゼロにする。`--open`と`--document-audio-probe <JSON>`を組み合わせると、demoを追加せず、読み込んだSegmentの保存済みStartから同じ再演奏検査を行う。短時間に発音する音符を持つ入力を使う。スピーカーの録音／loopbackを行うものではない。GUI・Core Audioが利用できるMacのログインsessionで実行する。MIDI入力のprobeでは`--quiet-import`で取り込み説明dialogだけを省略できる。通常起動の説明表示も別に検証する。
 
+`--snapshot-delay-ms <ms>`を`--snapshot`に指定すると、アプリ起動から内部の画面採取までの待ち時間を変更できる。既定は1,000 ms、指定範囲は1〜60,000 ms。ボタン押下などの途中状態を採取する場合は、指定時刻まで通常GUIでその状態を保持する。
+
 `--open <Project> --monitor-probe <JSON>`は通常の画面を開き、終了まで約200 ms間隔で診断JSONを更新する。MIDI機器と監視方法はMIDI Optionsで選ぶ。DLS／Waveのframe数、最後のcallbackのpeak、実際のPrimary、Secondaryの演奏・待機数とPCM frame数、Transition状態、入力経路・受信・切断・dropを観測できる。機器の自動選択や録音は行わない。
+
+macOSではメイン窓の全画面・最小化・キーボード入力対象の状態も採取する。浮動PropertiesでIME変換中は、入力クライアントが返す変換中の文字列の矩形を記録する。Timelineが手前にある間は、Waveドロップの移動通知、有効な配置先に届いた通知とプレビューの描画回数を記録する。
 
 `--ui-settings <絶対パス>` で、View、Propertiesの位置、前回のProjectとTimeline表示状態を検証用ファイルへ保存して再利用できる。未指定時は `~/Library/Application Support/DirectMusic Producer/View.settings` を使う。前回Projectの復元を検査するときは、作業コピーを `--open` で開いて通常終了し、次のプロセスには同じ設定ファイルだけを渡す。診断の自動終了・発音モードでは前回Projectの自動復元を省く。
 

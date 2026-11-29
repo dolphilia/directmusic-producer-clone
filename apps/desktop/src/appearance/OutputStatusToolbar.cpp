@@ -1,4 +1,6 @@
+#include "ProducerLook.h"
 #include "OutputStatusToolbar.h"
+#include "ReskiaRaster.h"
 
 #include <cmath>
 
@@ -8,6 +10,14 @@ constexpr int rowHeight=30,buttonWidth=52,buttonHeight=22,leadingWidth=52,scroll
 
 juce::String number(std::uint32_t channel){return juce::String(static_cast<juce::int64>(channel)+1);}
 juce::String nameKey(std::uint32_t channel){return "output-pchannel-name."+number(channel);}
+
+class ChannelNameLabel final : public juce::Label {
+    void paint(juce::Graphics& output) override {
+        paintClassicControl(output, getLocalBounds(), "Output Status rename caption", [this](juce::Graphics& g) {
+            juce::Label::paint(g);
+        });
+    }
+};
 
 class ChannelNameDialog final : public juce::DialogWindow {
 public:
@@ -43,7 +53,7 @@ public:
         form_.setSize(385,66);
         setContentNonOwned(&form_,true);
         centreAroundComponent(owner.getTopLevelComponent(),getWidth(),getHeight());
-        addToDesktop();
+        desktop::addAppOwnedWindowToDesktop(*this, "Output channel name");
     }
     ~ChannelNameDialog() override {clearContentComponent();}
     juce::String name() const {return input_.getText().trim();}
@@ -56,7 +66,7 @@ private:
         return DialogWindow::keyPressed(key);
     }
     juce::Component form_;
-    juce::Label caption_;
+    ChannelNameLabel caption_;
     ProducerInsetTextEditor input_;
     ProducerDialogButton ok_{"OK"},cancel_{"Cancel"};
 };
@@ -115,7 +125,12 @@ public:
         if(stateChanged)updateTitle();
         repaint();
     }
-    void paintButton(juce::Graphics& g,bool over,bool down) override {
+    void paintButton(juce::Graphics& output,bool over,bool down) override {
+        paintClassicControl(output, getLocalBounds(), "Output Status channel meters", [&](juce::Graphics& g) {
+            paintMeter(g, over, down);
+        });
+    }
+    void paintMeter(juce::Graphics& g,bool over,bool down) {
         const auto bounds=getLocalBounds();
         const auto face=bounds.reduced(1);
         const bool pressed=down||blocked_;
@@ -263,14 +278,19 @@ juce::String OutputStatusToolbar::channelName(std::uint32_t channel) const {
 void OutputStatusToolbar::rename(ChannelButton& button){
     if(renameDialog_&&renameDialog_->isCurrentlyModal())return;
     const auto channel=button.channel();
+    const auto previousFocus=juce::Component::SafePointer(juce::Component::getCurrentlyFocusedComponent());
     auto dialog=std::make_unique<ChannelNameDialog>(*this,channel,channelName(channel));
     auto* window=dialog.get();
     renameDialog_=std::move(dialog);
     window->enterModalState(true,juce::ModalCallbackFunction::create(
-        [safe=juce::Component::SafePointer<OutputStatusToolbar>(this),channel,
+        [safe=juce::Component::SafePointer<OutputStatusToolbar>(this),channel,previousFocus,
          window=juce::Component::SafePointer<ChannelNameDialog>(window)](int result){
             if(!window)return;
             window->setVisible(false);
+            const juce::ScopeGuard restoreFocus{[previousFocus]{
+                if(previousFocus&&previousFocus->isShowing()&&previousFocus->isEnabled())
+                    previousFocus->grabKeyboardFocus();
+            }};
             if(result!=1||!safe)return;
             const auto name=window->name();
             if(name==safe->channelName(channel))return;

@@ -161,9 +161,7 @@ private:
     public:
         bool inset=false;
     private:
-        void paintOverChildren(juce::Graphics& g) override {
-            if(inset)drawProducerInsetTextFrame(g,getLocalBounds(),true);
-        }
+        void paintOverChildren(juce::Graphics&) override;
     };
     InsetLabel lengthSamples_,offsetSamples_,variationName_;
     std::array<juce::Label,4> compactSourceEnd_,compactSourceLength_;

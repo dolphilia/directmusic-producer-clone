@@ -67,6 +67,7 @@ public:
     void mouseWheelMove(const juce::MouseEvent&,const juce::MouseWheelDetails&) override;
     bool keyPressed(const juce::KeyPress&) override;
 private:
+    void paintRoll(juce::Graphics&);
     using Note=producer::formats::directmusic::StyleNote;
     using Tick=producer::music::Tick;
     struct DrawNote {Note value;int pitch;};

@@ -1,5 +1,6 @@
 #include "DlsEditor.h"
 #include "../appearance/ProducerLook.h"
+#include "../appearance/ReskiaRaster.h"
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <producer/formats/dls_edit.h>
 #include <producer/formats/wave_edit.h>
@@ -24,7 +25,15 @@ bool hasArticulation(const producer::formats::Chunk& owner){
 class DlsEditor::Canvas final:public juce::Component {
 public:
     explicit Canvas(DlsEditor& editor):owner(editor){setTitle("DLS waveform and key range");setWantsKeyboardFocus(true);}
-    void paint(juce::Graphics& g) override {
+    void paint(juce::Graphics& output) override {
+#if PRODUCER_DESKTOP_RESKIA
+        desktop::paintWithOptionalReskia(output, getLocalBounds(), "PRODUCER_RESKIA_EDITORS", "DLS waveform",
+            [this](juce::Graphics& g){paintWaveform(g);});
+#else
+        paintWaveform(output);
+#endif
+    }
+    void paintWaveform(juce::Graphics& g) {
         if(owner.showPoolWave_){paintPoolWave(g);return;}
         g.fillAll(juce::Colour(0xffd4d0c8));const auto area=getLocalBounds().reduced(8);auto waveArea=area.withTrimmedBottom(64);g.setColour(juce::Colour(0xfff7f7f7));g.fillRect(waveArea);g.setColour(juce::Colour(0xff808080));g.drawRect(waveArea);g.drawHorizontalLine(waveArea.getCentreY(),static_cast<float>(waveArea.getX()),static_cast<float>(waveArea.getRight()));
         if(owner.wave_<owner.view_.waves.size()){const auto& pcm=owner.view_.waves[owner.wave_].mono;
@@ -267,12 +276,14 @@ public:
         graph.setBounds(258,295,std::min(402,w-258),102);
         details.setBounds(20,478,112,23);
     }
-    void paint(juce::Graphics& g) override{
-        g.fillAll(juce::Colour(0xffececec));
-        g.setColour(juce::Colours::black);g.setFont(juce::FontOptions(11));
-        g.drawText("Wave",15,159,42,21,juce::Justification::centredLeft);
-        g.drawText("Condition",426,159,56,21,juce::Justification::centredLeft);
-        g.drawText("seconds",96,307,58,18,juce::Justification::centredLeft);
+    void paint(juce::Graphics& output) override{
+        desktop::paintEditorRegion(output,getLocalBounds(),"DLS instrument panel",[](juce::Graphics& g){
+            g.fillAll(juce::Colour(0xffececec));
+            g.setColour(juce::Colours::black);g.setFont(juce::FontOptions(11));
+            g.drawText("Wave",15,159,42,21,juce::Justification::centredLeft);
+            g.drawText("Condition",426,159,56,21,juce::Justification::centredLeft);
+            g.drawText("seconds",96,307,58,18,juce::Justification::centredLeft);
+        });
     }
 
 private:
@@ -289,7 +300,15 @@ private:
     class Keyboard final : public juce::Component{
     public:
         explicit Keyboard(InstrumentPanel& panel):owner(panel){setTitle("DLS layers and audition keyboard");}
-        void paint(juce::Graphics& g) override{
+        void paint(juce::Graphics& output) override{
+#if PRODUCER_DESKTOP_RESKIA
+            desktop::paintWithOptionalReskia(output, getLocalBounds(), "PRODUCER_RESKIA_EDITORS", "DLS instrument keyboard",
+                [this](juce::Graphics& g){paintKeyboard(g);});
+#else
+            paintKeyboard(output);
+#endif
+        }
+        void paintKeyboard(juce::Graphics& g) const {
             const auto area=getLocalBounds().withTrimmedLeft(31);
             const auto keys=area.withTrimmedTop(42);
             g.setColour(juce::Colours::white);g.fillRect(area);
@@ -406,7 +425,16 @@ private:
             setTitle("Volume envelope");
             setWantsKeyboardFocus(true);
         }
-        void paint(juce::Graphics& g) override{
+        void paint(juce::Graphics& output) override{
+#if PRODUCER_DESKTOP_RESKIA
+            desktop::paintWithOptionalReskia(output, getLocalBounds(), "PRODUCER_RESKIA_EDITORS", "DLS volume envelope",
+                [this](juce::Graphics& g){paintEnvelope(g);});
+#else
+            paintEnvelope(output);
+#endif
+        }
+    private:
+        void paintEnvelope(juce::Graphics& g) const {
             constexpr float top=4;
             g.setColour(juce::Colours::white);
             g.fillRect(getLocalBounds().withTrimmedTop(static_cast<int>(top)));
@@ -425,7 +453,6 @@ private:
             g.setColour(juce::Colours::black);g.drawLine(decayEnd,sustainY,tail,sustainY,1);
             g.setColour(juce::Colours::blue);g.drawLine(tail,sustainY,end,bottom,1);g.fillRect(tail-4,sustainY-4,8.f,8.f);
         }
-    private:
         InstrumentPanel& owner;
     };
     void editBank(){
@@ -801,7 +828,11 @@ void DlsEditor::play(int key){
         audition(std::move(samples),key);
     }catch(const std::exception& e){if(failure)failure(e.what());}
 }
-void DlsEditor::paint(juce::Graphics& g){g.fillAll(juce::Colour(0xffc0c0c0));}
+void DlsEditor::paint(juce::Graphics& output){
+    desktop::paintEditorRegion(output,getLocalBounds(),"DLS editor background",[](juce::Graphics& g){
+        g.fillAll(juce::Colour(0xffc0c0c0));
+    });
+}
 void DlsEditor::resized(){
     if(showPoolWave_){
         auto area=getLocalBounds();

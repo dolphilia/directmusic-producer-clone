@@ -34,6 +34,7 @@ public:
     static unsigned lastWhiteKey(unsigned note);
 private:
     void paint(juce::Graphics&) override;
+    void paintKeys(juce::Graphics&) const;
     std::uint64_t tones_=0;
     unsigned first_=0,last_=23;
 };

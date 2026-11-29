@@ -28,6 +28,11 @@ public:
     std::function<void(std::uint32_t,const juce::String&)> renamePChannel;
     std::function<desktop::BandDlsPatchDisplay(const producer::formats::directmusic::BandInstrument&)> dlsPatchDisplay;
     void refreshPChannelNames();
+#if PRODUCER_DESKTOP_RESKIA
+    bool canUseReskiaSequenceRenderer() const;
+    bool usesReskiaSequenceRenderer() const;
+    void selectSequenceRenderer(bool useReskia);
+#endif
     std::function<void()> requestProperties;
     std::function<void(bool triggerRowClick)> selectSegmentTransport;
     std::function<void(std::uint32_t channel,std::uint32_t groups,std::uint8_t pitch,producer::music::Tick)> auditionKey;
@@ -42,6 +47,7 @@ public:
     std::function<void(producer::formats::directmusic::WavePartAddress,std::uint32_t,std::uint32_t,producer::music::Tick)> insertEmptyWave;
     std::function<void(const std::shared_ptr<producer::project::Document>&,
         producer::formats::directmusic::WavePartAddress,std::uint32_t,std::uint32_t,producer::music::Tick)> dropWaveSource;
+    void appendWaveDropDiagnostics(juce::DynamicObject&) const;
     std::function<void(std::size_t)> addWavePart;
     struct WaveThumbnail {
         juce::String name;
@@ -270,6 +276,7 @@ private:
     void updateVerticalView();
     bool vertical_=false, verticalPages_=false, verticalRequested_=false, verticalAvailable_=true;
     Selection kind_=Selection::segment;
+    bool sequenceKeyboardSelected_=false;
     std::size_t track_=SIZE_MAX;
     std::optional<std::size_t> header_;
     producer::formats::directmusic::SequenceSelection selection_;

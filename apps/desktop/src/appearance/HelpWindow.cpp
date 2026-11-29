@@ -1,5 +1,7 @@
 #include "HelpWindow.h"
 #include "HelpCatalog.h"
+#include "ProducerLook.h"
+#include "ReskiaRaster.h"
 
 #include <algorithm>
 #include <cmath>
@@ -32,13 +34,15 @@ public:
         if (selected)
             open_(topic_.id);
     }
-    void paintItem(juce::Graphics& g, int width, int height) override {
-        if (isSelected())
-            g.fillAll(linkColour);
-        g.setColour(isSelected() ? juce::Colours::white : articleText);
-        g.setFont(juce::FontOptions(13));
-        const auto row = juce::Rectangle<int>(4, 0, std::max(0, width - 8), height);
-        g.drawText(topic_.title, row, juce::Justification::centredLeft);
+    void paintItem(juce::Graphics& output, int width, int height) override {
+        paintClassicControl(output, {0, 0, width, height}, "Help contents rows", [&](juce::Graphics& g) {
+            if (isSelected())
+                g.fillAll(linkColour);
+            g.setColour(isSelected() ? juce::Colours::white : articleText);
+            g.setFont(juce::FontOptions(13));
+            const auto row = juce::Rectangle<int>(4, 0, std::max(0, width - 8), height);
+            g.drawText(topic_.title, row, juce::Justification::centredLeft);
+        });
     }
 
 private:
@@ -46,12 +50,45 @@ private:
     std::function<void(juce::String)> open_;
 };
 
+class HelpEmptyResults final : public juce::Label {
+private:
+    void paint(juce::Graphics& output) override {
+        paintClassicControl(output, getLocalBounds(), "Help empty results", [this](juce::Graphics& g) {
+            juce::Label::paint(g);
+        });
+    }
+};
+
+void styleHelpScrollbars(ProducerLook& look, juce::Viewport& viewport) {
+    look.useClassicScrollbar(viewport.getVerticalScrollBar());
+    look.useClassicScrollbar(viewport.getHorizontalScrollBar());
+}
+
+class HelpTabs final : public juce::TabbedComponent {
+public:
+    HelpTabs() : TabbedComponent(juce::TabbedButtonBar::TabsAtTop) {
+        getTabbedButtonBar().setLookAndFeel(&tabLook_);
+    }
+    ~HelpTabs() override { getTabbedButtonBar().setLookAndFeel(nullptr); }
+
+private:
+    void paint(juce::Graphics& output) override {
+        paintClassicControl(output, getLocalBounds(), "Help navigation tab frame", [this](juce::Graphics& g) {
+            juce::TabbedComponent::paint(g);
+        });
+    }
+
+    ProducerPropertyTabLook tabLook_;
+};
+
 class TopicList final : public juce::Component, private juce::ListBoxModel {
 public:
-    TopicList(const HelpCatalog& catalog, bool searchBody, bool japanese, std::function<void(juce::String)> open)
+    TopicList(const HelpCatalog& catalog, bool searchBody, bool japanese, ProducerLook& look,
+              std::function<void(juce::String)> open)
         : catalog_(catalog), open_(std::move(open)), searchBody_(searchBody) {
         const auto title = searchBody ? helpText(japanese, "Search help", "ヘルプを検索")
                                       : helpText(japanese, "Filter help index", "索引を絞り込む");
+        useReskiaTextEditor(query_);
         query_.setTitle(title);
         query_.setTextToShowWhenEmpty(title, juce::Colours::grey);
         query_.setColour(juce::TextEditor::backgroundColourId, juce::Colours::white);
@@ -65,6 +102,7 @@ public:
                                   : helpText(japanese, "Help index", "ヘルプの索引"));
         list_.setRowHeight(25);
         list_.setColour(juce::ListBox::backgroundColourId, windowBackground);
+        styleHelpScrollbars(look, *list_.getViewport());
         noResults_.setColour(juce::Label::textColourId, articleText);
         noResults_.setText(helpText(japanese, "No matching topics.", "該当する記事がありません。"), juce::dontSendNotification);
         addAndMakeVisible(query_);
@@ -89,7 +127,7 @@ private:
     std::vector<const HelpTopic*> pages_;
     juce::TextEditor query_;
     juce::ListBox list_{{}, this};
-    juce::Label noResults_;
+    HelpEmptyResults noResults_;
 
     void updateList() {
         pages_ = catalog_.matching(query_.getText(), searchBody_);
@@ -104,12 +142,14 @@ private:
     juce::String getNameForRow(int row) override {
         return juce::isPositiveAndBelow(row, getNumRows()) ? pages_[static_cast<std::size_t>(row)]->title : "";
     }
-    void paintListBoxItem(int row, juce::Graphics& g, int width, int height, bool selected) override {
-        if (selected)
-            g.fillAll(linkColour);
-        g.setColour(selected ? juce::Colours::white : articleText);
-        g.setFont(juce::FontOptions(13));
-        g.drawText(getNameForRow(row), 6, 0, width - 10, height, juce::Justification::centredLeft);
+    void paintListBoxItem(int row, juce::Graphics& output, int width, int height, bool selected) override {
+        paintClassicControl(output, {0, 0, width, height}, "Help index and search rows", [&](juce::Graphics& g) {
+            if (selected)
+                g.fillAll(linkColour);
+            g.setColour(selected ? juce::Colours::white : articleText);
+            g.setFont(juce::FontOptions(13));
+            g.drawText(getNameForRow(row), 6, 0, width - 10, height, juce::Justification::centredLeft);
+        });
     }
     void activate(int row) {
         if (juce::isPositiveAndBelow(row, getNumRows()))
@@ -143,28 +183,75 @@ public:
     }
 
     int measure(int width, float scale) {
+        if (width == layoutWidth_ && scale == layoutScale_)
+            return measuredHeight();
+#if PRODUCER_DESKTOP_RESKIA
+        textRaster_ = {};
+#endif
+        layoutWidth_ = width;
+        layoutScale_ = scale;
         juce::AttributedString text(getTitle());
         text.setFont(juce::FontOptions(size_ * scale, bold_ ? juce::Font::bold : juce::Font::plain));
         text.setColour(articleText);
         const auto inset = cell_ ? 12 : 0;
         layout_.createLayout(text, static_cast<float>(std::max(1, width - inset)));
-        return static_cast<int>(std::ceil(layout_.getHeight())) + (cell_ ? 12 : 3);
+        return measuredHeight();
     }
-    void paint(juce::Graphics& g) override {
-        const auto bounds = getLocalBounds().toFloat();
-        if (cell_)
-            g.fillAll(bold_ ? juce::Colour(0xffe5ecf5) : juce::Colour(0xfff3f6fa));
-        auto textArea = cell_ ? bounds.reduced(6.0f) : bounds;
-        if (cell_)
-            textArea.setY(6.0f);
-        layout_.draw(g, textArea.withHeight(layout_.getHeight()));
-        if (hasKeyboardFocus(false)) {
-            g.setColour(linkColour);
-            g.drawRect(getLocalBounds());
-        }
+    void paint(juce::Graphics& output) override {
+        const auto bounds = getLocalBounds();
+#if PRODUCER_DESKTOP_RESKIA
+        const auto direct = isReskiaRaster(output);
+#else
+        constexpr auto direct = false;
+#endif
+        paintClassicControl(output, bounds, "Help article text and tables", [&](juce::Graphics& g) {
+            if (cell_)
+                g.fillAll(bold_ ? juce::Colour(0xffe5ecf5) : juce::Colour(0xfff3f6fa));
+            drawText(g, direct);
+            if (hasKeyboardFocus(false)) {
+                g.setColour(linkColour);
+                g.drawRect(bounds);
+            }
+        });
     }
 
 private:
+    int measuredHeight() const {
+        return static_cast<int>(std::ceil(layout_.getHeight())) + (cell_ ? 12 : 3);
+    }
+
+    void drawText(juce::Graphics& g, [[maybe_unused]] bool direct) {
+        const auto inset = cell_ ? 6 : 0;
+        const juce::Rectangle<int> area{inset, inset, std::max(1, getWidth() - 2 * inset),
+                                       static_cast<int>(std::ceil(layout_.getHeight()))};
+        const auto paint = [&](juce::Graphics& target) {
+            layout_.draw(target, area.toFloat().withHeight(layout_.getHeight()));
+        };
+#if PRODUCER_DESKTOP_RESKIA
+        // Only cache text inside the direct AppKit frame. Background and focus still paint live.
+        const auto bounds = getLocalBounds();
+        if (direct && g.clipRegionIntersects(bounds)) {
+            const auto scale = g.getInternalContext().getPhysicalPixelScaleFactor();
+            if (scale == 1.0f || scale == 2.0f) {
+                const auto pixels = bounds * static_cast<int>(scale);
+                if (rasterScale_ != scale || textRaster_.getBounds() != pixels) {
+                    rasterScale_ = scale;
+                    if (rasteriseReskiaImage(textRaster_, bounds, scale, paint) != nullptr)
+                        textRaster_ = {};
+                }
+                if (textRaster_.isValid()) {
+                    const juce::Graphics::ScopedSaveState saved(g);
+                    g.setOpacity(1.0f);
+                    g.setImageResamplingQuality(juce::Graphics::lowResamplingQuality);
+                    g.drawImage(textRaster_, bounds.toFloat());
+                    return;
+                }
+            }
+        }
+#endif
+        paint(g);
+    }
+
     std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override {
         return std::make_unique<juce::AccessibilityHandler>(*this, juce::AccessibilityRole::staticText);
     }
@@ -178,6 +265,12 @@ private:
     float size_;
     bool bold_, cell_;
     juce::TextLayout layout_;
+    int layoutWidth_ = 0;
+    float layoutScale_ = 0.0f;
+#if PRODUCER_DESKTOP_RESKIA
+    juce::Image textRaster_;
+    float rasterScale_ = 0.0f;
+#endif
 };
 
 class TopicLink final : public juce::HyperlinkButton {
@@ -193,14 +286,17 @@ public:
         layout_.createLayout(text, static_cast<float>(std::max(1, width - 4)));
         return static_cast<int>(std::ceil(layout_.getHeight())) + 8;
     }
-    void paintButton(juce::Graphics& g, bool highlighted, bool down) override {
-        if (highlighted || down)
-            g.fillAll(juce::Colour(0xffeef4fb));
-        if (hasKeyboardFocus(true)) {
-            g.setColour(linkColour);
-            g.drawRect(getLocalBounds());
-        }
-        layout_.draw(g, getLocalBounds().toFloat().reduced(2.0f, 4.0f));
+    void paintButton(juce::Graphics& output, bool highlighted, bool down) override {
+        const auto bounds = getLocalBounds();
+        paintClassicControl(output, bounds, "Help article links", [&](juce::Graphics& g) {
+            if (highlighted || down)
+                g.fillAll(juce::Colour(0xffeef4fb));
+            if (hasKeyboardFocus(true)) {
+                g.setColour(linkColour);
+                g.drawRect(bounds);
+            }
+            layout_.draw(g, bounds.toFloat().reduced(2.0f, 4.0f));
+        });
     }
     void clicked() override {
         auto open = open_;
@@ -286,7 +382,10 @@ public:
         return row == rows_.end() ? 0 : row->left->getY();
     }
 
-    void paint(juce::Graphics& g) override { g.fillAll(juce::Colours::white); }
+    void paint(juce::Graphics& output) override {
+        paintClassicControl(output, getLocalBounds(), "Help article background",
+                            [](juce::Graphics& g) { g.fillAll(juce::Colours::white); });
+    }
 
 private:
     struct Row {
@@ -321,12 +420,13 @@ class HelpWindow::Viewer final : public juce::Component {
 public:
     explicit Viewer(bool japanese)
         : japanese_(japanese), catalog_(HelpCatalog::bundled(japanese)),
-          index_(catalog_, false, japanese, [this](auto target) { open(target); }),
-          search_(catalog_, true, japanese, [this](auto target) { open(target); }),
+          index_(catalog_, false, japanese, scrollbarLook_, [this](auto target) { open(target); }),
+          search_(catalog_, true, japanese, scrollbarLook_, [this](auto target) { open(target); }),
           article_([this](auto target) { open(target); }) {
         for (auto* child : std::initializer_list<juce::Component*>{&toggle_, &back_, &forward_, &smaller_, &larger_, &tabs_, &viewport_})
             addAndMakeVisible(*child);
         contents_.setTitle(label("Help contents", "ヘルプの目次"));
+        styleHelpScrollbars(scrollbarLook_, *contents_.getViewport());
         root_ = makeTree(*catalog_.find("home"));
         contents_.setRootItem(root_.get());
         root_->setOpen(false);
@@ -335,6 +435,7 @@ public:
         tabs_.addTab(label("Search", "検索"), windowBackground, &search_, false);
         viewport_.setViewedComponent(&article_, false);
         viewport_.setScrollBarsShown(true, false);
+        styleHelpScrollbars(scrollbarLook_, viewport_);
         viewport_.setTitle(label("Help article scroll area", "ヘルプ本文のスクロール領域"));
         viewport_.getVerticalScrollBar().setTitle(label("Article position", "本文のスクロール位置"));
         updateNavigationToggle();
@@ -395,7 +496,29 @@ public:
         article_.reflow(std::max(1, viewport_.getWidth() - viewport_.getScrollBarThickness()),
                         viewport_.getHeight(), 1.0f + static_cast<float>(textSize_) * 0.15f);
     }
-    void paint(juce::Graphics& g) override { g.fillAll(windowBackground); }
+    void paint(juce::Graphics& output) override {
+        static const bool profile =
+            juce::SystemStats::getEnvironmentVariable("PRODUCER_HELP_PAINT_PROFILE", {}) == "1";
+        if (profile) {
+            paintStarted_ = juce::Time::getMillisecondCounterHiRes();
+            paintClip_ = output.getClipBounds().getIntersection(getLocalBounds());
+#if PRODUCER_DESKTOP_RESKIA
+            reskiaFrame_ = isReskiaRaster(output);
+#endif
+        }
+        paintClassicControl(output, getLocalBounds(), "Help viewer background",
+                            [](juce::Graphics& g) { g.fillAll(windowBackground); });
+    }
+    void paintOverChildren(juce::Graphics&) override {
+        if (!paintStarted_)
+            return;
+        const auto elapsed = juce::Time::getMillisecondCounterHiRes() - *paintStarted_;
+        juce::Logger::writeToLog(juce::String("Help frame: ") + (reskiaFrame_ ? "reskia" : "juce")
+            + " y=" + juce::String(viewport_.getViewPositionY())
+            + " clip=" + juce::String(paintClip_.getWidth()) + "x" + juce::String(paintClip_.getHeight())
+            + " ms=" + juce::String(elapsed, 3));
+        paintStarted_.reset();
+    }
     void focusReadingArea() { viewport_.grabKeyboardFocus(); }
 
 #if JUCE_MAC
@@ -413,17 +536,21 @@ private:
     std::vector<Visit> history_{{catalog_.find("home"), {}, std::nullopt}};
     std::size_t current_ = 0;
     int textSize_ = 0;
-    juce::TextButton toggle_{"Hide"}, back_{"Back"}, forward_{"Forward"}, smaller_{"A-"}, larger_{"A+"};
+    ProducerDialogButton toggle_{"Hide"}, back_{"Back"}, forward_{"Forward"}, smaller_{"A-"}, larger_{"A+"};
 #if JUCE_MAC
-    juce::TextButton print_{"Print..."};
+    ProducerDialogButton print_{"Print..."};
 #endif
-    juce::TabbedComponent tabs_{juce::TabbedButtonBar::TabsAtTop};
+    ProducerLook scrollbarLook_;
+    HelpTabs tabs_;
     juce::TreeView contents_;
     std::unique_ptr<ContentsItem> root_;
     std::map<juce::String, ContentsItem*> items_;
     TopicList index_, search_;
     Article article_;
     juce::Viewport viewport_;
+    std::optional<double> paintStarted_;
+    juce::Rectangle<int> paintClip_;
+    bool reskiaFrame_ = false;
 
     juce::String label(const char* english, const char* translated) const {
         return helpText(japanese_, english, translated);
@@ -494,7 +621,7 @@ void HelpWindow::show(const juce::String& topic) {
     if (topic.isNotEmpty())
         viewer_->open(topic);
     if (!isOnDesktop())
-        addToDesktop();
+        desktop::addAppOwnedWindowToDesktop(*this, "Help");
     setVisible(true);
     toFront(true);
     if (enteringHelp)

@@ -1,6 +1,7 @@
 #include "PluginInstruments.h"
 #include "../playback/PluginRack.h"
-#include "../appearance/ProducerLook.h"
+#include "ProducerLook.h"
+#include "ReskiaRaster.h"
 
 #include <algorithm>
 #include <cmath>
@@ -15,6 +16,18 @@ using Formats=PluginFormats;
 using Loaded=PluginLoaded;
 
 struct AssignmentRow {std::uint32_t pchannel;juce::String text;};
+
+class AssignmentLabel final : public juce::Label {
+public:
+    using Label::Label;
+
+private:
+    void paint(juce::Graphics& output) override {
+        paintClassicControl(output, getLocalBounds(), "Plug-in assignment labels", [this](juce::Graphics& g) {
+            juce::Label::paint(g);
+        });
+    }
+};
 
 class AssignmentWindow final : public juce::DocumentWindow,private juce::ListBoxModel {
 public:
@@ -41,6 +54,7 @@ public:
         edit_.onClick=[this]{if(auto row=selection())edit(*row);};
         centreAroundComponent(&owner,600,324);
         resized();
+        enableAppKitBackingForOwnedPeer(*this, "Plug-in instrument assignments");
     }
     ~AssignmentWindow() override {list_.setModel(nullptr);clearContentComponent();}
     void closeButtonPressed() override {setVisible(false);}
@@ -86,7 +100,7 @@ public:
 private:
     juce::Component form_;
     juce::ListBox list_;
-    juce::Label channelLabel_{"","PChannel"},pluginLabel_{"","Instrument"},status_;
+    AssignmentLabel channelLabel_{"","PChannel"},pluginLabel_{"","Instrument"},status_;
     ProducerInsetTextEditor channel_;
     ProducerClassicComboBox plugins_;
     ProducerDialogButton scan_{"Scan"},assign_{"Assign"},remove_{"Remove"},edit_{"Open Editor"};
@@ -102,12 +116,19 @@ private:
     void selectedRowsChanged(int) override {
         if(auto channel=selection())channel_.setText(juce::String(std::uint64_t(*channel)+1),false);
     }
-    void paintListBoxItem(int row,juce::Graphics& graphics,int width,int height,bool selected) override{
+    void paint(juce::Graphics& output) override {
+        paintClassicControl(output, getLocalBounds(), "Plug-in assignment window", [this](juce::Graphics& g) {
+            juce::DocumentWindow::paint(g);
+        });
+    }
+    void paintListBoxItem(int row,juce::Graphics& output,int width,int height,bool selected) override{
         if(!juce::isPositiveAndBelow(row,static_cast<int>(rows_.size())))return;
-        graphics.fillAll(selected?juce::Colour(0xff0a246a):juce::Colours::white);
-        graphics.setColour(selected?juce::Colours::white:juce::Colours::black);
-        graphics.setFont(juce::FontOptions(13));
-        graphics.drawFittedText(rows_[row].text,8,0,width-16,height,juce::Justification::centredLeft,1);
+        paintClassicControl(output, {0, 0, width, height}, "Plug-in assignment rows", [&](juce::Graphics& g) {
+            g.fillAll(selected?juce::Colour(0xff0a246a):juce::Colours::white);
+            g.setColour(selected?juce::Colours::white:juce::Colours::black);
+            g.setFont(juce::FontOptions(13));
+            g.drawFittedText(rows_[row].text,8,0,width-16,height,juce::Justification::centredLeft,1);
+        });
     }
 };
 
@@ -115,11 +136,20 @@ class EditorWindow final : public juce::DocumentWindow {
 public:
     EditorWindow(juce::Component& owner,juce::AudioProcessorEditor* editor,const juce::String& name,std::function<void()> closed)
         :DocumentWindow(name,juce::Colour(0xffc0c0c0),closeButton),closed_(std::move(closed)){
+        const bool usesHostControls = dynamic_cast<juce::GenericAudioProcessorEditor*>(editor) != nullptr;
+        if (usesHostControls)
+            setLookAndFeel(&owner.getLookAndFeel());
         setUsingNativeTitleBar(true);
         setContentOwned(editor,true);
         setResizable(editor->isResizable(),false);
         centreAroundComponent(&owner,getWidth(),getHeight());
+        if (usesHostControls)
+            enableAppKitBackingForOwnedPeer(*this, "Generic plug-in editor");
         setVisible(true);
+    }
+    ~EditorWindow() override {
+        clearContentComponent();
+        setLookAndFeel(nullptr);
     }
     void closeButtonPressed() override {
         setVisible(false);

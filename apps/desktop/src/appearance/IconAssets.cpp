@@ -1,4 +1,5 @@
 #include "IconAssets.h"
+#include "ReskiaRaster.h"
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
@@ -71,6 +72,34 @@ const juce::Drawable* cachedIcon(const char* group, const juce::String& name,
     return entry->second.get();
 }
 
+juce::Image rasteriseIcon(const juce::String& name, juce::Point<int> size, int scale,
+                         const std::function<void(juce::Graphics&)>& draw)
+{
+    const juce::Rectangle<int> bounds{size.x, size.y};
+#if PRODUCER_DESKTOP_RESKIA
+    static const bool useReskia =
+        juce::SystemStats::getEnvironmentVariable("PRODUCER_RESKIA_CONTROLS", {}) == "1";
+    if (useReskia)
+    {
+        juce::Image image;
+        const auto* failure = rasteriseReskiaImage(image, bounds, static_cast<float>(scale), draw);
+        if (failure == nullptr)
+        {
+            juce::Logger::writeToLog("Icon " + name + ": Reskia CPU raster");
+            return image;
+        }
+        juce::Logger::writeToLog("Icon " + name + ": using JUCE after Reskia failure: " + failure);
+    }
+#else
+    juce::ignoreUnused(name);
+#endif
+    juce::Image image(juce::Image::ARGB, bounds.getWidth() * scale, bounds.getHeight() * scale, true);
+    juce::Graphics graphics(image);
+    graphics.addTransform(juce::AffineTransform::scale(static_cast<float>(scale)));
+    draw(graphics);
+    return image;
+}
+
 }
 
 void drawIcon(juce::Graphics& g, IconGroup group, const juce::String& name, int x, int y,
@@ -96,6 +125,13 @@ juce::Path controlIconOutline(const juce::String& name)
     return {};
 }
 
+juce::Image createWindowMenuIcon(const juce::String& name, juce::Colour ink)
+{
+    return rasteriseIcon(name, {12, 12}, 2, [&](juce::Graphics& graphics) {
+        drawControlIcon(graphics, name, 1, 1, ink);
+    });
+}
+
 juce::MouseCursor createIconCursor(const juce::String& name, juce::Point<int> size, juce::Point<int> hotspot)
 {
     constexpr int scale = 2;
@@ -103,9 +139,9 @@ juce::MouseCursor createIconCursor(const juce::String& name, juce::Point<int> si
     if (icon == nullptr)
         return juce::MouseCursor::NormalCursor;
 
-    juce::Image image(juce::Image::ARGB, size.x * scale, size.y * scale, true);
-    juce::Graphics g(image);
-    icon->draw(g, 1.0f, juce::AffineTransform::scale(scale));
+    const auto image = rasteriseIcon(name, size, scale, [icon](juce::Graphics& graphics) {
+        icon->drawAt(graphics, 0, 0, 1);
+    });
     return juce::MouseCursor(juce::ScaledImage(image, scale), hotspot);
 }
 

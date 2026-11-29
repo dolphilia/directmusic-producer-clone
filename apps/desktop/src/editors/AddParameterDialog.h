@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../appearance/ProducerLook.h"
+#include "../appearance/ReskiaRaster.h"
 #include <producer/formats/param_control.h>
 #include <algorithm>
 #include <array>
@@ -89,7 +90,7 @@ public:
 
         setContentNonOwned(&form_,true);
         centreAroundComponent(&owner,getWidth(),getHeight());
-        addToDesktop();
+        desktop::addAppOwnedWindowToDesktop(*this, "Add parameter");
     }
     ~AddParameterDialog() override {clearContentComponent();}
     bool usesTools() const noexcept {return tools_.getToggleState();}
@@ -108,16 +109,18 @@ public:
 
 private:
     struct Form final : juce::Component {
-        void paint(juce::Graphics& g) override {
-            g.fillAll(juce::Colour(0xffefefef));
-            const auto frame=[&](juce::Rectangle<int> area){
-                g.setColour(juce::Colours::white);
-                g.drawRect(area.translated(1,1));
-                g.setColour(juce::Colour(0xffa0a0a0));
-                g.drawRect(area);
-            };
-            frame({12,4,374,20});
-            frame({12,29,374,124});
+        void paint(juce::Graphics& output) override {
+            desktop::paintClassicControl(output, getLocalBounds(), "Add parameter dialog frames", [](juce::Graphics& g) {
+                g.fillAll(juce::Colour(0xffefefef));
+                const auto frame=[&](juce::Rectangle<int> area){
+                    g.setColour(juce::Colours::white);
+                    g.drawRect(area.translated(1,1));
+                    g.setColour(juce::Colour(0xffa0a0a0));
+                    g.drawRect(area);
+                };
+                frame({12,4,374,20});
+                frame({12,29,374,124});
+            });
         }
     } form_;
     ProducerRadioButton dmos_{"DMOs"},tools_{"Tools"};

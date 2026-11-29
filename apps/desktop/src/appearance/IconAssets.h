@@ -14,6 +14,7 @@ void drawIcon(juce::Graphics&, IconGroup, const juce::String& name, int x, int y
 void drawControlIcon(juce::Graphics&, const juce::String& name, float x, float y,
                      juce::Colour ink = juce::Colours::black);
 juce::Path controlIconOutline(const juce::String& name);
+juce::Image createWindowMenuIcon(const juce::String& name, juce::Colour ink);
 juce::MouseCursor createIconCursor(const juce::String& name, juce::Point<int> size, juce::Point<int> hotspot);
 
 }

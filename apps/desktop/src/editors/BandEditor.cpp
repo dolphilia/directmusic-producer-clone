@@ -2,6 +2,7 @@
 #include "BandInstruments.h"
 #include "PChannelListDialog.h"
 #include "../appearance/ProducerLook.h"
+#include "../appearance/ReskiaRaster.h"
 #include <producer/formats/style.h>
 #include <algorithm>
 #include <cmath>
@@ -11,8 +12,22 @@ namespace dm=producer::formats::directmusic;
 class BandEditor::Keyboard final:public juce::Component,public juce::SettableTooltipClient {
 public:
     explicit Keyboard(BandEditor& editor):owner(editor){setTitle("Band DLS download keys");setTooltip("Drag a range; Command-click toggles one key. Whole DLS Regions intersecting the selected keys are loaded.");}
-    void paint(juce::Graphics& g) override {g.fillAll(juce::Colour(0xffd4d0c8));if(!owner.valid_||owner.selected_>=owner.band_.instruments.size())return;const auto& i=owner.band_.instruments[owner.selected_];const auto mask=preview.value_or(i.keys);const float width=getWidth()/128.0f;
-        for(unsigned key=0;key<128;++key){const auto pc=key%12;const bool black=pc==1||pc==3||pc==6||pc==8||pc==10,selected=producer::music::contains(mask,key);g.setColour(selected&&(preview||(i.flags&0x10))?juce::Colour(black?0xff607ca4:0xffa8c2e8):black?juce::Colours::black:juce::Colours::white);g.fillRect(key*width,0.0f,std::max(1.0f,width-1),static_cast<float>(getHeight()));}
+    void paint(juce::Graphics& output) override {
+        desktop::paintEditorRegion(output,getLocalBounds(),"Band download keys",[&](juce::Graphics& g){
+            g.fillAll(juce::Colour(0xffd4d0c8));
+            if(!owner.valid_||owner.selected_>=owner.band_.instruments.size())return;
+            const auto& instrument=owner.band_.instruments[owner.selected_];
+            const auto mask=preview.value_or(instrument.keys);
+            const float width=getWidth()/128.0f;
+            for(unsigned key=0;key<128;++key){
+                const auto pc=key%12;
+                const bool black=pc==1||pc==3||pc==6||pc==8||pc==10;
+                const bool selected=producer::music::contains(mask,key)&&(preview||(instrument.flags&0x10));
+                g.setColour(selected?juce::Colour(black?0xff607ca4:0xffa8c2e8)
+                                     :black?juce::Colours::black:juce::Colours::white);
+                g.fillRect(key*width,0.0f,std::max(1.0f,width-1),static_cast<float>(getHeight()));
+            }
+        });
     }
     void mouseDown(const juce::MouseEvent& e) override{if(!owner.valid_||owner.selected_>=owner.band_.instruments.size())return;start=key(e.x);toggle=e.mods.isCommandDown()||e.mods.isCtrlDown()||e.mods.isShiftDown();if(toggle){preview=owner.band_.instruments[owner.selected_].keys;(*preview)[*start/32]^=std::uint32_t(1)<<(*start%32);}else select(*start);repaint();}
     void mouseDrag(const juce::MouseEvent& e) override{if(start&&!toggle)select(key(e.x));}
@@ -28,6 +43,14 @@ public:
         getHeader().setLookAndFeel(&headerLook_);
     }
     ~ChannelTable() override {getHeader().setLookAndFeel(nullptr);}
+    void paint(juce::Graphics& output) override {
+        desktop::paintEditorRegion(output,getLocalBounds(),"Band table background",
+            [this](juce::Graphics& g){juce::ListBox::paint(g);});
+    }
+    void paintOverChildren(juce::Graphics& output) override {
+        desktop::paintEditorRegion(output,getLocalBounds(),"Band table outline",
+            [this](juce::Graphics& g){juce::ListBox::paintOverChildren(g);});
+    }
 private:
     ProducerTableHeaderLook headerLook_;
     juce::String getNameForRow(int row) override {return owner_.rowName(row);}
@@ -49,7 +72,11 @@ public:
         const auto pos=preview&&original&&original->pchannel==i.pchannel?position(preview->first,preview->second):position(i.pan,i.volume);
         return {pos.x-12,pos.y-10,24,20};
     }
-    void paint(juce::Graphics& g) override {
+    void paint(juce::Graphics& output) override {
+        desktop::paintEditorRegion(output,getLocalBounds(),"Band mixer",
+            [this](juce::Graphics& g){paintMixer(g);});
+    }
+    void paintMixer(juce::Graphics& g) const {
         const auto r=getLocalBounds();
         if(r.isEmpty())return;
         g.fillAll(juce::Colour(0xffbfbfbf));
@@ -278,14 +305,17 @@ juce::String BandEditor::rowName(int row) const {
     const auto number=cellText(row,channelNumber),name=cellText(row,channelName);
     return "PChannel "+number+(number!=name?", "+name:juce::String{})+", "+cellText(row,instrumentName)+((i.flags&1u)?"":", inactive");
 }
-void BandEditor::paintRowBackground(juce::Graphics& g,int,int width,int height,bool selected){
-    g.fillAll(selected&&channelHighlighted_?juce::Colour(0xffbdccd8):juce::Colours::white);
-    if(selected){
-        g.setColour(juce::Colour(0xff444444));
-        drawProducerFocusDots(g,juce::Rectangle<int>(0,0,width,height).reduced(1,0));
-    }
+void BandEditor::paintRowBackground(juce::Graphics& output,int,int width,int height,bool selected){
+    const juce::Rectangle<int> bounds(0,0,width,height);
+    desktop::paintEditorRegion(output,bounds,"Band table rows",[&](juce::Graphics& g){
+        g.fillAll(selected&&channelHighlighted_?juce::Colour(0xffbdccd8):juce::Colours::white);
+        if(selected){
+            g.setColour(juce::Colour(0xff444444));
+            drawProducerFocusDots(g,bounds.reduced(1,0));
+        }
+    });
 }
-void BandEditor::paintCell(juce::Graphics& g,int row,int column,int width,int height,bool selected){
+void BandEditor::paintCell(juce::Graphics& output,int row,int column,int width,int height,bool selected){
     if(row<0||static_cast<std::size_t>(row)>=band_.instruments.size())return;
     const auto& i=band_.instruments[static_cast<std::size_t>(row)];
     const bool unassigned=!(i.flags&1u);
@@ -293,11 +323,13 @@ void BandEditor::paintCell(juce::Graphics& g,int row,int column,int width,int he
     const bool inactive=(column==instrumentName&&unassigned)
         ||(pitchColumn&&unassigned&&!(i.flags&0x80u))
         ||(column==priority&&(!(i.flags&0x800u)||!i.priority));
-    g.setColour(selected&&channelHighlighted_?juce::Colours::white:juce::Colour(inactive?0xff656565:0xff171717));
     const bool bold=column==channelNumber||column==channelName||((pitchColumn||column==instrumentName)&&!inactive);
-    g.setFont(juce::FontOptions(11).withStyle(bold?"Bold":"Regular"));
-    g.drawText(cellText(row,column),4,0,width-8,height,
-        column==octave?juce::Justification::centred:juce::Justification::centredLeft,true);
+    desktop::paintEditorRegion(output,{0,0,width,height},"Band table cells",[&](juce::Graphics& g){
+        g.setColour(selected&&channelHighlighted_?juce::Colours::white:juce::Colour(inactive?0xff656565:0xff171717));
+        g.setFont(juce::FontOptions(11).withStyle(bold?"Bold":"Regular"));
+        g.drawText(cellText(row,column),4,0,width-8,height,
+            column==octave?juce::Justification::centred:juce::Justification::centredLeft,true);
+    });
 }
 juce::String BandEditor::getCellTooltip(int row,int column){
     return row>=0&&static_cast<std::size_t>(row)<band_.instruments.size()?cellText(row,column):juce::String{};
@@ -379,8 +411,10 @@ void BandEditor::showChannels(){
             });
         }),false);
 }
-void BandEditor::paint(juce::Graphics& g){
-    g.fillAll(juce::Colour(0xffeeeeee));
+void BandEditor::paint(juce::Graphics& output){
+    desktop::paintEditorRegion(output,getLocalBounds(),"Band editor background",[](juce::Graphics& g){
+        g.fillAll(juce::Colour(0xffeeeeee));
+    });
 }
 void BandEditor::resized(){
     viewport_.setBounds(getLocalBounds());

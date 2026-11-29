@@ -16,6 +16,7 @@ target_sources(producer_desktop PRIVATE src/appearance/HelpCatalog.cpp)
 target_link_libraries(producer_desktop PRIVATE producer_help_data)
 target_sources(producer_desktop PRIVATE src/appearance/TransportOptions.cpp src/appearance/DlsConditionsToolbar.cpp)
 target_sources(producer_desktop PRIVATE src/appearance/FloatingStatusWindow.cpp)
+target_sources(producer_desktop PRIVATE src/appearance/ReskiaDragImage.cpp)
 target_sources(producer_desktop PRIVATE src/appearance/ApplicationSettings.cpp)
 target_sources(producer_desktop PRIVATE src/appearance/IconAssets.cpp)
 target_sources(producer_desktop PRIVATE src/playback/WaveCapture.cpp src/playback/MidiPerformanceCapture.cpp)
@@ -25,6 +26,33 @@ target_compile_definitions(producer_desktop PRIVATE JUCE_WEB_BROWSER=0 JUCE_USE_
     JUCE_APPLICATION_NAME_STRING="$<TARGET_PROPERTY:producer_desktop,JUCE_PRODUCT_NAME>"
     JUCE_APPLICATION_VERSION_STRING="$<TARGET_PROPERTY:producer_desktop,JUCE_VERSION>")
 
+option(PRODUCER_DESKTOP_RESKIA "Enable experimental Reskia drawing for Sequence tracks" OFF)
+if(PRODUCER_DESKTOP_RESKIA)
+    if(NOT APPLE)
+        message(FATAL_ERROR "The experimental Reskia renderer requires macOS.")
+    endif()
+    set(PRODUCER_DESKTOP_RESKIA_ROOT "${PRODUCER_C_PROTOTYPE_RESKIA_ROOT}" CACHE PATH "Fixed Reskia source tree")
+    set(PRODUCER_DESKTOP_RESKIA_LIBRARY "${PRODUCER_C_PROTOTYPE_RESKIA_LIBRARY}" CACHE FILEPATH "Built Reskia shared library")
+    include("${PROJECT_SOURCE_DIR}/cmake/ProducerReskia.cmake")
+    producer_import_reskia(producer_desktop_reskia "${PRODUCER_DESKTOP_RESKIA_ROOT}" "${PRODUCER_DESKTOP_RESKIA_LIBRARY}")
+    set(reskia_license "${PRODUCER_DESKTOP_RESKIA_ROOT}/LICENSE")
+    set_source_files_properties("${reskia_license}" PROPERTIES
+        HEADER_FILE_ONLY TRUE MACOSX_PACKAGE_LOCATION "Resources/Reskia")
+    target_compile_definitions(producer_desktop PRIVATE PRODUCER_DESKTOP_RESKIA=1)
+    target_sources(producer_desktop PRIVATE
+        src/appearance/ReskiaRaster.cpp src/appearance/WindowBackingRepaint_mac.mm "${reskia_license}")
+    target_link_libraries(producer_desktop PRIVATE producer_desktop_reskia)
+    set_target_properties(producer_desktop PROPERTIES
+        BUILD_WITH_INSTALL_RPATH ON
+        INSTALL_RPATH "@executable_path/../Frameworks")
+    set(reskia_bundle_dir "$<TARGET_BUNDLE_CONTENT_DIR:producer_desktop>/Frameworks")
+    set_property(TARGET producer_desktop APPEND PROPERTY LINK_DEPENDS "${PRODUCER_DESKTOP_RESKIA_LIBRARY}")
+    add_custom_command(TARGET producer_desktop POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${reskia_bundle_dir}"
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:producer_desktop_reskia>" "${reskia_bundle_dir}/libreskia.dylib"
+        VERBATIM)
+endif()
+
 target_sources(producer_desktop PRIVATE src/playback/SoundFontPlayback.cpp src/playback/PluginRack.cpp src/appearance/PluginInstruments.cpp)
 include(${PROJECT_SOURCE_DIR}/cmake/GeneralUserGS.cmake)
 producer_generaluser_gs_assets(producer_soundfont producer_soundfont_license)
@@ -33,7 +61,8 @@ set_source_files_properties("${producer_soundfont}" "${producer_soundfont_licens
 target_sources(producer_desktop PRIVATE "${producer_soundfont}" "${producer_soundfont_license}")
 
 if(APPLE)
-  target_sources(producer_desktop PRIVATE src/editors/ProjectFiles_mac.mm src/appearance/DragCursor_mac.mm src/appearance/HelpPrint_mac.mm)
+  target_sources(producer_desktop PRIVATE src/editors/ProjectFiles_mac.mm src/appearance/DragCursor_mac.mm
+      src/appearance/HelpPrint_mac.mm src/appearance/AppKitWindow_mac.mm src/appearance/AppKitWorkspaceView_mac.mm)
   find_library(producer_core_audio_kit CoreAudioKit REQUIRED)
   target_link_libraries(producer_desktop PRIVATE "${producer_core_audio_kit}")
 endif()

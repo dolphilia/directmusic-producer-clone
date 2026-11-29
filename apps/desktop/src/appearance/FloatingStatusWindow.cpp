@@ -2,6 +2,7 @@
 #include "IconAssets.h"
 #include "DragCursor.h"
 #include "ProducerLook.h"
+#include "ReskiaRaster.h"
 
 namespace desktop {
 namespace {
@@ -27,13 +28,15 @@ public:
     explicit ClassicCloseButton(const juce::String& label) : TextButton(label) {}
 
 private:
-    void paintButton(juce::Graphics& g, bool, bool down) override {
+    void paintButton(juce::Graphics& output, bool, bool down) override {
         const auto bounds = getLocalBounds();
-        paintClassicBevel(g, bounds, down);
-        const int x = bounds.getCentreX() - 3 + (down ? 1 : 0);
-        const int y = bounds.getCentreY() - 3 + (down ? 1 : 0);
-        drawControlIcon(g, "palette-close", x, y);
-        if (hasKeyboardFocus(false)) drawProducerFocusDots(g, bounds.reduced(2));
+        paintClassicControl(output, bounds, "Floating palette close button", [&](juce::Graphics& g) {
+            paintClassicBevel(g, bounds, down);
+            const int x = bounds.getCentreX() - 3 + (down ? 1 : 0);
+            const int y = bounds.getCentreY() - 3 + (down ? 1 : 0);
+            drawControlIcon(g, "palette-close", x, y);
+            if (hasKeyboardFocus(false)) drawProducerFocusDots(g, bounds.reduced(2));
+        });
     }
 
     bool keyPressed(const juce::KeyPress& key) override {
@@ -69,7 +72,7 @@ FloatingStatusWindow::FloatingStatusWindow(juce::Component& owner, const juce::S
     setContentNonOwned(&toolbar_, false);
     setTopLeftPosition(dropPoint - dropGrip);
     fitToolbar(toolbarWidth);
-    addToDesktop();
+    desktop::addAppOwnedWindowToDesktop(*this, "Floating palette");
 }
 
 FloatingStatusWindow::~FloatingStatusWindow() {
@@ -113,20 +116,23 @@ juce::MouseCursor FloatingStatusWindow::getMouseCursor() {
     return DocumentWindow::getMouseCursor();
 }
 
-void FloatingStatusWindow::paint(juce::Graphics& g) {
-    paintClassicBevel(g, getLocalBounds(), false);
-    const auto caption = captionArea();
-    const bool active = isActiveWindow();
-    const float y = static_cast<float>(caption.getY());
-    g.setGradientFill(juce::ColourGradient(
-        active ? juce::Colour(0xff000080) : classicShadow, static_cast<float>(caption.getX()), y,
-        active ? juce::Colour(0xff1084d0) : classicFace,
-        static_cast<float>(caption.getX()) + 0.91f * static_cast<float>(caption.getWidth()), y, false));
-    g.fillRect(caption);
-    g.setColour(active ? juce::Colours::white : juce::Colour(0xff151515));
-    g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
-    g.drawText(getName(), caption.withTrimmedLeft(4).withRight(close_->getX() - 3),
-               juce::Justification::centredLeft, true);
+void FloatingStatusWindow::paint(juce::Graphics& output) {
+    const auto bounds = getLocalBounds();
+    paintClassicControl(output, bounds, "Floating palette frame and caption", [&](juce::Graphics& g) {
+        paintClassicBevel(g, bounds, false);
+        const auto caption = captionArea();
+        const bool active = isActiveWindow();
+        const float y = static_cast<float>(caption.getY());
+        g.setGradientFill(juce::ColourGradient(
+            active ? juce::Colour(0xff000080) : classicShadow, static_cast<float>(caption.getX()), y,
+            active ? juce::Colour(0xff1084d0) : classicFace,
+            static_cast<float>(caption.getX()) + 0.91f * static_cast<float>(caption.getWidth()), y, false));
+        g.fillRect(caption);
+        g.setColour(active ? juce::Colours::white : juce::Colour(0xff151515));
+        g.setFont(juce::FontOptions(11.0f, juce::Font::bold));
+        g.drawText(getName(), caption.withTrimmedLeft(4).withRight(close_->getX() - 3),
+                   juce::Justification::centredLeft, true);
+    });
 }
 
 void FloatingStatusWindow::resized() {

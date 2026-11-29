@@ -1,6 +1,14 @@
 #include "ProducerLook.h"
 #include "IconAssets.h"
+#include "ReskiaRaster.h"
+#if JUCE_MAC
+#include "AppKitWindow.h"
+#include "AppKitWorkspaceView.h"
+#endif
+#include <algorithm>
 #include <bit>
+#include <string>
+#include <utility>
 
 float producerJapaneseTextHeight(juce::StringRef text, float defaultHeight, float japaneseHeight) {
     for(auto characters=text.text;!characters.isEmpty();){
@@ -12,10 +20,218 @@ float producerJapaneseTextHeight(juce::StringRef text, float defaultHeight, floa
 }
 
 namespace {
+using desktop::paintClassicControl;
+
+void selectDetachedMenuBacking(juce::Component& window, const char* surface) {
+#if JUCE_MAC && PRODUCER_DESKTOP_RESKIA
+    if (window.isOnDesktop() && desktop::appKitWindowsRequested() && desktop::appKitReskiaFrameRequested())
+        desktop::selectAppKitReskiaFrame(window, surface);
+#else
+    juce::ignoreUnused(window, surface);
+#endif
+}
+
+#if JUCE_MAC && PRODUCER_DESKTOP_RESKIA
+std::unique_ptr<juce::LowLevelGraphicsContext> makeAppKitBackingContext(
+    const juce::Image& image, juce::Point<int> origin, const juce::RectangleList<int>& clip) {
+    static bool failedDuringPaint = false;
+    if (!desktop::appKitReskiaFrameRequested() || failedDuringPaint)
+        return {};
+
+    const char* failure = nullptr;
+    auto context = desktop::createReskiaFrameContext(image, origin, clip, failure, [](const char* reason) {
+        failedDuringPaint = true;
+        juce::Logger::writeToLog(juce::String("AppKit frame: repainting with JUCE after Reskia failure: ") + reason);
+        juce::MessageManager::callAsync([] {
+            auto& desktop = juce::Desktop::getInstance();
+            for (int i = 0; i < desktop.getNumComponents(); ++i)
+                if (auto* component = desktop.getComponent(i))
+                    component->repaint();
+        });
+    });
+    static const char* lastFailure = nullptr;
+    if (failure && failure != lastFailure)
+        juce::Logger::writeToLog(juce::String("AppKit frame: using JUCE after Reskia failure: ") + failure);
+    else if (context && lastFailure)
+        juce::Logger::writeToLog("AppKit frame: restored Reskia backing context");
+    lastFailure = failure;
+    return context;
+}
+#endif
+
+const juce::Identifier generatedMessageBox("producerGeneratedMessageBox");
+
+void paintButtonFace(juce::Graphics&, juce::Rectangle<int>, bool down, bool highlighted, bool isDefault);
+
+juce::Font controlTextFont(juce::StringRef text, bool useJapaneseTextSize);
+
+bool isGeneratedMessageBox(const juce::Component* component) {
+    return component && component->getProperties().contains(generatedMessageBox);
+}
+
+void restoreMessageBoxCancelShortcut(juce::AlertWindow& alert, const juce::MessageBoxOptions& options) {
+    const auto& buttons = options.getButtons();
+    const auto cancel = std::find_if(buttons.begin(), buttons.end(), [](const auto& button) {
+        return button.getRole() == juce::MessageBoxButtonRole::cancel;
+    });
+    if (cancel == buttons.end())
+        return;
+
+    // JUCE may assign Escape to the last button when the cancel action is also preferred.
+    const juce::KeyPress escape(juce::KeyPress::escapeKey);
+    const juce::KeyPress enter(juce::KeyPress::returnKey);
+    for (int i = 0; i < alert.getNumButtons(); ++i) {
+        auto* button = alert.getButton(i);
+        if (button->getCommandID() == cancel->getCode()) {
+            if (!button->isRegisteredForShortcut(escape))
+                button->addShortcut(escape);
+        } else if (button->isRegisteredForShortcut(escape)) {
+            const auto mnemonicCharacter = juce::CharacterFunctions::toLowerCase(button->getButtonText()[0]);
+            const auto mnemonic = juce::KeyPress(static_cast<int>(mnemonicCharacter), 0, 0);
+            const bool hasEnter = button->isRegisteredForShortcut(enter);
+            const bool hasMnemonic = button->isRegisteredForShortcut(mnemonic);
+            button->clearShortcuts();
+            if (hasEnter)
+                button->addShortcut(enter);
+            if (hasMnemonic)
+                button->addShortcut(mnemonic);
+        }
+    }
+}
+
+void prepareMessageBox(juce::AlertWindow& alert, const juce::MessageBoxOptions& options, const char* surface) {
+    alert.getProperties().set(generatedMessageBox, true);
+    restoreMessageBoxCancelShortcut(alert, options);
+    desktop::enableAppKitBackingForOwnedPeer(alert, surface);
+}
+
+void drawMessageBoxIcon(juce::Graphics& g, juce::MessageBoxIconType icon) {
+    switch (icon) {
+        case juce::MessageBoxIconType::NoIcon:
+            return;
+        case juce::MessageBoxIconType::WarningIcon:
+            desktop::drawControlIcon(g, "warning", 30, 29);
+            return;
+        case juce::MessageBoxIconType::InfoIcon:
+        case juce::MessageBoxIconType::QuestionIcon:
+            break;
+    }
+    const juce::Rectangle<int> bounds{32, 29, 28, 28};
+    g.setColour(juce::Colour(0xff003399));
+    g.fillEllipse(bounds.toFloat());
+    g.setColour(juce::Colours::white);
+    g.setFont(juce::FontOptions(20.0f, juce::Font::bold));
+    g.drawText(icon == juce::MessageBoxIconType::InfoIcon ? "i" : "?", bounds, juce::Justification::centred);
+}
+
+class ProducerDefaultLook final : public juce::LookAndFeel_V4 {
+    std::unique_ptr<juce::AlertWindow> createAlertWindowForOptions(const juce::MessageBoxOptions& options) override {
+        auto alert = LookAndFeel_V4::createAlertWindowForOptions(options);
+        prepareMessageBox(*alert, options, "Default message box");
+        return alert;
+    }
+
+    void drawAlertBox(juce::Graphics& output, juce::AlertWindow& alert,
+                      const juce::Rectangle<int>& textArea, juce::TextLayout& textLayout) override {
+        if (!isGeneratedMessageBox(&alert)) {
+            LookAndFeel_V4::drawAlertBox(output, alert, textArea, textLayout);
+            return;
+        }
+        const auto bounds = alert.getLocalBounds();
+        paintClassicControl(output, bounds, "Classic message box", [&](juce::Graphics& g) {
+            g.fillAll(juce::Colour(0xfffafafa));
+            if (const auto* firstButton = alert.getButton(0)) {
+                g.setColour(juce::Colour(0xffefefef));
+                g.fillRect(bounds.withTop(firstButton->getY() - 10));
+            }
+            drawProducerBevelEdges(g, bounds, juce::Colours::white, juce::Colour(0xff808080));
+            drawMessageBoxIcon(g, alert.getAlertType());
+
+            // Keep the line breaks and glyph positions computed by the original alert layout.
+            for (auto& line : textLayout)
+                for (auto* run : line.runs)
+                    run->colour = juce::Colours::black;
+            const int iconSpace = alert.getAlertType() == juce::MessageBoxIconType::NoIcon ? 0 : 80;
+            const auto inset = bounds.reduced(1);
+            textLayout.draw(g, juce::Rectangle<int>(inset.getX() + iconSpace, 30, inset.getWidth(),
+                                                   inset.getHeight() - getAlertWindowButtonHeight() - 20).toFloat());
+        });
+    }
+
+    void drawButtonBackground(juce::Graphics& output, juce::Button& button, const juce::Colour& background,
+                              bool over, bool down) override {
+        if (!isGeneratedMessageBox(button.findParentComponentOfClass<juce::AlertWindow>())) {
+            LookAndFeel_V4::drawButtonBackground(output, button, background, over, down);
+            return;
+        }
+        const auto bounds = button.getLocalBounds();
+        paintClassicControl(output, bounds, "Message box button face", [&](juce::Graphics& g) {
+            const bool isDefault = button.isEnabled()
+                && button.isRegisteredForShortcut(juce::KeyPress(juce::KeyPress::returnKey));
+            paintButtonFace(g, bounds, down, button.isEnabled() && over, isDefault);
+        });
+    }
+
+    void drawButtonText(juce::Graphics& output, juce::TextButton& button, bool over, bool down) override {
+        if (!isGeneratedMessageBox(button.findParentComponentOfClass<juce::AlertWindow>())) {
+            LookAndFeel_V4::drawButtonText(output, button, over, down);
+            return;
+        }
+        const auto bounds = button.getLocalBounds();
+        paintClassicControl(output, bounds, "Message box button text", [&](juce::Graphics& g) {
+            g.setColour(button.isEnabled() ? juce::Colours::black : juce::Colours::grey);
+            g.setFont(controlTextFont(button.getButtonText(), false));
+            g.drawFittedText(button.getButtonText(), bounds.reduced(4).translated(down ? 1 : 0, down ? 1 : 0),
+                             juce::Justification::centred, 1);
+            if (button.hasKeyboardFocus(false))
+                drawProducerFocusDots(g, bounds.reduced(4, 3));
+        });
+    }
+
+    void preparePopupMenuWindow(juce::Component& window) override {
+        selectDetachedMenuBacking(window, "Default menu");
+    }
+
+    std::unique_ptr<juce::LowLevelGraphicsContext> createGraphicsContext(
+        const juce::Image& image, juce::Point<int> origin, const juce::RectangleList<int>& clip) override {
+#if JUCE_MAC && PRODUCER_DESKTOP_RESKIA
+        if (auto context = makeAppKitBackingContext(image, origin, clip))
+            return context;
+#endif
+        return LookAndFeel_V4::createGraphicsContext(image, origin, clip);
+    }
+};
+
 juce::Font controlTextFont(juce::StringRef text,bool useJapaneseTextSize) {
     const bool japanese=useJapaneseTextSize||juce::LocalisedStrings::getCurrentMappings()!=nullptr;
     return juce::Font(juce::FontOptions(japanese?producerJapaneseTextHeight(text,11.0f,9.0f):11.0f));
 }
+}
+
+void desktop::setProducerDefaultLook(bool enabled) {
+    static ProducerDefaultLook look;
+    juce::LookAndFeel::setDefaultLookAndFeel(enabled ? &look : nullptr);
+}
+
+void desktop::enableAppKitBackingForOwnedPeer(juce::Component& component, const char* surface) {
+#if JUCE_MAC && PRODUCER_DESKTOP_RESKIA
+    if (!appKitWindowsRequested() || !appKitReskiaFrameRequested())
+        return;
+
+    auto& look = component.getLookAndFeel();
+    if (!dynamic_cast<ProducerLook*>(&look) && !dynamic_cast<ProducerDefaultLook*>(&look)) {
+        juce::Logger::writeToLog(juce::String(surface) + ": AppKit backing unavailable for this LookAndFeel");
+        return;
+    }
+    selectAppKitReskiaFrame(component, surface);
+#else
+    juce::ignoreUnused(component, surface);
+#endif
+}
+
+void desktop::addAppOwnedWindowToDesktop(juce::TopLevelWindow& window, const char* surface) {
+    window.addToDesktop();
+    enableAppKitBackingForOwnedPeer(window, surface);
 }
 
 void drawProducerBeatDivision(juce::Graphics& g, juce::Rectangle<int> area, int count, int denominator, juce::Colour ink) {
@@ -58,12 +274,14 @@ void drawProducerBevelEdges(juce::Graphics& g, juce::Rectangle<int> bounds,
     g.fillRect(bounds.withLeft(bounds.getRight() - 1).withTrimmedTop(1));
 }
 
-void drawProducerPropertyPage(juce::Graphics& g, const juce::TabbedButtonBar& tabs, int bottom) {
+void drawProducerPropertyPage(juce::Graphics& output, const juce::TabbedButtonBar& tabs, int bottom) {
     const auto frame = tabs.getBounds().withTop(tabs.getBottom() - 1).withBottom(bottom);
     if (frame.isEmpty()) return;
-    g.setColour(ProducerPropertyTabLook::pageColour());
-    g.fillRect(frame);
-    drawProducerBevelEdges(g, frame, juce::Colours::white, juce::Colour(0xffa0a0a0));
+    paintClassicControl(output, frame, "Property page frame", [&](juce::Graphics& g) {
+        g.setColour(ProducerPropertyTabLook::pageColour());
+        g.fillRect(frame);
+        drawProducerBevelEdges(g, frame, juce::Colours::white, juce::Colour(0xffa0a0a0));
+    });
 }
 
 int ProducerPropertyTabLook::getTabButtonBestWidth(juce::TabBarButton& button, int) {
@@ -72,32 +290,37 @@ int ProducerPropertyTabLook::getTabButtonBestWidth(juce::TabBarButton& button, i
     return std::max(42, juce::GlyphArrangement::getStringWidthInt(font, caption) + 2 * captionInset + 3);
 }
 
-void ProducerPropertyTabLook::drawTabAreaBehindFrontButton(juce::TabbedButtonBar&, juce::Graphics& g,
+void ProducerPropertyTabLook::drawTabAreaBehindFrontButton(juce::TabbedButtonBar&, juce::Graphics& output,
                                                            int width, int height) {
-    g.setColour(juce::Colours::white);
-    g.fillRect(0, height - 1, width, 1);
+    const juce::Rectangle<int> edge(0, height - 1, width, 1);
+    paintClassicControl(output, edge, "Property tab strip", [&](juce::Graphics& g) {
+        g.setColour(juce::Colours::white);
+        g.fillRect(edge);
+    });
 }
 
-void ProducerPropertyTabLook::drawTabButton(juce::TabBarButton& button, juce::Graphics& g, bool, bool down) {
+void ProducerPropertyTabLook::drawTabButton(juce::TabBarButton& button, juce::Graphics& output, bool, bool down) {
     const bool selected = button.isFrontTab();
     const auto bounds = button.getLocalBounds().withTrimmedTop(selected ? 0 : 2)
         .withTrimmedBottom(selected ? 0 : 1);
-    const int y = bounds.getY(), right = bounds.getRight(), bottom = bounds.getBottom();
-    g.setColour(down ? pageColour().darker(0.06f) : pageColour());
-    g.fillRect(bounds.withTrimmedTop(1).reduced(1, 0));
-    g.setColour(juce::Colours::white);
-    g.fillRect(2, y, right - 4, 1);
-    g.fillRect(0, y + 2, 1, bottom - y - 2);
-    g.fillRect(1, y + 1, 1, 1);
-    g.setColour(juce::Colour(0xffa0a0a0));
-    g.fillRect(right - 2, y + 1, 1, bottom - y - 1);
-    g.setColour(juce::Colour(0xff707070));
-    g.fillRect(right - 1, y + 2, 1, bottom - y - 2);
-    g.setColour(button.isEnabled() ? juce::Colours::black : juce::Colours::grey);
-    g.setFont(juce::FontOptions(producerJapaneseTextHeight(button.getButtonText(), 12.0f, 11.0f)));
-    g.drawText(button.getButtonText(), bounds.reduced(captionInset, 1), juce::Justification::centredLeft);
+    paintClassicControl(output, bounds, "Property tabs", [&](juce::Graphics& g) {
+        const int y = bounds.getY(), right = bounds.getRight(), bottom = bounds.getBottom();
+        g.setColour(down ? pageColour().darker(0.06f) : pageColour());
+        g.fillRect(bounds.withTrimmedTop(1).reduced(1, 0));
+        g.setColour(juce::Colours::white);
+        g.fillRect(2, y, right - 4, 1);
+        g.fillRect(0, y + 2, 1, bottom - y - 2);
+        g.fillRect(1, y + 1, 1, 1);
+        g.setColour(juce::Colour(0xffa0a0a0));
+        g.fillRect(right - 2, y + 1, 1, bottom - y - 1);
+        g.setColour(juce::Colour(0xff707070));
+        g.fillRect(right - 1, y + 2, 1, bottom - y - 2);
+        g.setColour(button.isEnabled() ? juce::Colours::black : juce::Colours::grey);
+        g.setFont(juce::FontOptions(producerJapaneseTextHeight(button.getButtonText(), 12.0f, 11.0f)));
+        g.drawText(button.getButtonText(), bounds.reduced(captionInset, 1), juce::Justification::centredLeft);
 
-    if (button.hasKeyboardFocus(false)) drawProducerFocusDots(g, bounds.reduced(2, 2));
+        if (button.hasKeyboardFocus(false)) drawProducerFocusDots(g, bounds.reduced(2, 2));
+    });
 }
 
 namespace {
@@ -151,15 +374,17 @@ void paintButtonFace(juce::Graphics& g, juce::Rectangle<int> bounds, bool down,
 
 ProducerDialogButton::ProducerDialogButton(const juce::String& label) : TextButton(label) {}
 
-void ProducerDialogButton::paintButton(juce::Graphics& g, bool, bool down) {
+void ProducerDialogButton::paintButton(juce::Graphics& output, bool, bool down) {
     const auto bounds = getLocalBounds();
-    paintButtonFace(g, bounds, down, false, isEnabled() && isDefault && isDefault());
-    g.setColour(isEnabled() ? juce::Colours::black : juce::Colours::grey);
-    g.setFont(controlTextFont(getButtonText(),useJapaneseTextSize));
-    const auto labelBounds = bounds.translated(down ? 1 : 0, down ? 1 : 0);
-    if (paintLabel) paintLabel(g, labelBounds);
-    else g.drawText(getButtonText(), labelBounds, juce::Justification::centred);
-    if (hasKeyboardFocus(false)) drawProducerFocusDots(g, bounds.reduced(4, 3));
+    paintClassicControl(output, bounds, "Dialog buttons", [&](juce::Graphics& g) {
+        paintButtonFace(g, bounds, down, false, isEnabled() && isDefault && isDefault());
+        g.setColour(isEnabled() ? juce::Colours::black : juce::Colours::grey);
+        g.setFont(controlTextFont(getButtonText(),useJapaneseTextSize));
+        const auto labelBounds = bounds.translated(down ? 1 : 0, down ? 1 : 0);
+        if (paintLabel) paintLabel(g, labelBounds);
+        else g.drawText(getButtonText(), labelBounds, juce::Justification::centred);
+        if (hasKeyboardFocus(false)) drawProducerFocusDots(g, bounds.reduced(4, 3));
+    });
 }
 
 bool ProducerDialogButton::keyPressed(const juce::KeyPress& key) {
@@ -180,38 +405,164 @@ void ProducerDialogButton::focusLost(FocusChangeType cause) {
     if (auto* parent = getParentComponent()) parent->repaint();
 }
 
-void drawProducerInsetTextFrame(juce::Graphics& g, juce::Rectangle<int> bounds, bool enabled) {
-    g.setColour(juce::Colour(enabled ? 0xff737373 : 0xffa5a5a5));
-    g.fillRect(bounds.withHeight(1));
-    g.fillRect(bounds.withWidth(1));
-    g.setColour(juce::Colours::white);
-    g.fillRect(bounds.withTop(bounds.getBottom() - 1));
+void drawProducerInsetTextFrame(juce::Graphics& output, juce::Rectangle<int> bounds, bool enabled) {
+    paintClassicControl(output, bounds, "Inset text field frame", [&](juce::Graphics& g) {
+        g.setColour(juce::Colour(enabled ? 0xff737373 : 0xffa5a5a5));
+        g.fillRect(bounds.withHeight(1));
+        g.fillRect(bounds.withWidth(1));
+        g.setColour(juce::Colours::white);
+        g.fillRect(bounds.withTop(bounds.getBottom() - 1));
+    });
+}
+
+ProducerInsetTextEditor::ProducerInsetTextEditor() {
+    useReskiaTextEditor(*this);
 }
 
 void ProducerInsetTextEditor::paintOverChildren(juce::Graphics& g) {
     drawProducerInsetTextFrame(g, getLocalBounds(), isEnabled());
 }
 
-void ProducerTableHeaderLook::drawTableHeaderBackground(juce::Graphics& g, juce::TableHeaderComponent& header) {
-    g.fillAll(juce::Colour(0xffeeeeee));
-    g.setColour(juce::Colour(0xff777777));
-    g.fillRect(header.getLocalBounds().removeFromBottom(1));
+#if PRODUCER_DESKTOP_RESKIA
+namespace {
+class TextEditorRaster final : public juce::CachedComponentImage {
+public:
+    TextEditorRaster(juce::TextEditor& editor, const char* paintDescription)
+        : editor_(editor), paintDescription_(paintDescription) {}
+
+    void paint(juce::Graphics& output) override {
+        // Paint the existing text layout and caret children into the chosen raster.
+        paintClassicControl(output, editor_.getLocalBounds(), paintDescription_.c_str(),
+            [this](juce::Graphics& graphics) { editor_.paintEntireComponent(graphics, true); });
+    }
+
+    bool invalidateAll() override { return true; }
+    bool invalidate(const juce::Rectangle<int>&) override { return true; }
+    void releaseResources() override {}
+
+private:
+    juce::TextEditor& editor_;
+    const std::string paintDescription_;
+};
+}
+#endif
+
+void useReskiaTextEditor(juce::TextEditor& editor, const char* paintDescription) {
+#if PRODUCER_DESKTOP_RESKIA
+    static const bool enabled =
+        juce::SystemStats::getEnvironmentVariable("PRODUCER_RESKIA_CONTROLS", {}) == "1";
+    if (enabled)
+        editor.setCachedComponentImage(new TextEditorRaster(editor, paintDescription));
+#else
+    juce::ignoreUnused(editor, paintDescription);
+#endif
 }
 
-void ProducerTableHeaderLook::drawTableHeaderColumn(juce::Graphics& g, juce::TableHeaderComponent&,
+void ProducerAlertWindow::paint(juce::Graphics& output) {
+    paintClassicControl(output, getLocalBounds(), "Alert body and field labels", [this](juce::Graphics& g) {
+        juce::AlertWindow::paint(g);
+    });
+}
+
+void AppOwnedAlertWindow::childrenChanged() {
+    AlertWindow::childrenChanged();
+    for (auto* child : getChildren())
+        if (auto* field = dynamic_cast<juce::TextEditor*>(child);
+            field && getTextEditor(field->getName()) == field && !field->getCachedComponentImage())
+            useReskiaTextEditor(*field);
+}
+
+void AppOwnedAlertWindow::visibilityChanged() {
+    AlertWindow::visibilityChanged();
+    if (isVisible() && isOnDesktop())
+        desktop::enableAppKitBackingForOwnedPeer(*this, "Producer alert");
+}
+
+void drawProducerHorizontalSlider(juce::Graphics& g, juce::Rectangle<int> track,
+                                  juce::Rectangle<int> thumb, bool enabled) {
+    const auto rail = track.reduced(3, 0).withY(track.getCentreY()).withHeight(1);
+    g.setColour(juce::Colour(0xff909090));
+    g.fillRect(rail);
+    g.setColour(juce::Colours::white);
+    g.fillRect(rail.translated(0, 1));
+    g.setColour(juce::Colour(enabled ? 0xffe8e8e8 : 0xffd4d0c8));
+    g.fillRect(thumb);
+    g.setColour(juce::Colours::white);
+    g.fillRect(thumb.withHeight(1));
+    g.fillRect(thumb.withWidth(1));
+    g.setColour(juce::Colour(0xff808080));
+    g.fillRect(thumb.withLeft(thumb.getRight() - 1));
+    g.fillRect(thumb.withTop(thumb.getBottom() - 1));
+}
+
+void ProducerTableHeaderLook::drawTableHeaderBackground(juce::Graphics& output, juce::TableHeaderComponent& header) {
+    const auto bounds = header.getLocalBounds();
+    paintClassicControl(output, bounds, "Table header background", [&](juce::Graphics& g) {
+        g.fillAll(juce::Colour(0xffeeeeee));
+        g.setColour(juce::Colour(0xff777777));
+        g.fillRect(bounds.withTop(bounds.getBottom() - 1));
+    });
+}
+
+void ProducerTableHeaderLook::drawTableHeaderColumn(juce::Graphics& output, juce::TableHeaderComponent&,
                                                     const juce::String& name, int, int width, int height,
                                                     bool over, bool down, int) {
-    if(over||down){
-        g.setColour(juce::Colour(down?0xffd4d0c8:0xffe5e5e5));
-        g.fillRect(0,0,width,height-1);
-    }
-    g.setColour(juce::Colours::black);
-    g.setFont(juce::FontOptions(11.0f));
-    g.drawText(name,3,0,std::max(0,width-5),height,juce::Justification::centredLeft,true);
+    const juce::Rectangle<int> bounds{0, 0, width, height};
+    paintClassicControl(output, bounds, "Table header columns", [&](juce::Graphics& g) {
+        if (over || down) {
+            g.setColour(juce::Colour(down ? 0xffd4d0c8 : 0xffe5e5e5));
+            g.fillRect(bounds.withTrimmedBottom(1));
+        }
+        g.setColour(juce::Colours::black);
+        g.setFont(juce::FontOptions(11.0f));
+        g.drawText(name, 3, 0, std::max(0, width - 5), height, juce::Justification::centredLeft, true);
+    });
 }
 
 namespace {
+juce::Rectangle<int> classicComboArrowBounds(juce::Rectangle<int> bounds) {
+    const auto inner = bounds.reduced(1);
+    return inner.withLeft(std::max(inner.getX(), inner.getRight() - 15));
+}
+
+void drawClassicComboFace(juce::Graphics& g, juce::Rectangle<int> bounds,
+                          juce::Rectangle<int> arrow, juce::ComboBox& box, bool pressed) {
+    const auto background = juce::ComboBox::backgroundColourId;
+    g.fillAll(box.isColourSpecified(background) ? box.findColour(background)
+              : box.isEnabled() ? juce::Colours::white : juce::Colour(0xfff0f0f0));
+    g.setColour(juce::Colour(0xff888888));
+    g.drawRect(bounds);
+    g.setColour(juce::Colour(pressed ? 0xffd5d5d5 : 0xffededed));
+    g.fillRect(arrow);
+    g.setColour(juce::Colour(pressed ? 0xff777777 : 0xffffffff));
+    g.fillRect(arrow.withHeight(1));
+    g.fillRect(arrow.withWidth(1));
+    g.setColour(juce::Colour(pressed ? 0xffffffff : 0xff777777));
+    g.fillRect(arrow.withLeft(arrow.getRight() - 1));
+    g.fillRect(arrow.withTop(arrow.getBottom() - 1));
+}
+
+void drawClassicComboArrow(juce::Graphics& g, juce::Rectangle<int> arrow, juce::ComboBox& box) {
+    const auto colour = juce::ComboBox::arrowColourId;
+    const auto ink = box.isColourSpecified(colour) ? box.findColour(colour)
+        : box.isEnabled() ? juce::Colours::black : juce::Colours::grey;
+    desktop::drawControlIcon(g, "combo-arrow", arrow.getCentreX() - 2, arrow.getCentreY() - 1, ink);
+}
+
 class ClassicComboLook final : public juce::LookAndFeel_V2 {
+    void preparePopupMenuWindow(juce::Component& window) override {
+        selectDetachedMenuBacking(window, "Classic combo menu");
+    }
+
+    std::unique_ptr<juce::LowLevelGraphicsContext> createGraphicsContext(
+        const juce::Image& image, juce::Point<int> origin, const juce::RectangleList<int>& clip) override {
+#if JUCE_MAC && PRODUCER_DESKTOP_RESKIA
+        if (auto context = makeAppKitBackingContext(image, origin, clip))
+            return context;
+#endif
+        return LookAndFeel_V2::createGraphicsContext(image, origin, clip);
+    }
+
     static constexpr int itemHeight = 11;
     static constexpr int border = 1;
     static juce::Font font(const juce::Component* owner,juce::StringRef text) {
@@ -231,49 +582,32 @@ class ClassicComboLook final : public juce::LookAndFeel_V2 {
         }
     }
 
-    void drawComboBox(juce::Graphics& g, int width, int height, bool down,
+    void drawComboBox(juce::Graphics& output, int width, int height, bool down,
                       int, int, int, int, juce::ComboBox& box) override {
         const juce::Rectangle<int> bounds(0, 0, width, height);
-        const auto inner = bounds.reduced(1);
-        const auto button = inner.withLeft(inner.getRight() - 15);
-        const auto text = inner.withRight(button.getX()).reduced(1, 1);
+        const auto arrow = classicComboArrowBounds(bounds);
+        const auto text = bounds.reduced(1).withRight(arrow.getX()).reduced(1, 1);
         const bool enabled = box.isEnabled();
         const auto* classic = dynamic_cast<const ProducerClassicComboBox*>(&box);
         const bool popupOpen = box.isPopupActive();
         const bool focused = enabled && box.hasKeyboardFocus(false)
             && (!popupOpen || !classic || classic->highlightValueWhilePopupOpen);
-        const bool pressed = down || popupOpen;
-        const auto background=juce::ComboBox::backgroundColourId;
-        g.fillAll(box.isColourSpecified(background)?box.findColour(background):
-                  enabled?juce::Colours::white:juce::Colour(0xfff0f0f0));
-        g.setColour(juce::Colour(0xff888888));
-        g.drawRect(bounds);
-        g.setColour(juce::Colour(pressed ? 0xffd5d5d5 : 0xffededed));
-        g.fillRect(button);
-        g.setColour(juce::Colour(pressed ? 0xff777777 : 0xffffffff));
-        g.fillRect(button.withHeight(1));
-        g.fillRect(button.withWidth(1));
-        g.setColour(juce::Colour(pressed ? 0xffffffff : 0xff777777));
-        g.fillRect(button.withLeft(button.getRight() - 1));
-        g.fillRect(button.withTop(button.getBottom() - 1));
-
-        if (focused) {
-            g.setColour(classic ? classic->focusedValueBackground : juce::Colour(0xff0066b8));
-            g.fillRect(text);
-        }
-        const auto textInk = !enabled ? juce::Colours::grey : focused ? juce::Colours::white : juce::Colours::black;
-        g.setColour(textInk);
-        g.setFont(font(&box,box.getText()));
-        if(classic&&classic->paintValue)
-            classic->paintValue(g,text,box.getText(),textInk);
-        else
-            g.drawFittedText(box.getText(), text.reduced(1, 0), juce::Justification::centredLeft, 1);
-        if (focused && !box.isPopupActive()) drawProducerFocusDots(g, text);
-
-        const auto arrow = juce::ComboBox::arrowColourId;
-        const auto ink = box.isColourSpecified(arrow) ? box.findColour(arrow)
-            : enabled ? juce::Colours::black : juce::Colours::grey;
-        desktop::drawControlIcon(g, "combo-arrow", button.getCentreX() - 2, button.getCentreY() - 1, ink);
+        paintClassicControl(output, bounds, "Classic combo box", [&](juce::Graphics& g) {
+            drawClassicComboFace(g, bounds, arrow, box, down || popupOpen);
+            if (focused) {
+                g.setColour(classic ? classic->focusedValueBackground : juce::Colour(0xff0066b8));
+                g.fillRect(text);
+            }
+            const auto textInk = !enabled ? juce::Colours::grey : focused ? juce::Colours::white : juce::Colours::black;
+            g.setColour(textInk);
+            g.setFont(font(&box,box.getText()));
+            if (classic && classic->paintValue)
+                classic->paintValue(g, text, box.getText(), textInk);
+            else
+                g.drawFittedText(box.getText(), text.reduced(1, 0), juce::Justification::centredLeft, 1);
+            if (focused && !popupOpen) drawProducerFocusDots(g, text);
+            drawClassicComboArrow(g, arrow, box);
+        });
     }
 
     juce::PopupMenu::Options getOptionsForComboBoxPopupMenu(juce::ComboBox& box, juce::Label&) override {
@@ -286,6 +620,11 @@ class ClassicComboLook final : public juce::LookAndFeel_V2 {
         const juce::Rectangle<int> drop(target.getX(), target.getBottom(),
             target.getWidth(), box.getNumItems() * rowHeight + 2 * border);
         auto* window = box.getTopLevelComponent();
+#if JUCE_MAC
+        // A desktop popup can sit above the sibling AppKit view when its list crosses the workspace.
+        if (desktop::appKitWorkspaceOverlaps(box, drop))
+            return options;
+#endif
         if (window->getScreenBounds().contains(drop)) options = options.withParentComponent(window);
         return options;
     }
@@ -298,24 +637,29 @@ class ClassicComboLook final : public juce::LookAndFeel_V2 {
         height = options.getStandardItemHeight() > 0 ? options.getStandardItemHeight() : itemHeight;
     }
 
-    void drawPopupMenuBackgroundWithOptions(juce::Graphics& g, int width, int height,
+    void drawPopupMenuBackgroundWithOptions(juce::Graphics& output, int width, int height,
                                              const juce::PopupMenu::Options&) override {
-        g.fillAll(juce::Colours::white);
-        g.setColour(juce::Colour(0xff757575));
-        g.drawRect(0, 0, width, height);
+        const juce::Rectangle<int> bounds(0, 0, width, height);
+        paintClassicControl(output, bounds, "Combo popup frame", [&](juce::Graphics& g) {
+            g.fillAll(juce::Colours::white);
+            g.setColour(juce::Colour(0xff757575));
+            g.drawRect(bounds);
+        });
     }
 
-    void drawPopupMenuItemWithOptions(juce::Graphics& g, const juce::Rectangle<int>& area,
+    void drawPopupMenuItemWithOptions(juce::Graphics& output, const juce::Rectangle<int>& area,
                                        bool highlighted, const juce::PopupMenu::Item& item,
                                        const juce::PopupMenu::Options& options) override {
-        if (highlighted) {
-            const auto* classic = dynamic_cast<const ProducerClassicComboBox*>(options.getTargetComponent());
-            g.setColour(classic ? classic->popupSelectionBackground : juce::Colour(0xff0066b8));
-            g.fillRect(area);
-        }
-        g.setColour(item.isEnabled ? (highlighted ? juce::Colours::white : juce::Colours::black) : juce::Colours::grey);
-        g.setFont(font(options.getTargetComponent(),item.text));
-        g.drawText(item.text, area.withTrimmedLeft(1), juce::Justification::centredLeft);
+        paintClassicControl(output, area, "Combo popup items", [&](juce::Graphics& g) {
+            if (highlighted) {
+                const auto* classic = dynamic_cast<const ProducerClassicComboBox*>(options.getTargetComponent());
+                g.setColour(classic ? classic->popupSelectionBackground : juce::Colour(0xff0066b8));
+                g.fillRect(area);
+            }
+            g.setColour(item.isEnabled ? (highlighted ? juce::Colours::white : juce::Colours::black) : juce::Colours::grey);
+            g.setFont(font(options.getTargetComponent(),item.text));
+            g.drawText(item.text, area.withTrimmedLeft(1), juce::Justification::centredLeft);
+        });
     }
 };
 }
@@ -356,23 +700,28 @@ private:
     int getScrollbarButtonSize(juce::ScrollBar&) override { return 19; }
     int getMinimumScrollbarThumbSize(juce::ScrollBar&) override { return 12; }
 
-    void drawScrollbar(juce::Graphics& g, juce::ScrollBar& bar, int x, int y, int w, int h,
+    void drawScrollbar(juce::Graphics& output, juce::ScrollBar& bar, int x, int y, int w, int h,
                        bool, int thumbStart, int thumbSize, bool over, bool down) override {
-        g.setColour(juce::Colour(0xfff0f0f0));
-        g.fillRect(x, y, w, h);
+        const juce::Rectangle<int> track(x, y, w, h);
         const juce::Rectangle<int> thumb(x, thumbStart, w, thumbSize);
         const bool overThumb = over && thumb.contains(bar.getMouseXYRelative());
-        g.setColour(juce::Colour(down ? 0xff505050 : overThumb ? 0xff707070 : 0xff868686));
-        g.fillRect(thumb.withSizeKeepingCentre(overThumb || down ? 5 : 2, thumbSize));
+        paintClassicControl(output, track, "Compact list scrollbar track", [&](juce::Graphics& g) {
+            g.setColour(juce::Colour(0xfff0f0f0));
+            g.fillRect(track);
+            g.setColour(juce::Colour(down ? 0xff505050 : overThumb ? 0xff707070 : 0xff868686));
+            g.fillRect(thumb.withSizeKeepingCentre(overThumb || down ? 5 : 2, thumbSize));
+        });
     }
 
-    void drawScrollbarButton(juce::Graphics& g, juce::ScrollBar&, int w, int h,
+    void drawScrollbarButton(juce::Graphics& output, juce::ScrollBar&, int w, int h,
                              int direction, bool, bool over, bool down) override {
-        g.fillAll(juce::Colour(down ? 0xffcccccc : over ? 0xffe0e0e0 : 0xfff0f0f0));
-        if (over || down) {
-            const auto x = w * 0.5f, y = h * 0.5f;
-            desktop::drawControlIcon(g, direction == 2 ? "list-scroll-down" : "list-scroll-up", x - 4, y - 4);
-        }
+        paintClassicControl(output, {0, 0, w, h}, "Compact list scrollbar buttons", [&](juce::Graphics& g) {
+            g.fillAll(juce::Colour(down ? 0xffcccccc : over ? 0xffe0e0e0 : 0xfff0f0f0));
+            if (over || down) {
+                const auto x = w * 0.5f, y = h * 0.5f;
+                desktop::drawControlIcon(g, direction == 2 ? "list-scroll-down" : "list-scroll-up", x - 4, y - 4);
+            }
+        });
     }
 };
 }
@@ -429,6 +778,7 @@ public:
             window->addAndMakeVisible(this);
         } else {
             addToDesktop(juce::ComponentPeer::windowIsTemporary);
+            desktop::enableAppKitBackingForOwnedPeer(*this, "Detached choice list");
         }
     }
 
@@ -440,29 +790,31 @@ public:
 
 private:
     int getNumRows() override { return selector_.getNumItems(); }
-    void paintListBoxItem(int row, juce::Graphics& g, int width, int rowSize, bool selected) override {
-        if (selected) g.fillAll(compact_ ? juce::Colour(0xff0078d7)
-                                       : selector_.paintValue ? juce::Colour(0xff000e26)
-                                                              : selector_.popupSelectionBackground);
-        const bool enabled = enabledItem(row) != 0;
-        const auto ink = enabled ? (selected ? juce::Colours::white : juce::Colours::black)
-                                 : (selected ? juce::Colours::lightgrey : juce::Colours::dimgrey);
-        g.setColour(ink);
-        const auto text=selector_.getItemText(row);
-        g.setFont(selector_.getDisplayFont(text));
-        if(selector_.paintValue){
-            const juce::Rectangle<int> area{2,0,width-4,rowSize};
-            selector_.paintValue(g,area,text,ink);
-            if(selected)drawProducerFocusDots(g,area.reduced(1));
-        }else{
-            const auto inset = compact_ ? 1 : 2;
-            g.drawText(text, inset, 0, width - 2 * inset, rowSize, juce::Justification::centredLeft);
-            if (selected && (compact_ || selector_.keepSelectionOnEscape)) {
-                if (compact_) g.setColour(juce::Colour(0xffb9dcf8));
-                const auto borderInset = compact_ ? 0 : 1;
-                drawProducerFocusDots(g, {borderInset, 0, width - 2 * borderInset, rowSize});
+    void paintListBoxItem(int row, juce::Graphics& output, int width, int rowSize, bool selected) override {
+        paintClassicControl(output, {0, 0, width, rowSize}, "Combo list items", [&](juce::Graphics& g) {
+            if (selected) g.fillAll(compact_ ? juce::Colour(0xff0078d7)
+                                           : selector_.paintValue ? juce::Colour(0xff000e26)
+                                                                  : selector_.popupSelectionBackground);
+            const bool enabled = enabledItem(row) != 0;
+            const auto ink = enabled ? (selected ? juce::Colours::white : juce::Colours::black)
+                                     : (selected ? juce::Colours::lightgrey : juce::Colours::dimgrey);
+            g.setColour(ink);
+            const auto text=selector_.getItemText(row);
+            g.setFont(selector_.getDisplayFont(text));
+            if(selector_.paintValue){
+                const juce::Rectangle<int> area{2,0,width-4,rowSize};
+                selector_.paintValue(g,area,text,ink);
+                if(selected)drawProducerFocusDots(g,area.reduced(1));
+            }else{
+                const auto inset = compact_ ? 1 : 2;
+                g.drawText(text, inset, 0, width - 2 * inset, rowSize, juce::Justification::centredLeft);
+                if (selected && (compact_ || selector_.keepSelectionOnEscape)) {
+                    if (compact_) g.setColour(juce::Colour(0xffb9dcf8));
+                    const auto borderInset = compact_ ? 0 : 1;
+                    drawProducerFocusDots(g, {borderInset, 0, width - 2 * borderInset, rowSize});
+                }
             }
-        }
+        });
     }
     juce::String getNameForRow(int row) override {
         const auto name = selector_.getItemText(row);
@@ -562,24 +914,26 @@ bool ProducerSpinButton::keyPressed(const juce::KeyPress& key) {
     return Button::keyPressed(key);
 }
 
-void ProducerSpinButton::paintButton(juce::Graphics& g, bool, bool down) {
+void ProducerSpinButton::paintButton(juce::Graphics& output, bool, bool down) {
     const auto bounds = getLocalBounds();
-    g.fillAll(juce::Colour(down ? 0xffd5d5d5 : 0xffededed));
-    g.setColour(juce::Colour(down ? 0xff808080 : 0xffffffff));
-    g.fillRect(bounds.withHeight(1));
-    g.fillRect(bounds.withWidth(1));
-    g.setColour(juce::Colour(down ? 0xffffffff : 0xff777777));
-    g.fillRect(bounds.withTop(bounds.getBottom() - 1));
-    g.fillRect(bounds.withLeft(bounds.getRight() - 1));
+    paintClassicControl(output, bounds, "Spin buttons", [&](juce::Graphics& g) {
+        g.fillAll(juce::Colour(down ? 0xffd5d5d5 : 0xffededed));
+        g.setColour(juce::Colour(down ? 0xff808080 : 0xffffffff));
+        g.fillRect(bounds.withHeight(1));
+        g.fillRect(bounds.withWidth(1));
+        g.setColour(juce::Colour(down ? 0xffffffff : 0xff777777));
+        g.fillRect(bounds.withTop(bounds.getBottom() - 1));
+        g.fillRect(bounds.withLeft(bounds.getRight() - 1));
 
-    const int x = bounds.getCentreX();
-    const int y = bounds.getCentreY() - 1;
-    const auto ink = juce::Colour(isEnabled() ? 0xff202020 : 0xffa0a0a0);
-    desktop::drawControlIcon(g, increase_ ? "spin-up" : "spin-down", x - 1, y, ink);
-    if (activateWithSpace_ && hasKeyboardFocus(false)) {
-        g.setColour(ink);
-        g.drawRect(bounds.reduced(2));
-    }
+        const int x = bounds.getCentreX();
+        const int y = bounds.getCentreY() - 1;
+        const auto ink = juce::Colour(isEnabled() ? 0xff202020 : 0xffa0a0a0);
+        desktop::drawControlIcon(g, increase_ ? "spin-up" : "spin-down", x - 1, y, ink);
+        if (activateWithSpace_ && hasKeyboardFocus(false)) {
+            g.setColour(ink);
+            g.drawRect(bounds.reduced(2));
+        }
+    });
 }
 
 ProducerChoiceList::ProducerChoiceList(const juce::String& name, juce::ListBoxModel* model)
@@ -615,19 +969,29 @@ void ProducerDisclosureButton::paintFace(juce::Graphics& g, juce::Rectangle<int>
     }
 }
 
-void ProducerChoiceList::paintOverChildren(juce::Graphics& g) {
+void ProducerDisclosureButton::paintButton(juce::Graphics& output, bool, bool down) {
+    const auto face = getLocalBounds();
+    paintClassicControl(output, face, "Disclosure buttons", [&](juce::Graphics& g) {
+        paintFace(g, face, getToggleState(), down);
+        if (hasKeyboardFocus(false)) drawProducerFocusDots(g, face.reduced(2));
+    });
+}
+
+void ProducerChoiceList::paintOverChildren(juce::Graphics& output) {
     const auto bounds = getLocalBounds();
-    g.setColour(juce::Colour(0xff777777));
-    g.fillRect(bounds.withHeight(1));
-    g.fillRect(bounds.withWidth(1));
-    g.setColour(juce::Colours::white);
-    g.fillRect(bounds.withTop(bounds.getBottom() - 1));
-    g.fillRect(bounds.withLeft(bounds.getRight() - 1));
-    if (hasKeyboardFocus(true) && getLastRowSelected() >= 0) {
-        const auto focus = getRowPosition(getLastRowSelected(), true)
-            .getIntersection(bounds.reduced(1)).reduced(1);
-        if (!focus.isEmpty()) drawProducerFocusDots(g, focus);
-    }
+    paintClassicControl(output, bounds, "Choice list frames and focus", [&](juce::Graphics& g) {
+        g.setColour(juce::Colour(0xff777777));
+        g.fillRect(bounds.withHeight(1));
+        g.fillRect(bounds.withWidth(1));
+        g.setColour(juce::Colours::white);
+        g.fillRect(bounds.withTop(bounds.getBottom() - 1));
+        g.fillRect(bounds.withLeft(bounds.getRight() - 1));
+        if (hasKeyboardFocus(true) && getLastRowSelected() >= 0) {
+            const auto focus = getRowPosition(getLastRowSelected(), true)
+                .getIntersection(bounds.reduced(1)).reduced(1);
+            if (!focus.isEmpty()) drawProducerFocusDots(g, focus);
+        }
+    });
 }
 
 ProducerCheckBox::ProducerCheckBox(const juce::String& label) : ToggleButton(label) {}
@@ -650,47 +1014,52 @@ void drawProducerRadioIndicator(juce::Graphics& g, juce::Rectangle<float> circle
                                  enabled ? juce::Colours::black : juce::Colours::grey);
 }
 
-void ProducerGroupFrame::paint(juce::Graphics& g) {
-    const juce::Font font{juce::FontOptions(11.0f)};
-    const int width=juce::GlyphArrangement::getStringWidthInt(font,getText());
-    const juce::Rectangle<int> caption(7,0,width+4,12);
-    {
-        const juce::Graphics::ScopedSaveState state(g);
-        g.excludeClipRegion(caption);
-        g.setColour(juce::Colour(0xff9b9b9b));
-        g.drawRect(getLocalBounds().withTrimmedTop(6));
-    }
-    g.setFont(font);
-    g.setColour(juce::Colours::black);
-    g.drawText(getText(),caption,juce::Justification::centred);
+void ProducerGroupFrame::paint(juce::Graphics& output) {
+    const auto bounds = getLocalBounds();
+    paintClassicControl(output, bounds, "Property group frames", [&](juce::Graphics& g) {
+        const juce::Font font{juce::FontOptions(11.0f)};
+        const int width = juce::GlyphArrangement::getStringWidthInt(font, getText());
+        const juce::Rectangle<int> caption(7, 0, width + 4, 12);
+        {
+            const juce::Graphics::ScopedSaveState state(g);
+            g.excludeClipRegion(caption);
+            g.setColour(juce::Colour(0xff9b9b9b));
+            g.drawRect(bounds.withTrimmedTop(6));
+        }
+        g.setFont(font);
+        g.setColour(juce::Colours::black);
+        g.drawText(getText(), caption, juce::Justification::centred);
+    });
 }
 
-void ProducerCheckBox::paintButton(juce::Graphics& g, bool, bool down) {
-    const auto square=getLocalBounds().withWidth(20).withSizeKeepingCentre(12,12);
-    const bool normalColours=isEnabled()||useEnabledColoursWhenDisabled;
-    g.setColour(normalColours&&!down?juce::Colours::white:juce::Colour(0xffd4d0c8));
-    g.fillRect(square);
-    g.setColour(juce::Colour(isEnabled()?0xff666666:0xffa0a0a0));
-    g.fillRect(square.getX(),square.getY(),square.getWidth(),1);
-    g.fillRect(square.getX(),square.getY(),1,square.getHeight());
-    g.setColour(juce::Colour(0xffb5b5b5));
-    g.fillRect(square.getRight()-1,square.getY()+1,1,square.getHeight()-1);
-    g.fillRect(square.getX()+1,square.getBottom()-1,square.getWidth()-1,1);
-    if (getToggleState() || mixed_) {
-        const auto ink = normalColours && !mixed_ ? juce::Colours::black : juce::Colour(0xff777777);
-        desktop::drawControlIcon(g, "checkbox-check", square.getX(), square.getY(), ink);
-    }
-    g.setColour(normalColours ? juce::Colours::black : juce::Colour(0xff777777));
-    auto focus=square.expanded(2);
-    if(getButtonText().isNotEmpty()) {
-        const auto font=controlTextFont(getButtonText(),useJapaneseTextSize);
-        const auto label=getLocalBounds().withTrimmedLeft(19);
-        g.setFont(font);
-        g.setColour(normalColours?juce::Colours::black:juce::Colour(0xff777777));
-        g.drawText(getButtonText(),label,juce::Justification::centredLeft);
-        focus=label.withWidth(juce::GlyphArrangement::getStringWidthInt(font,getButtonText())).reduced(0,3);
-    }
-    if(hasKeyboardFocus(false))drawProducerFocusDots(g,focus);
+void ProducerCheckBox::paintButton(juce::Graphics& output, bool, bool down) {
+    const auto bounds = getLocalBounds();
+    paintClassicControl(output, bounds, "Classic check boxes", [&](juce::Graphics& g) {
+        const auto square = bounds.withWidth(20).withSizeKeepingCentre(12, 12);
+        const bool normalColours = isEnabled() || useEnabledColoursWhenDisabled;
+        g.setColour(normalColours && !down ? juce::Colours::white : juce::Colour(0xffd4d0c8));
+        g.fillRect(square);
+        g.setColour(juce::Colour(isEnabled() ? 0xff666666 : 0xffa0a0a0));
+        g.fillRect(square.getX(), square.getY(), square.getWidth(), 1);
+        g.fillRect(square.getX(), square.getY(), 1, square.getHeight());
+        g.setColour(juce::Colour(0xffb5b5b5));
+        g.fillRect(square.getRight() - 1, square.getY() + 1, 1, square.getHeight() - 1);
+        g.fillRect(square.getX() + 1, square.getBottom() - 1, square.getWidth() - 1, 1);
+        if (getToggleState() || mixed_) {
+            const auto ink = normalColours && !mixed_ ? juce::Colours::black : juce::Colour(0xff777777);
+            desktop::drawControlIcon(g, "checkbox-check", square.getX(), square.getY(), ink);
+        }
+        g.setColour(normalColours ? juce::Colours::black : juce::Colour(0xff777777));
+        auto focus = square.expanded(2);
+        if (getButtonText().isNotEmpty()) {
+            const auto font = controlTextFont(getButtonText(), useJapaneseTextSize);
+            const auto label = bounds.withTrimmedLeft(19);
+            g.setFont(font);
+            g.drawText(getButtonText(), label, juce::Justification::centredLeft);
+            focus = label.withWidth(juce::GlyphArrangement::getStringWidthInt(font, getButtonText())).reduced(0, 3);
+        }
+        if (hasKeyboardFocus(false)) drawProducerFocusDots(g, focus);
+    });
 }
 
 bool ProducerCheckBox::keyPressed(const juce::KeyPress& key) {
@@ -741,17 +1110,20 @@ std::unique_ptr<juce::AccessibilityHandler> ProducerRadioButton::createAccessibi
     return std::make_unique<RadioAccessibility>(*this);
 }
 
-void ProducerRadioButton::paintButton(juce::Graphics& g, bool, bool down) {
-    drawProducerRadioIndicator(g, {2.0f, (getHeight() - 11.0f) / 2, 11.0f, 11.0f}, isEnabled(),
-                               getToggleState(), down);
-    const auto font=controlTextFont(getButtonText(),false);
-    const auto text = getLocalBounds().withTrimmedLeft(16);
-    g.setColour(isEnabled() ? juce::Colours::black : juce::Colours::grey);
-    g.setFont(font);
-    g.drawText(getButtonText(), text, juce::Justification::centredLeft);
-    if (hasKeyboardFocus(false))
-        drawProducerFocusDots(g, text.withWidth(std::min(text.getWidth(),
-            juce::GlyphArrangement::getStringWidthInt(font, getButtonText()))));
+void ProducerRadioButton::paintButton(juce::Graphics& output, bool, bool down) {
+    const auto bounds = getLocalBounds();
+    paintClassicControl(output, bounds, "Classic radio buttons", [&](juce::Graphics& g) {
+        drawProducerRadioIndicator(g, {2.0f, (bounds.getHeight() - 11.0f) / 2, 11.0f, 11.0f}, isEnabled(),
+                                   getToggleState(), down);
+        const auto font = controlTextFont(getButtonText(), false);
+        const auto text = bounds.withTrimmedLeft(16);
+        g.setColour(isEnabled() ? juce::Colours::black : juce::Colours::grey);
+        g.setFont(font);
+        g.drawText(getButtonText(), text, juce::Justification::centredLeft);
+        if (hasKeyboardFocus(false))
+            drawProducerFocusDots(g, text.withWidth(std::min(text.getWidth(),
+                juce::GlyphArrangement::getStringWidthInt(font, getButtonText()))));
+    });
 }
 
 namespace {
@@ -767,12 +1139,15 @@ public:
         : Button(type==juce::DocumentWindow::closeButton?"Close":
                  type==juce::DocumentWindow::minimiseButton?"Minimise":restore?"Restore":"Maximise"),
           type_(type),restore_(restore) {}
-    void paintButton(juce::Graphics& g,bool over,bool down) override {
-        getLookAndFeel().drawButtonBackground(g,*this,juce::Colour(0xffd4d0c8),over,down);
-        const auto ink=juce::Colours::black.withAlpha(isEnabled()?1.0f:0.4f);
-        const auto r=getLocalBounds().reduced(4).toFloat().translated(down?1.0f:0.0f,down?1.0f:0.0f);
-        desktop::drawControlIcon(g, "window-" + juce::String(windowControlName(type_,restore_)),
-                                 r.getX() - 1, r.getY() - 1, ink);
+    void paintButton(juce::Graphics& output,bool over,bool down) override {
+        const auto bounds = getLocalBounds();
+        paintClassicControl(output, bounds, "Window buttons", [&](juce::Graphics& g) {
+            paintButtonFace(g, bounds, down, isEnabled() && over);
+            const auto ink=juce::Colours::black.withAlpha(isEnabled()?1.0f:0.4f);
+            const auto r=bounds.reduced(4).toFloat().translated(down?1.0f:0.0f,down?1.0f:0.0f);
+            desktop::drawControlIcon(g, "window-" + juce::String(windowControlName(type_,restore_)),
+                                     r.getX() - 1, r.getY() - 1, ink);
+        });
     }
 private:
     int type_;
@@ -854,39 +1229,41 @@ const char* toolbarIconName(ProducerToolbarButton::Icon icon) {
 }
 }
 
-void ProducerToolbarButton::paintButton(juce::Graphics& g, bool over, bool down) {
-    const bool enabled = isPrimaryActionEnabled();
-    const bool pressed = enabled && down;
-    const bool capture = icon_ == Icon::waveCapture || icon_ == Icon::midiCapture;
-    const bool latched = getToggleState() && (capture || isToggleable());
-    const bool inset = pressed || latched;
+void ProducerToolbarButton::paintButton(juce::Graphics& output, bool over, bool down) {
     const auto bounds = getLocalBounds();
-    const int offset = inset ? 1 : 0;
-    if (icon_ == Icon::none) {
-        paintButtonFace(g, bounds, inset, enabled && over);
-        g.setColour(enabled ? juce::Colours::black : juce::Colours::grey);
-        g.setFont(juce::FontOptions(11.0f));
-        g.drawFittedText(getButtonText(), bounds.reduced(2, 0).translated(offset, offset),
-                         juce::Justification::centred, 1);
-        if (hasKeyboardFocus(false)) drawProducerFocusDots(g, bounds.reduced(4, 3));
-        return;
-    }
-    // Keep the icon button's face square within its existing toolbar slot.
-    const auto side = std::min(bounds.getWidth(), bounds.getHeight());
-    const auto face = bounds.withSizeKeepingCentre(side, side);
-    if ((enabled && over) || inset)
-        paintButtonFace(g, face, inset);
-    if (hasKeyboardFocus(false)) {
-        g.setColour(juce::Colour(0xff245887));
-        g.drawRect(face.reduced(2));
-    }
+    paintClassicControl(output, bounds, "Toolbar buttons", [&](juce::Graphics& g) {
+        const bool enabled = isPrimaryActionEnabled();
+        const bool pressed = enabled && down;
+        const bool capture = icon_ == Icon::waveCapture || icon_ == Icon::midiCapture;
+        const bool latched = getToggleState() && (capture || isToggleable());
+        const bool inset = pressed || latched;
+        const int offset = inset ? 1 : 0;
+        if (icon_ == Icon::none) {
+            paintButtonFace(g, bounds, inset, enabled && over);
+            g.setColour(enabled ? juce::Colours::black : juce::Colours::grey);
+            g.setFont(juce::FontOptions(11.0f));
+            g.drawFittedText(getButtonText(), bounds.reduced(2, 0).translated(offset, offset),
+                             juce::Justification::centred, 1);
+            if (hasKeyboardFocus(false)) drawProducerFocusDots(g, bounds.reduced(4, 3));
+            return;
+        }
+        // Keep the icon button's face square within its existing toolbar slot.
+        const auto side = std::min(bounds.getWidth(), bounds.getHeight());
+        const auto face = bounds.withSizeKeepingCentre(side, side);
+        if ((enabled && over) || inset)
+            paintButtonFace(g, face, inset);
+        if (hasKeyboardFocus(false)) {
+            g.setColour(juce::Colour(0xff245887));
+            g.drawRect(face.reduced(2));
+        }
 
-    auto state = desktop::IconState::normal;
-    if (!enabled)
-        state = retainIconColoursWhenDisabled_ ? desktop::IconState::disabledWithColour
-                                               : desktop::IconState::disabled;
-    desktop::drawIcon(g, desktop::IconGroup::toolbar, toolbarIconName(icon_),
-                      (getWidth() - 16) / 2 + offset, (getHeight() - 16) / 2 + offset, state);
+        auto state = desktop::IconState::normal;
+        if (!enabled)
+            state = retainIconColoursWhenDisabled_ ? desktop::IconState::disabledWithColour
+                                                   : desktop::IconState::disabled;
+        desktop::drawIcon(g, desktop::IconGroup::toolbar, toolbarIconName(icon_),
+                          (getWidth() - 16) / 2 + offset, (getHeight() - 16) / 2 + offset, state);
+    });
 }
 
 ProducerScrollBar::ProducerScrollBar(bool isVertical,int minimumThumbSize,double pageFraction)
@@ -963,6 +1340,8 @@ ProducerLook::ProducerLook() {
     setColour(juce::PopupMenu::backgroundColourId,juce::Colour(0xfff0f0f0));
     setColour(juce::ComboBox::backgroundColourId,juce::Colours::white);
     setColour(juce::TextEditor::backgroundColourId,juce::Colours::white);
+    setColour(juce::ProgressBar::backgroundColourId, juce::Colour(0xffefefef));
+    setColour(juce::ProgressBar::foregroundColourId, juce::Colour(0xff000080));
 }
 juce::Font ProducerLook::getTextButtonFont(juce::TextButton& button,int) {
     const auto height=juce::LocalisedStrings::getCurrentMappings()
@@ -976,27 +1355,183 @@ juce::Font ProducerLook::getLabelFont(juce::Label& label) {
     const auto height=font.getHeight();
     return font.withHeight(producerJapaneseTextHeight(label.getText(),height,std::min(height,11.0f)));
 }
-void ProducerLook::drawButtonBackground(juce::Graphics& g,juce::Button& button,const juce::Colour&,bool over,bool down) {
-    paintButtonFace(g,button.getLocalBounds(),down||button.getToggleState(),button.isEnabled()&&over);
+
+void ProducerLook::drawLabel(juce::Graphics& output, juce::Label& label) {
+    const auto paint = [&](juce::Graphics& g) { LookAndFeel_V2::drawLabel(g, label); };
+    if (label.findParentComponentOfClass<ProducerAlertWindow>())
+        paintClassicControl(output, label.getLocalBounds(), "Alert child labels", paint);
+    else
+        paint(output);
+}
+
+void ProducerLook::drawButtonBackground(juce::Graphics& output,juce::Button& button,const juce::Colour&,bool over,bool down) {
+    const auto bounds = button.getLocalBounds();
+    paintClassicControl(output, bounds, "Button faces", [&](juce::Graphics& g) {
+        paintButtonFace(g, bounds, down || button.getToggleState(), button.isEnabled() && over);
+    });
+}
+
+void ProducerLook::drawButtonText(juce::Graphics& output, juce::TextButton& button, bool over, bool down) {
+    const auto paint = [&](juce::Graphics& g) { LookAndFeel_V2::drawButtonText(g, button, over, down); };
+    if (button.findParentComponentOfClass<ProducerAlertWindow>())
+        paintClassicControl(output, button.getLocalBounds(), "Alert button labels", paint);
+    else
+        paint(output);
+}
+
+void ProducerLook::drawTabButton(juce::TabBarButton& button, juce::Graphics& graphics, bool over, bool down) {
+#if PRODUCER_DESKTOP_RESKIA
+    if (desktop::isReskiaRaster(graphics)) {
+        juce::Path shape;
+        createTabButtonShape(button, shape, over, down);
+        shape.applyTransform(juce::AffineTransform::translation(button.getActiveArea().getPosition().toFloat()));
+        desktop::drawReskiaPathShadow(graphics, shape, {juce::Colours::black.withAlpha(0.5f), 2, {0, 1}},
+                                      "Classic tab shadow");
+        fillTabButtonShape(button, graphics, shape, over, down);
+        drawTabButtonText(button, graphics, over, down);
+        return;
+    }
+#endif
+    LookAndFeel_V2::drawTabButton(button, graphics, over, down);
+}
+
+std::unique_ptr<juce::LowLevelGraphicsContext> ProducerLook::createGraphicsContext(
+    const juce::Image& image, juce::Point<int> origin, const juce::RectangleList<int>& clip) {
+#if JUCE_MAC && PRODUCER_DESKTOP_RESKIA
+    if (auto context = makeAppKitBackingContext(image, origin, clip))
+        return context;
+#endif
+    return LookAndFeel_V2::createGraphicsContext(image, origin, clip);
+}
+
+std::unique_ptr<juce::AlertWindow> ProducerLook::createAlertWindowForOptions(const juce::MessageBoxOptions& options) {
+    auto alert = LookAndFeel_V2::createAlertWindowForOptions(options);
+    prepareMessageBox(*alert, options, "Associated message box");
+    return alert;
+}
+
+void ProducerLook::preparePopupMenuWindow(juce::Component& window) {
+    selectDetachedMenuBacking(window, "Producer popup menu");
+}
+
+void ProducerMenuLook::preparePopupMenuWindow(juce::Component& window) {
+    selectDetachedMenuBacking(window, "Classic popup menu");
+}
+
+std::unique_ptr<juce::LowLevelGraphicsContext> ProducerMenuLook::createGraphicsContext(
+    const juce::Image& image, juce::Point<int> origin, const juce::RectangleList<int>& clip) {
+#if JUCE_MAC && PRODUCER_DESKTOP_RESKIA
+    if (auto context = makeAppKitBackingContext(image, origin, clip))
+        return context;
+#endif
+    return LookAndFeel_V2::createGraphicsContext(image, origin, clip);
+}
+
+void ProducerLook::fillTextEditorBackground(juce::Graphics& output, int width, int height, juce::TextEditor& editor) {
+    const auto paint = [&](juce::Graphics& g) { LookAndFeel_V2::fillTextEditorBackground(g, width, height, editor); };
+    if (editor.findParentComponentOfClass<ProducerAlertWindow>())
+        paintClassicControl(output, {0, 0, width, height}, "Alert text field background", paint);
+    else
+        paint(output);
+}
+
+void ProducerLook::drawTextEditorOutline(juce::Graphics& output, int width, int height, juce::TextEditor& editor) {
+    const auto paint = [&](juce::Graphics& g) { LookAndFeel_V2::drawTextEditorOutline(g, width, height, editor); };
+    if (editor.findParentComponentOfClass<ProducerAlertWindow>())
+        paintClassicControl(output, {0, 0, width, height}, "Alert text field outline", paint);
+    else
+        paint(output);
+}
+
+void ProducerLook::drawProgressBar(juce::Graphics& output, juce::ProgressBar& bar, int width, int height,
+                                  double progress, const juce::String& text) {
+    const juce::Rectangle<int> bounds{0, 0, width, height};
+    const auto interior = bounds.reduced(2);
+    const auto background = bar.findColour(juce::ProgressBar::backgroundColourId);
+    const auto foreground = bar.findColour(juce::ProgressBar::foregroundColourId);
+    paintClassicControl(output, bounds, "Classic progress bars", [&](juce::Graphics& g) {
+        g.fillAll(background);
+        drawProducerBevelEdges(g, bounds, juce::Colour(0xff777777), juce::Colours::white);
+        if (interior.isEmpty()) return;
+
+        juce::RectangleList<int> fill;
+        if (progress >= 0.0 && progress <= 1.0) {
+            fill.add(interior.withWidth(juce::roundToInt(progress * interior.getWidth())));
+        } else {
+            const auto block = std::max(4, interior.getHeight() / 2);
+            const auto step = block * 2;
+            const auto offset = static_cast<int>((juce::Time::getMillisecondCounter() / 40) % step);
+            for (int x = interior.getX() + offset - step; x < interior.getRight(); x += step)
+                fill.addWithoutMerging(interior.getIntersection({x, interior.getY(), block, interior.getHeight()}));
+        }
+        g.setColour(foreground);
+        g.fillRectList(fill);
+        if (text.isEmpty()) return;
+
+        g.setFont(juce::FontOptions(std::min(12.0f, static_cast<float>(height) * 0.6f)));
+        {
+            const juce::Graphics::ScopedSaveState clip(g);
+            if (g.reduceClipRegion(fill)) {
+                g.setColour(foreground.contrasting());
+                g.drawText(text, interior, juce::Justification::centred);
+            }
+        }
+        for (const auto& rectangle : fill)
+            g.excludeClipRegion(rectangle);
+        g.setColour(background.contrasting());
+        g.drawText(text, interior, juce::Justification::centred);
+    });
+}
+
+void ProducerLook::drawLinearSlider(juce::Graphics& output, int x, int y, int width, int height,
+                                    float sliderPos, float minSliderPos, float maxSliderPos,
+                                    juce::Slider::SliderStyle style, juce::Slider& slider) {
+    if (style != juce::Slider::LinearHorizontal) {
+        juce::LookAndFeel_V2::drawLinearSlider(output, x, y, width, height,
+                                                sliderPos, minSliderPos, maxSliderPos, style, slider);
+        return;
+    }
+    const juce::Rectangle<int> track{x, y, width, height};
+    const juce::Rectangle<int> thumb{juce::roundToInt(sliderPos) - 3, track.getCentreY() - 7, 6, 15};
+    paintClassicControl(output, track.getUnion(thumb), "Classic horizontal sliders", [&](juce::Graphics& g) {
+        drawProducerHorizontalSlider(g, track, thumb, slider.isEnabled());
+        if (slider.hasKeyboardFocus(false))
+            drawProducerFocusDots(g, track.reduced(1));
+    });
+}
+
+void ProducerLook::drawComboBox(juce::Graphics& output, int width, int height, bool down,
+                               int, int, int, int, juce::ComboBox& box) {
+    const juce::Rectangle<int> bounds(0, 0, width, height);
+    const auto arrow = classicComboArrowBounds(bounds);
+    const bool popup = box.isPopupActive();
+    paintClassicControl(output, bounds, "Combo box with JUCE label", [&](juce::Graphics& g) {
+        drawClassicComboFace(g, bounds, arrow, box, down || popup);
+        drawClassicComboArrow(g, arrow, box);
+        if (box.isEnabled() && box.hasKeyboardFocus(false) && !popup) {
+            g.setColour(juce::Colours::black);
+            drawProducerFocusDots(g, bounds.withRight(arrow.getX()).reduced(2));
+        }
+    });
 }
 juce::Button* ProducerLook::createDocumentWindowButton(int type) {return new TitleButton(type);}
 juce::Button* ProducerLook::createRestoreWindowButton() {
     return new TitleButton(juce::DocumentWindow::maximiseButton,true);
 }
 std::unique_ptr<juce::Drawable> ProducerLook::createWindowControlIcon(int type, bool restore, bool enabled) {
-    juce::Image image(juce::Image::ARGB, 24, 24, true);
-    juce::Graphics g(image);
-    g.addTransform(juce::AffineTransform::scale(2.0f));
     const auto ink = enabled ? juce::Colours::black : juce::Colours::grey;
-    desktop::drawControlIcon(g, "window-menu-" + juce::String(windowControlName(type,restore)), 1, 1, ink);
     auto icon = std::make_unique<juce::DrawableImage>();
-    icon->setImage(image);
+    icon->setImage(desktop::createWindowMenuIcon("window-menu-" + juce::String(windowControlName(type,restore)), ink));
     return icon;
 }
-void ProducerLook::drawMenuBarBackground(juce::Graphics& g,int width,int height,bool,juce::MenuBarComponent&) {
-    g.fillAll(juce::Colours::white);
-    g.setColour(juce::Colour(0xffb0b0b0));
-    g.drawHorizontalLine(height-1,0,static_cast<float>(width));
+void ProducerLook::drawMenuBarBackground(juce::Graphics& output,int width,int height,bool,juce::MenuBarComponent&) {
+    const juce::Rectangle<int> bounds(0, 0, width, height);
+    paintClassicControl(output, bounds, "Menu bar background", [&](juce::Graphics& g) {
+        g.setColour(juce::Colours::white);
+        g.fillRect(bounds);
+        g.setColour(juce::Colour(0xffb0b0b0));
+        g.fillRect(bounds.withTrimmedTop(height - 1));
+    });
 }
 juce::Font ProducerLook::getMenuBarFont(juce::MenuBarComponent&,int,const juce::String&) {
     return juce::Font(juce::FontOptions(12.0f));
@@ -1004,9 +1539,21 @@ juce::Font ProducerLook::getMenuBarFont(juce::MenuBarComponent&,int,const juce::
 int ProducerLook::getMenuBarItemWidth(juce::MenuBarComponent& bar,int index,const juce::String& text) {
     return juce::GlyphArrangement::getStringWidthInt(getMenuBarFont(bar,index,text),text)+11;
 }
-void ProducerLook::drawMenuBarItem(juce::Graphics& g,int width,int height,int index,const juce::String& text,
-                                  bool,bool open,bool overBar,juce::MenuBarComponent& bar) {
-    LookAndFeel_V2::drawMenuBarItem(g,width,height,index,text,false,open,overBar,bar);
+void ProducerLook::drawMenuBarItem(juce::Graphics& output,int width,int height,int index,const juce::String& text,
+                                  bool,bool open,bool,juce::MenuBarComponent& bar) {
+    const juce::Rectangle<int> bounds(0, 0, width, height);
+    const bool selected = bar.isEnabled() && open;
+    paintClassicControl(output, bounds, "Menu bar items", [&](juce::Graphics& g) {
+        if (selected) {
+            g.setColour(bar.findColour(juce::PopupMenu::highlightedBackgroundColourId));
+            g.fillRect(bounds);
+        }
+        const auto ink = bar.findColour(selected ? juce::PopupMenu::highlightedTextColourId
+                                                 : juce::PopupMenu::textColourId);
+        g.setColour(ink.withMultipliedAlpha(bar.isEnabled() ? 1.0f : 0.5f));
+        g.setFont(getMenuBarFont(bar, index, text));
+        g.drawFittedText(text, bounds, juce::Justification::centred, 1);
+    });
 }
 
 namespace {
@@ -1035,26 +1582,21 @@ int ProducerLook::getMinimumScrollbarThumbSize(juce::ScrollBar& scrollBar) {
     return LookAndFeel_V2::getMinimumScrollbarThumbSize(scrollBar);
 }
 
-void ProducerLook::drawScrollbarButton(juce::Graphics& g,juce::ScrollBar& scrollBar,int width,int height,
+void ProducerLook::drawScrollbarButton(juce::Graphics& output,juce::ScrollBar& scrollBar,int width,int height,
                                        int direction,bool vertical,bool over,bool down) {
-    if(!usesClassicScrollbar(scrollBar)){
-        LookAndFeel_V2::drawScrollbarButton(g,scrollBar,width,height,direction,vertical,over,down);
-        return;
-    }
-    drawScrollBarFace(g,{0,0,width,height},over,down);
-    const auto x=width*0.5f+(down?1.0f:0.0f),y=height*0.5f+(down?1.0f:0.0f);
-    const auto* name = vertical ? (direction == 2 ? "scroll-down" : "scroll-up")
-                                : (direction == 1 ? "scroll-right" : "scroll-left");
-    desktop::drawControlIcon(g, name, x - 4, y - 4,
-                             scrollBar.isEnabled() ? juce::Colours::black : juce::Colours::grey);
+    const juce::Rectangle<int> bounds(0,0,width,height);
+    paintClassicControl(output, bounds, "Scrollbar buttons", [&](juce::Graphics& g) {
+        drawScrollBarFace(g,bounds,over,down);
+        const auto x=width*0.5f+(down?1.0f:0.0f),y=height*0.5f+(down?1.0f:0.0f);
+        const auto* name = vertical ? (direction == 2 ? "scroll-down" : "scroll-up")
+                                    : (direction == 1 ? "scroll-right" : "scroll-left");
+        desktop::drawControlIcon(g, name, x - 4, y - 4,
+                                 scrollBar.isEnabled() ? juce::Colours::black : juce::Colours::grey);
+    });
 }
 
-void ProducerLook::drawScrollbar(juce::Graphics& g,juce::ScrollBar& scrollBar,int x,int y,int width,int height,
+void ProducerLook::drawScrollbar(juce::Graphics& output,juce::ScrollBar& scrollBar,int x,int y,int width,int height,
                                  bool vertical,int thumbStart,int thumbSize,bool over,bool down) {
-    if(!usesClassicScrollbar(scrollBar)){
-        LookAndFeel_V2::drawScrollbar(g,scrollBar,x,y,width,height,vertical,thumbStart,thumbSize,over,down);
-        return;
-    }
     static const auto trackTile=[] {
         juce::Image tile(juce::Image::RGB,2,2,true);
         tile.setPixelAt(0,0,juce::Colour(0xfff0f0f0));
@@ -1063,18 +1605,21 @@ void ProducerLook::drawScrollbar(juce::Graphics& g,juce::ScrollBar& scrollBar,in
         tile.setPixelAt(0,1,juce::Colours::white);
         return tile;
     }();
-    g.setTiledImageFill(trackTile,x,y,1.0f);
-    g.fillRect(x,y,width,height);
-    if(thumbSize<=0)return;
+    const juce::Rectangle<int> track(x,y,width,height);
+    paintClassicControl(output, track, "Scrollbar track", [&](juce::Graphics& g) {
+        g.setTiledImageFill(trackTile,x,y,1.0f);
+        g.fillRect(track);
+        if (thumbSize <= 0) return;
 
-    const auto thumb=vertical?juce::Rectangle<int>(x,thumbStart,width,thumbSize)
-                             :juce::Rectangle<int>(thumbStart,y,thumbSize,height);
-    const bool overThumb=over&&thumb.contains(scrollBar.getMouseXYRelative());
-    drawScrollBarFace(g,thumb,overThumb,down&&overThumb);
-    if(scrollBar.hasKeyboardFocus(false)){
-        g.setColour(juce::Colour(0xff245887));
-        g.drawRect(thumb.reduced(3));
-    }
+        const auto thumb=vertical?juce::Rectangle<int>(x,thumbStart,width,thumbSize)
+                                 :juce::Rectangle<int>(thumbStart,y,thumbSize,height);
+        const bool overThumb=over&&thumb.contains(scrollBar.getMouseXYRelative());
+        drawScrollBarFace(g,thumb,overThumb,down&&overThumb);
+        if(scrollBar.hasKeyboardFocus(false)){
+            g.setColour(juce::Colour(0xff245887));
+            g.drawRect(thumb.reduced(3));
+        }
+    });
 }
 
 namespace {
@@ -1087,20 +1632,55 @@ constexpr juce::uint32 menuBorderColour = 0xffa0a0a0;
 juce::MenuBarComponent* menuBarFor(const juce::PopupMenu::Options& options) {
     return dynamic_cast<juce::MenuBarComponent*>(options.getTopLevelTargetComponent());
 }
+
+ProducerMenuLook& defaultPopupMenuLook() {
+    static ProducerMenuLook look{0, ProducerMenuLook::Scope::popupAndSubmenus, 12.0f,
+                                 ProducerMenuLook::SubmenuArrow::triangle, 2, ProducerMenuLook::Density::compact};
+    return look;
+}
+}
+
+void ProducerLook::getIdealPopupMenuItemSizeWithOptions(const juce::String& text, bool separator,
+                                                       int standardHeight, int& width, int& height,
+                                                       const juce::PopupMenu::Options& options) {
+    defaultPopupMenuLook().getIdealPopupMenuItemSizeWithOptions(text, separator, standardHeight, width, height, options);
+    if (!separator && standardHeight > 0)
+        height = standardHeight;
+}
+
+void ProducerLook::drawPopupMenuBackgroundWithOptions(juce::Graphics& g, int width, int height,
+                                                      const juce::PopupMenu::Options& options) {
+    defaultPopupMenuLook().drawPopupMenuBackgroundWithOptions(g, width, height, options);
+}
+
+void ProducerLook::drawPopupMenuItemWithOptions(juce::Graphics& g, const juce::Rectangle<int>& area,
+                                               bool highlighted, const juce::PopupMenu::Item& item,
+                                               const juce::PopupMenu::Options& options) {
+    defaultPopupMenuLook().drawPopupMenuItemWithOptions(g, area, highlighted, item, options);
+}
+
+int ProducerMenuLook::getMenuWindowFlags() {
+    return scope == Scope::menuBar ? 0 : LookAndFeel_V2::getMenuWindowFlags();
 }
 
 int ProducerMenuLook::getPopupMenuBorderSizeWithOptions(const juce::PopupMenu::Options& options) {
     if (scope == Scope::menuBar && menuBarFor(options) != nullptr) {
         // JUCE insets the parent bounds by the border size before positioning the popup.
         // Overlay the dropdown frame so its top edge can meet the menu bar.
-        return options.getTargetComponent() != nullptr ? 0 : 1;
+        return options.getTargetComponent() != nullptr && options.getParentComponent() != nullptr ? 0 : 1;
     }
     return getPopupMenuBorderSize();
 }
 
 juce::Component* ProducerMenuLook::getParentComponentForMenuOptions(const juce::PopupMenu::Options& options) {
-    if (auto* bar = menuBarFor(options))
+    if (auto* bar = menuBarFor(options)) {
+#if JUCE_MAC
+        // An embedded document can cover the menu bar's JUCE sibling components.
+        if (desktop::appKitWorkspaceOverlaps(*bar, bar->getTopLevelComponent()->getScreenBounds()))
+            return nullptr;
+#endif
         return bar->getParentComponent();
+    }
     return LookAndFeel_V2::getParentComponentForMenuOptions(options);
 }
 
@@ -1128,37 +1708,50 @@ void ProducerMenuLook::getIdealPopupMenuItemSizeWithOptions(const juce::String& 
     height = separator ? menuSeparatorHeight : compact ? 17 : menuRowHeight;
 }
 
-void ProducerMenuLook::drawPopupMenuBackgroundWithOptions(juce::Graphics& g, int width, int height,
+void ProducerMenuLook::drawPopupMenuBackgroundWithOptions(juce::Graphics& output, int width, int height,
                                                                 const juce::PopupMenu::Options& options) {
     if (!usesProducerStyle(options)) {
-        LookAndFeel_V2::drawPopupMenuBackgroundWithOptions(g, width, height, options);
+        LookAndFeel_V2::drawPopupMenuBackgroundWithOptions(output, width, height, options);
         return;
     }
-    g.fillAll(juce::Colour(compact || scope == Scope::menuBar ? 0xffffffff : 0xfff9f9f9));
-    if (scope == Scope::menuBar)
-        return;
-    g.setColour(juce::Colour(compact ? menuBorderColour : 0xffe4e4e4));
-    g.drawRect(0, 0, width, height);
+    const juce::Rectangle<int> bounds(0, 0, width, height);
+    paintClassicControl(output, bounds, "Popup menu background", [&](juce::Graphics& g) {
+        g.setColour(juce::Colour(compact || scope == Scope::menuBar ? 0xffffffff : 0xfff9f9f9));
+        g.fillRect(bounds);
+        if (scope != Scope::menuBar || options.getParentComponent() == nullptr) {
+            g.setColour(juce::Colour(compact || scope == Scope::menuBar ? menuBorderColour : 0xffe4e4e4));
+            g.drawRect(bounds);
+        }
+    });
 }
 
-void ProducerMenuLook::drawResizableFrame(juce::Graphics& g, int width, int height,
+void ProducerMenuLook::drawResizableFrame(juce::Graphics& output, int width, int height,
                                          const juce::BorderSize<int>& border) {
     if (scope != Scope::menuBar) {
-        LookAndFeel_V2::drawResizableFrame(g, width, height, border);
+        LookAndFeel_V2::drawResizableFrame(output, width, height, border);
         return;
     }
-    g.setColour(juce::Colour(menuBorderColour));
-    g.drawRect(0, 0, width, height);
+    const juce::Rectangle<int> bounds(0, 0, width, height);
+    paintClassicControl(output, bounds, "Menu dropdown frame", [&](juce::Graphics& g) {
+        g.setColour(juce::Colour(menuBorderColour));
+        g.drawRect(bounds);
+    });
 }
 
-void ProducerMenuLook::drawPopupMenuItemWithOptions(juce::Graphics& g, const juce::Rectangle<int>& area,
+void ProducerMenuLook::drawPopupMenuItemWithOptions(juce::Graphics& output, const juce::Rectangle<int>& area,
                                                         bool highlighted, const juce::PopupMenu::Item& item,
                                                         const juce::PopupMenu::Options& options) {
     if (!usesProducerStyle(options)) {
-        LookAndFeel_V2::drawPopupMenuItemWithOptions(g, area, highlighted, item, options);
+        LookAndFeel_V2::drawPopupMenuItemWithOptions(output, area, highlighted, item, options);
         return;
     }
+    paintClassicControl(output, area, "Popup menu items", [&](juce::Graphics& g) {
+        drawClassicPopupMenuItem(g, area, highlighted, item);
+    });
+}
 
+void ProducerMenuLook::drawClassicPopupMenuItem(juce::Graphics& g, const juce::Rectangle<int>& area,
+                                               bool highlighted, const juce::PopupMenu::Item& item) {
     if (item.isSeparator) {
         const auto inset = compact ? 3 : 6;
         g.setColour(juce::Colour(compact ? 0xffa0a0a0 : 0xffd7d7d7));
@@ -1209,27 +1802,58 @@ void ProducerLook::positionDocumentWindowButtons(juce::DocumentWindow&,int x,int
     int right=x+w-4;
     for(auto* button:{close,maximise,minimise})if(button){button->setBounds(right-18,y+(h-16)/2,18,16);right-=20;}
 }
-void ProducerLook::drawDocumentWindowTitleBar(juce::DocumentWindow& window,juce::Graphics& g,int w,int h,int,int,const juce::Image*,bool) {
+void ProducerLook::drawDocumentWindowTitleBar(juce::DocumentWindow& window,juce::Graphics& output,int w,int h,int,int,const juce::Image*,bool) {
     const auto* owner=window.findParentComponentOfClass<juce::MultiDocumentPanel>();
-    const bool active=owner?owner->getActiveDocument()==window.getContentComponent():window.isActiveWindow();
-    g.setGradientFill(juce::ColourGradient(juce::Colour(active?0xff000080:0xff808080),0,0,
-        juce::Colour(active?0xff1084d0:0xffb8b8b8),static_cast<float>(w),0,false));g.fillAll();
-    g.setColour(juce::Colours::white);g.setFont(juce::FontOptions(12.0f,juce::Font::bold));
-    g.drawText(window.getName(),5,0,std::max(0,w-70),h,juce::Justification::centredLeft,true);
+    const bool active=owner?owner->getActiveDocument()==window.getContentComponent()
+                           :static_cast<bool>(window.getProperties().getWithDefault("producer-active-document-window",window.isActiveWindow()));
+    const juce::Rectangle<int> bounds(0, 0, w, h);
+    paintClassicControl(output, bounds, "Document title bars", [&](juce::Graphics& g) {
+        g.setGradientFill(juce::ColourGradient(juce::Colour(active?0xff000080:0xff808080),0,0,
+            juce::Colour(active?0xff1084d0:0xffb8b8b8),static_cast<float>(w),0,false));
+        g.fillRect(bounds);
+        g.setColour(juce::Colours::white);
+        g.setFont(juce::FontOptions(12.0f,juce::Font::bold));
+        g.drawText(window.getName(),5,0,std::max(0,w-70),h,juce::Justification::centredLeft,true);
+    });
 }
 
-void ProducerZoomButton::paintButton(juce::Graphics& g, bool over, bool down) {
-    float pressedOffset = 0.0f;
-    if (face_ == Face::scrollBar) {
-        drawScrollBarFace(g, getLocalBounds(), over, down);
-        if (down)
-            pressedOffset = 1.0f;
-    } else {
-        getLookAndFeel().drawButtonBackground(g, *this, findColour(buttonColourId), over, down);
-    }
+void ProducerLook::drawResizableWindowBorder(juce::Graphics& output, int width, int height,
+                                             const juce::BorderSize<int>& border, juce::ResizableWindow& window) {
+    if (border.isEmpty() || dynamic_cast<const juce::MultiDocumentPanelWindow*>(&window) == nullptr
+        || static_cast<bool>(window.getProperties()["producer-child-window-filled"])
+        || width < 2 || height < 2)
+        return;
 
+    juce::Rectangle<int> bounds(0, 0, width, height);
+    const auto top = bounds.removeFromTop(1);
+    const auto bottom = bounds.removeFromBottom(1);
+    const auto left = bounds.removeFromLeft(1);
+    const auto right = bounds.removeFromRight(1);
+    const auto paintEdge = [&](juce::Rectangle<int> edge, juce::Colour colour) {
+        paintClassicControl(output, edge, "Child window borders", [&](juce::Graphics& g) {
+            g.setColour(colour);
+            g.fillRect(edge);
+        });
+    };
+    paintEdge(top, juce::Colours::white);
+    paintEdge(left, juce::Colours::white);
+    paintEdge(bottom, juce::Colour(0xff777777));
+    paintEdge(right, juce::Colour(0xff777777));
+}
+
+void ProducerZoomButton::paintButton(juce::Graphics& output, bool over, bool down) {
+    const auto bounds = getLocalBounds();
+    const bool scrollbar = face_ == Face::scrollBar;
+    if (!scrollbar)
+        getLookAndFeel().drawButtonBackground(output, *this, findColour(buttonColourId), over, down);
+
+    const float pressedOffset = scrollbar && down ? 1.0f : 0.0f;
     const auto x = getWidth() * 0.5f - 6 + pressedOffset;
     const auto y = getHeight() * 0.5f - 6 + pressedOffset;
-    desktop::drawControlIcon(g, in_ ? "zoom-in" : "zoom-out", x, y,
-                             isEnabled() ? juce::Colours::black : juce::Colours::grey);
+    paintClassicControl(output, bounds, "Zoom buttons", [&](juce::Graphics& g) {
+        if (scrollbar)
+            drawScrollBarFace(g, bounds, over, down);
+        desktop::drawControlIcon(g, in_ ? "zoom-in" : "zoom-out", x, y,
+                                 isEnabled() ? juce::Colours::black : juce::Colours::grey);
+    });
 }

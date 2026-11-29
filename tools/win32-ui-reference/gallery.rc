@@ -1,0 +1,78 @@
+#include <windows.h>
+#include "resource.h"
+
+ID_GALLERY DIALOGEX 0, 0, 370, 251
+STYLE DS_SETFONT | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX
+CAPTION "Win32 Control Reference"
+FONT 8, "MS Sans Serif"
+BEGIN
+    LTEXT "", ID_ENVIRONMENT, 8, 6, 354, 10
+    CONTROL "", ID_TOOLBAR, "ToolbarWindow32", 0x0900 | 0x004C, 8, 19, 354, 16
+    LTEXT "Tree view", -1, 8, 40, 117, 10
+    LTEXT "List view and column header", -1, 132, 40, 230, 10
+    CONTROL "", ID_TREE, "SysTreeView32", WS_TABSTOP | 0x0007, 8, 51, 117, 73, WS_EX_CLIENTEDGE
+    CONTROL "", ID_LIST, "SysListView32", WS_TABSTOP | 0x0001, 132, 51, 230, 73, WS_EX_CLIENTEDGE
+    GROUPBOX "Input states", -1, 8, 130, 194, 74
+    LTEXT "&Name", -1, 15, 145, 35, 10
+    EDITTEXT ID_TEXT, 54, 143, 80, 13, ES_AUTOHSCROLL
+    LTEXT "&Count", -1, 140, 145, 26, 10
+    EDITTEXT ID_SPIN_NUMBER, 167, 143, 28, 13, ES_NUMBER | ES_RIGHT | WS_GROUP
+    CONTROL "", ID_SPIN, "msctls_updown32", 0x00B6, 0, 0, 0, 0
+    LTEXT "Mod&e", -1, 15, 163, 35, 10
+    COMBOBOX ID_COMBO, 54, 161, 80, 55, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
+    AUTOCHECKBOX "&Disable fields", ID_DISABLE, 15, 183, 72, 10
+    AUTORADIOBUTTON "Opt &A", ID_VARIANT, 96, 183, 42, 10, WS_GROUP | WS_TABSTOP
+    AUTORADIOBUTTON "Opt &B", ID_VARIANT + 1, 143, 183, 45, 10
+    GROUPBOX "Range controls", -1, 209, 130, 153, 74, WS_GROUP
+    CONTROL "", ID_TRACKBAR, "msctls_trackbar32", WS_TABSTOP | 0x0001, 218, 142, 135, 24
+    CONTROL "", ID_PROGRESS, "msctls_progress32", 0, 218, 169, 135, 10
+    SCROLLBAR ID_SCROLLBAR, 218, 183, 135, 11, SBS_HORZ | WS_TABSTOP
+    PUSHBUTTON "&Properties...", ID_PROPERTIES, 8, 213, 62, 14, WS_GROUP
+    PUSHBUTTON "&Open File...", ID_OPEN, 74, 213, 60, 14
+    PUSHBUTTON "Co&lour...", ID_COLOUR, 138, 213, 58, 14
+    PUSHBUTTON "&MDI Windows...", ID_MDI, 200, 213, 68, 14
+    PUSHBUTTON "Dockin&g...", ID_DOCK_WORKSPACE, 272, 213, 52, 14
+    DEFPUSHBUTTON "Close", IDCANCEL, 328, 213, 34, 14
+    CONTROL "", ID_STATUS, "msctls_statusbar32", 0, 0, 235, 370, 16
+END
+
+ID_INPUT_PAGE DIALOGEX 0, 0, 185, 79
+STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
+FONT 8, "MS Sans Serif"
+BEGIN
+    LTEXT "&Text", -1, 8, 12, 25, 10
+    EDITTEXT ID_PAGE_TEXT, 38, 10, 138, 14, ES_AUTOHSCROLL
+    LTEXT "Edit the value to enable Apply.", -1, 8, 38, 169, 10
+END
+
+ID_OPTIONS_PAGE DIALOGEX 0, 0, 185, 79
+STYLE DS_SETFONT | DS_CONTROL | WS_CHILD
+FONT 8, "MS Sans Serif"
+BEGIN
+    AUTOCHECKBOX "&Enabled option", ID_PAGE_OPTION, 8, 12, 126, 10
+    AUTOCHECKBOX "Disabled option", -1, 8, 30, 126, 10, WS_DISABLED
+END
+
+ID_WORKSPACE_MENU MENU
+BEGIN
+    POPUP "&View"
+    BEGIN
+        MENUITEM "&Toolbar", ID_SHOW_TOOLBAR, CHECKED
+        MENUITEM "T&ree pane", ID_SHOW_TREE, CHECKED
+        MENUITEM "&Status bar", ID_SHOW_STATUS, CHECKED
+        MENUITEM SEPARATOR
+        MENUITEM "Unavailable sample", ID_DISABLED_SAMPLE, GRAYED
+    END
+    POPUP "&Dock"
+    BEGIN
+        MENUITEM "Toolbar at &top", ID_TOOLBAR_TOP
+        MENUITEM "Toolbar at &bottom", ID_TOOLBAR_BOTTOM
+        MENUITEM SEPARATOR
+        MENUITEM "Tree at &left", ID_TREE_LEFT
+        MENUITEM "Tree at &right", ID_TREE_RIGHT
+    END
+    POPUP "&Window"
+    BEGIN
+        MENUITEM "&Close", ID_CLOSE_WORKSPACE
+    END
+END

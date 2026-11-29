@@ -1,5 +1,6 @@
 #include "NoteColourDialog.h"
 #include "../appearance/ProducerLook.h"
+#include "../appearance/ReskiaRaster.h"
 #include <juce_gui_extra/juce_gui_extra.h>
 #include <algorithm>
 
@@ -13,6 +14,36 @@ constexpr std::array<std::uint32_t,48> basicColours{
     0x400000,0x804000,0x004000,0x004040,0x000080,0x000040,0x400040,0x400080,
     0x000000,0x808000,0x808040,0x808080,0x408080,0xc0c0c0,0x400040,0xffffff};
 constexpr int compactWidth=260,expandedWidth=513,formHeight=344;
+
+class ColourSliderLook final : public juce::LookAndFeel_V2 {
+    void drawLinearSlider(juce::Graphics& g, int x, int y, int width, int height, float value,
+                          float, float, juce::Slider::SliderStyle, juce::Slider& slider) override {
+        const juce::Rectangle<int> track{x, y, width, height};
+        const juce::Rectangle<int> thumb{juce::roundToInt(value) - 3, track.getCentreY() - 7, 6, 15};
+        drawProducerHorizontalSlider(g, track, thumb, slider.isEnabled());
+        if (slider.hasKeyboardFocus(false)) drawProducerFocusDots(g, track.reduced(1));
+    }
+};
+
+#if PRODUCER_DESKTOP_RESKIA
+class NoteColourRaster final : public juce::CachedComponentImage {
+public:
+    explicit NoteColourRaster(juce::Component& form) : form_(form) {}
+
+    void paint(juce::Graphics& output) override {
+        paintClassicControl(output, form_.getLocalBounds(), "Note color dialog", [&](juce::Graphics& graphics) {
+            form_.paintEntireComponent(graphics, false);
+        });
+    }
+
+    bool invalidateAll() override { return true; }
+    bool invalidate(const juce::Rectangle<int>&) override { return true; }
+    void releaseResources() override {}
+
+private:
+    juce::Component& form_;
+};
+#endif
 
 class ColourSwatch final : public juce::Button {
 public:
@@ -142,6 +173,7 @@ public:
         picker_.setColour(juce::ColourSelector::backgroundColourId,juce::Colour(0xffefefef));
         picker_.setColour(juce::ColourSelector::labelTextColourId,juce::Colours::black);
         for(auto* child:picker_.getChildren())if(auto* slider=dynamic_cast<juce::Slider*>(child)){
+            slider->setLookAndFeel(&sliderLook_);
             slider->setTitle(slider->getName());
             slider->setColour(juce::Slider::textBoxTextColourId,juce::Colours::black);
             slider->setColour(juce::Slider::textBoxBackgroundColourId,juce::Colours::white);
@@ -156,6 +188,11 @@ public:
         form_.addChildComponent(picker_);
         form_.addChildComponent(add_);
 
+#if PRODUCER_DESKTOP_RESKIA
+        if (juce::SystemStats::getEnvironmentVariable("PRODUCER_RESKIA_CONTROLS", {}) == "1")
+            form_.setCachedComponentImage(new NoteColourRaster(form_));
+#endif
+
         setAssociatedComponent(&owner);
         setLookAndFeel(&owner.getLookAndFeel());
         setUsingNativeTitleBar(true);
@@ -163,7 +200,7 @@ public:
         const auto anchor=owner.getScreenBounds();
         setTopLeftPosition(anchor.getX()+7,anchor.getY());
         fitOnScreen();
-        addToDesktop();
+        desktop::addAppOwnedWindowToDesktop(*this, "Note colours");
     }
     ~NoteColourWindow() override {
         picker_.removeChangeListener(this);
@@ -215,6 +252,7 @@ private:
     ColourPalette<basicColours.size()> basic_{"Basic color",basicColours};
     ColourPalette<16> custom_;
     ProducerDialogButton define_{"Define Custom Colors >>"},ok_{"OK"},cancel_{"Cancel"},add_{"Add to Custom Colors"};
+    ColourSliderLook sliderLook_;
     juce::ColourSelector picker_{juce::ColourSelector::showColourAtTop|juce::ColourSelector::editableColour|
                                  juce::ColourSelector::showSliders|juce::ColourSelector::showColourspace,4,5};
     std::uint32_t rgb_;

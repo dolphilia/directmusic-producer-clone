@@ -10,6 +10,7 @@
 #include "SegmentCreation.h"
 #include "StyleEditor.h"
 #include "../appearance/ProducerLook.h"
+#include "../appearance/ReskiaRaster.h"
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <producer/formats/audio_path.h>
 #include <producer/formats/chord_map.h>
@@ -288,19 +289,22 @@ constexpr BoundaryMode boundaryModes[]{
 constexpr std::array alignOptions{dm::triggerValidTick, dm::triggerValidGrid, dm::triggerValidBeat, dm::triggerValidBar};
 const juce::String alignExplanation = "If no enter switchpoints\n(destination), switch:";
 
-void drawBoundaryGroupFrame(juce::Graphics& g, juce::Rectangle<int> area, const juce::String& title) {
-    const auto border = area.withTrimmedTop(6);
-    g.setColour(juce::Colours::white);
-    g.drawRect(border.withTrimmedLeft(1).withTrimmedTop(1));
-    g.setColour(juce::Colour(0xffa0a0a0));
-    g.drawRect(border.withTrimmedRight(1).withTrimmedBottom(1));
+void drawBoundaryGroupFrame(juce::Graphics& output, juce::Rectangle<int> area, const juce::String& title) {
     const juce::Font font(juce::FontOptions(11.0f));
     const int captionWidth = juce::GlyphArrangement::getStringWidthInt(font, title);
-    g.setColour(segmentPageColour);
-    g.fillRect(area.getX() + 7, area.getY(), captionWidth + 5, 12);
-    g.setColour(juce::Colours::black);
-    g.setFont(font);
-    g.drawText(title, area.getX() + 9, area.getY(), captionWidth + 2, 12, juce::Justification::centredLeft);
+    const juce::Rectangle<int> caption{area.getX() + 7, area.getY(), captionWidth + 5, 12};
+    desktop::paintClassicControl(output, area.getUnion(caption), "Boundary property group frames", [&](juce::Graphics& g) {
+        const auto border = area.withTrimmedTop(6);
+        g.setColour(juce::Colours::white);
+        g.drawRect(border.withTrimmedLeft(1).withTrimmedTop(1));
+        g.setColour(juce::Colour(0xffa0a0a0));
+        g.drawRect(border.withTrimmedRight(1).withTrimmedBottom(1));
+        g.setColour(segmentPageColour);
+        g.fillRect(caption);
+        g.setColour(juce::Colours::black);
+        g.setFont(font);
+        g.drawText(title, area.getX() + 9, area.getY(), captionWidth + 2, 12, juce::Justification::centredLeft);
+    });
 }
 
 }
@@ -391,16 +395,19 @@ private:
         const juce::Font font{juce::FontOptions(11.0f)};
         int labelWidth() const { return juce::GlyphArrangement::getStringWidthInt(font, getButtonText()); }
 
-        void paintButton(juce::Graphics& g, bool, bool down) override {
-            const juce::Rectangle<float> circle(2.0f, getHeight() == 13 ? 1.0f : 2.5f, 11.0f, 11.0f);
-            drawProducerRadioIndicator(g, circle, isEnabled(), getToggleState(), down);
-            g.setColour(isEnabled() ? juce::Colours::black : juce::Colours::grey);
+        void paintButton(juce::Graphics& output, bool, bool down) override {
+            const auto bounds = getLocalBounds();
+            desktop::paintClassicControl(output, bounds, "Boundary property radio buttons", [&](juce::Graphics& g) {
+                const juce::Rectangle<float> circle(2.0f, bounds.getHeight() == 13 ? 1.0f : 2.5f, 11.0f, 11.0f);
+                drawProducerRadioIndicator(g, circle, isEnabled(), getToggleState(), down);
+                g.setColour(isEnabled() ? juce::Colours::black : juce::Colours::grey);
 
-            const auto label = getLocalBounds().withTrimmedLeft(17).withTrimmedRight(2);
-            g.setFont(font);
-            g.drawFittedText(getButtonText(), label, juce::Justification::centredLeft, getHeight() > 16 ? 2 : 1, 1.0f);
-            if (hasKeyboardFocus(false))
-                drawProducerFocusDots(g, label.withWidth(std::min(label.getWidth(), labelWidth())).expanded(1, -1));
+                const auto label = bounds.withTrimmedLeft(17).withTrimmedRight(2);
+                g.setFont(font);
+                g.drawFittedText(getButtonText(), label, juce::Justification::centredLeft, bounds.getHeight() > 16 ? 2 : 1, 1.0f);
+                if (hasKeyboardFocus(false))
+                    drawProducerFocusDots(g, label.withWidth(std::min(label.getWidth(), labelWidth())).expanded(1, -1));
+            });
         }
 
         bool keyPressed(const juce::KeyPress& key) override {
@@ -578,6 +585,7 @@ public:
     };
     Row(){
         addAndMakeVisible(label);addAndMakeVisible(text);addAndMakeVisible(choice);addChildComponent(check);
+        useReskiaTextEditor(text);
         for(auto* button:{&up,&down}){
             addChildComponent(button);button->setWantsKeyboardFocus(false);button->setMouseClickGrabsKeyboardFocus(false);
         }
@@ -684,6 +692,8 @@ public:
 namespace {
     class PropertyNumberEditor final : public juce::TextEditor {
     public:
+        PropertyNumberEditor() { useReskiaTextEditor(*this); }
+
         std::function<void(int)> submit;
         std::function<void()> cancel;
         bool submitOnFocusLoss=true;
@@ -1032,6 +1042,7 @@ public:
         nameLabel_.setFont(juce::FontOptions(11));
         nameLabel_.setBorderSize({0,0,0,0});
         name_.setTitle(TRANS("Chordmap Name"));
+        useReskiaTextEditor(name_, "Chordmap Properties name field");
         name_.setFont(juce::FontOptions(11));
         name_.setColour(juce::TextEditor::textColourId,juce::Colours::black);
         name_.setIndents(3,0);
@@ -1242,6 +1253,7 @@ public:
             addAndMakeVisible(*label);
         }
         text_.setTitle(TRANS("Lyric Text"));
+        useReskiaTextEditor(text_, "Lyric Properties text field");
         text_.setFont(juce::FontOptions(11.0f));
         text_.setIndents(3,0);
         text_.setColour(juce::TextEditor::textColourId,juce::Colours::black);
@@ -1971,7 +1983,7 @@ public:
         auto* window = dynamic_cast<juce::TopLevelWindow*>(owner.getTopLevelComponent());
         auto* workspace = window ? window->getAssociatedComponent() : nullptr;
         centreAroundComponent(workspace ? workspace : &owner, 221, 122);
-        addToDesktop();
+        desktop::addAppOwnedWindowToDesktop(*this, "Clock time warning");
     }
 
     void focusOk() { ok_.grabKeyboardFocus(); }
@@ -1985,15 +1997,22 @@ private:
         ok_.setBounds(getWidth() - 91, getHeight() - 33, 75, 23);
     }
 
-    void paint(juce::Graphics& g) override {
-        g.fillAll(juce::Colour(0xfff0f0f0));
-        g.setColour(juce::Colours::white);
-        g.fillRect(getLocalBounds().withHeight(79));
-
-        desktop::drawControlIcon(g, "invalid-number", 20, 26);
+    void paint(juce::Graphics& output) override {
+        desktop::paintClassicControl(output, getLocalBounds(), "Clock time warning background", [&](juce::Graphics& g) {
+            g.fillAll(juce::Colour(0xfff0f0f0));
+            g.setColour(juce::Colours::white);
+            g.fillRect(getLocalBounds().withHeight(79));
+            desktop::drawControlIcon(g, "invalid-number", 20, 26);
+        });
     }
 
-    juce::Label message_{"", "Enter a nonnegative number."};
+    struct Message final : juce::Label {
+        Message() : juce::Label({}, "Enter a nonnegative number.") {}
+        void paint(juce::Graphics& output) override {
+            desktop::paintClassicControl(output, getLocalBounds(), "Clock time warning message",
+                [this](juce::Graphics& g) { juce::Label::paint(g); });
+        }
+    } message_;
     ProducerDialogButton ok_{"OK"};
 };
 }
@@ -2536,10 +2555,10 @@ private:
         editSettings(label,[mask,value](auto& settings){settings.resolution=(settings.resolution&~mask)|value;});
     }
 };
-class ProducerProperties::GuidDialog final : public juce::AlertWindow {
+class ProducerProperties::GuidDialog final : public AppOwnedAlertWindow {
 public:
     GuidDialog(ProducerProperties& owner,const std::optional<producer::formats::Guid>& current)
-        : AlertWindow("Edit GUID","",NoIcon,&owner) {
+        : AppOwnedAlertWindow("Edit GUID","",NoIcon,&owner) {
         setLookAndFeel(&owner.getLookAndFeel());
         const auto value=current?guidText(*current):juce::String("No GUID");
         addTextEditor("guid",value,"GUID");
@@ -3071,16 +3090,14 @@ private:
 
 namespace {
 class DlsSliderLook final : public juce::LookAndFeel_V2 {
-    void drawLinearSlider(juce::Graphics& g,int x,int y,int width,int height,float value,float,float,
+    void drawLinearSlider(juce::Graphics& output,int x,int y,int width,int height,float value,float,float,
                           juce::Slider::SliderStyle,juce::Slider& slider) override{
         const auto centre=y+height/2;
-        g.setColour(juce::Colour(0xff909090));g.fillRect(x+3,centre,width-6,1);
-        g.setColour(juce::Colours::white);g.fillRect(x+3,centre+1,width-6,1);
+        const juce::Rectangle<int> track{x, y, width, height};
         const auto thumb=juce::Rectangle<int>(juce::roundToInt(value)-3,centre-7,6,15);
-        g.setColour(juce::Colour(slider.isEnabled()?0xffe8e8e8:0xffd4d0c8));g.fillRect(thumb);
-        g.setColour(juce::Colours::white);g.fillRect(thumb.withWidth(1));g.fillRect(thumb.withHeight(1));
-        g.setColour(juce::Colour(0xff808080));g.fillRect(thumb.withLeft(thumb.getRight()-1));
-        g.fillRect(thumb.withTop(thumb.getBottom()-1));
+        desktop::paintClassicControl(output, track.getUnion(thumb), "DLS property sliders", [&](juce::Graphics& g) {
+            drawProducerHorizontalSlider(g, track, thumb, slider.isEnabled());
+        });
     }
 };
 }
@@ -4317,7 +4334,7 @@ public:
         auto* parent=dynamic_cast<juce::TopLevelWindow*>(owner.getTopLevelComponent());
         auto* frame=parent?parent->getAssociatedComponent():nullptr;
         centreAroundComponent(frame?frame:&owner,328,80);
-        addToDesktop();
+        desktop::addAppOwnedWindowToDesktop(*this, "Style seed");
     }
     ~StyleSeedDialog() override {
         clearContentComponent();
@@ -7249,7 +7266,7 @@ void ProducerProperties::showLengthDialog() {
 }
 void ProducerProperties::showMotifLengthDialog() {
     if(!document_||!motifIndex_)return;
-    motifLengthDialog_=std::make_unique<juce::AlertWindow>("Motif Length",juce::String{},
+    motifLengthDialog_=std::make_unique<AppOwnedAlertWindow>("Motif Length",juce::String{},
                                                          juce::MessageBoxIconType::NoIcon,this);
     auto* window=motifLengthDialog_.get();
     window->setLookAndFeel(&getLookAndFeel());

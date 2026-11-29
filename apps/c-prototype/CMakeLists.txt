@@ -29,10 +29,8 @@ set(PRODUCER_C_PROTOTYPE_RESKIA_LIBRARY "" CACHE FILEPATH "Built Reskia shared l
 option(PRODUCER_C_PROTOTYPE_ENABLE_ANGLE "Enable ANGLE Metal using Reskia's Ganesh GLES API" OFF)
 set(PRODUCER_C_PROTOTYPE_ANGLE_HEADERS "" CACHE PATH "ANGLE include directory containing EGL and GLES3")
 set(PRODUCER_C_PROTOTYPE_ANGLE_RUNTIME "" CACHE PATH "Fixed ANGLE distribution containing libEGL and libGLESv2")
-if(NOT EXISTS "${PRODUCER_C_PROTOTYPE_RESKIA_ROOT}/skia/capi/sk_surfaces.h" OR
-   NOT EXISTS "${PRODUCER_C_PROTOTYPE_RESKIA_LIBRARY}")
-    message(FATAL_ERROR "Set PRODUCER_C_PROTOTYPE_RESKIA_ROOT and PRODUCER_C_PROTOTYPE_RESKIA_LIBRARY for the GUI, or build the bridge probe with PRODUCER_C_PROTOTYPE_BUILD_GUI=OFF.")
-endif()
+include("${PROJECT_SOURCE_DIR}/cmake/ProducerReskia.cmake")
+producer_import_reskia(producer_reskia "${PRODUCER_C_PROTOTYPE_RESKIA_ROOT}" "${PRODUCER_C_PROTOTYPE_RESKIA_LIBRARY}")
 
 include(FetchContent)
 if(POLICY CMP0135)
@@ -52,11 +50,6 @@ FetchContent_Declare(producer_clay
     TLS_VERIFY TRUE
     SOURCE_SUBDIR header-only)
 FetchContent_MakeAvailable(producer_glfw producer_clay)
-
-add_library(producer_reskia SHARED IMPORTED)
-set_target_properties(producer_reskia PROPERTIES
-    IMPORTED_LOCATION "${PRODUCER_C_PROTOTYPE_RESKIA_LIBRARY}"
-    INTERFACE_INCLUDE_DIRECTORIES "${PRODUCER_C_PROTOTYPE_RESKIA_ROOT}/skia")
 
 include("${PROJECT_SOURCE_DIR}/cmake/GeneralUserGS.cmake")
 producer_generaluser_gs_assets(producer_soundfont producer_soundfont_license)

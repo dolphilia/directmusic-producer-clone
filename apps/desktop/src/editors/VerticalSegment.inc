@@ -53,26 +53,31 @@ public:
     }
 
     void updatePlayhead(bool reposition = false) {
-        if (reposition) browse = false;
-        const auto position = editor.playhead_;
-        const bool playing = position && editor.followingPlayhead_;
-        if (playing && (!browse || reposition)) {
-            if (!editor.verticalPages_) {
-                first = *position;
-            } else {
-                const auto span = visibleDuration();
-                if (reposition || *position < first || *position >= first + span * .9) {
-                    const auto recent = *position - static_cast<Tick>(span * .25);
-                    first = manualStart(recent);
-                }
-            }
-        } else if (!playing) {
-            if (wasFollowing && !browse) first = manualStart(first);
-            browse = false;
-        }
-        wasFollowing = playing;
+        updatePlaybackViewport(reposition);
         syncScrollbars();
         repaint();
+    }
+
+    void updatePlaybackPosition(std::optional<Tick> previous, bool instrumentNamesChanged) {
+        const auto previousStart = first;
+        const auto wasBrowsing = browse;
+        updatePlaybackViewport(false);
+        if (!previous || !editor.playhead_ || first != previousStart || browse != wasBrowsing) {
+            syncScrollbars();
+            repaint();
+            return;
+        }
+
+        if (instrumentNamesChanged)
+            repaint(rulerWidth, selectorHeight, gridRight() - rulerWidth, headerHeight);
+        if (editor.verticalPages_) {
+            const auto oldLine = positionLine(*previous);
+            const auto newLine = positionLine(*editor.playhead_);
+            if (newLine != oldLine) {
+                if (!oldLine.isEmpty()) repaint(oldLine);
+                if (!newLine.isEmpty()) repaint(newLine);
+            }
+        }
     }
 
     void reveal(Tick tick, std::optional<std::size_t> track = {}) {
@@ -415,6 +420,27 @@ private:
 
     bool controllerHidden(const Column& column) const {
         return column.controller && foldedControllers.contains({column.track,*column.channel});
+    }
+
+    void updatePlaybackViewport(bool reposition) {
+        if (reposition) browse = false;
+        const auto position = editor.playhead_;
+        const bool playing = position && editor.followingPlayhead_;
+        if (playing && (!browse || reposition)) {
+            if (!editor.verticalPages_) {
+                first = *position;
+            } else {
+                const auto span = visibleDuration();
+                if (reposition || *position < first || *position >= first + span * .9) {
+                    const auto recent = *position - static_cast<Tick>(span * .25);
+                    first = manualStart(recent);
+                }
+            }
+        } else if (!playing) {
+            if (wasFollowing && !browse) first = manualStart(first);
+            browse = false;
+        }
+        wasFollowing = playing;
     }
 
     void syncScrollbars() {
@@ -1008,7 +1034,33 @@ private:
         }
     }
 
-    void paint(juce::Graphics& g) override {
+    void paint(juce::Graphics& output) override {
+        static const bool profile =
+            juce::SystemStats::getEnvironmentVariable("PRODUCER_VERTICAL_PAINT_PROFILE", {}) == "1";
+        desktop::paintEditorRegion(output, getLocalBounds(), "Vertical Timeline",
+            [this](juce::Graphics& graphics) {
+                if (!profile) {
+                    paintTimeline(graphics);
+                    return;
+                }
+
+                const auto clip = graphics.getClipBounds();
+                const auto begin = juce::Time::getHighResolutionTicks();
+                paintTimeline(graphics);
+                const auto end = juce::Time::getHighResolutionTicks();
+#if PRODUCER_DESKTOP_RESKIA
+                const auto* renderer = desktop::isReskiaRaster(graphics) ? "Reskia" : "JUCE";
+#else
+                const auto* renderer = "JUCE";
+#endif
+                juce::Logger::writeToLog(juce::String("Vertical Timeline paint renderer=") + renderer
+                    + " playing=" + juce::String(editor.playhead_.has_value() ? 1 : 0)
+                    + " begin=" + juce::String(begin) + " end=" + juce::String(end)
+                    + " clip=" + juce::String(clip.getWidth()) + "x" + juce::String(clip.getHeight()));
+            });
+    }
+
+    void paintTimeline(juce::Graphics& g) {
         g.fillAll(juce::Colour(0xffc0c0c0));
         paintRuler(g);
         {
@@ -1054,16 +1106,17 @@ private:
         g.setFont(juce::FontOptions(11.f));
         g.drawText(TRANS(browse ? "Follow" : showClock ? (showMusic ? "Bar / Sec" : "Sec") : "Bar"),
             4, selectorHeight, rulerWidth - 8, headerHeight, juce::Justification::centredLeft);
-        const auto drawPosition = [&](Tick tick, juce::Colour colour) {
-            const auto y = timeY(tick);
-            if (y >= gridTop() && y <= gridBottom() && gridHeight() > 0) {
-                g.setColour(colour);
-                g.fillRect(0, std::min(y, gridBottom() - 1), gridRight(), 1);
-            }
-        };
-        if (editor.playhead_) {
-            if (editor.verticalPages_) drawPosition(*editor.playhead_, juce::Colours::red);
-        } else drawPosition(editor.cursor, juce::Colour(0xff1818c0));
+        if (!editor.playhead_ || editor.verticalPages_) {
+            g.setColour(editor.playhead_ ? juce::Colours::red : juce::Colour(0xff1818c0));
+            g.fillRect(positionLine(editor.playhead_.value_or(editor.cursor)));
+        }
+    }
+
+    juce::Rectangle<int> positionLine(Tick tick) const {
+        const auto y = timeY(tick);
+        if (y < gridTop() || y > gridBottom() || gridHeight() <= 0)
+            return {};
+        return {0, std::min(y, gridBottom() - 1), gridRight(), 1};
     }
 
     static void paintSelector(juce::Graphics& g,juce::Rectangle<int> area,bool selected) {

@@ -1,5 +1,7 @@
-#include "AudioPathEditor.h"
 #include "../appearance/ProducerLook.h"
+#include "AudioPathEditor.h"
+#include "../appearance/ReskiaRaster.h"
+#include "../appearance/ReskiaDragImage.h"
 #include <producer/formats/directmusic.h>
 
 #include <algorithm>
@@ -35,7 +37,54 @@ juce::String typeName(const dm::AudioPathEffect& effect) {
 }
 constexpr std::uint32_t effectColour=0xff000080;
 
+template <typename List>
+class AudioPathList : public List {
+public:
+    using List::List;
+private:
+    void paint(juce::Graphics& output) override {
+        desktop::paintEditorRegion(output, this->getLocalBounds(), "AudioPath list background",
+                                   [this](juce::Graphics& g) { List::paint(g); });
+    }
+};
+
+class AudioPathPaletteList final : public AudioPathList<juce::ListBox> {
+public:
+    using AudioPathList::AudioPathList;
+    juce::ScaledImage takeDragImage() { return std::exchange(dragImage, {}); }
+
+private:
+    juce::ScaledImage createSnapshotOfRows(const juce::SparseSet<int>& rows, int& x, int& y) override {
+        dragImage = {};
+        if (desktop::useReskiaDragImages() && rows.size() == 1) {
+            if (auto* content = getViewport()->getViewedComponent()) {
+                const auto bounds = getRowPosition(rows[0], true).getIntersection(getViewport()->getBounds());
+                const auto image = desktop::makeReskiaDragImage(*content, content->getLocalArea(this, bounds),
+                                                               0.6f, "AudioPath palette drag");
+                if (image.getImage().isValid()) {
+                    x = bounds.getX();
+                    y = bounds.getY();
+                    dragImage = image;
+                    return image;
+                }
+            }
+        }
+        return ListBox::createSnapshotOfRows(rows, x, y);
+    }
+
+    juce::ScaledImage dragImage;
+};
+
 class InsertAudioPathEffectDialog final : public juce::DialogWindow {
+    class FieldLabel final : public juce::Label {
+    public:
+        using Label::Label;
+    private:
+        void paint(juce::Graphics& output) override {
+            desktop::paintClassicControl(output, getLocalBounds(), "AudioPath insert effect labels",
+                                         [this](juce::Graphics& g) { Label::paint(g); });
+        }
+    };
 public:
     InsertAudioPathEffectDialog(juce::Component& owner,int candidate,const std::vector<dm::AudioPathEffect>& effects)
         : DialogWindow("Insert New Effect",juce::Colour(0xffeeeeee),false,false) {
@@ -86,7 +135,7 @@ public:
         form_.setSize(282,154);
         setContentNonOwned(&form_,true);
         centreAroundComponent(owner.getTopLevelComponent(),getWidth(),getHeight());
-        addToDesktop();
+        desktop::addAppOwnedWindowToDesktop(*this, "Insert AudioPath effect");
     }
     ~InsertAudioPathEffectDialog() override {clearContentComponent();}
     int item() const {return type_.getSelectedId();}
@@ -94,6 +143,10 @@ public:
     void focusChoice() {type_.grabKeyboardFocus();}
 
 private:
+    void paint(juce::Graphics& output) override {
+        desktop::paintClassicControl(output, getLocalBounds(), "AudioPath insert effect background",
+                                     [this](juce::Graphics& g) { DialogWindow::paint(g); });
+    }
     static juce::String nextName(int item,const std::vector<dm::AudioPathEffect>& effects) {
         const juce::String base=paletteNames[static_cast<std::size_t>(item-1)];
         for(std::size_t index=1;;++index){
@@ -113,7 +166,7 @@ private:
         return DialogWindow::keyPressed(key);
     }
     juce::Component form_;
-    juce::Label typeLabel_{"","Base on existing effect:"},nameLabel_{"","Instance name:"};
+    FieldLabel typeLabel_{"","Base on existing effect:"},nameLabel_{"","Instance name:"};
     ProducerListComboBox type_{12,7};
     ProducerInsetTextEditor name_;
     ProducerDialogButton ok_{"OK"},cancel_{"Cancel"};
@@ -128,7 +181,7 @@ juce::String busLabel(std::uint32_t bus) {
     default:return "Bus "+juce::String(bus);
     }
 }
-class AudioPathBusDialog final : public juce::AlertWindow {
+class AudioPathBusDialog final : public ProducerAlertWindow {
     enum BusChoice { mono,stereo,reverb,chorus,left,right };
     class BusList final : private juce::ListBoxModel {
     public:
@@ -138,7 +191,7 @@ class AudioPathBusDialog final : public juce::AlertWindow {
             view.setColour(juce::ListBox::backgroundColourId,juce::Colours::white);
         }
         ~BusList() override {view.setModel(nullptr);}
-        juce::ListBox view;
+        AudioPathList<juce::ListBox> view;
         juce::StringArray names;
         std::function<void()> selectionChanged;
         bool availableList=false;
@@ -150,16 +203,19 @@ class AudioPathBusDialog final : public juce::AlertWindow {
             return unavailable(row)?"This synth bus is unavailable on macOS":juce::String{};
         }
         void selectedRowsChanged(int) override {if(selectionChanged)selectionChanged();}
-        void paintListBoxItem(int row,juce::Graphics& g,int w,int h,bool selected) override {
-            if(selected)g.fillAll(juce::Colour(effectColour));
-            g.setColour(selected?juce::Colours::white:unavailable(row)?juce::Colours::dimgrey:juce::Colours::black);
-            g.setFont(juce::FontOptions(13));
-            g.drawText(getNameForRow(row),5,0,w-10,h,juce::Justification::centredLeft,true);
+        void paintListBoxItem(int row,juce::Graphics& output,int w,int h,bool selected) override {
+            if(!juce::isPositiveAndBelow(row,names.size()))return;
+            desktop::paintEditorRegion(output, {0, 0, w, h}, "AudioPath bus dialog rows", [&](juce::Graphics& g) {
+                if(selected)g.fillAll(juce::Colour(effectColour));
+                g.setColour(selected?juce::Colours::white:unavailable(row)?juce::Colours::dimgrey:juce::Colours::black);
+                g.setFont(juce::FontOptions(13));
+                g.drawText(getNameForRow(row),5,0,w-10,h,juce::Justification::centredLeft,true);
+            });
         }
     };
 public:
     AudioPathBusDialog(juce::Component& owner,const dm::AudioPathBuffer& buffer)
-        :AlertWindow("Add/Remove Buses",{},juce::MessageBoxIconType::NoIcon,&owner),
+        :ProducerAlertWindow("Add/Remove Buses",{},juce::MessageBoxIconType::NoIcon,&owner),
          originalChannels_(buffer.channels),initial_(dm::audioPathInputBuses(buffer)),buses_(initial_),channels_(buffer.channels) {
         setLookAndFeel(&owner.getLookAndFeel());
         form_.setSize(406,185);
@@ -202,7 +258,7 @@ private:
     juce::Component form_;
     BusList available_{"Buses available from synth"},used_{"Buses in use"};
     juce::Label availableLabel_{"","Buses available from synth:"},usedLabel_{"","Buses in use:"};
-    juce::TextButton add_{"Add >>"},remove_{"<< Remove"},reset_{"Reset"};
+    ProducerDialogButton add_{"Add >>"},remove_{"<< Remove"},reset_{"Reset"};
     unsigned originalChannels_;
     std::vector<std::uint32_t> initial_,buses_;
     unsigned channels_;
@@ -247,19 +303,21 @@ public:
 private:
     AudioPathEditor& owner_;
 public:
-    juce::ListBox list;
+    AudioPathPaletteList list;
 private:
     int getNumRows() override{return static_cast<int>(paletteNames.size());}
     juce::String getNameForRow(int row) override{return paletteNames[static_cast<std::size_t>(row)];}
     juce::String getTooltipForRow(int row) override {
         return availableEffect(row+1)?"Drag to a buffer's Effects List": "This effect is unavailable for insertion";
     }
-    void paintListBoxItem(int row,juce::Graphics& g,int w,int h,bool selected) override {
+    void paintListBoxItem(int row,juce::Graphics& output,int w,int h,bool selected) override {
         if(row<0||row>=getNumRows())return;
-        if(selected)g.fillAll(juce::Colour(effectColour));
-        g.setColour(selected?juce::Colours::white:availableEffect(row+1)?juce::Colours::black:juce::Colours::dimgrey);
-        g.setFont(juce::FontOptions(12));
-        g.drawText(getNameForRow(row),5,0,w-10,h,juce::Justification::centredLeft,true);
+        desktop::paintEditorRegion(output, {0, 0, w, h}, "AudioPath effect palette rows", [&](juce::Graphics& g) {
+            if(selected)g.fillAll(juce::Colour(effectColour));
+            g.setColour(selected?juce::Colours::white:availableEffect(row+1)?juce::Colours::black:juce::Colours::dimgrey);
+            g.setFont(juce::FontOptions(12));
+            g.drawText(getNameForRow(row),5,0,w-10,h,juce::Justification::centredLeft,true);
+        });
     }
     juce::var getDragSourceDescription(const juce::SparseSet<int>& rows) override {
         if(rows.size()==1&&availableEffect(rows[0]+1))return "AudioPathPalette:"+juce::String(rows[0]+1);
@@ -272,6 +330,17 @@ private:
         if(availableEffect(row+1))owner_.insertEffect(row+1);
     }
 };
+
+void AudioPathEditor::dragOperationStarted(const juce::DragAndDropTarget::SourceDetails& details) {
+    if (auto* list = dynamic_cast<AudioPathPaletteList*>(details.sourceComponent.get())) {
+        const auto image = list->takeDragImage();
+        auto& desktopInstance = juce::Desktop::getInstance();
+        if (image.getImage().isValid() && desktopInstance.getNumDraggingMouseSources() == 1) {
+            if (auto* input = desktopInstance.getDraggingMouseSource(0))
+                desktop::presentReskiaDragImage(*list, details.description, image, *input, "AudioPath palette drag window");
+        }
+    }
+}
 
 class AudioPathEditor::MixTable final : private juce::TableListBoxModel {
     class EffectCell final : public juce::Component,public juce::DragAndDropTarget {
@@ -286,26 +355,12 @@ class AudioPathEditor::MixTable final : private juce::TableListBoxModel {
             setTitle(names.isEmpty()?juce::String("Effects List"):"Effects List: "+names.joinIntoString(" | "));
             repaint();
         }
-        void paint(juce::Graphics& g) override {
+        void paint(juce::Graphics& output) override {
             if(const auto buffer=bufferIndex()){
                 const auto& effects=owner_.path_.buffers[*buffer].effects;
-                int x=1;
-                for(std::size_t i=0;i<effects.size()&&x<getWidth();++i){
-                    const auto name=owner_.effectName(*buffer,i);
-                    const auto w=effectWidth(name);
-                    const juce::Rectangle<int> box(x,1,w-1,getHeight()-2);
-                    const bool selected=owner_.buffer_==buffer&&owner_.effect_==i;
-                    if(selected){
-                        g.setColour(juce::Colour(effectColour));
-                        g.fillRect(box);
-                    }
-                    g.setColour(selected?juce::Colours::white:juce::Colours::black);
-                    g.setFont(juce::FontOptions(12));
-                    g.drawText(name,box.reduced(4,0),juce::Justification::centredLeft,true);
-                    g.setColour(juce::Colour(0xffa9a9a9));
-                    g.drawVerticalLine(x+w-1,3.0f,static_cast<float>(getHeight()-3));
-                    x+=w;
-                }
+                if(effects.empty())return;
+                desktop::paintEditorRegion(output, getLocalBounds(), "AudioPath effect cells",
+                    [&](juce::Graphics& g) { paintEffects(g, *buffer, effects); });
             }
         }
         void mouseDown(const juce::MouseEvent& event) override {
@@ -319,8 +374,30 @@ class AudioPathEditor::MixTable final : private juce::TableListBoxModel {
         }
         void mouseDrag(const juce::MouseEvent& event) override {
             if(!grabbed_||event.mods.isPopupMenu()||!event.mouseWasDraggedSinceMouseDown()||owner_.isDragAndDropActive())return;
-            if(const auto buffer=bufferIndex())
-                owner_.startDragging("AudioPathEffect:"+juce::String(*buffer)+":"+juce::String(*grabbed_),this,juce::ScaledImage{},false);
+            if (const auto buffer = bufferIndex()) {
+                const auto description = "AudioPathEffect:" + juce::String(*buffer) + ":" + juce::String(*grabbed_);
+                const auto bounds = getLocalBounds();
+                const auto press = bounds.getConstrainedPoint(event.getMouseDownPosition());
+                const auto image = desktop::useReskiaDragImages()
+                    ? desktop::makeReskiaDragImage(*this, bounds, 0.6f, "AudioPath effect cell drag", press)
+                    : juce::ScaledImage{};
+                const auto offset = -press;
+                if (image.getImage().isValid()) {
+                    const auto childrenBefore = owner_.getChildren();
+                    const auto imageBounds = image.getScaledBounds().getLargestIntegerWithin();
+                    owner_.startDragging(description, this, image, false, &offset, &event.source);
+                    for (auto* child : owner_.getChildren()) {
+                        if (!childrenBefore.contains(child) && child->getLocalBounds() == imageBounds) {
+                            desktop::presentReskiaDragImage(*this, description, image, event.source,
+                                                           "AudioPath effect cell drag", child);
+                            return;
+                        }
+                    }
+                    juce::Logger::writeToLog("AudioPath effect cell drag: could not find the embedded drag image");
+                } else {
+                    owner_.startDragging(description, this, juce::ScaledImage{}, false);
+                }
+            }
         }
         bool isInterestedInDragSource(const SourceDetails& details) override {
             if(!details.sourceComponent||details.sourceComponent->findParentComponentOfClass<AudioPathEditor>()!=&owner_)return false;
@@ -350,6 +427,25 @@ class AudioPathEditor::MixTable final : private juce::TableListBoxModel {
             });
         }
     private:
+        void paintEffects(juce::Graphics& g, std::size_t buffer, const std::vector<dm::AudioPathEffect>& effects) {
+            int x=1;
+            for(std::size_t i=0;i<effects.size()&&x<getWidth();++i){
+                const auto name=owner_.effectName(buffer,i);
+                const auto w=effectWidth(name);
+                const juce::Rectangle<int> box(x,1,w-1,getHeight()-2);
+                const bool selected=owner_.buffer_==buffer&&owner_.effect_==i;
+                if(selected){
+                    g.setColour(juce::Colour(effectColour));
+                    g.fillRect(box);
+                }
+                g.setColour(selected?juce::Colours::white:juce::Colours::black);
+                g.setFont(juce::FontOptions(12));
+                g.drawText(name,box.reduced(4,0),juce::Justification::centredLeft,true);
+                g.setColour(juce::Colour(0xffa9a9a9));
+                g.drawVerticalLine(x+w-1,3.0f,static_cast<float>(getHeight()-3));
+                x+=w;
+            }
+        }
         AudioPathEditor& owner_;
         int row_=-1;
         std::optional<std::size_t> grabbed_;
@@ -373,6 +469,7 @@ class AudioPathEditor::MixTable final : private juce::TableListBoxModel {
     };
 
     AudioPathEditor& owner_;
+    ProducerTableHeaderLook headerLook_;
 public:
     explicit MixTable(AudioPathEditor& editor):owner_(editor),table("AudioPath signal routing",this) {
         table.setTitle("AudioPath signal routing");
@@ -386,9 +483,13 @@ public:
         header.addColumn("Buffer",bufferColumn,150,65,-1,options);
         header.addColumn("Effects List",effectsColumn,246,110,-1,options);
         header.setStretchToFitActive(true);
+        header.setLookAndFeel(&headerLook_);
     }
-    ~MixTable() override{table.setModel(nullptr);}
-    juce::TableListBox table;
+    ~MixTable() override{
+        table.getHeader().setLookAndFeel(nullptr);
+        table.setModel(nullptr);
+    }
+    AudioPathList<juce::TableListBox> table;
     bool syncing=false;
     void select(int row){
         const juce::ScopedValueSetter guard(syncing,true);
@@ -406,14 +507,17 @@ private:
         if(column==bufferColumn)return item.buffer?owner_.bufferName(*item.buffer):juce::String("Disconnected");
         return {};
     }
-    void paintRowBackground(juce::Graphics& g,int,int,int,bool selected) override {
-        if(selected)g.fillAll(juce::Colour(0xffe2edf6));
+    void paintRowBackground(juce::Graphics& output,int,int w,int h,bool selected) override {
+        if(selected)desktop::paintEditorRegion(output, {0, 0, w, h}, "AudioPath selected routing rows",
+            [](juce::Graphics& g) { g.fillAll(juce::Colour(0xffe2edf6)); });
     }
-    void paintCell(juce::Graphics& g,int row,int column,int w,int h,bool) override {
+    void paintCell(juce::Graphics& output,int row,int column,int w,int h,bool) override {
         if(column==effectsColumn)return;
-        g.setColour(juce::Colours::black);
-        g.setFont(juce::FontOptions(12));
-        g.drawText(getCellTooltip(row,column),4,0,w-8,h,juce::Justification::centredLeft,true);
+        desktop::paintEditorRegion(output, {0, 0, w, h}, "AudioPath routing cells", [&](juce::Graphics& g) {
+            g.setColour(juce::Colours::black);
+            g.setFont(juce::FontOptions(12));
+            g.drawText(getCellTooltip(row,column),4,0,w-8,h,juce::Justification::centredLeft,true);
+        });
     }
     juce::Component* refreshComponentForCell(int row,int column,bool,juce::Component* existing) override {
         if(column!=effectsColumn||row<0||row>=getNumRows()||!owner_.mixRows_[row].buffer){
@@ -438,6 +542,16 @@ private:
     }
     void returnKeyPressed(int) override {owner_.editBuses();}
 };
+
+void AudioPathEditor::PaneLabel::paint(juce::Graphics& output) {
+    desktop::paintEditorRegion(output, getLocalBounds(), "AudioPath pane labels",
+                               [this](juce::Graphics& g) { juce::Label::paint(g); });
+}
+
+void AudioPathEditor::PaneDivider::paint(juce::Graphics& output) {
+    desktop::paintEditorRegion(output, getLocalBounds(), "AudioPath pane divider",
+                               [this](juce::Graphics& g) { StretchableLayoutResizerBar::paint(g); });
+}
 
 AudioPathEditor::AudioPathEditor(std::shared_ptr<producer::project::Document> source,bool embedded)
     :DocumentEditor(std::move(source)),embedded_(embedded),mix_(std::make_unique<MixTable>(*this)),
@@ -601,6 +715,7 @@ void AudioPathEditor::syncControls() {
 }
 void AudioPathEditor::showCellMenu(int column) {
     juce::PopupMenu menu;
+    menu.setLookAndFeel(&getLookAndFeel());
     const auto add=[&](const char* name,juce::TextButton& button){
         menu.addItem(name,button.isEnabled(),false,[safe=juce::Component::SafePointer<juce::TextButton>(&button)]{
             if(safe&&safe->isEnabled()&&safe->onClick)safe->onClick();
@@ -637,7 +752,7 @@ void AudioPathEditor::commit(const std::string& label,const Edit& edit) {
     }catch(const std::exception& e){refreshDocument();if(failure)failure(e.what());}
 }
 void AudioPathEditor::show(std::string title,std::string instruction,const std::function<void(juce::AlertWindow&)>& fields,Apply apply) {
-    dialog_=std::make_unique<juce::AlertWindow>(TRANS(juce::String(title)),TRANS(juce::String(instruction)),
+    dialog_=std::make_unique<ProducerAlertWindow>(TRANS(juce::String(title)),TRANS(juce::String(instruction)),
         juce::MessageBoxIconType::NoIcon,this);
     auto* window=dialog_.get();window->setLookAndFeel(&getLookAndFeel());fields(*window);
     window->addButton(TRANS("Apply"),1,juce::KeyPress(juce::KeyPress::returnKey));

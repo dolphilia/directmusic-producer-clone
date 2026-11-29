@@ -1,5 +1,6 @@
 #include "StyleEditor.h"
 #include "EditCommands.h"
+#include "../appearance/ReskiaRaster.h"
 #include <algorithm>
 #include <bit>
 #include <charconv>
@@ -41,14 +42,17 @@ constexpr int motifSwitchHeight=18,motifCCHeight=22,motifControlsHeight=124;
 constexpr int variationButtonHeight=15;
 
 class StyleHeaderLook final : public ProducerTableHeaderLook {
-    void drawTableHeaderBackground(juce::Graphics& g,juce::TableHeaderComponent& header) override {
-        ProducerTableHeaderLook::drawTableHeaderBackground(g,header);
+    void drawTableHeaderBackground(juce::Graphics& output,juce::TableHeaderComponent& header) override {
+        ProducerTableHeaderLook::drawTableHeaderBackground(output,header);
         // Producer draws captions at different offsets from the row values.
         constexpr std::array offsets{3,93,135,201,296,381,477};
-        g.setColour(juce::Colours::black);
-        g.setFont(juce::FontOptions(11));
-        for(std::size_t i=0;i<offsets.size();++i)
-            g.drawText(styleHeadings[i],header.getLocalBounds().withTrimmedLeft(offsets[i]),juce::Justification::centredLeft);
+        const auto bounds=header.getLocalBounds();
+        desktop::paintEditorRegion(output, bounds, "Style list captions", [&](juce::Graphics& g) {
+            g.setColour(juce::Colours::black);
+            g.setFont(juce::FontOptions(11));
+            for(std::size_t i=0;i<offsets.size();++i)
+                g.drawText(styleHeadings[i],bounds.withTrimmedLeft(offsets[i]),juce::Justification::centredLeft);
+        });
     }
     void drawTableHeaderColumn(juce::Graphics&,juce::TableHeaderComponent&,const juce::String&,int,int,int,bool,bool,int) override {}
 };
@@ -57,7 +61,11 @@ class StyleValueLabel final : public juce::Label {
 public:
     explicit StyleValueLabel(int column):column_(column){}
 private:
-    void paint(juce::Graphics& g) override {
+    void paint(juce::Graphics& output) override {
+        desktop::paintEditorRegion(output, getLocalBounds(), "Style list range and flag values",
+                                   [this](juce::Graphics& g) { paintValue(g); });
+    }
+    void paintValue(juce::Graphics& g) {
         const auto text=getText();
         auto area=getLocalBounds().withTrimmedLeft(3);
         g.setFont(getFont());
@@ -80,6 +88,11 @@ private:
 };
 }
 
+void StylePaneLabel::paint(juce::Graphics& output) {
+    desktop::paintEditorRegion(output, getLocalBounds(), "Style pane labels",
+                               [this](juce::Graphics& g) { juce::Label::paint(g); });
+}
+
 void StyleForm::clear(){rows_.clear();}
 StyleForm::Row::Row(const juce::String& title){
     label.setText(title,juce::dontSendNotification);
@@ -87,6 +100,7 @@ StyleForm::Row::Row(const juce::String& title){
 }
 void StyleForm::add(const juce::String& title,const juce::String& value) {
     auto row=std::make_unique<Row>(title);addAndMakeVisible(row->label);addAndMakeVisible(row->text);
+    useReskiaTextEditor(row->text, "Style and Pattern form fields");
     row->text.setTitle(title);row->text.setFont(juce::FontOptions(12));row->text.setColour(juce::TextEditor::textColourId,juce::Colours::black);
     row->text.setSelectAllWhenFocused(true);row->text.setText(value,juce::dontSendNotification);
     row->text.onReturnKey=[safe=juce::Component::SafePointer<StyleForm>(this)]{juce::MessageManager::callAsync([safe]{if(safe&&safe->apply)safe->apply();});};
@@ -125,6 +139,10 @@ class StyleEditor::List final:public juce::Component,private juce::TableListBoxM
     public:
         Table(const char* name,List& list):TableListBox(name,&list),list_(list){}
     private:
+        void paint(juce::Graphics& output) override {
+            desktop::paintEditorRegion(output, getLocalBounds(), "Style list background",
+                                       [this](juce::Graphics& g) { juce::ListBox::paint(g); });
+        }
         juce::String getNameForRow(int row) override {return list_.getCellTooltip(row,1);}
         List& list_;
     };
@@ -174,8 +192,9 @@ private:
     Table table_;
     std::vector<std::size_t> indices_;
     int getNumRows() override{return static_cast<int>(indices_.size());}
-    void paintRowBackground(juce::Graphics& g,int,int,int,bool selected) override{
-        g.fillAll(selected?juce::Colour(0xff000080):juce::Colours::white);
+    void paintRowBackground(juce::Graphics& output,int,int width,int height,bool selected) override{
+        desktop::paintEditorRegion(output, {0, 0, width, height}, "Style list rows",
+            [&](juce::Graphics& g) { g.fillAll(selected?juce::Colour(0xff000080):juce::Colours::white); });
     }
     juce::String cellText(const dm::StylePattern& p,int column) const {
         const auto& info=p.settings;
@@ -208,7 +227,8 @@ private:
         if(text.isEmpty()){delete previous;return nullptr;}
         auto* label=static_cast<juce::Label*>(previous);
         if(!label){
-            label=column>=4&&column<=6?new StyleValueLabel(column):new juce::Label();
+            if(column>=4&&column<=6)label=new StyleValueLabel(column);
+            else label=new StylePaneLabel();
             label->setFont(juce::FontOptions(11));
             label->setBorderSize({0,3,0,2});
             label->setInterceptsMouseClicks(false,false);
@@ -217,25 +237,27 @@ private:
         label->setColour(juce::Label::textColourId,selected?juce::Colours::white:juce::Colours::black);
         return label;
     }
-    void paintCell(juce::Graphics& g,int row,int column,int width,int height,bool selected) override{
+    void paintCell(juce::Graphics& output,int row,int column,int width,int height,bool selected) override{
         if(row<0||row>=getNumRows()||column!=7||motifs_)return;
         const auto index=indices_[static_cast<std::size_t>(row)];
         const auto& pattern=owner_.view_.patterns[index];
-        g.setColour(selected?juce::Colours::white:juce::Colours::black);
         const auto* rhythm=dm::stylePatternAt(owner_.document->root(),index).find("rhtm");
         if(!rhythm||rhythm->data.size()!=pattern.settings.measures*4u)return;
         const auto beats=std::min(pattern.settings.meter.beats,32u);
-        int x=2;
-        const auto centre=height/2.0f;
-        for(unsigned bar=0;bar<pattern.settings.measures&&x<width-4;++bar){
-            const auto value=producer::formats::read32(rhythm->data,bar*4);
-            for(unsigned beat=0;beat<beats&&x<width-4;++beat,x+=3){
-                const bool chord=(value&(std::uint32_t{1}<<beat))!=0;
-                const auto half=chord?4.0f:1.0f;
-                g.drawVerticalLine(x,centre-half,centre+half);
+        desktop::paintEditorRegion(output, {0, 0, width, height}, "Style chord rhythm cells", [&](juce::Graphics& g) {
+            g.setColour(selected?juce::Colours::white:juce::Colours::black);
+            int x=2;
+            const auto centre=height/2.0f;
+            for(unsigned bar=0;bar<pattern.settings.measures&&x<width-4;++bar){
+                const auto value=producer::formats::read32(rhythm->data,bar*4);
+                for(unsigned beat=0;beat<beats&&x<width-4;++beat,x+=3){
+                    const bool chord=(value&(std::uint32_t{1}<<beat))!=0;
+                    const auto half=chord?4.0f:1.0f;
+                    g.drawVerticalLine(x,centre-half,centre+half);
+                }
+                x+=3;
             }
-            x+=3;
-        }
+        });
     }
     void selectedRowsChanged(int row) override{
         if(!selecting_&&row>=0&&row<getNumRows())owner_.selected(indices_[static_cast<std::size_t>(row)]);
@@ -258,6 +280,7 @@ private:
         if(index)owner_.selected(*index);
         const juce::Component::SafePointer safe(&owner_);
         juce::PopupMenu menu;
+        menu.setLookAndFeel(&owner_.getLookAndFeel());
         menu.addItem(motifs_?"New Motif":"New Pattern",[safe,motifs=motifs_]{if(safe)safe->addPattern(motifs);});
         if(index){
             menu.addSeparator();
@@ -303,6 +326,7 @@ StyleEditor::StyleEditor(std::shared_ptr<producer::project::Document> source,std
         g.fillRect(area.removeFromLeft(1).reduced(0,2));
     };
     tempo_.setTitle("Style Tempo");
+    useReskiaTextEditor(tempo_, "Style toolbar tempo field");
     tempo_.setFont(juce::FontOptions(11));
     tempo_.setIndents(3,1);
     tempo_.setColour(juce::TextEditor::textColourId,juce::Colours::black);
@@ -381,6 +405,7 @@ void StyleEditor::showBandActions(juce::Rectangle<int> anchor) {
     const auto selected=bands_.getSelectedId();
     const juce::Component::SafePointer safe(this);
     juce::PopupMenu menu;
+    menu.setLookAndFeel(&getLookAndFeel());
     menu.addItem(TRANS("New Band"),[safe]{if(safe)safe->addBand();});
     if(selected>0){
         const auto address=bandValues_.at(static_cast<std::size_t>(selected-1)).address;
@@ -459,8 +484,9 @@ void StyleEditor::removeBand(){
     const auto address=bandValues_.at(static_cast<std::size_t>(selected)).address;
     commit("Delete Style Band",[&](auto& root){dm::deleteStyleBand(root,address);},true);
 }
-void StyleEditor::paint(juce::Graphics& g){
-    g.fillAll(juce::Colour(0xffeeeeee));
+void StyleEditor::paint(juce::Graphics& output){
+    desktop::paintEditorRegion(output, getLocalBounds(), "Style designer background",
+                               [](juce::Graphics& g) { g.fillAll(juce::Colour(0xffeeeeee)); });
 }
 void StyleEditor::resized(){
     const int w=getWidth();
@@ -536,10 +562,18 @@ private:
     std::array<std::uint32_t,32> words_{};
     bool updating_=false;
     int getNumRows() override{return static_cast<int>(words_.size());}
-    void paintRowBackground(juce::Graphics& g,int row,int width,int height,bool selected) override{
-        g.setColour(juce::Colour(selected?0xffd5e0f3:row%2?0xffededed:0xfffafafa));g.fillRect(0,0,width,height);
+    void paintRowBackground(juce::Graphics& output,int row,int width,int height,bool selected) override{
+        const juce::Rectangle<int> bounds{0,0,width,height};
+        desktop::paintEditorRegion(output,bounds,"Style variation rows",[&](juce::Graphics& g){
+            g.setColour(juce::Colour(selected?0xffd5e0f3:row%2?0xffededed:0xfffafafa));
+            g.fillRect(bounds);
+        });
     }
-    void paintCell(juce::Graphics& g,int row,int column,int width,int height,bool) override{
+    void paintCell(juce::Graphics& output,int row,int column,int width,int height,bool) override{
+        desktop::paintEditorRegion(output,{0,0,width,height},"Style variation cells",
+            [&](juce::Graphics& g){paintVariationCell(g,row,column,width,height);});
+    }
+    void paintVariationCell(juce::Graphics& g,int row,int column,int width,int height){
         const auto word=words_.at(static_cast<std::size_t>(row));
         g.setFont(juce::FontOptions(12));g.setColour(juce::Colours::black);
         if(column<=2){
@@ -729,10 +763,12 @@ private:
         std::function<void(const juce::MouseEvent&)> release;
     private:
         bool contextClick_=false;
-        void paintButton(juce::Graphics& g,bool,bool down) override {
+        void paintButton(juce::Graphics& output,bool,bool down) override {
             const auto bounds=getLocalBounds();
-            bevel(g,bounds,juce::Colour(getToggleState()?0xffff1919:0xffd4d0c8),down||getToggleState());
-            if(hasKeyboardFocus(false))drawProducerFocusDots(g,bounds.reduced(2,3));
+            desktop::paintEditorRegion(output,bounds,"Pattern variation row selectors",[&](juce::Graphics& g){
+                bevel(g,bounds,juce::Colour(getToggleState()?0xffff1919:0xffd4d0c8),down||getToggleState());
+                if(hasKeyboardFocus(false))drawProducerFocusDots(g,bounds.reduced(2,3));
+            });
         }
         void mouseDown(const juce::MouseEvent& event) override {
             contextClick_=event.mods.isRightButtonDown();
@@ -882,7 +918,11 @@ private:
         for(std::size_t i=0;i<selectors_.size();++i)
             selectors_[i].setBounds(selectorLeft,rowTop+static_cast<int>(i)*rowHeight,10,rowHeight);
     }
-    void paint(juce::Graphics& g) override {
+    void paint(juce::Graphics& output) override {
+        desktop::paintEditorRegion(output,getLocalBounds(),"Pattern variation grid",
+            [this](juce::Graphics& g){paintGrid(g);});
+    }
+    void paintGrid(juce::Graphics& g) {
         g.fillAll(juce::Colour(0xffeeeeee));
         int start=cellLeft;
         g.setColour(juce::Colour(0xff909090));
@@ -1641,10 +1681,9 @@ void PatternEditor::zoomRoll(double factor){
     layoutMotifTimeline();
     repaint();
 }
-void PatternEditor::paintMotifTimeline(juce::Graphics& g){
+void PatternEditor::paintMotifTimeline(juce::Graphics& g,juce::Rectangle<int> rows){
     using producer::music::Tick;
     const auto& settings=view_.patterns[pattern].settings;
-    const auto rows=motifTimelineBounds();
     const auto divider=rows.getX()+PatternRoll::stylePianoWidth;
     const auto first=static_cast<Tick>(motifScroll_.getCurrentRangeStart());
     const auto length=dm::stylePatternLength(settings.meter,settings.measures);
@@ -1706,14 +1745,24 @@ void PatternEditor::paintMotifTimeline(juce::Graphics& g){
     g.drawVerticalLine(divider,static_cast<float>(rows.getY()),static_cast<float>(rows.getBottom()));
     g.drawVerticalLine(end,static_cast<float>(rows.getY()),static_cast<float>(rows.getBottom()));
     for(auto y:{chordTop,partTop})g.drawHorizontalLine(y,static_cast<float>(rows.getX()),static_cast<float>(rows.getRight()));
-    if(first==0){
-        g.setColour(juce::Colour(0xffbc2424));
-        g.drawVerticalLine(divider+1,static_cast<float>(rows.getBottom()),static_cast<float>(motifScroll_.getY()));
-    }
 }
-void PatternEditor::paint(juce::Graphics& g){
-    g.fillAll(juce::Colour(motifRoll_?0xffffffff:embeddedChoices_?0xffeeeeee:0xffc0c0c0));
-    if(motifRoll_)paintMotifTimeline(g);
+void PatternEditor::paint(juce::Graphics& output){
+    desktop::paintEditorRegion(output, getLocalBounds(), "Pattern editor background", [&](juce::Graphics& g) {
+        g.fillAll(juce::Colour(motifRoll_?0xffffffff:embeddedChoices_?0xffeeeeee:0xffc0c0c0));
+    });
+    if(!motifRoll_)return;
+
+    const auto rows=motifTimelineBounds();
+    desktop::paintEditorRegion(output,rows.withRight(rows.getRight()+1),"Motif timeline",
+        [&](juce::Graphics& g){paintMotifTimeline(g,rows);});
+    if(static_cast<producer::music::Tick>(motifScroll_.getCurrentRangeStart())==0){
+        const int x=rows.getX()+PatternRoll::stylePianoWidth+1;
+        const int top=rows.getBottom(), bottom=motifScroll_.getY();
+        desktop::paintEditorRegion(output,{x,top,1,bottom-top},"Motif start line",[&](juce::Graphics& g){
+            g.setColour(juce::Colour(0xffbc2424));
+            g.drawVerticalLine(x,static_cast<float>(top),static_cast<float>(bottom));
+        });
+    }
 }
 void PatternEditor::layoutMotifTimeline(){
     const auto rows=motifTimelineBounds();

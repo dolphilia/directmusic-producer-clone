@@ -1,5 +1,6 @@
 #include "HarmonyKeyboard.h"
 #include "../appearance/IconAssets.h"
+#include "../appearance/ReskiaRaster.h"
 
 namespace music=producer::music;
 namespace {
@@ -32,7 +33,11 @@ private:
     HarmonyKeyboard& keyboard_;
     unsigned note_;
     bool missing_=false,root_=false;
-    void paintButton(juce::Graphics& g,bool over,bool down) override {
+    void paintButton(juce::Graphics& output,bool over,bool down) override {
+        desktop::paintEditorRegion(output,getLocalBounds(),"Harmony keyboard keys",
+            [&](juce::Graphics& g){paintKey(g,over,down);});
+    }
+    void paintKey(juce::Graphics& g,bool over,bool down) const {
         const bool black=blackKey(note_);
         const auto color=getToggleState()?keyboard_.selectedColour_:missing_?juce::Colour(0xff286abd)
             :black?juce::Colour(0xff252525):keyboard_.octaves_>1&&note_<24?juce::Colour(0xfff6e99a):juce::Colour(0xfffafafa);
@@ -142,7 +147,12 @@ void InversionKeyboard::show(std::uint64_t tones,unsigned first,unsigned last,bo
     repaint();
 }
 
-void InversionKeyboard::paint(juce::Graphics& g) {
+void InversionKeyboard::paint(juce::Graphics& output) {
+    desktop::paintEditorRegion(output,getLocalBounds(),"Inversion keyboard keys",
+        [this](juce::Graphics& g){paintKeys(g);});
+}
+
+void InversionKeyboard::paintKeys(juce::Graphics& g) const {
     unsigned whiteKeys=0;
     for(auto note=first_;note<=last_;++note)
         if(!blackKey(note))++whiteKeys;

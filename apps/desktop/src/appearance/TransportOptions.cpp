@@ -1,6 +1,7 @@
 #include "TransportOptions.h"
 #include "DrumKeyNames.h"
 #include "ProducerLook.h"
+#include "ReskiaRaster.h"
 
 #include <charconv>
 #include <cmath>
@@ -10,6 +11,30 @@ namespace desktop {
 namespace {
 namespace engine=producer::engine;
 constexpr auto notify=juce::dontSendNotification;
+
+class TransportLabel final : public juce::Label {
+public:
+    using Label::Label;
+
+private:
+    void paint(juce::Graphics& output) override {
+        paintClassicControl(output, getLocalBounds(), "Transport options labels", [this](juce::Graphics& g) {
+            juce::Label::paint(g);
+        });
+    }
+};
+
+class TransportDialogWindow : public juce::DialogWindow {
+protected:
+    using DialogWindow::DialogWindow;
+
+private:
+    void paint(juce::Graphics& output) override {
+        paintClassicControl(output, getLocalBounds(), "Transport options dialog background", [this](juce::Graphics& g) {
+            juce::DialogWindow::paint(g);
+        });
+    }
+};
 
 class TransitionForm final : public juce::Component {
 public:
@@ -97,7 +122,7 @@ private:
     ProducerCheckBox marker{TRANS("Transition at next marker")},useDefault{TRANS("Use Segment's Default")},
         modulate{TRANS("Modulate")},toNothing{TRANS("Transition to Nothing")},longPattern{TRANS("Long")};
     ProducerClassicComboBox boundary,bridge,pattern;
-    juce::Label markerFallback{"",TRANS("If no markers, transition:")},
+    TransportLabel markerFallback{"",TRANS("If no markers, transition:")},
         alignMessage{"",TRANS("If no enter switchpoints\n(destination), switch:")},customLabel{"",TRANS("Custom:")};
     ProducerInsetTextEditor custom;
     ProducerSpinButton customUp{true},customDown{false};
@@ -179,17 +204,17 @@ private:
     }
 };
 
-class TransitionDialog final : public juce::DialogWindow {
+class TransitionDialog final : public TransportDialogWindow {
 public:
     TransitionDialog(juce::Component& owner,const TransitionOptions& options,const juce::StringArray& bridges,int bridgeId)
-        : DialogWindow(TRANS("Transition Options"),juce::Colour(0xffefefef),false,false),form(options,bridges,bridgeId) {
+        : TransportDialogWindow(TRANS("Transition Options"),juce::Colour(0xffefefef),false,false),form(options,bridges,bridgeId) {
         setAssociatedComponent(&owner);
         setUsingNativeTitleBar(true);
         setContentNonOwned(&form,true);
         centreAroundComponent(&owner,getWidth(),getHeight());
         form.ok.onClick=[this]{exitModalState(1);};
         form.cancel.onClick=[this]{closeButtonPressed();};
-        addToDesktop();
+        desktop::addAppOwnedWindowToDesktop(*this, "Transition options");
     }
     ~TransitionDialog() override {clearContentComponent();}
     TransitionOptions value() const {return form.value();}
@@ -232,7 +257,7 @@ public:
         form_.setSize(312,71);
         setContentNonOwned(&form_,true);
         centreAroundComponent(&owner,getWidth(),getHeight());
-        addToDesktop();
+        desktop::addAppOwnedWindowToDesktop(*this, "MIDI export start");
     }
     ~MidiExportStartDialog() override {clearContentComponent();}
     bool leadIn() const {return leadIn_.getToggleState();}
@@ -510,12 +535,12 @@ private:
     }
 };
 
-class EchoRoutesDialog final : public juce::DialogWindow {
+class EchoRoutesDialog final : public TransportDialogWindow {
 public:
     EchoRoutesDialog(juce::Component& owner,const engine::MidiEchoRoutes& routes,
             const std::vector<engine::MidiDevice>& inputs,unsigned legacyPort,bool canFollow,
             std::function<void(engine::MidiEchoRoutes)> apply)
-        : DialogWindow("Echo MIDI Input",juce::Colour(0xffefefef),false,false),legacyPort_(legacyPort),
+        : TransportDialogWindow("Echo MIDI Input",juce::Colour(0xffefefef),false,false),legacyPort_(legacyPort),
           apply_(std::move(apply)) {
         setAssociatedComponent(&owner);
         setUsingNativeTitleBar(true);
@@ -552,7 +577,7 @@ public:
         cancel_.onClick=[this]{closeButtonPressed();};
         setContentNonOwned(&content_,true);
         centreAroundComponent(&owner,getWidth(),getHeight());
-        addToDesktop();
+        desktop::addAppOwnedWindowToDesktop(*this, "MIDI echo routes");
         enterModalState(true);
         ok_.grabKeyboardFocus();
     }
@@ -564,7 +589,7 @@ private:
         std::unique_ptr<EchoRangeField> range;
     };
     juce::Component content_;
-    juce::Label inputLabel_{"","Echo MIDI Input Device:"},rangeLabel_{"","Output PChannels:"};
+    TransportLabel inputLabel_{"","Echo MIDI Input Device:"},rangeLabel_{"","Output PChannels:"};
     std::array<Row,engine::MidiEchoRoutes{}.size()> rows_;
     ProducerDialogButton ok_{"OK"},cancel_{"Cancel"};
     unsigned legacyPort_;
@@ -794,7 +819,7 @@ private:
     ProducerDialogButton browseSoundFont_{"Browse…"};
     std::unique_ptr<juce::FileChooser> soundFontChooser_;
     juce::String soundFont_;
-    juce::Label inputPortLabel_{"","Input Port"},echoInputLabel_{"","Echo MIDI Input Device"},outputLabel_{"","MIDI Output"},
+    TransportLabel inputPortLabel_{"","Input Port"},echoInputLabel_{"","Echo MIDI Input Device"},outputLabel_{"","MIDI Output"},
         outputPortLabel_{"","Output Port"},monitoringLabel_{"","Input Monitoring"},echoRangeLabel_{"","Output PChannels:"},
         latencyLabel_{"","MIDI output offset"},ms_{"","ms"},measured_,
         voicesLabel_{"","Number of Voices:"},rateLabel_{"","Sample Rate:"},hz_{"","Hz"},
@@ -899,12 +924,12 @@ private:
     }
 };
 
-class PerformanceDialog final : public juce::DialogWindow {
+class PerformanceDialog final : public TransportDialogWindow {
 public:
     PerformanceDialog(juce::Component& owner,const PerformanceOptions& options,std::vector<engine::MidiDevice> inputs,
         std::vector<engine::MidiDevice> outputs,std::vector<engine::MidiDevice> audioOutputs,
         const engine::AudioStats& stats,const juce::String& audioPath,bool canChangeAudio)
-        : DialogWindow("MIDI/Performance Options",juce::Colour(0xffefefef),false,false),
+        : TransportDialogWindow("MIDI/Performance Options",juce::Colour(0xffefefef),false,false),
           form_(options,std::move(inputs),std::move(outputs),std::move(audioOutputs),stats,audioPath,canChangeAudio) {
         setAssociatedComponent(&owner);
         setUsingNativeTitleBar(true);
@@ -912,7 +937,7 @@ public:
         centreAroundComponent(&owner,getWidth(),getHeight());
         form_.ok.onClick=[this]{exitModalState(1);};
         form_.cancel.onClick=[this]{closeButtonPressed();};
-        addToDesktop();
+        desktop::addAppOwnedWindowToDesktop(*this, "Performance options");
     }
     ~PerformanceDialog() override {clearContentComponent();}
     PerformanceOptions value() const {return form_.value();}
@@ -928,11 +953,11 @@ private:
     PerformanceForm form_;
 };
 
-class MetronomeDialog final : public juce::DialogWindow {
+class MetronomeDialog final : public TransportDialogWindow {
 public:
     MetronomeDialog(juce::Component& owner, const MetronomeOptions& options,
                     std::function<void(const MetronomeOptions&)> apply)
-        : DialogWindow("Metronome Options", juce::Colour(0xffefefef), false, false),
+        : TransportDialogWindow("Metronome Options", juce::Colour(0xffefefef), false, false),
           form_(options), apply_(std::move(apply)) {
         setAssociatedComponent(&owner);
         setUsingNativeTitleBar(true);
@@ -940,7 +965,7 @@ public:
         centreAroundComponent(&owner, getWidth(), getHeight());
         form_.ok.onClick = [this] { accept(); };
         form_.cancel.onClick = [this] { closeButtonPressed(); };
-        addToDesktop();
+        desktop::addAppOwnedWindowToDesktop(*this, "Metronome options");
         enterModalState(true);
         form_.focusDefault();
     }
@@ -975,11 +1000,11 @@ private:
     std::function<void(const MetronomeOptions&)> apply_;
 };
 
-class AlternateTempoDialog final : public juce::DialogWindow {
+class AlternateTempoDialog final : public TransportDialogWindow {
 public:
     AlternateTempoDialog(juce::Component& owner, double percent, int minimum, int maximum,
                          std::function<bool(double)> apply)
-        : DialogWindow("Alternate Tempo", juce::Colour(0xffefefef), false, false),
+        : TransportDialogWindow("Alternate Tempo", juce::Colour(0xffefefef), false, false),
           percent_("Alternate Tempo (%)", juce::String(percent, 6).trimCharactersAtEnd("0").trimCharactersAtEnd("."),
                    minimum, maximum, true),
           minimum_(minimum), maximum_(maximum), apply_(std::move(apply)) {
@@ -1008,7 +1033,7 @@ public:
         setContentNonOwned(&form_, true);
         setResizeLimits(1, 1, 32768, 32768);
         centreAroundComponent(&owner, getWidth(), getHeight());
-        addToDesktop();
+        desktop::addAppOwnedWindowToDesktop(*this, "Alternate tempo");
         enterModalState(true);
         percent_.focusValue();
     }
@@ -1044,7 +1069,7 @@ private:
         return DialogWindow::keyPressed(key);
     }
     juce::Component form_;
-    juce::Label label_{"", "Alternate Tempo"}, unit_{"", "%"};
+    TransportLabel label_{"", "Alternate Tempo"}, unit_{"", "%"};
     TransportNumberField percent_;
     ProducerDialogButton ok_{"OK"}, cancel_{"Cancel"};
     const int minimum_, maximum_;

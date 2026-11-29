@@ -25,6 +25,7 @@ public:
     std::function<void(bool open)> propertySelectionChanged;
     std::function<void()> showMapProperties;
 private:
+    void paintPathRuler(juce::Graphics&);
     class Graph;
     class Palette;
     class SignpostTable;

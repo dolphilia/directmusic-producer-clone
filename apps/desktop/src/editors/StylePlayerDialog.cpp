@@ -44,7 +44,7 @@ bool StylePlayerDialog::LengthEditor::keyPressed(const juce::KeyPress& key) {
 }
 
 StylePlayerDialog::StylePlayerDialog(juce::Component& owner, bool recompose)
-    : AlertWindow("StylePlayer",
+    : ProducerAlertWindow("StylePlayer",
           recompose ? "Recompose replaces the generated arrangement in this Segment. Undo restores it."
                     : "Compose a Segment from a Style, with optional ChordMap, template harmony and Motif.",
           juce::MessageBoxIconType::NoIcon, &owner) {
@@ -103,6 +103,7 @@ StylePlayerDialog::StylePlayerDialog(juce::Component& owner, bool recompose)
         input->setEscapeAndReturnKeysConsumed(false);
         input->setFont(getLookAndFeel().getAlertWindowMessageFont());
         input->setColour(juce::TextEditor::outlineColourId, findColour(juce::ComboBox::outlineColourId));
+        useReskiaTextEditor(*input);
     }
 
     using Shape = producer::formats::directmusic::StyleShape;

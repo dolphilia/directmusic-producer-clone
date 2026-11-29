@@ -1,7 +1,7 @@
 #pragma once
 
 #include "DocumentEditor.h"
-#include <juce_gui_basics/juce_gui_basics.h>
+#include "../appearance/ProducerLook.h"
 #include <producer/formats/audio_path.h>
 
 class AudioPathEditor final : public juce::Component,public juce::DragAndDropContainer,public DocumentEditor {
@@ -14,8 +14,18 @@ public:
     void resized() override;
     std::function<void()> assignToPrimary;
 private:
+    void dragOperationStarted(const juce::DragAndDropTarget::SourceDetails&) override;
     class MixTable;
     class EffectPalette;
+    class PaneLabel final : public juce::Label {
+        void paint(juce::Graphics&) override;
+    };
+    class PaneDivider final : public juce::StretchableLayoutResizerBar {
+    public:
+        using StretchableLayoutResizerBar::StretchableLayoutResizerBar;
+    private:
+        void paint(juce::Graphics&) override;
+    };
     struct MixRow {
         std::optional<std::size_t> port,route,buffer;
         juce::String group;
@@ -31,16 +41,16 @@ private:
     std::unique_ptr<MixTable> mix_;
     std::unique_ptr<EffectPalette> palette_;
     juce::StretchableLayoutManager split_;
-    juce::StretchableLayoutResizerBar divider_{&split_,1,true};
+    PaneDivider divider_{&split_,1,true};
     std::unique_ptr<juce::AlertWindow> dialog_;
     std::unique_ptr<juce::DialogWindow> insertEffectDialog_;
-    juce::TextEditor name_;
-    juce::Label paletteLabel_,notice_;
-    juce::TextButton addPort_{"Add Port..."},addRoute_{"Add Route..."},editRoute_{"Route Properties..."},deleteRoute_{"Remove Route"};
-    juce::TextButton addBuffer_{"Add Buffer..."},editBuffer_{"Buffer Properties..."},deleteBuffer_{"Remove Buffer"};
-    juce::TextButton addSend_{"Insert Send..."},addEffect_{"Insert Effect..."},editEffect_{"Effect Properties..."};
-    juce::TextButton deleteEffect_{"Delete Effect"},effectUp_{"Move Earlier"},effectDown_{"Move Later"};
-    juce::TextButton assign_{"Assign to Primary"};
+    ProducerInsetTextEditor name_;
+    PaneLabel paletteLabel_,notice_;
+    ProducerDialogButton addPort_{"Add Port..."},addRoute_{"Add Route..."},editRoute_{"Route Properties..."},deleteRoute_{"Remove Route"};
+    ProducerDialogButton addBuffer_{"Add Buffer..."},editBuffer_{"Buffer Properties..."},deleteBuffer_{"Remove Buffer"};
+    ProducerDialogButton addSend_{"Insert Send..."},addEffect_{"Insert Effect..."},editEffect_{"Effect Properties..."};
+    ProducerDialogButton deleteEffect_{"Delete Effect"},effectUp_{"Move Earlier"},effectDown_{"Move Later"};
+    ProducerDialogButton assign_{"Assign to Primary"};
 
     void commit(const std::string&,const Edit&);
     void show(std::string title,std::string instruction,const std::function<void(juce::AlertWindow&)>&,Apply);

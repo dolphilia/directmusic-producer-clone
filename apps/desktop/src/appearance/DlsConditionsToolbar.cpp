@@ -109,7 +109,7 @@ void DlsConditionsToolbar::editProfile(bool create) {
     const int index=create?-1:target_.getSelectedId()-2;
     if(!create&&(index<0||index>=static_cast<int>(profiles_.size())))return;
     const auto profile=create?Profile{}:profiles_[static_cast<std::size_t>(index)];
-    dialog_=std::make_unique<juce::AlertWindow>(TRANS(create?"Add DLS Audition Target":"Edit DLS Audition Target"),
+    dialog_=std::make_unique<ProducerAlertWindow>(TRANS(create?"Add DLS Audition Target":"Edit DLS Audition Target"),
         TRANS("Set the capabilities to use when evaluating DLS conditions."),juce::MessageBoxIconType::NoIcon,this);
     dialog_->setLookAndFeel(&getLookAndFeel());
     dialog_->addTextEditor("name",profile.name,TRANS("Name"));

@@ -1,5 +1,7 @@
 #include "ToolGraphEditor.h"
 #include "PChannelListDialog.h"
+#include "../appearance/ProducerLook.h"
+#include "../appearance/ReskiaRaster.h"
 
 #include <producer/formats/audio_path.h>
 #include <producer/formats/directmusic.h>
@@ -74,11 +76,13 @@ bool editable(const dm::ToolInstance& tool) {
     try{(void)dm::velocityToolGain(tool);return true;}
     catch(const std::runtime_error&){return false;}
 }
-void paintListText(juce::Graphics& g,const juce::String& text,int w,int h,bool selected) {
-    g.fillAll(selected?juce::Colour(selectionColour):juce::Colours::white);
-    g.setColour(selected?juce::Colours::white:juce::Colours::black);
-    g.setFont(juce::FontOptions(12));
-    g.drawText(text,5,0,w-10,h,juce::Justification::centredLeft,true);
+void paintListText(juce::Graphics& output,const juce::String& text,int w,int h,bool selected) {
+    desktop::paintEditorRegion(output, {0, 0, w, h}, "ToolGraph group and palette rows", [&](juce::Graphics& g) {
+        g.fillAll(selected?juce::Colour(selectionColour):juce::Colours::white);
+        g.setColour(selected?juce::Colours::white:juce::Colours::black);
+        g.setFont(juce::FontOptions(12));
+        g.drawText(text,5,0,w-10,h,juce::Justification::centredLeft,true);
+    });
 }
 }
 
@@ -173,7 +177,11 @@ private:
 class ToolGraphEditor::Matrix final : private juce::TableListBoxModel, private juce::TableHeaderComponent::Listener {
     class GraphHeader final : public juce::TableHeaderComponent {
     public:
-        explicit GraphHeader(ToolGraphEditor& owner):owner_(owner){setPopupMenuActive(false);}
+        explicit GraphHeader(ToolGraphEditor& owner):owner_(owner){
+            setPopupMenuActive(false);
+            setLookAndFeel(&look_);
+        }
+        ~GraphHeader() override {setLookAndFeel(nullptr);}
         void mouseDown(const juce::MouseEvent& e) override {
             const auto id=getColumnIdAtX(e.x);
             const auto column=id>0?std::optional<std::size_t>(id-1):std::nullopt;
@@ -187,6 +195,7 @@ class ToolGraphEditor::Matrix final : private juce::TableListBoxModel, private j
         }
     private:
         ToolGraphEditor& owner_;
+        ProducerTableHeaderLook look_;
     };
     class Table final : public juce::TableListBox,public juce::DragAndDropTarget {
     public:
@@ -248,20 +257,22 @@ class ToolGraphEditor::Matrix final : private juce::TableListBoxModel, private j
         void mouseUp(const juce::MouseEvent& e) override{
             if(!popup_)Button::mouseUp(e);
         }
-        void paintButton(juce::Graphics& g,bool hover,bool down) override{
+        void paintButton(juce::Graphics& output,bool hover,bool down) override{
             const auto box=getLocalBounds();
-            g.fillAll(juce::Colours::white);
-            g.setColour(juce::Colour(0xff8d8d8d));
-            g.drawRect(box);
-            const auto state=owner_.assignment(row_,column_);
-            if(state!=Assignment::off){
-                g.setColour(juce::Colour(state==Assignment::on?cellColour:0xff8eabe9));
-                g.fillRect(box.reduced(2));
-            }
-            if(hover||down||hasKeyboardFocus(false)||owner_.tool_==column_){
-                g.setColour(juce::Colour(selectionColour));
-                g.drawRect(box.reduced(1));
-            }
+            desktop::paintEditorRegion(output, box, "ToolGraph assignment cells", [&](juce::Graphics& g) {
+                g.fillAll(juce::Colours::white);
+                g.setColour(juce::Colour(0xff8d8d8d));
+                g.drawRect(box);
+                const auto state=owner_.assignment(row_,column_);
+                if(state!=Assignment::off){
+                    g.setColour(juce::Colour(state==Assignment::on?cellColour:0xff8eabe9));
+                    g.fillRect(box.reduced(2));
+                }
+                if(hover||down||hasKeyboardFocus(false)||owner_.tool_==column_){
+                    g.setColour(juce::Colour(selectionColour));
+                    g.drawRect(box.reduced(1));
+                }
+            });
         }
     private:
         ToolGraphEditor& owner_;
@@ -299,7 +310,10 @@ public:
     }
 private:
     int getNumRows() override{return owner_.groupRowCount();}
-    void paintRowBackground(juce::Graphics& g,int,int,int,bool) override{g.fillAll(juce::Colours::white);}
+    void paintRowBackground(juce::Graphics& output,int,int width,int height,bool) override{
+        desktop::paintEditorRegion(output, {0, 0, width, height}, "ToolGraph matrix rows",
+                                   [](juce::Graphics& g) { g.fillAll(juce::Colours::white); });
+    }
     void paintCell(juce::Graphics&,int,int,int,int,bool) override{}
     juce::Component* refreshComponentForCell(int row,int id,bool,juce::Component* old) override{
         if(row>=getNumRows()||id<=0||static_cast<std::size_t>(id)>owner_.tools_.size()){delete old;return nullptr;}
@@ -342,6 +356,7 @@ ToolGraphEditor::ToolGraphEditor(std::shared_ptr<producer::project::Document> ow
         label->setColour(juce::Label::backgroundColourId,juce::Colour(0xffd4d0c8));
     }
     name_.setTitle("ToolGraph Name");
+    useReskiaTextEditor(name_, "ToolGraph name");
     name_.setColour(juce::TextEditor::textColourId,juce::Colours::black);
     name_.onReturnKey=[this]{
         const auto name=name_.getText().trim().toStdString();
@@ -693,7 +708,7 @@ void ToolGraphEditor::showToolProperties(){
     const auto index=*tool_;
     const auto& item=tools_[index];
     const auto supported=editable(item);
-    toolDialog_=std::make_unique<juce::AlertWindow>(TRANS("Tool Properties"),supported?names_[static_cast<int>(index)]:
+    toolDialog_=std::make_unique<AppOwnedAlertWindow>(TRANS("Tool Properties"),supported?names_[static_cast<int>(index)]:
         juce::String("Unsupported Tool. The stored class and data are retained."),juce::MessageBoxIconType::NoIcon,this);
     auto* dialog=toolDialog_.get();
     dialog->setLookAndFeel(&getLookAndFeel());

@@ -2,8 +2,16 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <optional>
 
+namespace desktop {
+void setProducerDefaultLook(bool enabled);
+// Preserve the normal peer options and switch the app-owned client area when requested.
+void addAppOwnedWindowToDesktop(juce::TopLevelWindow&, const char* surface);
+void enableAppKitBackingForOwnedPeer(juce::Component&, const char* surface);
+}
+
 void drawProducerFocusDots(juce::Graphics&, juce::Rectangle<int>);
 void drawProducerBevelEdges(juce::Graphics&, juce::Rectangle<int>, juce::Colour topLeft, juce::Colour bottomRight);
+void drawProducerHorizontalSlider(juce::Graphics&, juce::Rectangle<int> track, juce::Rectangle<int> thumb, bool enabled);
 void drawProducerPropertyPage(juce::Graphics&, const juce::TabbedButtonBar&, int bottom);
 void drawProducerInsetTextFrame(juce::Graphics&, juce::Rectangle<int>, bool enabled);
 void drawProducerBeatDivision(juce::Graphics&, juce::Rectangle<int>, int count, int denominator, juce::Colour ink);
@@ -61,6 +69,23 @@ private:
     void focusLost(FocusChangeType) override;
 };
 
+class AppOwnedAlertWindow : public juce::AlertWindow {
+public:
+    using AlertWindow::AlertWindow;
+
+private:
+    void childrenChanged() override;
+    void visibilityChanged() override;
+};
+
+class ProducerAlertWindow : public AppOwnedAlertWindow {
+public:
+    using AppOwnedAlertWindow::AppOwnedAlertWindow;
+
+private:
+    void paint(juce::Graphics&) override;
+};
+
 class ProducerZoomButton final : public juce::TextButton {
 public:
     enum class Face { standard, scrollBar };
@@ -74,8 +99,14 @@ private:
 };
 
 class ProducerInsetTextEditor : public juce::TextEditor {
+public:
+    ProducerInsetTextEditor();
+
+private:
     void paintOverChildren(juce::Graphics&) override;
 };
+
+void useReskiaTextEditor(juce::TextEditor&, const char* paintDescription = "Text editor content");
 
 class ProducerGroupFrame final : public juce::GroupComponent {
 public:
@@ -158,11 +189,7 @@ public:
     static void paintFace(juce::Graphics&, juce::Rectangle<int> face, bool expanded, bool down = false);
 
 private:
-    void paintButton(juce::Graphics& g, bool, bool down) override {
-        const auto face = getLocalBounds();
-        paintFace(g, face, getToggleState(), down);
-        if (hasKeyboardFocus(false)) drawProducerFocusDots(g, face.reduced(2));
-    }
+    void paintButton(juce::Graphics&, bool over, bool down) override;
 
     bool keyPressed(const juce::KeyPress& key) override {
         if (key == juce::KeyPress::spaceKey) {
@@ -340,14 +367,34 @@ class ProducerLook : public juce::LookAndFeel_V2 {
 public:
     static constexpr int classicScrollbarThickness = 17;
     ProducerLook();
+    std::unique_ptr<juce::AlertWindow> createAlertWindowForOptions(const juce::MessageBoxOptions&) override;
+    std::unique_ptr<juce::LowLevelGraphicsContext> createGraphicsContext(
+        const juce::Image&, juce::Point<int>, const juce::RectangleList<int>&) override;
     void useClassicScrollbar(juce::ScrollBar&);
     juce::Font getTextButtonFont(juce::TextButton&,int) override;
     juce::Font getLabelFont(juce::Label&) override;
+    void drawLabel(juce::Graphics&, juce::Label&) override;
     void drawButtonBackground(juce::Graphics&,juce::Button&,const juce::Colour&,bool,bool) override;
+    void drawButtonText(juce::Graphics&, juce::TextButton&, bool over, bool down) override;
+    void drawTabButton(juce::TabBarButton&, juce::Graphics&, bool over, bool down) override;
+    void fillTextEditorBackground(juce::Graphics&, int width, int height, juce::TextEditor&) override;
+    void drawTextEditorOutline(juce::Graphics&, int width, int height, juce::TextEditor&) override;
+    void drawProgressBar(juce::Graphics&, juce::ProgressBar&, int width, int height,
+                         double progress, const juce::String& text) override;
+    void drawLinearSlider(juce::Graphics&, int x, int y, int width, int height, float sliderPos,
+                          float minSliderPos, float maxSliderPos, juce::Slider::SliderStyle, juce::Slider&) override;
+    void drawComboBox(juce::Graphics&, int, int, bool, int, int, int, int, juce::ComboBox&) override;
     void drawMenuBarBackground(juce::Graphics&,int,int,bool,juce::MenuBarComponent&) override;
     juce::Font getMenuBarFont(juce::MenuBarComponent&,int,const juce::String&) override;
+    void preparePopupMenuWindow(juce::Component&) override;
     int getMenuBarItemWidth(juce::MenuBarComponent&,int,const juce::String&) override;
     void drawMenuBarItem(juce::Graphics&,int,int,int,const juce::String&,bool,bool,bool,juce::MenuBarComponent&) override;
+    void getIdealPopupMenuItemSizeWithOptions(const juce::String&, bool, int, int&, int&,
+                                             const juce::PopupMenu::Options&) override;
+    void drawPopupMenuBackgroundWithOptions(juce::Graphics&, int, int,
+                                             const juce::PopupMenu::Options&) override;
+    void drawPopupMenuItemWithOptions(juce::Graphics&, const juce::Rectangle<int>&, bool,
+                                      const juce::PopupMenu::Item&, const juce::PopupMenu::Options&) override;
     int getScrollbarButtonSize(juce::ScrollBar&) override;
     int getMinimumScrollbarThumbSize(juce::ScrollBar&) override;
     void drawScrollbarButton(juce::Graphics&,juce::ScrollBar&,int,int,int,bool,bool,bool) override;
@@ -357,6 +404,8 @@ public:
     static std::unique_ptr<juce::Drawable> createWindowControlIcon(int type, bool restore = false, bool enabled = true);
     void positionDocumentWindowButtons(juce::DocumentWindow&,int,int,int,int,juce::Button*,juce::Button*,juce::Button*,bool) override;
     void drawDocumentWindowTitleBar(juce::DocumentWindow&,juce::Graphics&,int,int,int,int,const juce::Image*,bool) override;
+    void drawResizableWindowBorder(juce::Graphics&, int, int, const juce::BorderSize<int>&,
+                                   juce::ResizableWindow&) override;
 };
 
 class ProducerMenuLook : public juce::LookAndFeel_V2 {
@@ -370,8 +419,12 @@ public:
         : minimumMenuWidth(width), scope(scope), textHeight(textHeight), submenuArrow(submenuArrow),
           borderSize(borderSize), compact(density == Density::compact) {}
     int getPopupMenuBorderSize() override { return borderSize; }
+    int getMenuWindowFlags() override;
     int getPopupMenuBorderSizeWithOptions(const juce::PopupMenu::Options&) override;
     juce::Component* getParentComponentForMenuOptions(const juce::PopupMenu::Options&) override;
+    void preparePopupMenuWindow(juce::Component&) override;
+    std::unique_ptr<juce::LowLevelGraphicsContext> createGraphicsContext(
+        const juce::Image&, juce::Point<int>, const juce::RectangleList<int>&) override;
     void getIdealPopupMenuItemSizeWithOptions(const juce::String&, bool, int, int&, int&,
                                              const juce::PopupMenu::Options&) override;
     void drawPopupMenuBackgroundWithOptions(juce::Graphics&, int, int,
@@ -382,6 +435,8 @@ public:
     bool useJapaneseTextSize = false;
 
 private:
+    void drawClassicPopupMenuItem(juce::Graphics&, const juce::Rectangle<int>&, bool,
+                                  const juce::PopupMenu::Item&);
     bool usesProducerStyle(const juce::PopupMenu::Options&) const;
     juce::Font getItemFont(juce::StringRef text) const;
     const int minimumMenuWidth;

@@ -28,3 +28,7 @@ The plug-in host uses the VST 3 SDK distributed in the fixed JUCE submodule. The
 ## Clay
 
 The C prototype GUI uses Clay [v0.14](https://github.com/nicbarker/clay/releases/tag/v0.14) at commit `b25a31c1a152915cd7dd6796e6592273e5a10aac`. CMake verifies the upstream source archive against SHA-256 `1cba69296adf4efb57dbabc46076f0d50912319ed703d372c655e6a45c47129d`. The [zlib/libpng license](https://github.com/nicbarker/clay/blob/b25a31c1a152915cd7dd6796e6592273e5a10aac/LICENSE.md), copyright 2024 Nic Barker, is included under `Contents/Resources/Clay/`.
+
+## Reskia
+
+The C prototype and the optional macOS C++ Sequence renderer use Reskia at commit `b7e15639ead362c657bc63224b20539c536ae0b5`. The C++ trial bundles the library and the BSD 3-Clause license for the Reskia-specific and Skia-derived code under `Contents/Frameworks/` and `Contents/Resources/Reskia/`, respectively. [Pinned source license](https://github.com/dolphilia/reskia/blob/b7e15639ead362c657bc63224b20539c536ae0b5/LICENSE)

@@ -8,7 +8,7 @@
 
 namespace desktop {
 
-class StylePlayerDialog final : public juce::AlertWindow, private juce::Timer, private juce::KeyListener {
+class StylePlayerDialog final : public ProducerAlertWindow, private juce::Timer, private juce::KeyListener {
     class StyleSourceBox final : public juce::ComboBox, private juce::KeyListener {
     public:
         using juce::ComboBox::keyPressed;

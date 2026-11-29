@@ -1,5 +1,5 @@
 #pragma once
-#include <juce_gui_basics/juce_gui_basics.h>
+#include "../appearance/ProducerLook.h"
 #include <producer/formats/script_track.h>
 #include <producer/formats/segment_trigger.h>
 
@@ -14,7 +14,7 @@ struct TriggerSource {
     std::optional<producer::formats::Guid> duplicateSegmentGuid{};
 };
 
-class SegmentTriggerDialog final : public juce::AlertWindow {
+class SegmentTriggerDialog final : public AppOwnedAlertWindow {
 public:
     SegmentTriggerDialog(juce::Component&,dm::SegmentTrigger,producer::music::MeterMap,
         std::vector<TriggerSource> segments,std::vector<TriggerSource> styles,
@@ -37,7 +37,7 @@ struct ScriptSource {
     bool available=true;
 };
 
-class ScriptRoutineDialog final : public juce::AlertWindow {
+class ScriptRoutineDialog final : public AppOwnedAlertWindow {
 public:
     ScriptRoutineDialog(juce::Component&,dm::ScriptTrackEvent,producer::music::MeterMap,producer::music::Tick length,
         std::vector<ScriptSource>);

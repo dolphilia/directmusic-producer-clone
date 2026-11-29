@@ -30,6 +30,8 @@ desktop ──→ project ──→ formats ──→ music
 
 各モジュールの`include/producer/<module>/`に公開ヘッダー、`src/`に実装と内部ヘッダーを置く。他モジュールの内部ヘッダーを直接includeしない。ターゲット名は`producer_music`、`producer_engine`、`producer_project`、`producer_formats`、`producer_desktop`。
 
+macOSのReskia／AppKit試作は `apps/desktop/src/appearance/` と各エディターで組み立てる。Reskiaは選択した描画領域をラスタ化し、AppKitはメイン窓、浮動Properties、作業領域の子文書ビューを管理する。既存の編集コンポーネントがフォーカス、入力、コマンドを受け取り、文書と音声の処理を既存モジュールへ渡す。[移行計画と試作の有効化](../plans/macos-reskia-rendering-migration-plan.md)
+
 ## 新旧の境界
 
 [Mac先行再構築計画](../plans/directmusic-producer-macos-reconstruction-plan.md)と[原版GUIへの近似計画](../plans/macos-original-gui-refinement-plan.md)は同じ配置を使う。`project`にProducer文書session、`formats`に互換RIFF、`music`に音楽モデル、`engine`にMacの演奏処理を置く。互換文書の保持したRIFFと既知fieldを編集の正本とし、新JSONへの全面変換を前提にしない。Mac固有の設定はsidecar等へ分ける。

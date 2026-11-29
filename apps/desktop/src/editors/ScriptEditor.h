@@ -14,20 +14,36 @@ public:
     void resized() override;
     bool keyPressed(const juce::KeyPress&) override;
     bool flushSource();
+    bool hasSourceFocus() const { return source_.hasKeyboardFocus(false); }
     void recheckSavedSource();
     std::function<void()> openContainer,openMessages,openProperties,refreshReferences;
+    std::function<void(bool redo)> changeSourceHistory;
     std::function<std::vector<std::string>(const std::vector<producer::project::ScriptAction>&)> performActions;
     producer::project::ScriptSession::IsPlaying isPlaying;
 private:
     class Rows;
     class Variables;
+    class PaneLabel final : public juce::Label {
+        void paint(juce::Graphics&) override;
+    };
+    class SourceEditor final : public juce::TextEditor {
+    public:
+        explicit SourceEditor(ScriptEditor& editor) : owner(editor) {}
+        bool hasMarkedText() const noexcept { return markedText; }
+    private:
+        bool keyPressed(const juce::KeyPress&) override;
+        void addPopupMenuItems(juce::PopupMenu&, const juce::MouseEvent*) override;
+        void performPopupMenuAction(int item) override;
+        void setTemporaryUnderlining(const juce::Array<juce::Range<int>>& ranges) override;
+        ScriptEditor& owner;
+        bool markedText = false;
+    };
     enum class SessionUpdate { opening, replacing, refreshing };
-    juce::Label sourceLabel_,routinesLabel_,variablesLabel_,state_;
-    juce::TextEditor source_;
-    juce::TextButton refresh_{"Refresh"},initialize_{"Initialize"},variable_{"Set Variable..."};
-    ProducerDialogButton call_{"Call Routine(s)"};
-    juce::TextButton properties_{"Script Properties..."},container_{"Container"},adopt_{"Use Inline Source..."};
-    juce::TextButton messages_{"Message Window"};
+    PaneLabel sourceLabel_,routinesLabel_,variablesLabel_,state_;
+    SourceEditor source_{*this};
+    ProducerDialogButton refresh_{"Refresh"},initialize_{"Initialize"},variable_{"Set Variable..."},call_{"Call Routine(s)"};
+    ProducerDialogButton properties_{"Script Properties..."},container_{"Container"},adopt_{"Use Inline Source..."};
+    ProducerDialogButton messages_{"Message Window"};
     std::unique_ptr<Rows> routines_;
     std::unique_ptr<Variables> variables_;
     std::unique_ptr<juce::AlertWindow> dialog_;

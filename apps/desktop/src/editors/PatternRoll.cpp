@@ -1,6 +1,9 @@
 #include "PatternRoll.h"
 #include "PatternRepeats.h"
 #include "../appearance/PianoRollAppearance.h"
+#if PRODUCER_DESKTOP_RESKIA
+#include "../appearance/ReskiaRaster.h"
+#endif
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -290,7 +293,16 @@ void PatternRoll::scrollBarMoved(juce::ScrollBar* bar,double value) {
     else topPitch_=127-static_cast<int>(value);
     repaint();
 }
-void PatternRoll::paint(juce::Graphics& g) {
+void PatternRoll::paint(juce::Graphics& output) {
+#if PRODUCER_DESKTOP_RESKIA
+    desktop::paintWithOptionalReskia(output, getLocalBounds(), "PRODUCER_RESKIA_EDITORS", "Pattern roll",
+                                     [this](juce::Graphics& g) { paintRoll(g); });
+#else
+    paintRoll(output);
+#endif
+}
+
+void PatternRoll::paintRoll(juce::Graphics& g) {
     g.fillAll(juce::Colour(motifTimeline_?0xffffffff:0xffc0c0c0));
     const bool producerGrid=timelineGutter_||stylePatternEditing_;
     const bool segmentGrid=timelineGutter_&&!stylePatternEditing_&&!motifTimeline_;

@@ -6,9 +6,15 @@
 
 [C版プロトタイプの実装計画](c-prototype-implementation-plan.md)は、Ganesh GLES対応済みReskiaの採用、Clayへの移行、文書・音楽処理のC移植と受入条件を扱う。[継続用プロンプト](c-prototype-implementation-prompt.md) · [Reskiaの採用版とANGLE Metal接続](c-prototype-implementation-plan.md#3-reskiaの採用版とangle-metal接続)
 
+[macOS C++版のReskia描画移行計画](macos-reskia-rendering-migration-plan.md)は、現行のJUCEウィンドウ内でシーケンストラックの描画を切り替える試作から、クラシック外観の共通部品とAppKitのウィンドウ管理への移行までを扱う。[継続用プロンプト](macos-reskia-rendering-migration-prompt.md)
+
+[macOS C++版に残るJUCE描画のReskia移行計画](macos-reskia-remaining-rendering-plan.md)は、前回の受入を引き継ぎ、未移行の共通部品・文書画面・Timeline・文字入力と画面への合成を扱う。[継続用プロンプト](macos-reskia-remaining-rendering-prompt.md)
+
 [macOS版の縦型Segment実験機能](macos-vertical-segment-plan.md)は、同じSegmentウィンドウ内で時間が下から上へ進む表示と編集を追加する。添付の配置図、トラック別の引継ぎ、実施順と受入条件を扱う。[継続用プロンプト](macos-vertical-segment-prompt.md)
 
 [macOS C++版のヘルプ再構築計画](macos-help-reconstruction-plan.md)は、原版Helpに対応する記事、目次・索引・検索、F1での案内、配布時の受入を扱う。最初にPattern Trackの説明とPropertiesを確認する。[継続用プロンプト](macos-help-reconstruction-prompt.md)
+
+[Windows 98 SEでの原版スクリーンショット採取計画](windows-98-producer-screenshot-plan.md)は、UTMで動くDirectMusic Producer原版から、共通部品・ドック・Timeline・各Designerの操作前後を採り、macOS C++版の比較項目へ対応付ける。[継続用プロンプト](windows-98-producer-screenshot-prompt.md)
 
 [MicrosoftのDirectMusic Producer原版をmacOSで動かす計画](original-producer-macos-runtime-plan.md)は、原版の取得とWine／Windows VMでの起動・編集・発音の手順と受入条件を扱う。[調査メモ](../development/original-producer-macos-research-2026-11-21.md)
 

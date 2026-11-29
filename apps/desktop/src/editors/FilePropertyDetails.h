@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../appearance/ProducerLook.h"
+
 #include <juce_gui_basics/juce_gui_basics.h>
 #include <array>
 
@@ -16,6 +18,7 @@ public:
         path.setReadOnly(true);
         path.setFont(juce::FontOptions(12.0f));
         path.setColour(juce::TextEditor::textColourId,juce::Colours::black);
+        useReskiaTextEditor(path);
         addAndMakeVisible(path);
         for(auto& field:metadata){
             field.setFont(juce::FontOptions(12.0f));

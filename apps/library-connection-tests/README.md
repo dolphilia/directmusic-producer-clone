@@ -55,10 +55,12 @@ AccessKit C 0.23.0の展開先を `ACCESSKIT_PREFIX` に設定し、同じCMake�
 ```sh
 cmake --build "$build" --target desktop_panel_connection
 open "$build/desktop_panel_connection.app"
-ctest --test-dir "$build" --output-on-failure -R '^connection_desktop_panel$'
+ctest --test-dir "$build" --output-on-failure -R '^connection_desktop_panel(_accesskit)?$'
 ```
 
 浮動窓を閉じたら親窓の「Show Project Tree」で開き直せる。「Update row swatch」は行内の色見本の矩形を更新する。浮動窓の「Open Row Menu」で無効項目とチェック状態を確認し、「Sort options」から子メニューを開く。Escを2回押すと起点の行に戻る。自動試験は表示した実ウィンドウで、画素、再表示、親窓の最小化と復元、子窓の閉鎖と再表示、フォーカス復帰を照合する。
+
+macOSデモの既定は `libcocoa` のツリー接続。外部AXから行の `AXDisclosing` を設定し、`AXShowMenu` で同じ行のメニューを開ける。比較用のAccessKit接続は `open -n "$build/desktop_panel_connection.app" --args --accesskit` で起動する。
 
 ### Windowsの独立デモ
 

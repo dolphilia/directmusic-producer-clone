@@ -16,7 +16,7 @@ typedef struct {
     libcocoa_ref canvas;
     ab_macos *accessibility;
     panel_model model;
-    bool self_test, quitting;
+    bool self_test, quitting, use_accesskit;
     unsigned closes, panel_closed_at, parent_closed_at;
 } connection;
 
@@ -129,7 +129,8 @@ static void show_panel(void *opaque)
         libcocoa_view_attach_fill(app->canvas, host);
         const uisurface_macos_options surface_options = {0xeef2f6, panel_model_geometry, &app->model};
         CHECK(uisurface_macos_attach(app->model.surface, host, &surface_options) == UISURFACE_OK);
-        app->accessibility = ab_macos_attach(app->model.tree, app->canvas, false);
+        app->accessibility = app->use_accesskit ? ab_macos_attach(app->model.tree, app->canvas, false)
+                                               : ab_macos_attach_canvas(app->model.tree, app->canvas, false);
         CHECK(app->accessibility);
         libcocoa_window_minimum(panel, options.width, options.height);
         libcocoa_window_place(panel, wh_macos_window(app->parent), -32, -16);
@@ -298,7 +299,11 @@ static void shutdown(void *opaque)
 
 int main(int argc, char **argv)
 {
-    connection app = {.model.details = true, .self_test = argc > 1 && !strcmp(argv[1], "--self-test")};
+    connection app = {.model.details = true};
+    for (int i = 1; i < argc; ++i) {
+        if (!strcmp(argv[i], "--self-test")) app.self_test = true;
+        if (!strcmp(argv[i], "--accesskit")) app.use_accesskit = true;
+    }
     libcocoa_application_run(&(libcocoa_application_callbacks){
         .quit_title = "Quit Desktop Platform Connection", .start = start, .quit = quit,
         .shutdown = shutdown, .context = &app,

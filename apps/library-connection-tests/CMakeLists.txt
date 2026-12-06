@@ -104,5 +104,7 @@ if(PRODUCER_BUILD_DESKTOP_PANEL_DEMO)
     set_target_properties(desktop_panel_connection PROPERTIES
         MACOSX_BUNDLE_GUI_IDENTIFIER org.producer-reconstruction.desktop-panel-connection)
     add_test(NAME connection_desktop_panel COMMAND desktop_panel_connection --self-test)
-    set_tests_properties(connection_desktop_panel PROPERTIES RESOURCE_LOCK windowserver TIMEOUT 30)
+    add_test(NAME connection_desktop_panel_accesskit COMMAND desktop_panel_connection --self-test --accesskit)
+    set_tests_properties(connection_desktop_panel connection_desktop_panel_accesskit
+        PROPERTIES RESOURCE_LOCK windowserver TIMEOUT 30)
 endif()

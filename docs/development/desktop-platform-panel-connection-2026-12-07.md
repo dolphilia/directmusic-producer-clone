@@ -75,3 +75,13 @@ AccessKitを使う独立デモで、製品の行メニューと同様に `AXMenu
 VoiceOverを有効にした固定版では、`Include details` に `Control＋Option＋Space` を送ってもチェック状態は変わらなかった。試験終了時にVoiceOverをオフへ戻した。VoiceOverの閲覧カーソルでの無効項目の移動、子メニューの操作、読み上げ文言は継続確認とする。AccessKit C 0.23.0の行では `AXShowMenu` が公開されないため、行固有のメニュー表示と展開・折りたたみのネイティブ操作についても、Cバインディングを比較する。 [先行の操作名の照合](desktop-c-platform-libraries-initial-2026-12-07.md#確認結果)
 
 `libcocoa` の `2ac8e35e0bafe85c5b6bfb946b1096873da80e14` と `libaccessibilitybridge` の `ffba42c466618f3cb10ec627347d736e6089be74` を各 `main` に早送り統合し、GitHub Desktopから公開した。統合済みのローカル一時ブランチを削除し、双方の `main` が一致した。ライブラリ単体のCTest 8件、移設後のC利用1件、固定版のProducer Release 160件と独立接続16件が通過した。 [単体・接続試験とブランチの記録](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/desktop-ax-menu-notifications.HdEepn/>)
+
+## macOSの行メニューと開閉操作
+
+`libcocoa` のネイティブツリー接続を `ab_macos_attach_canvas` から利用できるようにした。ツリーの更新時は64ビットのIDでネイティブ要素を追跡し、非表示の子行を同じ要素として再公開する。操作はメインキューで配送し、配送時のツリーで利用可否を確認する。この接続をmacOSの独立デモの既定にした。`--accesskit` で同じ画面と共通モデルを使ったAccessKit接続を起動できる。 [独立デモの起動手順](../../apps/library-connection-tests/README.md#浮動project-tree)
+
+別プロセスのAXクライアントで `Demo Project` の `AXDisclosing` を書き換え、表示行が2→1→2になり `Sequence` のAX要素の同一性が保たれることを確認した。行と `Sort options` の `AXShowMenu` で親子メニューを開き、`Include details` のチェックマークと `Delete unavailable` が無効であることを照合した。AccessKit C 0.23.0では同じデモの行に `AXShowMenu` がなく、`AXDisclosing` は書き込み不可だった。 [外部AXの比較ログと試験クライアント](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/desktop-ax-outline-rows.DSZ0GA/>)
+
+VoiceOverを起動した状態でも、固定版で外部AXの行開閉、親子メニューとフォーカスを照合した。Escで `By name` から `Sort options`、`Demo Project` の順に戻ることを確認した。VoiceOver用の `Control＋Option＋Shift＋M` と `Control＋Option＋Space` を試したところ、メニューと実行結果は変化しなかった。VoiceOverを開始前のオフへ戻した。VoiceOverのキーだけでの無効項目の閲覧、メニュー操作、読み上げ文言の照合を継続する。 [VoiceOver稼働中の外部AXログ](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/desktop-ax-outline-rows.DSZ0GA/ax-canvas-fixed-voiceover-active.log>)
+
+`libcocoa` の `2d02fe0c78bd881b0e81a8b42f4c78439860a56d` と `libaccessibilitybridge` の `9dfdbd4173a97e53339b0c3e71381856ee169db8` を各 `main` に早送り統合し、GitHub Desktopから公開した。統合済みのローカル一時ブランチを削除し、双方の `main` が一致した。単体CTest 8件、移設パッケージのC利用1件、固定版のProducer Release 160件と両接続を含む独立CTest 17件が通過した。 [固定版の試験とmainの記録](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/desktop-ax-outline-rows.DSZ0GA/>)

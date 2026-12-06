@@ -1,0 +1,53 @@
+# 自作Cライブラリの接続試験
+
+Producerの製品ビルドから独立したmacOS用の試験プロジェクト。`CMakeLists.txt` に固定した4ライブラリのソースを使い、アプリ側と同じ公開APIを直接呼ぶ。IMEとファイルダイアログには、同じリポジトリの `windowhost` 試作が作成した `NSWindow` と内容ビューを渡す。
+
+## ビルドと実行
+
+CMake 3.24以上、Git、macOS SDK、macOSのログインセッションが必要。既定ではProducerリポジトリと同じ親ディレクトリにある、固定コミットの4チェックアウトを参照する。別の親ディレクトリを使う場合は `-DCONNECTION_TEST_SOURCES=/path/to/checkouts` を指定する。
+
+```sh
+work=/Volumes/RTL9210B-CG/directmusic-producer-clone
+build="$work/build/library-connection-tests-2026-12-04"
+df -P "$work/build" | awk 'NR == 2 && $NF == "/Volumes/RTL9210B-CG" { ok = 1 } END { exit !ok }' &&
+df -P "$work/scratch" | awk 'NR == 2 && $NF == "/Volumes/RTL9210B-CG" { ok = 1 } END { exit !ok }' &&
+cmake -S apps/library-connection-tests -B "$build" -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DCONNECTION_TEST_SCRATCH="$work/scratch" &&
+cmake --build "$build" &&
+ctest --test-dir "$build" --output-on-failure --no-tests=error
+```
+
+| 試験 | 確認する範囲 |
+| --- | --- |
+| `connection_atomic_save` | 日本語と空白を含む名前で新規保存し、RIFF形式の試験データを分割書き込みとヘッダー更新で置換する。公開前後の内容、取消し、作成競合、仮ファイルの掃除を照合する。 |
+| `connection_clipboard` | macOSのファイルクリップボードの読み取りコンテキストを作成し、変更トークンとファイル形式の有無を問い合わせる。 |
+| `connection_clipboard_transfer` | 試験専用の名前付きペーストボードに実ファイルURLを載せる。単一／複数の順序、日本語・空白、パスでの再読込、貼り付け先や内容が変わったときの結果の破棄を確認する。 |
+| `connection_clipboard_policy` | 対応拡張子、対象外ファイルとの混在、アプリ内コピーの優先、読み取り待ち、Project・貼り付け先・コピー内容が変わった後の遅延応答と再試行を純Cで確認する。 |
+| `connection_dialog_parent` | 非表示親窓の拒否、重複要求の拒否、表示予約中のOpenの取消し、親窓を閉じたときのSaveの取消しを確認する。メインスレッドで1回だけ通知され、コールバックからリクエストを破棄できることを照合する。 |
+| `connection_dialog_transfer_selected` | AppKitの選択応答を試験入力として、`libfiledialogbridge` からOpenのパスを受け取り、Saveのパスへ `libatomicwrite` で公開し、全バイトを照合する。 |
+| `connection_dialog_transfer_cancel` | Saveの取消しと親窓の閉鎖を発生させ、試験ディレクトリに入力以外のファイルが現れないことを確認する。 |
+| `connection_ime_host` | `windowhost` の内容ビューの子にAppKit用IMEクライアントを取り付け、非アクティブ時の入力遮断と、コンテキスト・サーフェス・窓の破棄順を照合する。 |
+
+自動試験はテスト専用の一時ディレクトリを `scratch` に作る。成功時は自分のファイルを削除する。ウィンドウは非表示または透明のまま動作する。一般クリップボードへのアクセスは形式と変更トークンの照会に限る。
+
+## 明示的に起動する操作試験
+
+Finderで試験用のファイルをコピーし、その絶対パスを指定する。複数ファイルの場合はクリップボードの項目順でパスを渡す。コンテキストの破棄後に結果のパスを照合する。
+
+```sh
+"$build/macos_connections" --clipboard-match "/absolute/path/to/テスト Segment.sgp"
+```
+
+実際のOpen／Saveを操作する場合は、下記を実行する。Openで `日本語 Input.sgp` を選び、同じフォルダーで既定名 `日本語 Output.sgp` のままSaveする。試験が選択されたパスと出力バイトを照合し、試験用のファイルを片づける。Cancel時は出力がないことを照合して終了する。
+
+```sh
+"$build/macos_connections" --dialog-transfer "$work/scratch"
+```
+
+同じ試験は `Producer File Dialog Test.app` からも起動できる。バンドルは構成時に指定した `CONNECTION_TEST_SCRATCH` を使う。
+
+前面にテスト窓を出せるときは、次のコマンドでAppKitのIMEクライアントに日本語の未確定文字列と確定文字列を送る。絵文字を含む選択範囲の換算と窓移動後の候補位置も照合する。
+
+```sh
+"$build/macos_connections" --ime-key-window
+```

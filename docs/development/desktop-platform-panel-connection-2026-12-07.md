@@ -85,3 +85,19 @@ VoiceOverを有効にした固定版では、`Include details` に `Control＋Op
 VoiceOverを起動した状態でも、固定版で外部AXの行開閉、親子メニューとフォーカスを照合した。Escで `By name` から `Sort options`、`Demo Project` の順に戻ることを確認した。VoiceOver用の `Control＋Option＋Shift＋M` と `Control＋Option＋Space` を試したところ、メニューと実行結果は変化しなかった。VoiceOverを開始前のオフへ戻した。VoiceOverのキーだけでの無効項目の閲覧、メニュー操作、読み上げ文言の照合を継続する。 [VoiceOver稼働中の外部AXログ](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/desktop-ax-outline-rows.DSZ0GA/ax-canvas-fixed-voiceover-active.log>)
 
 `libcocoa` の `2d02fe0c78bd881b0e81a8b42f4c78439860a56d` と `libaccessibilitybridge` の `9dfdbd4173a97e53339b0c3e71381856ee169db8` を各 `main` に早送り統合し、GitHub Desktopから公開した。統合済みのローカル一時ブランチを削除し、双方の `main` が一致した。単体CTest 8件、移設パッケージのC利用1件、固定版のProducer Release 160件と両接続を含む独立CTest 17件が通過した。 [固定版の試験とmainの記録](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/desktop-ax-outline-rows.DSZ0GA/>)
+
+## Timelineの離れた再生線の更新
+
+英語2×の横Timelineで、再生線を3,072と12,288 tickの間で動かした。Producerは旧位置と新位置の幅1 ptを個別に無効化し、AppKitはこの条件で両方を囲む幅577 ptの矩形を渡した。試作では2本の領域だけをReskiaで描いて `libuisurface` の保持画像へ転送し、AppKitには要求された範囲全体を提示した。 [画面提示の実装](../../apps/desktop/src/sequence/SequenceView_mac.mm) · [AppKitが返す描画範囲](https://developer.apple.com/documentation/appkit/nsview/getrectsbeingdrawn%28_%3Acount%3A%29)
+
+同一Releaseで、外接矩形の描画と試作の部分描画を2回ずつ交互に実行した。`--timeline-presentation-probe` に `--timeline-presentation-playhead` を追加すると、再生線を24回設定し、続いて横スクロールと再生線の移動を同じ描画周期で8回発生させる。再生線のみの区間は初回の全面更新を集計から外した。時間の計測は最初の再描画要求からCore Graphicsへの提示処理完了までとした。 [再現スクリプト、設定、ログ](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/timeline-playhead-damage.Wwohnu/>)
+
+| 再生線のみ、各46回 | 外接矩形 | 部分描画の試作 |
+| --- | ---: | ---: |
+| 1回の合計コピー量 | 12,370,880 B | 6,206,880 B |
+| 描画時間の中央値 | 6.345 ms | 1.356 ms |
+| 描画要求から提示処理完了までの中央値 | 11.804 ms | 5.174 ms |
+
+スクロールと重なった各16回は全面更新になり、1回の合計コピー量は両方式とも27,035,840 Bだった。終了時の保持画像は4回ともバイト一致した。スクロール直前の保持画像を照合すると、部分描画の試作で2522×1340 pxのうち203画素に差があり、旧位置と新位置の間にも差が出た。採用版は外接矩形の描画を使い、再生線のみの区間とスクロールが重なった区間の両方で保持画像を保存する。 [途中画像の画素差と試作パッチ](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/timeline-playhead-damage.Wwohnu/>)
+
+採用版を2回実行し、途中と終了の両方で外接矩形の比較画像とバイト一致した。初回の描画先作成失敗を注入した実行でも表示が復旧し、両時点の保持画像が一致した。Producer ReleaseのCTest 160件が通過した。 [採用版の計測と復旧ログ](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/timeline-playhead-damage.Wwohnu/>)

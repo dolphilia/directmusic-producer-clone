@@ -107,3 +107,5 @@ WaylandとAT-SPIのCバックエンドを作業用コピーに追加した。Deb
 macOSのAccessKit接続に、`libcocoa` 経由の親子メニューの開閉と項目選択通知を追加した。外部AXで開閉順、無効状態、チェック変更、Esc後の2段階のフォーカス復帰を照合した。2本をGitHub Desktopから公開して `main` に一本化し、固定版でProducer Release 160件と独立接続16件が再通過した。VoiceOver専用キーによる操作と読み上げ、AccessKitが行に公開していない `AXShowMenu` と開閉操作のCバインディング比較を継続する。 [macOSの親子メニュー通知](../development/desktop-platform-panel-connection-2026-12-07.md#macosの親子メニュー通知)
 
 `libcocoa` のネイティブツリー接続を追加し、独立デモで行の `AXShowMenu` と書き込み可能な `AXDisclosing` を公開した。外部AXで行の開閉、再表示時の子行の同一性、親子メニュー、無効項目、チェックマーク、Esc後のフォーカスを確認した。AccessKit接続は比較用に残した。2本をGitHub Desktopから公開して `main` に一本化し、固定版のRelease 160件と独立接続17件が通過した。VoiceOver稼働中の外部AXを照合し、VoiceOver専用キーによる操作と読み上げ文言は継続確認とした。 [macOSの行メニューと開閉操作](../development/desktop-platform-panel-connection-2026-12-07.md#macosの行メニューと開閉操作)
+
+横Timelineで離れた再生線の更新と、スクロールが重なる更新を測定した。2本だけを描き直す試作では再生線のみのコピー量が約半分になった。スクロール直前の保持画像で203画素の差を確認したため、外接矩形の描画を採用し、途中と終了時の画素を照合する計測手順を追加した。 [測定結果と画素差](../development/desktop-platform-panel-connection-2026-12-07.md#timelineの離れた再生線の更新)

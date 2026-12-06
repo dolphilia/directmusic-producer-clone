@@ -164,6 +164,10 @@ double millisecondsSince(std::chrono::steady_clock::time_point start) {
     const auto begin = profile ? mach_absolute_time() : 0;
     const auto requests = profile && !drawingIntoWindowSnapshot
         ? std::exchange(displayRequests, DisplayRequests{}) : DisplayRequests{};
+    const NSRect* dirtyRects = nullptr;
+    NSInteger dirtyCount = 0;
+    if (requests.count != 0)
+        [self getRectsBeingDrawn:&dirtyRects count:&dirtyCount];
     const auto start = std::chrono::steady_clock::now();
     const auto render = [&](Painter& painter) {
         if (!contentClip) {
@@ -256,6 +260,9 @@ double millisecondsSince(std::chrono::steady_clock::time_point start) {
                          static_cast<unsigned long long>(requests.first), static_cast<unsigned long long>(requests.latest),
                          static_cast<unsigned long long>(requests.latestFull), requests.count,
                          static_cast<unsigned long long>(begin), options.surfaceName);
+        if (requests.count != 0)
+            std::fprintf(stderr, "Native display damage rects=%ld draw_begin=%llu surface=%s\n",
+                         static_cast<long>(dirtyCount), static_cast<unsigned long long>(begin), options.surfaceName);
     }
 }
 

@@ -3573,6 +3573,16 @@ public:
         const auto after = timeline->viewState();
         return zoom ? after.zoom != before.zoom : after.left != before.left;
     }
+    bool timelinePresentationPlayheadStep(bool forward, bool scroll) {
+        auto* timeline = currentView();
+        if (!timeline || timeline->isVertical() || !timeline->hasNativeSequenceView()) return false;
+        const producer::music::Tick tick = forward ? 12288 : 3072;
+        if (tick >= timeline->document->segment().length) return false;
+        if (scroll && !timelinePresentationStep(false, forward)) return false;
+        timelinePresentationPlayhead = tick;
+        timeline->setPlayhead(tick);
+        return true;
+    }
     bool snapshotNativeSequence(const juce::File& file) {
         const auto* timeline=currentView();
         return timeline&&timeline->snapshotNativeSequence(file);
@@ -7559,6 +7569,7 @@ private:
     desktop::PerformanceOptions performanceOptions;
     juce::String performanceNotice;
     std::map<ProducerDocument*,producer::music::Tick> cursors;
+    std::optional<producer::music::Tick> timelinePresentationPlayhead;
     std::map<const ProducerDocument*,double> segmentElapsed;
     struct ClosedTimeline {
         std::optional<desktop::Workspace::Bounds> bounds;
@@ -15066,7 +15077,9 @@ private:
         for(int i=0;i<workspace.getNumDocuments();++i)if(auto* view=dynamic_cast<Timeline*>(workspace.getDocument(i))){
             view->showWavePlaybackVariations(view->document==sounding?playingWaveVariations:nullptr,timing.loops);
             view->showPatternPlaybackVariations(view->document==sounding?playingPatternVariations:nullptr,timing.tick,timing.loops);
-            if(showCursor&&timing.phase==engine::TransportPhase::playing&&playing&&view->document==sounding)
+            if(timelinePresentationPlayhead&&view==activeTimeline)
+                view->setPlayhead(timelinePresentationPlayhead);
+            else if(showCursor&&timing.phase==engine::TransportPhase::playing&&playing&&view->document==sounding)
                 view->setPlayhead(timing.tick,directSegment||view==activeTimeline);
             else if(playing&&replacedPrimary&&view->document==replacedPrimary)view->setPlayhead(timing.replacedPrimary->tick);
             else if(const auto slot=slotFor(view->document);showCursor&&slot&&secondaryStatus[*slot].playing&&!secondaryStatus[*slot].countingIn)
@@ -15609,7 +15622,7 @@ public:
             });
         }
         if (presentationProbe.isNotEmpty()) {
-            timelinePresentationProbe(juce::File(presentationProbe));
+            timelinePresentationProbe(juce::File(presentationProbe), args.contains("--timeline-presentation-playhead"));
         }
         else if(const auto probe=argument("--performance-probe");probe.isNotEmpty()){
             const auto seconds=argument("--seconds");
@@ -15646,24 +15659,40 @@ private:
     unsigned loadEdits=0,loadFailures=0;
     producer::engine::AudioStats loadBaseline;
     double loadBegan=0;
-    void timelinePresentationProbe(const juce::File& snapshot) {
-        juce::Timer::callAfterDelay(1200, [this, snapshot] {
+    void timelinePresentationProbe(const juce::File& snapshot, bool playhead) {
+        juce::Timer::callAfterDelay(1200, [this, snapshot, playhead] {
             loadTimer = std::make_unique<ProbeTimer>();
-            loadTimer->action = [this, snapshot, step = 0]() mutable {
+            loadTimer->action = [this, snapshot, playhead, step = 0]() mutable {
                 constexpr int scrollSteps = 24;
                 constexpr int zoomSteps = 14;
-                if (step == scrollSteps + zoomSteps) {
+                constexpr int playheadSteps = 32;
+                if (step == (playhead ? playheadSteps : scrollSteps + zoomSteps)) {
                     loadTimer->stopTimer();
                     std::fprintf(stderr, "Timeline presentation probe complete\n");
-                    if (!window->content->snapshot(snapshot)) setApplicationReturnValue(1);
+                    const auto written = playhead ? window->content->snapshotNativeSequence(snapshot)
+                                                  : window->content->snapshot(snapshot);
+                    if (!written) setApplicationReturnValue(1);
                     quit();
                     return;
                 }
-                const bool zoom = step >= scrollSteps;
+                const bool secondPhase = step >= scrollSteps;
                 const bool forward = step % 2 == 0;
+                if (playhead && step == scrollSteps) {
+                    const auto checkpoint = snapshot.getSiblingFile(snapshot.getFileNameWithoutExtension() + "-playhead.png");
+                    if (!window->content->snapshotNativeSequence(checkpoint)) {
+                        loadTimer->stopTimer();
+                        setApplicationReturnValue(1);
+                        quit();
+                        return;
+                    }
+                }
+                const char* kind = playhead ? (secondPhase ? "playhead-scroll" : "playhead")
+                                            : (secondPhase ? "zoom" : "scroll");
                 std::fprintf(stderr, "Timeline presentation probe step=%d kind=%s direction=%d\n",
-                             step, zoom ? "zoom" : "scroll", forward ? 1 : -1);
-                if (!window->content->timelinePresentationStep(zoom, forward)) {
+                             step, kind, forward ? 1 : -1);
+                const auto changed = playhead ? window->content->timelinePresentationPlayheadStep(forward, secondPhase)
+                                              : window->content->timelinePresentationStep(secondPhase, forward);
+                if (!changed) {
                     std::fprintf(stderr, "Timeline presentation probe step=%d did not change the view\n", step);
                     loadTimer->stopTimer();
                     setApplicationReturnValue(1);

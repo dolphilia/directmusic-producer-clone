@@ -1,0 +1,11 @@
+# 子文書枠のAppKitへの直接配置
+
+各子文書の枠を `sequence::View` でAppKitへ直接配置し、枠を保持していたJUCE子コンポーネントを外した。共有表示では手前の子文書で覆われる範囲を引き、独立表示ではAppKitの作業領域でクリップする。タイトル、影、ボタンの描画は同じReskia面を使う。編集本文のpeer、移動・寸法制約と文書の開始・終了処理を引き継ぐ。[実装](../../apps/desktop/src/appearance/Workspace.cpp) · [前段の背景と背面](macos-juce-retirement-workspace-background-placement-2026-12-04.md)
+
+先行 `b685dfe0…` と、修正後の署名済みarm64展開候補 `ed7bc8c1291c9248732406d74ae9a8169a7a67d50b437a2f76aa7078aa653a8f` を比較した。ZIPは `cd75e40c522c9fc21b7c1ea40cdcb5d221d9feb6cf4fcc748ecd0f7e56a4aca6`。標準160件と比較159件のCTestが通過した。実行コードの再リンク照合では `juce_graphics` 18と `juce_gui_basics` 5入力が残り、描画専用59オブジェクトのJUCEヘッダー参照は0件だった。[署名候補とCTest](../../local/juce-retirement-dec01/appkit-document-frame-activation-signed.cWTAdO/) · [リンク監査](../../local/juce-retirement-dec01/appkit-document-frame-activation-signed.cWTAdO/linkage/linkage/summary.json)
+
+初回候補 `0f908feb…` では、独立表示で前面へ移った編集peerが子文書ボタンを覆い、最小化のクリックが届かなかった。前面切替と文書フォーカスの更新後にAppKitボタンの重なり順を同期した。今回の英語2×では共有・独立ともに、2文書の移動とリサイズ、重なり、押下、最小化・最大化と各復元、ボタンとCommand+Wによる閉鎖、全閉鎖を確認した。各13状態の子文書ボタンとTimelineスクロールバーのAX位置・有効状態は先行と一致した。各3,064,416画素の比較で差は最大で共有2,142画素、独立2,064画素。最大色差は4だった。[初回の独立表示](../../local/juce-retirement-dec01/appkit-document-frame-placement-proof.Y2AAwf/current-independent-env/) · [修正後の独立表示](../../local/juce-retirement-dec01/appkit-document-frame-placement-proof.Y2AAwf/activation-independent-en2/) · [共有表示](../../local/juce-retirement-dec01/appkit-document-frame-placement-proof.Y2AAwf/activation-shared-en2/) · [AX](../../local/juce-retirement-dec01/appkit-document-frame-placement-proof.Y2AAwf/activation-geometry.json) · [画素差](../../local/juce-retirement-dec01/appkit-document-frame-placement-proof.Y2AAwf/activation-region-pixels.txt)
+
+日本語1×の独立表示で診断PNGを採取し、1×→2×→1×の倍率変更で枠のサーフェス生成を失敗させた。直前のフレームを保持し、復旧後に最小化・復元・閉鎖できた。共有表示の英語2×では初回の枠生成失敗から復旧した。同じ素材のProject一式は各操作前後で一致した。[日本語と倍率変更](../../local/juce-retirement-dec01/appkit-document-frame-placement-proof.Y2AAwf/activation-ja1/) · [英語の初回復旧](../../local/juce-retirement-dec01/appkit-document-frame-placement-proof.Y2AAwf/activation-initial-en2/)
+
+同じ候補を48 kHzのCore Audioで再生し、子文書内の横TimelineをズームしてStopした。35,762フレームに信号があり、Stop後は無音、callback期限超過とモニター欠落はともに0件だった。[再生と停止](../../local/juce-retirement-dec01/appkit-document-frame-placement-proof.Y2AAwf/activation-playback/) · [外付け保管台帳](../../local/external-storage/juce-retirement-document-frame-activation-2026-12-04.tsv)

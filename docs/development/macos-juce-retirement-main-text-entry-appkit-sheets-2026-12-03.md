@@ -1,0 +1,8 @@
+# TreeとMotifの改名、Compose ChordsのAppKitシート
+
+標準macOS版でTreeの要素名、Motif名、Compose ChordsのSeedを、BookmarkとNew Projectが使うAppKitシートへ移した。Mainのこれらの単一欄フォームから `NativeEntryDialog<TextEntryContent>` を外した。変更対象とリビジョンの確認、履歴、生成の制御は既存の処理を使う。[共用の入口](../../apps/desktop/src/Main.cpp) · [AppKitシート](../../apps/desktop/src/appearance/TextEntryContent_mac.mm)
+
+署名済みarm64展開実行ファイルのSHA-256は `4adab9c6d4587a1688817393ac9d432d637cf9a5a9cdd5bfe4c013e7ada434fa`。ZIPは `aba3d1b3e2589e7faee616ee7369bb4cac23720bdec9aec0e3bdf317ed6bf3c4`。標準160件と比較159件のCTest、保管先の署名、パッケージ253件・実行資料216件を照合した。[保管台帳](../../local/external-storage/juce-retirement-main-text-entry-appkit-sheets-2026-12-03.tsv)
+
+- `Secondary Slots.pro` のTreeでBandをF2で開き、名前全体の事前選択と `Lifted Band` への変更を確認した。ChimeはTreeメニューから `Chime Renamed` に変更した。両方の履歴、保存と別起動を照合した。英語2×の保存STPは先行と全バイト一致し、Bandは `fb0285795d75770fdab31008c373f81696febc42c909b82d20d1631266409da2`、Motifは `81df8fd78b20bb466928c96536b7d35b5dd6f79c248bffd3a129c9a52f127feb`。日本語1×で両入口の初回失敗と復旧、取消し後の素材一致を確認した。[Tree](../../local/juce-retirement-dec01/appkit-simple-entry-sheets-proof.RJmNj1/tree-name-en2-save/) · [Motif](../../local/juce-retirement-dec01/appkit-simple-entry-sheets-proof.RJmNj1/motif-name-en2-save/)
+- `Embedded-before.pro` のSignpostsからCompose Chordsを開き、既定値0、範囲外の `-1` と `4294967296` の警告、上限 `4294967295` の確定・履歴と別起動を照合した。生成SGPのSHA-256は先行と同じ `e12059852ae2c3749770d91345f3ee3ae6518c9fde508d0dabeac3371b07ee1c`。日本語1×で初回復旧、TabとEscおよび素材の無変更を確認した。[生成](../../local/juce-retirement-dec01/appkit-simple-entry-sheets-proof.RJmNj1/compose-seed-en2-save/) · [警告](../../local/juce-retirement-dec01/appkit-simple-entry-sheets-proof.RJmNj1/compose-seed-en2-validate/) · [日本語](../../local/juce-retirement-dec01/appkit-simple-entry-sheets-proof.RJmNj1/compose-seed-ja1-cancel/)

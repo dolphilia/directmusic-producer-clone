@@ -1,0 +1,12 @@
+# Chord TrackのKey本文をAppKitに直接配置
+
+浮動Chord Track PropertiesのKeyをAppKit窓に直接載せた。Key Root、Key Signature、異名同音表記、数値と16進入力、12音の鍵盤を既存の保存・履歴へ接続した。狭い窓ではスクロールやTabで下段へ移動できる。鍵盤が表示範囲に入ると支援技術から操作できる。ChordイベントとKeyで鍵盤の配色、形状、音名を共用した。[Key本文](../../apps/desktop/src/editors/NativeChordTrackKeyProperties_mac.mm) · [共用の鍵盤描画](../../apps/desktop/src/editors/HarmonyKeyboardPaint.cpp)
+
+展開したarm64実行ファイルのSHA-256は `9c8a6ce8279f83f1fe1e1da77fbebb46b82898c22e6d7417bcd8496313837fbf`、ZIPは `2a017d992bd010c56567b22a0e14a8434078f8a40474dde39ba7c5200f39ef2a`。標準160件と比較159件のCTestが通過した。CT2000X8上の候補265ファイルと操作資料587ファイルのハッシュ、再展開した候補の署名を照合した。[保管台帳](../../local/external-storage/juce-retirement-native-chord-track-key-2026-12-05.tsv)
+
+- `Project2.pro` の `Segment1.sgp` で日英、音名、調号、スピン、Tab、Esc、保存と別起動を確認した。先行 `9e93290f…` と英語2×の入力部44,000画素、狭い窓の右余白13,500画素、タブ37,000画素と、拡張した窓の鍵盤60,368画素が一致した。展開時の12音のAX表示・矩形・有効状態が一致した。数値・16進欄のAX矩形は先行より各辺1 pt内側にある。スクロールで鍵盤が見える位置に入ると12音が列挙され、元の位置に戻すと列挙から外れた。[画素と保存の照合](../../local/juce-retirement-dec01/appkit-native-chord-track-key-pane-proof.lWUkz8/) · [英語2×の狭い窓](../../local/juce-retirement-dec01/appkit-native-chord-track-key-pane-proof.lWUkz8/clipped-en2/)
+- 日本語1×でフォームと鍵盤の初回失敗から診断PNGまで確認した。2×→1×→2×では両面の倍率変更失敗時に前フレームを保持し、描画を再開した。3試行の保存SGPは先行と全バイト一致し、SHA-256は `c0701121e99bed0248c9cf969a9fdf741fc6f77409b5b7d82a9141aea953d2a4`。独立検査では `crdh` の4バイトが `01000b5a` から `03000555` へ変わった。[日本語1×](../../local/juce-retirement-dec01/appkit-native-chord-track-key-pane-proof.lWUkz8/clipped-ja1/) · [倍率変更](../../local/juce-retirement-dec01/appkit-native-chord-track-key-pane-proof.lWUkz8/clipped-resize/)
+- Chordイベントの4段でChordとScaleの計240音を照合し、AX値・矩形と画素が先行と一致した。Chord InversionのAX表示と270,840画素も一致した。[共用鍵盤の照合](../../local/juce-retirement-dec01/appkit-native-chord-track-key-pane-proof.lWUkz8/shared-keyboard-results.txt)
+- `S4 Integration.pro` の `Embedded.sgp` でRoot 12→3を保存し、新しいプロセスで復元した。`crdh` は `0cab5ab5` から `03ab5ab5` へ変わり、保存SGPは先行と全バイト一致した。0〜6,144 tickの48 kHz範囲WAVは両候補とも192,000フレームで、SHA-256は `bf04ac8c0e183243478bdfdecaa0195b90b5d3b1bcc0c35bd82300534847aceb`。Core Audioの初回DLS発音は18,000フレームで、再演奏と2回のStop後のピーク0を確認した。[保存と別起動](../../local/juce-retirement-dec01/appkit-native-chord-track-key-pane-proof.lWUkz8/clipped-playable/) · [範囲WAVとCore Audio](../../local/juce-retirement-dec01/appkit-native-chord-track-key-pane-proof.lWUkz8/audio/)
+
+標準の描画専用121オブジェクトのJUCEヘッダー依存は0件。製品全体には `juce_graphics` が18入力、`juce_gui_basics` が5入力残る。音響録音・聴取と物理ディスプレイ間の移動は統合試験へ引き継ぐ。[リンク監査](../../local/juce-retirement-dec01/appkit-native-chord-track-key-clipped-signed.La7RmN/linkage/)

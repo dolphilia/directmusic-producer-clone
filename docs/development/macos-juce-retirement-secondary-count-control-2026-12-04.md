@@ -1,0 +1,9 @@
+# Secondaryツールバーのスロット数入力
+
+標準のSecondaryスロット数から `juce::Slider` の生成と専用 `SlotCountLook` を外した。AppKitの入力欄と共用Reskiaスピンを既存の枠数更新へ接続し、数値の丸めと1〜99の範囲、矢印、ホイール、長押し、AXの値を引き継ぐ。旧スライダーは比較構成に残した。[実装](../../apps/desktop/src/appearance/SecondaryToolbar.cpp)
+
+署名済みarm64展開候補 `2a7afbaa39137e2d737880a792dbdf68d1c75c4dd29c25b4c6b0017f1582eb9d`。ZIPは `149a1a26154a579619f7067e2526d335f8fbbf4a5aee57a2521bb71600ebc49f`。標準160件と比較159件のCTestが通過した。署名候補に対応する再リンクで旧LookAndFeelのシンボルは比較構成だけにあり、メニュー型を直接参照する製品ソースは4から3に減った。`juce_graphics` 18入力と `juce_gui_basics` 5入力を引き継ぐ。[候補とCTest](../../local/juce-retirement-dec01/appkit-secondary-count-control-signed.cbazy0/) · [オブジェクトの照合](../../local/juce-retirement-dec01/appkit-secondary-count-control-signed.cbazy0/linkage/) · [外付け保管台帳](../../local/external-storage/juce-retirement-secondary-count-control-2026-12-04.tsv)
+
+`Windows Focus Baseline.pro` の英語2×では、クリックと720 msの長押し、矢印、Esc・Return・Tab、上下限を候補間で照合した。スライダーのAX領域35×20 ptと入力欄21×20 ptは一致し、設定した7枠を別起動で復元した。日本語1×の浮動ツールバーでは枠と入力背景の初回描画失敗から復旧し、スピン、確定・取消し、試聴設定の開閉と7枠の復元を確認した。[英語の候補](../../local/juce-retirement-dec01/appkit-secondary-count-control-proof.HB0d4b/candidate-en2/) · [英語の先行](../../local/juce-retirement-dec01/appkit-secondary-count-control-proof.HB0d4b/prior-en2/) · [日本語の復旧と別起動](../../local/juce-retirement-dec01/appkit-secondary-count-control-proof.HB0d4b/candidate-ja1/)
+
+`Secondary Slots.pro` の48 kHz再生では、Cue Aの待機中の取消し、再予約とChimeの重ね再生、Cue Aだけの停止、全停止後の無音を照合した。Wave 48,000フレームとDLS 115,200フレームを確認し、1,631 callbackで期限超過・外部callback欠落は0件。浮動化と再ドックを経て保存した5枠を別起動で復元した。Cue Aの0〜30,720 tickのWAVは960,000フレームで先行と全バイト一致した。Saveパネルで出力先を明示した試行を採用した。[待機と再演奏](../../local/juce-retirement-dec01/appkit-secondary-count-control-proof.HB0d4b/cues-reskia/) · [集計](../../local/juce-retirement-dec01/appkit-secondary-count-control-proof.HB0d4b/secondary-audio.json) · [書き出し](../../local/juce-retirement-dec01/appkit-secondary-count-control-proof.HB0d4b/wave-export-explicit/)

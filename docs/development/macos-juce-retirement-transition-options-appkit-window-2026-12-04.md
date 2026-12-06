@@ -1,0 +1,13 @@
+# Transition Optionsの独立窓をAppKitへ移行
+
+TransportのTransitionボタンを右クリックして開くフォームを、AppKitのモーダルウィンドウ、Reskiaの面、AppKitの入力とアクセシビリティに接続した。既定の使用、境界・切替時の無効化、Bridge SegmentとPatternの選択を既存のTransportへ渡す。旧フォームは比較構成で使う。[AppKitフォーム](../../apps/desktop/src/appearance/TransitionOptionsWindow_mac.mm) · [Transportへの接続](../../apps/desktop/src/appearance/TransportOptions.cpp) · [コンボ移行時の照合](macos-juce-retirement-transition-options-combos-2026-11-30.md)
+
+arm64展開候補の実行ファイルは `d852687fced9cf7a490760368864310687c54b64d42477bb60da4a35dcf45279`、ZIPは `9092fa497adbea636e613e2f625cba623f9e261171dfee8e206fec021da324b0`。標準ReleaseのCTest 160件と比較構成159件が通過した。描画専用ターゲットの50オブジェクトからJUCEヘッダーを参照する箇所は0件。再リンクの実行コードは展開候補と一致し、標準の静的リンクに `juce_graphics` 18入力と `juce_gui_basics` 5入力が残る。[署名候補](../../local/juce-retirement-dec01/appkit-transition-options-accessibility-signed.Z9syU5/) · [リンク監査](../../local/juce-retirement-dec01/appkit-transition-options-accessibility-signed.Z9syU5/linkage/linkage/summary.json)
+
+`Count Study.pro` の英語1280 pt・2×と日本語900 pt・1×で、境界の切替、AlignによるBridge関連欄の無効化、候補の確定、一覧でのEscと親フォームのCancel、OK後の再表示を確認した。閉じた欄ではReturnで一覧が開き、Escでフォーカスが戻った。英語では無効なCustom欄が読み取り専用の値100をAXに公開した。日本語の有効・無効欄と各一覧7状態は先行と同じ位置・寸法で、計67,335画素が一致した。操作前後のProjectと参照素材は全バイト一致した。[英語2×](../../local/juce-retirement-dec01/appkit-transition-options-modal-proof.DBI62L5S/accepted-en2/) · [日本語1×](../../local/juce-retirement-dec01/appkit-transition-options-modal-proof.DBI62L5S/accepted-ja1/) · [画素比較](../../local/juce-retirement-dec01/appkit-transition-options-modal-proof.DBI62L5S/choice-pixels-ja1.txt)
+
+独立フォームの診断PNGを918×610 pxで採取した。フォームとコンボの初回障害、境界の一覧を開いたままの2×→1×→2×で、描画復旧後の確定とフォーカス維持を確認した。Metronome Optionsの音符欄にもReturnとF4による一覧起動を引き継ぎ、先行の修正候補で実際のReturn、86 ptの一覧、Escによるフォーカス復帰を照合した。[初回復旧](../../local/juce-retirement-dec01/appkit-transition-options-modal-proof.DBI62L5S/accepted-initial-en2/) · [倍率変更と復旧](../../local/juce-retirement-dec01/appkit-transition-options-modal-proof.DBI62L5S/accepted-resize-en2/) · [Metronomeのキー操作](../../local/juce-retirement-dec01/appkit-transition-options-modal-proof.DBI62L5S/metronome-final-en2/)
+
+実機ではHostを再生し、フォームで指定したBarlineとBridgeを使ってTransportからSecondへ切り替えた。Hostで待機、6,144 tickで切替、Bridge、Second、自然終了の順を確認した。48 kHzで2,897 callbackと763,428非ゼロフレームを記録し、期限超過・外部callback欠落・ルーティング欠落は各0件。自然終了後の最終ブロックのピークは0だった。素材は操作前後で全バイト一致した。[設定値と再生順](../../local/juce-retirement-dec01/appkit-transition-options-modal-proof.DBI62L5S/transport-live-en2/audio-series.json) · [終了後のCore Audio集計](../../local/juce-retirement-dec01/appkit-transition-options-modal-proof.DBI62L5S/transport-live-en2/live.json)
+
+候補264ファイルと、作業領域の検証を含む資料1,550ファイルをCT2000X8に保管した。全ファイルのSHA-256と展開後の署名を照合した。[保管台帳](../../local/external-storage/juce-retirement-transition-workspace-appkit-2026-12-04.tsv)

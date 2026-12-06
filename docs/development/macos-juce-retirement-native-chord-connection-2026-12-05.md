@@ -1,0 +1,11 @@
+# ChordMap Connection PropertiesのAppKit本文
+
+2026-12-05。段階4・6b。浮動するConnection PropertiesをAppKit窓へ直接載せ、標準Releaseのフォームから埋め込みJUCE peerを外した。Reskiaでタブ、枠、ラベル、スピンを描き、共用のAppKit数値入力を使う。Chord Pathで選んだ接続が、表示中の接続と同じときに編集を受け付ける。固定モードのMin BeatsとMax Beatsは空の無効欄とした。[本文](../../apps/desktop/src/editors/NativeChordConnectionProperties_mac.mm) · [値の更新](../../apps/desktop/src/editors/ProducerProperties.cpp)
+
+署名ZIPは `088b1de60f3617b0b335184b018ae253c179e2e1778bca59c5bb7642b43bd8f7`。新規展開したarm64実行ファイルは `3f382aea8716a1bc1c1afe065e4b45d33aa778555c71b7ffdb623fe313d4275f`。標準ReleaseのCTest全160件、比較構成全159件を確認した。再リンクの `__TEXT,__text` は展開済み候補と一致した。描画専用106オブジェクトのJUCEヘッダー参照は0件。標準には `juce_graphics` 18入力と `juce_gui_basics` 5入力が残る。[候補・CTest・リンク監査](../../local/juce-retirement-dec01/appkit-native-chord-spin-signed.s7GDHM/)
+
+`StylePlayer Proof.pro` の `C to G.cdp` を英語1280 pt・2×と日本語900 pt・1×で開いた。固定時の無効欄、重み75から100を入力した後のEsc、101の拒否を確認した。可変時のMin Beatsをスピンで1→2にし、押している間は1のままで、放したときに1回だけ加算された。Min Beats 9とMax Beats 1は拒否した。重み84をTabで確定し、Min Beatsにフォーカスが移った。続けて3–6拍に設定し、Undo／Redoと別起動を確認した。英語2×の3数値欄と6スピンのAX矩形は先行と一致した。診断PNGは782×344 px。英語では2×→1×→2×、日本語では本文の初回作成失敗から復旧した。日英ともConnection Propertiesの表示で `propertiesHasEmbeddedPeer` が `false` になった。[英語と診断](../../local/juce-retirement-dec01/appkit-native-chord-connection-proof.OFnbF8/spin-en2/) · [日本語と初回復旧](../../local/juce-retirement-dec01/appkit-native-chord-connection-proof.OFnbF8/spin-ja1/)
+
+日英の保存CDPは先行と全バイト一致した。SHA-256は `4cdce2a141402034397a0dfe41cdc6798373649b25e91c13ddd515d05a78a7a0`。独立RIFF検査で、名前、可変モードと接続1→2の重み・長さだけの差分を確認した。Chordmap Propertiesでの名前とモードの編集も同じ操作で再試験した。[独立RIFF照合](../../local/juce-retirement-dec01/appkit-native-chord-connection-proof.OFnbF8/spin-riff.log)
+
+`Path Study.pro` で重み37→38に変更した接続と、別の接続を切り替えた。保存CDPとそのマップで生成した `PathProbe.sgp` は先行と全バイト一致した。別プロセスからの再生は48 kHzで288,000 DLSフレーム、615,858非無音フレームを生成し、欠落と期限超過は各0件で自然終了した。0〜18,432 tickの範囲WAVも先行と576,000フレーム全バイト一致し、SHA-256は `76e9c7864dae53058b391edc8d692e9aa80a9ce322539976187b3c07524f055f` だった。[接続の切替と別起動の再生](../../local/juce-retirement-dec01/appkit-native-chord-connection-proof.OFnbF8/generation-spin-verified/) · [範囲WAVの照合](../../local/juce-retirement-dec01/appkit-native-chord-connection-proof.OFnbF8/range-spin.log) · [外部保管台帳](../../local/external-storage/juce-retirement-native-chord-connection-2026-12-05.tsv)

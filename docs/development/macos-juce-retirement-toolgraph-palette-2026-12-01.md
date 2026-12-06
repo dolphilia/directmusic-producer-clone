@@ -1,0 +1,47 @@
+# ToolGraphのTool Paletteとドラッグ像
+
+## 描画経路と候補
+
+Velocity Toolの行・選択・背景・枠を、PChannel Groupと共用の `GraphList` から固定Reskiaの矩形とSkParagraphへ渡し、専用AppKit NSViewに提示する。Tool PaletteとPChannel Groupの見出しは同じ専用ラスタで描く。ListBoxは行位置、クリック・キー選択、ダブルクリック、AXを仲介する。[一覧・見出し・入力](../../apps/desktop/src/editors/ToolGraphEditor.cpp#L90)
+
+ドラッグ開始時に行矩形と選択を記録し、Reskiaで透明度0.6の行を描き、入力を透過するAppKitパネルに提示する。Esc、親窓の終了、アプリの非アクティブ化でドラッグを取り消す。枠外では120 msで元の一覧へ戻しながらフェードし、ドロップが成立した場合は放した位置でフェードする。同じToolGraphの割当表に対するドロップを既存の挿入処理へ渡す。ドラッグ中に文書のリビジョンが変わった場合は、そのドロップで挿入しない。[ドラッグの状態と確定](../../apps/desktop/src/editors/ToolGraphEditor.cpp#L303) · [AppKitパネルと終了時の提示](../../apps/desktop/src/appearance/NativeDragPreview_mac.mm)
+
+比較候補の実行ファイルは `3750e32cc1a394dabbb82d699734af1deca5d4b23a048bba6388f9d6eee8acf7`。標準Releaseのad hoc署名済みarm64 ZIPは `ea40e0186b2a3c9ce1f6f60164bfe02beb6c207fc01409ad3227513825dcb9d1`、空の場所へ展開した実行ファイルは `430b95f865ec7531372cf09283b32fa51a7b26de9a5ca62bdae4b79beed15527`、Reskiaは `f921f0b1c0ceb420b7ed676a2e8eceeadbd1b95ff70075544b8b7da61c94db0d`。展開後に `codesign --verify --deep --strict` を実行した。全CTestは標準160件、比較用構成159件が通過した。旧 `ToolGraph palette rows` の描画名は標準実行ファイルに0件で、パネルと行ラスタのコンパイル依存にJUCEは0件だった。[候補と静的監査](</Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/juce-retirement.ve8TlH/toolgraph-palette-composited/>) · [比較構成CTest](</Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/juce-retirement.ve8TlH/toolgraph-palette-composited-compat-ctest.log>)
+
+## 通常の操作と画素
+
+`Container ToolGraph Proof.pro`（`6aebb1dced38a4d164833eb03b2f507edd99b41a1ac4e3111462f2956713312a`）のTreeから、比較用の `Velocity Order.tgp`（`ed2ae6ff33b669035cbfad286624f18d42186f03b11272a8950fea1aaffb5682`）を開いた。試行ごとに別作業コピーを用意し、`--open`、`--ui-settings`、`--monitor-probe` とAppKit・Reskiaの画面比較設定で起動した。英語1280 ptの設定は `392c993607ce41fa92bd6143e517144c077777987e886e4b46cda648fe05251a`、日本語900 ptは `2bbb65eb0791a16225ce52971d6db0381974108c84b46e86f5f83fe59186f2ed`。画面比較では両候補に同じ、機器照会を省く外部の診断ライブラリを適用した。[起動と操作のスクリプト](</Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/juce-retirement.ve8TlH/document-info-tests/toolgraph-palette-accept.zsh>) · [先行候補](</Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/juce-retirement.ve8TlH/document-info-tests/toolgraph-palette-composed-old-edit-en-toolgraph-visual/visual/>) · [移行候補](</Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/juce-retirement.ve8TlH/document-info-tests/toolgraph-palette-composed-new-edit-en-toolgraph-visual/visual/>)
+
+Velocity Toolを割当表のTool 1／PChannel 1へ運んだ状態で撮影した。枠外リリースとEscではツール数と全ファイルのハッシュを保持した。割当表上で確定すると先頭列へVelocity Tool 3が挿入され、PChannel 1がOnになった。保存したTGPは両候補で `4252000392d348f332979db1654b9b8d055d41c43a47ce40bbe98f9a9f2d2030`。UndoとRedoで入力と保存結果へそれぞれ全バイト一致し、別プロセスで同じ列と割当を復元した。別の作業コピーではReturnとダブルクリックで末尾へ挿入した。[ドロップの保存・履歴](</Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/juce-retirement.ve8TlH/document-info-tests/toolgraph-palette-composed-new-edit-en-toolgraph-visual/visual/>) · [別起動](</Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/juce-retirement.ve8TlH/document-info-tests/toolgraph-palette-composed-new-restored-en-toolgraph/reopen/>) · [Returnとダブルクリック](</Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/juce-retirement.ve8TlH/document-info-tests/toolgraph-palette-composed-new-keyboard-en-toolgraph/keyboard/>)
+
+英語2×ではドラッグ窓の位置が両候補とも464、203 pt、寸法が163×22 ptだった。Tool Palette、PChannel Group、Velocity Toolの文字幅はそれぞれ115、156、126 pxで一致。領域の画素差はPalette見出し14,520画素中648、Group見出し14,344画素中900、Velocity Tool行14,344画素中680、ドラッグ像を含む領域14,344画素中682だった。[通常表示・ドラッグ窓の位置・画像比較](</Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/juce-retirement.ve8TlH/document-info-tests/>)
+
+日英の1×／2×で行・見出し・ドラッグ窓の位置、通常／取消し／確定後のAXを照合した。日本語900 ptでのドラッグ像は139×22 pt。1×では両言語ともTool PaletteとPChannel Groupの見出しが58、78 px、行が63 pxで両候補が一致した。共用一覧を変更したため、PChannel Groupの48グループで複数選択、左右のペインからのホイール、Home／End、Add/Remove PChannelsの取消しと入力ハッシュも再試験した。[日英の位置・文字幅・画素](</Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/juce-retirement.ve8TlH/document-info-tests/toolgraph-palette-composed-pixels-and-ax.json>) · [グループ一覧の回帰](</Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/juce-retirement.ve8TlH/document-info-tests/toolgraph-palette-composed-groups-regression-en-toolgraph-visual/visual/>)
+
+## 診断と強制失敗
+
+`--snapshot-toolgraph-palette-drag` の診断PNGは、表示中の専用面から326×44 pxで書き出された。アルファ値は全画素153（0.6）、SHA-256は `139ff97ce8bcaa85c207c031b4b716400350ed3ebd9ccfb2698bf8b1ad5170eb`。親窓は別の `--snapshot` の操作で、一覧と見出しを含むAppKitコンテンツを撮影した。[ドラッグ面の診断PNG](</Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/juce-retirement.ve8TlH/document-info-tests/toolgraph-palette-composed-new-edit-en-toolgraph-visual/visual/palette-drag-diagnostic.png>) · [親窓の診断PNG](</Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/juce-retirement.ve8TlH/document-info-tests/toolgraph-palette-composed-normal-window-diagnostic-en-toolgraph-visual/visual/palette-window-diagnostic.png>)
+
+親窓PNGは2560×1580 px、SHA-256は `04faf5f9db39288b79069d1e59881d3e2a8fc15e85dbdaa73d80f3e4e6e6864c`。Palette、両見出し、ドラッグ面の専用環境変数に `initial` を指定し、初回のAppKit状態表示を撮影した。再描画後のドラッグ診断PNGは通常時と同じハッシュだった。`resize` で同じ画面を2×→1×→2×に切り替え、4面が前フレームを保持したログを採取した。ドラッグ中の復帰前後で窓位置と領域14,344画素が一致した。両失敗試験で復旧後にEsc、ドロップ、Undo／Redo、保存を行い、TGPは通常試験と一致した。[初回失敗の画面・診断と保存](</Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/juce-retirement.ve8TlH/document-info-tests/toolgraph-palette-composed-initial-en-toolgraph-visual/visual/>) · [倍率往復の画面・ログと保存](</Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/juce-retirement.ve8TlH/document-info-tests/toolgraph-palette-composed-resize-en-toolgraph-visual/visual/>)
+
+## 保存値と音声
+
+独立RIFF読み出しで、先頭へPChannel 1を持つToolが加わり、既存2つの割当を保持することを照合した。0〜3,072 tickの48 kHzステレオ、96,000フレームのWAVは両候補の編集前後4本で全バイト一致し、SHA-256は `12ad8f006c36f7022b2f629fa9354696828a592d22ed2a31bb9777617093bf6e`。MacBook Proのスピーカーを出力先としたCore Audioでは両候補とも48 kHz・256コールバック・有音52,692フレーム、2回のStop後のピークは0だった。物理ディスプレイ間の移動と音響録音は統合試験で追う。[RIFF・範囲WAV・実機Core Audio](</Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/juce-retirement.ve8TlH/document-info-tests/toolgraph-palette-composed-audio/summary.json>)
+
+## AudioPath Effect Paletteの比較基準
+
+次は `Path Designer Proof.pro`（`6de47a50683c6e4df35ce08c1a86774601f16caed58f93986b0c677a6adc3f69`）のTreeから `Path Study.aup`（`8f48daa52030adbe46fecdf7e220e1659a89758fbe5452407f015d99ef4874a7`）を開く。候補 `430b95f8…` の英語1280 pt・2×で、AECのドラッグで挿入が始まらないことを確認した。WavesReverbはEffects List上で237×21 ptの像が表示され、Escで取消し前の素材ハッシュを保持した。再度のドロップではInsert New EffectのWavesReverbとInstance name `WavesReverb1` を確認し、OKで確定・保存した。比較用保存AUPのSHA-256は `b9ec297122870213ea44f2b2274e2618539f0d3e6694727f6a7ab3cf71ab3114`。この入口の旧ログにはPaletteの行キャプチャ、画像生成と独立窓への描画が出る。[比較操作・画像・入力と保存](</Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/juce-retirement.ve8TlH/document-info-tests/audiopath-effect-palette-restart-en-audiopath-visual/visual/>) · [再現スクリプト](</Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/juce-retirement.ve8TlH/document-info-tests/audiopath-effect-palette-baseline.zsh>)
+
+## Track Surveyの起動
+
+展開済みの同じ候補で `Producer Research.pro` の作業コピーを開いた。セグメント窓とPrimary SegmentにTrack Surveyが表示され、窓が前面であることを確認した。[実行ファイル・素材のSHA-256と起動ログ](</Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/current-track-survey.YGTZlGfg/>)
+
+## 2026-12-05の独立Tool Palette
+
+独立ToolGraphのTool Paletteを子文書のAppKitビューに直接載せた。クリックで行を選び、Returnとダブルクリックで既存の挿入操作を呼ぶ。ネイティブ行からのドラッグと共有方式の入力を同じドラッグ像・ドロップ判定へ渡す。割当表の入力には共用表を使う。[AppKitの行とドラッグ](../../apps/desktop/src/appearance/ClassicChoicePopup.h) · [ToolGraphの接続](../../apps/desktop/src/editors/ToolGraphEditor.cpp)
+
+ad hoc署名済みarm64候補を新規展開し、署名を検証した。実行ファイルSHA-256は `2920f5d892c3af96c98217cf4ce05a4a31f04e48ceec37619a718c1d8514a81e`、ZIPは `cc43a4abc87d5f7f31f1d0bb645688011680196948f79fa510a8af67736f6a16`、監査用再リンクと一致した `__TEXT,__text` は `69db642e61f084a4867d934e45cc3e744f577b5ccfa5609510962ba892c22574`。標準CTest 160件、比較用159件が通過。直接描画・文字・画像参照は74製品オブジェクトに0件、ラスタ関連のJUCE依存は140依存ファイルに0件、旧描画コマンドは81オブジェクトに0件。リンク入力には `juce_graphics` 18、`juce_gui_basics` 5が残る。[候補、署名、CTestとリンク監査](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-05/scratch/internal-checkout/local/juce-retirement-dec01/appkit-native-toolgraph-palette-accepted.3mcnZi/package/>)
+
+`Velocity Order.tgp` を独立の英語1280 pt・2×、日本語900 pt・1×、共有の英語2×で開き、枠外とEscで入力全体のハッシュを保持した。割当表の先頭へドロップしてPChannel 1を有効にし、保存TGPは先行候補 `edbca810…` と同じ `4252000392d348f332979db1654b9b8d055d41c43a47ce40bbe98f9a9f2d2030`。UndoとRedoで元と保存結果に全バイト一致し、別起動で割当を復元した。別の作業コピーでReturnとダブルクリックの挿入も確認した。日本語試験では一覧とドラッグ面の初回描画失敗から復旧して保存した。[日英・共有・別起動の画面と保存](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-05/scratch/internal-checkout/local/juce-retirement-dec01/appkit-native-toolgraph-palette-accepted.3mcnZi/live/>)
+
+英語2×のドラッグ中、像の位置は先行・候補とも464、203 pt、163×22 ptだった。通常時とドラッグ中で、行とドラッグ像の各14,344画素は全て一致した。48グループで割当表とPChannel Groupのスクロール連動、Home／End、編集窓からのフォーカス復帰を再試験した。0〜3,072 tickの範囲WAVは96,000フレーム、SHA-256 `12ad8f006c36f7022b2f629fa9354696828a592d22ed2a31bb9777617093bf6e` で先行と一致した。48 kHzのCore Audioで初回DLS出力22,528フレーム、2回のStop後のピークはともに0だった。[画素比較](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-05/scratch/internal-checkout/local/juce-retirement-dec01/appkit-native-toolgraph-palette-accepted.3mcnZi/live/palette-pixel-comparison.tsv>) · [グループ一覧の回帰](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-05/scratch/internal-checkout/local/juce-retirement-dec01/appkit-native-toolgraph-palette-accepted.3mcnZi/live/group-regression-en-toolgraph-visual/visual/>) · [音声](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-05/scratch/internal-checkout/local/juce-retirement-dec01/appkit-native-toolgraph-palette-accepted.3mcnZi/live/audio/report.json>)

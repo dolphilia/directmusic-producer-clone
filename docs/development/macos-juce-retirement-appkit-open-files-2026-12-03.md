@@ -1,0 +1,10 @@
+# 文書と素材を開く共用AppKitパネル
+
+標準の文書Open、参照Project、Projectへのファイル挿入、MIDI・Waveの読込み、DLSへのWave挿入を共用 `NSOpenPanel` へ接続した。実行ループからパネルを開き、操作中もメインキューへ処理を配送できるようにした。既存の入口ごとに初期パス、単一・複数選択、拡張子を設定する。確定時に検査したパスを既存の文書・素材読込みへ渡す。[共用のパネル](../../apps/desktop/src/appearance/AppKitFilePanel_mac.mm) · [文書の各入口](../../apps/desktop/src/Main.cpp)
+
+先行の署名候補は `b7684b79921a813952e721bc0d9e8dfdc312588068e36adfa5d6d41a4eeccbe0`。新しいZIPの展開候補は `8ba1af643bcd7f621f71f02bab862989c1adca096683f1aaa282d335cb2af7d6`、ZIPは `990188b5890b66fa1067d2c98d186d962e2757ad44e2e099969a6e08a64138bd`。標準160件と比較159件のCTestが通過した。候補253ファイルと証拠204ファイルを外部保管先と照合した。[候補](../../local/juce-retirement-dec01/appkit-open-files-signed.EzbUep/) · [保管台帳](../../local/external-storage/juce-retirement-appkit-open-files-2026-12-03.tsv)
+
+- 英語2×で文書のOpenから `Tempo Boundary.sgp` を開いた。複数挿入では2つのSGPをShiftで選び、Treeに表示された2文書と、保存した `Meter Study.pro` の両参照を確認した。英語の保存SHA-256は `94e1693c6ba478503c52af84cac79bd09283ddd34f95f84dcb195e95e7db99db`。日本語1×でも複数挿入と保存、参照Projectの対象外警告を確認した。先行と候補のCommand＋A比較ではどちらも試験の2件を選択できず、複数挿入の受入にはShiftを使った。[文書Open](../../local/juce-retirement-dec01/appkit-open-files-accepted.8ba1af64.QcszvR8E/signed-open/) · [英語の複数挿入](../../local/juce-retirement-dec01/appkit-open-files-accepted.8ba1af64.QcszvR8E/signed-insert/) · [日本語の複数挿入](../../local/juce-retirement-dec01/appkit-open-files-accepted.8ba1af64.QcszvR8E/signed-ja1-insert/)
+- 合成SMFをFileメニューからSegmentに読み込んだ。48 kHz・24,000サンプルの合成WAVをFileメニューからWave文書、TreeのImportからSegmentへ読み込んだ。DLSでは `S3 Collection.dlp` のImport Waveから同WAVを追加した。各入口で最初のEscで戻り、開き直して入力を確定した。試験前後で入力のハッシュを維持した。日本語試験の後にディスプレイは2×へ戻した。[MIDI](../../local/juce-retirement-dec01/appkit-open-files-accepted.8ba1af64.QcszvR8E/signed-midi/) · [Wave文書](../../local/juce-retirement-dec01/appkit-open-files-accepted.8ba1af64.QcszvR8E/signed-wave/) · [TreeからのWave読込み](../../local/juce-retirement-dec01/appkit-open-files-accepted.8ba1af64.QcszvR8E/signed-project-wave/) · [DLS](../../local/juce-retirement-dec01/appkit-open-files-accepted.8ba1af64.QcszvR8E/signed-dls/)
+
+次は欠落Segmentのファイル指定、貼り付け先で欠落したScript、PerformanceのSoundFont選択を同じパネルに接続する。

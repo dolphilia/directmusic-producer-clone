@@ -1,0 +1,7 @@
+# 標準構成のアイコン読み込み
+
+2026-12-04（日本時間）。標準macOSのTree・ツールバーのSVGをAppKit側でバンドルから読み、Reskiaへ渡す。無効状態の配色とTreeの開いたフォルダーの状態も同じ経路で適用する。標準のリンク入力から旧 `IconAssets.cpp` を外し、JUCE Drawableで扱うアイコンは比較構成へ移した。[標準のアイコン](../../apps/desktop/src/appearance/NativeIconAssets_mac.mm) · [比較構成](../../apps/desktop/src/appearance/IconAssets.cpp) · [リンク入力の照合](../../local/juce-retirement-dec01/appkit-native-icon-assets-proof.57llCN/icon-link-inputs.txt)
+
+英語2×のProject Treeで4状態を比較し、各265,512画素が先行 `8e91fcc4…` と一致した。フォルダーの保持中のEsc、移動と複製を確認した。通常・無効のアイコンを含むツールバーの比較領域83,080画素では91画素に差があり、最大差は4階調だった。同候補でSynth Statusの48 kHz再生、StopとResetを確認した。DLS試聴先の編集フォームではTab・Shift＋Tab、候補一覧のEscとフォームのCancelを先行と照合した。[Treeの画素と操作](../../local/juce-retirement-dec01/appkit-native-icon-assets-proof.57llCN/tree/) · [ツールバーと音声](../../local/juce-retirement-dec01/appkit-native-icon-assets-proof.57llCN/synth/) · [DLSフォーム](../../local/juce-retirement-dec01/appkit-native-icon-assets-proof.57llCN/forms/)
+
+署名済みZIPのSHA-256は `48c42903bfda011b70b60dfe008cf0553bf3ca3eb107175fe4ce5f320a85b475`、展開arm64実行ファイルは `55eb42278fbe2958e2edecaac5017e042ca84d1439b56a53b0f2535e67edd6ae`。標準160件・比較159件のCTestが通過した。描画専用75オブジェクトのJUCEヘッダー参照は0件で、`Graphics` 関連の未stripシンボル行は585から583へ減った。リンク入力には `juce_graphics` 18、`juce_gui_basics` 5がある。署名済み候補と検証資料をCT2000X8へ保管し、ファイルのSHA-256を照合した。[候補・CTest・監査](../../local/juce-retirement-dec01/appkit-native-icon-assets-signed.mcoerq/) · [保管台帳](../../local/external-storage/juce-retirement-native-icon-assets-2026-12-04.tsv)

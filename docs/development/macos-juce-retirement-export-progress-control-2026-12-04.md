@@ -1,0 +1,7 @@
+# 音声書き出しの進捗表示と取消しボタン
+
+標準の進捗欄はジョブの値を読み取り、タイマーから進捗面を更新する。描画と表示は既存のReskia面を使い、`juce::ProgressBar` の描画コールバックへの接続を外した。進捗の補間、準備・取消し中の動き、読み取り専用のAX値を保持する。Cancel ExportはPropertiesと共用のReskiaボタンを使う。[進捗表示](../../apps/desktop/src/appearance/ProducerLook.cpp) · [ジョブと取消し](../../apps/desktop/src/Main.cpp)
+
+署名済みarm64展開候補 `b5919daebaee566fb505f99c287015ce6d146b1fdd0aa0b97e3dca56fe30f929`。ZIPは `f48617b4e684e23c980d2056d226d33bfe4fa92a1dd30cd9a810b649c84a46db`。標準160件と比較159件のCTestが通過した。描画専用59オブジェクトのJUCEヘッダー参照は0件。標準リンクには `juce_graphics` 18入力と `juce_gui_basics` 5入力が残る。[署名候補とリンク監査](../../local/juce-retirement-dec01/appkit-export-progress-control-signed.6drqBT/) · [外付け保管台帳](../../local/external-storage/juce-retirement-export-progress-control-2026-12-04.tsv)
+
+英語2×と1×で `BandProject.pro` の長時間範囲を書き出し、AXの進捗が224×24 ptの欄で増加することを確認した。2×の候補では値が0.0129707から0.0233813へ進んだ。Cancel Exportで行が消え、出力先には一時ファイルも残らなかった。1×の初回進捗面作成失敗からも復旧した。続けて0〜3,072 tickを書き出し、両倍率の候補と先行2×のWAVが全バイト一致した。48 kHz、16-bitステレオ、96,000フレームでSHA-256は `aa7a37c23a725fdf051d5dbe097c722569b846b08c9ee4b40e687206ae985deb`。試験Projectは操作前後で一致した。[英語2×](../../local/juce-retirement-dec01/appkit-export-progress-control-proof.IQKmH6/candidate-export-raised-en2/) · [初回復旧1×](../../local/juce-retirement-dec01/appkit-export-progress-control-proof.IQKmH6/candidate-export-fault-raised-en1/) · [先行2×](../../local/juce-retirement-dec01/appkit-export-progress-control-proof.IQKmH6/prior-export-raised-en2/)

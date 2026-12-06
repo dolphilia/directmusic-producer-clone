@@ -1,0 +1,9 @@
+# Output StatusとSecondaryのAppKitスクロール
+
+Output Statusのメーターボタンを共用AppKit横スクロールに接続した。Secondaryはドックの横方向と浮動窓の縦方向を同じスクロール実装に接続した。両画面ではボタンの可視範囲を製品側が管理し、範囲とスクロール量をAppKitに渡す。[Output Status](../../apps/desktop/src/appearance/OutputStatusToolbar.cpp) · [Secondary](../../apps/desktop/src/appearance/SecondaryToolbar.cpp) · [共用スクロール](../../apps/desktop/src/appearance/AppKitHorizontalScrollbar_mac.mm)
+
+候補 `2a0fee17…` の実機試験でOutput Statusの見えているボタンがAX階層から消えた。クリップを担うコンポーネントの設定が子まで無効にしていたため、両ツールバーの設定を直した。修正後の署名済みarm64展開実行ファイルのSHA-256は `78a112fad5d8412bb28a21867ea885a2673244808c64493df8d8e3f136acc3c1`、ZIPは `e28a1167c6366a710fa4e81b3b8552e3e57319ee7710ff9b8d925eb010eaa73e`。標準160件と比較159件のCTestが通過した。描画専用70オブジェクトのJUCEヘッダー参照は0件。標準のビューポート直接生成は14から12翻訳単位となり、静的リンク入力は `juce_graphics` が18、`juce_gui_basics` が5だった。[修正候補と再リンク](../../local/juce-retirement-dec01/appkit-status-secondary-scroll-signed.dsivGl/) · [修正前の検証資料](../../local/external-storage/juce-retirement-output-status-scroll-ax-regression-trial-2026-12-04.tsv)
+
+Output Statusは英語2×の32チャンネルでホイールにより右端827 ptへ移動し、PChannel 32のMuteと解除を行い、つまみで0 ptへ戻した。右端でのスクロールバー36,828画素が先行候補と一致した。英語2×と日本語1×でPChannel 5と10の音声、Mute・Solo・停止を照合した。48 kHzでDLSを処理し、両試行とも監視の欠落は0件だった。日本語ではメーター面の初回失敗から復旧した。[32チャンネルと日英](../../local/juce-retirement-dec01/appkit-status-secondary-scroll-proof.6pGucC/)
+
+Secondaryは英語2×の17枠でドックの横端2553 ptと浮動窓の縦端130 ptに達し、矢印の長押し、ホイール、末尾の枠のOptionsとEsc、先頭復帰を確認した。Bookmark、起動待ちの取消し、Cue AとChimeの重ね再生と個別停止、5枠の別起動復元を照合した。48 kHz、512フレームのコールバック試験でWaveは48,000フレーム、MotifのDLSは123,904フレームだった。UI書き出しのWAVは先行と全バイト一致し、SHA-256は `ffcec9b994066538215185843d2c50180e42819ffa27659ac55bd2a7c9a844da`。同じ候補で独立HelpのF1とフォーカス復帰も再試験した。[SecondaryとHelpの実機資料](../../local/juce-retirement-dec01/appkit-status-secondary-scroll-proof.6pGucC/) · [保管台帳](../../local/external-storage/juce-retirement-status-secondary-scroll-2026-12-04.tsv)

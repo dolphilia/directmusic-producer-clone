@@ -1,0 +1,10 @@
+# Chordmap参照と補助PropertiesのAppKit本文
+
+2026-12-05。段階4・6b。TimelineのChordmap参照の欄・一覧、DLSとStyleの文書案内を浮動窓に直接載せた。専用本文の対象外で共用の行と案内を表示するページでは、既存の編集値と選択肢をそのままAppKit入力へ渡す。専用コントロールを使う残りの分岐は個別に追う。[AppKit本文](../../apps/desktop/src/editors/NativePropertyRows_mac.mm) · [文書内容](../../apps/desktop/src/editors/ProducerProperties.cpp) · [浮動窓の表示](../../apps/desktop/src/Main.cpp)
+
+再展開した署名済みarm64実行ファイルは `b8b8c1ff479e883edabdeee0e141831cd5b54f02e719f30b38b2167282f784d7`、ZIPは `816e342c609ce4b846aa3a60cf7f67aa1c453ee041eb7c8425ae3676df945b85`。標準160件と比較159件のCTestが通過した。再リンクの `__TEXT,__text` は候補と一致し、描画専用140オブジェクトのJUCEヘッダー参照は0件、標準リンクは `juce_graphics` 18入力と `juce_gui_basics` 5入力だった。[候補とCTest](../../local/juce-retirement-dec01/appkit-native-properties-fallback-retest-signed.BKVJfH/) · [リンク監査](../../local/juce-retirement-dec01/appkit-native-properties-fallback-retest-signed.BKVJfH/linkage/linkage/summary.json)
+
+- `Project2 Study.pro` の `Embedded.sgp` で2候補を開き、Chordmap1のEscによる保持とUnused Mapへの割当、履歴と別起動を英語2×と日本語1×で照合した。埋め込みpeerは0件。保存SGPは先行と `3e62b063e545fd4f4b77508b1b6c0330f33b687bba6e45a61c452248a9b51d7f` で一致し、独立RIFF検査では `DMRF` 内の参照情報だけが変わった。0〜6,144 tickの範囲WAVは割当前と割当後、先行と候補の3本が48 kHz・ステレオ192,000フレームで全バイト一致した。[英語](../../local/juce-retirement-dec01/appkit-native-chordmap-reference-proof.8ksHGP/fallback-chordmap-en2/) · [日本語](../../local/juce-retirement-dec01/appkit-native-chordmap-reference-proof.8ksHGP/fallback-chordmap-ja1/) · [RIFFとWAV](../../local/juce-retirement-dec01/appkit-native-chordmap-reference-proof.8ksHGP/reference-riff-wav.json)
+- `BandProject.pro` のMac Toneを英語2×で、`Motif Workflows.pro` のMotif Studyを日本語1×で開き、文書の案内、診断PNG、プロジェクト入力の保持を確認した。候補は両画面とも埋め込みpeerが0件で、先行版のDLS案内は埋め込みpeerを使っていた。[DLS](../../local/juce-retirement-dec01/appkit-native-properties-fallback-proof.B8Jj8j/candidate-active-dls-en2/) · [Style](../../local/juce-retirement-dec01/appkit-native-properties-fallback-proof.B8Jj8j/candidate-active-style-ja1/) · [先行DLS](../../local/juce-retirement-dec01/appkit-native-properties-fallback-proof.B8Jj8j/prior-active-dls-en2/)
+
+候補と両方の検証資料をCT2000X8へ保管した。[保管台帳](../../local/external-storage/juce-retirement-native-chordmap-reference-fallback-2026-12-05.tsv)

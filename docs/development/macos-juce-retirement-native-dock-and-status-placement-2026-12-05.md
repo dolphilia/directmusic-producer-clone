@@ -1,0 +1,11 @@
+# ステータス欄とドックガイドを主窓へ直接配置
+
+2026-12-05。段階4・6b。下端のステータス欄と、ドラッグ中に主窓へ出すドックガイドのReskia面をAppKitの主窓に直接配置した。独立子文書を覆う部分は既存のAppKit作業領域上で提示する。範囲書き出しの進捗欄も再試験し、AppKitの有効状態をAXに出した。[主窓の配置](../../apps/desktop/src/Main.cpp) · [ステータス欄](../../apps/desktop/src/appearance/NativeMainStatus_mac.mm)
+
+署名ZIPは `ca65f00478be1b3588654379529b19501616fbeb80a9c351ebe6df13f94caf65`。新規展開したarm64実行ファイルは `4b30ea1ec217d2d83c42ea2bd09ad6da2aad8e0e785e3a61acb8b2abf642a9e7`。標準160件と比較159件のCTestが通過した。再リンクの実行コードは展開候補と一致し、描画専用140オブジェクトのJUCEヘッダー参照は0件。製品の静的リンクには `juce_graphics` 18入力と `juce_gui_basics` 5入力が残る。[候補と監査](../../local/juce-retirement-dec01/appkit-native-dock-and-status-placement-signed.c01J2O/)
+
+- `Windows Focus Baseline.pro` の英語2×で停止時とノート選択時のステータス欄のAX文字列・座標が先行候補 `ce662ca5…` と一致した。各107,520画素中4,108画素に差があり、最大チャンネル差は4。日本語1×で初回描画失敗から復旧し、英語で非表示起動、WaveのHz、BandのPan／Vol、48 kHzの発音と即時停止を確認した。停止後のピークと欠落は0だった。[ステータス欄](../../local/juce-retirement-dec01/appkit-native-dock-and-status-placement-proof.jFyCQQ/status-candidate-en2/) · [日本語と復旧](../../local/juce-retirement-dec01/appkit-native-dock-and-status-placement-proof.jFyCQQ/status-fault-ja1/) · [BandとWave](../../local/juce-retirement-dec01/appkit-native-dock-and-status-placement-proof.jFyCQQ/status-band-en2/) · [画素の照合](../../local/juce-retirement-dec01/appkit-native-dock-and-status-placement-proof.jFyCQQ/status-pixels.txt)
+- ドックガイドは日本語900 pt・2×の共有・独立方式で、Treeの幅調整、Esc、浮動化、右ドック、フォーカス復帰を各12状態で照合した。位置、選択、ガイド範囲は先行と一致した。幅ガイドの各5,120画素は両方式で一致した。右ドック枠の2,560画素は独立方式で一致し、共有方式で最大チャンネル差7だった。共有方式の初回失敗からの復旧と、英語のツールバーのドラッグも確認した。[共有の位置](../../local/juce-retirement-dec01/appkit-native-dock-and-status-placement-proof.jFyCQQ/dock/shared-geometry.json) · [独立の位置](../../local/juce-retirement-dec01/appkit-native-dock-and-status-placement-proof.jFyCQQ/dock/independent-geometry.json) · [画素の照合](../../local/juce-retirement-dec01/appkit-native-dock-and-status-placement-proof.jFyCQQ/dock/pixels/comparison.txt) · [ツールバー](../../local/juce-retirement-dec01/appkit-native-dock-and-status-placement-proof.jFyCQQ/toolbar-drag-en2/)
+- 範囲書き出しの進捗にAXの有効状態と増加する値を確認した。Cancel Exportで作業ファイルを片付け、再試行の短いWAVは先行と全バイト一致した。[書き出し](../../local/juce-retirement-dec01/appkit-native-dock-and-status-placement-proof.jFyCQQ/progress-en2/)
+
+候補と実行資料をCT2000X8へ保管した。[保管台帳](../../local/external-storage/juce-retirement-native-dock-and-status-placement-2026-12-05.tsv)

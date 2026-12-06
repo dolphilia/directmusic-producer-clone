@@ -1,0 +1,11 @@
+# MotifとLoopのAppKit本文
+
+2026-12-05。段階4・6b。浮動PropertiesのMotifとLoopをAppKit窓に直接載せた。名称とLength、Variation Reset、開始位置、反復とInfinite、ループ両端、全域リセットを既存の文書履歴に接続した。位置欄の検証とtick変換は比較構成と共用し、既存のLengthシートを浮動窓の親ビューへつないだ。[AppKit本文](../../apps/desktop/src/editors/NativeMotifProperties_mac.mm) · [文書への接続](../../apps/desktop/src/editors/ProducerProperties.cpp)
+
+再展開した署名済みarm64実行ファイルは `4a46c2371fdf6426796ea8e59bbb899664cdedb4e9bcf6974b52fea63a868360`、ZIPは `d9f7305285790a6715797e20b2309876010bf6bb0a0dbb605c2d8bdda9d22c2c`。標準160件と比較159件のCTestが通過した。再リンクの `__TEXT,__text` は候補と一致し、描画専用138オブジェクトのJUCEヘッダー参照は0件、標準リンクは `juce_graphics` 18入力と `juce_gui_basics` 5入力だった。[候補とCTest](../../local/juce-retirement-dec01/appkit-native-motif-pane-retest-signed.cvIPUz/) · [リンク監査](../../local/juce-retirement-dec01/appkit-native-motif-pane-retest-signed.cvIPUz/linkage/linkage/summary.json)
+
+- `Motif Workflows.pro` の `accordion` で、名前のTab確定とEsc、Lengthシートからのフォーカス復帰、開始位置の行単位のReturnとEsc、Beat・Grid・Tick、RepeatsのTab確定、Infiniteから3回への復帰、0回での入力無効化、ループ両端と全域リセットのUndoを日英で照合した。各言語で1×・2×の往復、保存と別起動、両タブの埋め込みpeerが0件であることを確認した。[英語](../../local/juce-retirement-dec01/appkit-native-motif-pane-proof.Z1ChCc/retest-en/) · [日本語](../../local/juce-retirement-dec01/appkit-native-motif-pane-proof.Z1ChCc/retest-ja/)
+- 日英の保存Styleは先行版と `8509c77614c4e749d61b8518a8fa5174b05dee2cb303e65916529cc8d43f6c4f` で全バイト一致した。独立RIFF検査でStart 961 tick、Loop Start 960 tick、Loop End 2,304 tick、Repeats 3、2小節とVariation Resetを確認した。48 kHz、0〜6,144 tickの範囲WAVは先行版と全バイト一致した。保存後に別起動し、Treeで選んだ `accordion` を二度演奏した。Core Audio callbackで各回のDLS発音と、各Stop後にピーク0を観測した。[保存RIFF](../../local/juce-retirement-dec01/appkit-native-motif-pane-proof.Z1ChCc/retest-riff.json) · [WAVと実機再演奏](../../local/juce-retirement-dec01/appkit-native-motif-pane-proof.Z1ChCc/retest-playback/)
+- 英語の診断画像は先行版と同じ782 × 344 pxで、269,008画素中50,756画素が異なった。タブの高さ、本文の原点とスクロールを調整し、Boundaryとの統合候補で再照合する。[先行の診断](../../local/juce-retirement-dec01/appkit-native-motif-pane-proof.Z1ChCc/baseline-numbers/diagnostic.png) · [候補の診断](../../local/juce-retirement-dec01/appkit-native-motif-pane-proof.Z1ChCc/retest-en/diagnostic.png)
+
+署名済み候補と検証資料をCT2000X8へ保管し、ハッシュと展開バンドルの署名を照合した。[保管台帳](../../local/external-storage/juce-retirement-native-motif-pane-2026-12-05.tsv)

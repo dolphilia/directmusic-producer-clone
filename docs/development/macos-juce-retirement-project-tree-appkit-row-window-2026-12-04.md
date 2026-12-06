@@ -1,0 +1,13 @@
+# Project Treeの行ドラッグをAppKitの窓へ移行
+
+標準構成でProject Treeの行を掴むと、AppKitの一時パネルへReskiaで行を描く。同じパネルをポインターに追従させ、解放後の移動とフェードにも使う。Tree、子文書と作業領域へのドロップは既存の編集処理へ渡す。行ドラッグの透明なJUCE画像と一時peerは外れた。[行ドラッグの制御](../../apps/desktop/src/appearance/ReskiaDragImage.cpp) · [AppKitの一時パネル](../../apps/desktop/src/appearance/NativeDragPreview_mac.mm) · [先行の終了像](macos-juce-retirement-tree-drag-dismissal-2026-12-03.md)
+
+署名済みarm64展開実行ファイルは `060a5d12a7f1ce828ed8b773f2288edef89a3569825a62edd4f77de9d57fe07c`、ZIPは `a63adfa05f1fedf3c0a93ce6b35743de081165c91fd07c99cbe2138fefb75e91`。標準ReleaseのCTest 160件と比較構成159件が通過した。[候補とログ](../../local/juce-retirement-dec01/appkit-tree-row-anchor-signed.d40G50/)
+
+- `Windows Focus Baseline.pro` でDenseStripsの行を掴み、Escと対象外の解放で元のTreeへ戻ることを確認した。英語2×の保持位置は先行と同じ `(670,308)` ptで、幅134 pt、高さ16 ptだった。日本語1×では各ドラッグの初回サーフェス失敗と復旧後の保持・解放を確認した。戻りの座標を6〜7か所で採取し、保持からフェードまで同じウィンドウ番号だった。[英語2×](../../local/juce-retirement-dec01/appkit-tree-row-anchor-proof.LzI20O1W/tree-anchor-en2/) · [日本語1×と復旧](../../local/juce-retirement-dec01/appkit-tree-row-anchor-proof.LzI20O1W/tree-anchor-fault-ja1/)
+- フォルダー移動、Escでの取消し、Optionでの複製を確認した。浮動Treeから `Layer Study.pro` のChimeを許可レーンにドラッグし、Escと確定、Undo／Redo、保存、別起動を照合した。確定時の像は `(651,236)` ptでフェードした。`Layer Host.sgp` のSHA-256は先行と同じ `65fe79ddcf30122c9d4a58749e78aaeff72f89180f4d71589114d5b465b7b6bd`。[フォルダー](../../local/juce-retirement-dec01/appkit-tree-row-anchor-proof.LzI20O1W/tree-anchor-folders-en2/) · [浮動TreeのWave配置と別起動](../../local/juce-retirement-dec01/appkit-tree-row-anchor-proof.LzI20O1W/floating-wave/wave-reskia-standard/)
+- 保存したWave配置の0〜6,144 tickを別起動で書き出した。48 kHzのWAVは先行と全バイト一致し、SHA-256は `5bb63fce02df4fe5c1734c0a2217658bbbc9e885e1c5efe9e417b52017aadd16`。MacBook Proのスピーカー出力で48 kHzのCore Audio callback上のWave発音と、2回の停止後のピーク0を確認した。[範囲WAV](../../local/juce-retirement-dec01/appkit-tree-row-anchor-proof.LzI20O1W/floating-wave/wave-reskia-standard/reopened/appkit-fade.wav) · [Core Audioの結果](../../local/juce-retirement-dec01/appkit-tree-row-anchor-proof.LzI20O1W/floating-wave/wave-reskia-standard/reopened/core.json)
+
+展開候補と再リンクの `__TEXT,__text` は `d9331b79f29cd7c94e4eb6f619b4f31c826c4548e4d7e6c8a0587543b31382de` で一致した。アプリ側オブジェクトの `ComponentPeer` 直接参照は1件から0件になった。描画専用37オブジェクトにJUCEヘッダーは0件。ウィンドウと描画のJUCEモジュール入力として `juce_graphics` 18、`juce_gui_basics` 5を引き続き記録する。[リンク監査](../../local/juce-retirement-dec01/appkit-tree-row-anchor-proof.LzI20O1W/linkage/summary.json) · [リンク入力別の参照](../../local/juce-retirement-dec01/appkit-tree-row-anchor-proof.LzI20O1W/linkage/direct-juce-gui-imports.json)
+
+CT2000X8へ署名済み候補253ファイルと時刻欄を含む検証資料494ファイルを保管し、転送元のハッシュと展開アプリの署名を照合した。[保管台帳](../../local/external-storage/juce-retirement-tree-row-window-and-timed-fields-2026-12-04.tsv)

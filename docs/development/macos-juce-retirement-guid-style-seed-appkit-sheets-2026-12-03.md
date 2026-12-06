@@ -1,0 +1,9 @@
+# Edit GUIDとEdit Variation SeedのAppKitシート
+
+浮動Propertiesを親とするAppKitシートにEdit GUIDとEdit Variation Seedを移した。両フォームの専用JUCE peerと標準経路のJUCEモーダル処理を外し、Reskia本文と従来の編集処理を共用した。GUIDは確定時に型付きの16バイト値を返す。Variation Seedは上限など既存の入力解釈を引き継ぎ、無効値のAppKit警告を閉じると入力欄に戻る。シート上端に従来のVariation Seedの窓タイトルを表示する。[GUID本文](../../apps/desktop/src/appearance/GuidDialogContent_mac.mm) · [Seed入力と警告](../../apps/desktop/src/appearance/StyleSeedContent_mac.mm) · [Propertiesからの入口](../../apps/desktop/src/editors/ProducerProperties.cpp)
+
+署名済みarm64展開実行ファイルのSHA-256は `596240510fac08ddf5b2e1b6230ab54ad7be60d97fa5083b590958a0c5d4e9d6`、ZIPは `6f08464cb5a8375c7a214198f881670c31dc1cdbf2275b3104b67e0a72a5aef7`。標準160件と比較159件のCTestが通過した。外部保管先のパッケージと証拠、展開アプリの署名を確認した。[保管台帳](../../local/external-storage/juce-retirement-guid-style-seed-appkit-sheets-2026-12-03.tsv)
+
+- Edit GUIDは英語2×で生成前の無効なOK、GUIDの読取りと選択、TabとShift＋Tab、診断PNG、生成後のEsc、Edit GUIDへの復帰を確認した。日本語1×のSegmentでも初回描画失敗から復旧し、生成・取消し後にSGPを保持した。[実行資料](../../local/juce-retirement-dec01/appkit-guid-style-seed-sheets-proof.5XoEFe/)
+- ToolGraphは英語2×でGUIDを生成して確定し、保存、Undo／Redo、別起動を確認した。独立RIFF検査でTGPのroot GUIDとProjectの `filh` の参照GUIDと保存時刻だけが変わった。別起動で入力欄から同じGUIDを取得した。[RIFF検査](../../local/juce-retirement-dec01/appkit-guid-style-seed-sheets-proof.5XoEFe/guid-toolgraph-en2-riff.driver.log) · [別起動](../../local/juce-retirement-dec01/appkit-guid-style-seed-sheets-proof.5XoEFe/guid-toolgraph-en2/restart.value)
+- Variation Seedは英語2×で「1」の事前選択、Tab、診断と取消しを確認した。0と4,294,967,296の警告を閉じると、直前の入力が再選択された。日本語1×で初回描画失敗から復旧し、4,294,967,295を保存して別起動した。保存SGPは先行と同じSHA-256 `c9b5e7a03f461bbd3c37fc9f21426e2350d5a5b73f201e14e7dbae357bf1bce1` だった。[警告](../../local/juce-retirement-dec01/appkit-guid-style-seed-sheets-proof.5XoEFe/seed-invalid-en2/) · [保存と復元](../../local/juce-retirement-dec01/appkit-guid-style-seed-sheets-proof.5XoEFe/seed-max-ja1/)

@@ -1,0 +1,11 @@
+# Sequence Part Propertiesの埋め込みpeer退役
+
+Sequence Track PropertiesのPart本文を浮動AppKit窓へ直接載せ、Name、PChannel、Pickup Bars、Extension Bars、Change Extra Barsを移した。追加小節は既存のAppKitダイアログを使い、閉じた後は選択中のPartのChange Extra Barsへフォーカスを返す。[Partのフォーム](../../apps/desktop/src/editors/NativePropertyRows_mac.mm) · [追加小節の更新](../../apps/desktop/src/editors/ProducerProperties.cpp)
+
+署名済み展開アプリのarm64実行ファイルのSHA-256は `156cc5ae87e7797cfbaa6c90037ab842f97424247ad74cca480b7eb2a3737ad6`、ZIPは `4c32893b431074fe40232c64e6876619d5a8e2aa2b40d8bde6790a6ae58b3cc6`。標準160件、比較159件のCTestが通過した。[候補と保管台帳](../../local/external-storage/juce-retirement-native-sequence-part-pane-2026-12-05.tsv)
+
+- `PickupLength.pro` の `Segment1.sgp` でPChannel 1のPartを開き、英語2×・日本語1×で追加小節2→3のEsc、Return、保存と別起動を確認した。取消し・確定後は両方ともChange Extra Barsに戻った。英語2×のPart本文210,000画素は先行と全画素一致した。NameとPChannelの読取りAX矩形は先行から各辺1 pt内側だった。追加小節のダイアログは矩形が一致し、本文のRGB差は最大5だった。[先行の英語](../../local/juce-retirement-dec01/appkit-native-sequence-part-pane-proof.3OTwbb/baseline-en2/) · [英語](../../local/juce-retirement-dec01/appkit-native-sequence-part-pane-proof.3OTwbb/native-en2/) · [日本語](../../local/juce-retirement-dec01/appkit-native-sequence-part-pane-proof.3OTwbb/native-ja-1/)
+- Part本文の診断PNG、初回エラーと2×→1×→2×での描画復旧、復旧後の追加小節の操作・保存と別起動を確認した。全ケースの保存SGPは先行と全バイト一致した。独立RIFF検査では `qExB` のPChannel 1のExtension Barsだけが2→3となった。[診断PNG](../../local/juce-retirement-dec01/appkit-native-sequence-part-pane-proof.3OTwbb/native-en2/diagnostic.png) · [初回復旧](../../local/juce-retirement-dec01/appkit-native-sequence-part-pane-proof.3OTwbb/native-en-2-initial/) · [倍率変更](../../local/juce-retirement-dec01/appkit-native-sequence-part-pane-proof.3OTwbb/native-en-2-resize/) · [RIFF](../../local/juce-retirement-dec01/appkit-native-sequence-part-pane-proof.3OTwbb/saved-riff.txt)
+- 同じ保存Projectの範囲WAVは48 kHz・192,000フレームで先行と一致した。音符が空の試験素材のため両方のPCMは無音だった。同じ実行ファイルの発音とStopは共用TrackのSignpost素材で照合した。[範囲WAV](../../local/juce-retirement-dec01/appkit-native-sequence-part-pane-proof.3OTwbb/audio/) · [共用Trackの音声](macos-juce-retirement-native-chord-track-groups-2026-12-05.md)
+
+標準の描画専用118オブジェクトにはJUCEヘッダー依存が0件で、製品のリンクに `juce_graphics` 18入力、`juce_gui_basics` 5入力が残る。[候補のリンク監査](../../local/juce-retirement-dec01/appkit-native-sequence-part-pane-signed.k0ds5c/linkage/)

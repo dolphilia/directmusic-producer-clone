@@ -1,0 +1,9 @@
+# 空のPropertiesとPattern Partのラベル
+
+一般とWaveの浮動Propertiesで対象がないときの共通表示から `juce::Label` を外した。既存の色・余白と読取り専用のAX値を引き継ぎ、Reskia面を直接提示する。内蔵Pattern PartのLock IDとPlayの見出しを既存のReskia面に加えた。[空のPropertiesの実装](../../apps/desktop/src/Main.cpp) · [Pattern Partの実装](../../apps/desktop/src/editors/ProducerProperties.cpp)
+
+署名済みarm64展開候補 `0481ed16f97072faf0502f4951491d298d04279b12426c27ea5f17c7c6f53b1a`。ZIPは `9089813d15504b976ab0173d46ef01f21cc6ed970ea5ac014090973c70cf11a4`。標準160件と比較159件のCTestが通過した。[署名候補とCTest](../../local/juce-retirement-dec01/appkit-property-labels-direct-signed.9Pjo1k/) · [外付け保管台帳](../../local/external-storage/juce-retirement-property-labels-direct-2026-12-04.tsv)
+
+- 文書を開いていない一般のPropertiesで英語2×、日本語1×の表示とタイトルバーからの閉鎖、F11での復帰を照合した。日本語の初回サーフェス失敗から復旧した。英語のAX本文は先行と同じ `(580,360)` pt、391×200 ptだった。窓全体356,592画素のうち3,914画素に差があり、最大色差は4だった。[日英の開閉と画素](../../local/juce-retirement-dec01/appkit-property-labels-direct-proof.qiCTqq/)
+- `Layer Study.pro` のWave項目でStart Tickを25へ変更し、Undoで選択が解除された際の空のラベルとRedoを確認した。英語のAXは先行と一致した。428,536画素のうち3,964画素に差があり、最大色差は6だった。日本語1×を含む保存SGPは全バイト一致し、ハッシュは `3abf6a201b1abc85449bad94e3bbada2f78a0a8d4f24a1da4b7d812e29d0d767` だった。[先行との比較](../../local/juce-retirement-dec01/appkit-property-labels-direct-proof.qiCTqq/candidate-wave-en2/) · [日本語のWave](../../local/juce-retirement-dec01/appkit-property-labels-direct-proof.qiCTqq/candidate-wave-ja1/)
+- `Project2.pro` のPattern Partで日英のラベルと操作、英語の診断PNG、日本語の初回復旧、履歴・保存・別起動を照合した。両言語の保存SGPは先行と全バイト一致し、ハッシュは `89179f64f8413821f442f29e97516ca8a3e74aa47223f2404e4026c182bb75ea`。先行の編集と別起動で発生していた共用ラベルのJUCE描画ログは、今回の日英の編集と別起動で0件だった。[英語のPart](../../local/juce-retirement-dec01/appkit-property-labels-direct-proof.qiCTqq/candidate-part-en2/) · [日本語のPart](../../local/juce-retirement-dec01/appkit-property-labels-direct-proof.qiCTqq/candidate-part-ja1/)

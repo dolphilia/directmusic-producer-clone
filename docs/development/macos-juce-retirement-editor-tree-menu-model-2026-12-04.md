@@ -1,0 +1,13 @@
+# Treeと各エディターのメニュー項目モデル
+
+Project TreeとStyle、Pattern Roll、Band、Wave、ChordMapのコンテキストメニューを共通の項目モデルへ接続した。WaveのSelect Allなどのコマンドは既存のコマンド管理から有効・チェック状態とショートカットを取り、選択を同じコマンドへ配送する。ChordMapの主窓メニューにはこの候補で旧モデルが残る。[モデルとコマンド](../../apps/desktop/src/appearance/MenuModel.cpp) · [AppKit提示への変換](../../apps/desktop/src/appearance/ClassicContextMenu.h)
+
+署名済み展開候補のarm64実行ファイルは `edb7445e95f2c008b1433bcb576e5ab1147daa8eea4be70cdebc8f6b46466b09`、ZIPは `4c5fefe1534f428641b7b3fd2b028d6db8166e1287503d75aa6a5dd4f5d4cce5`。標準Releaseの160件と比較構成159件のCTestが通過した。[候補とCTest](../../local/juce-retirement-dec01/appkit-editor-tree-menu-model-signed.lHOjKc/)
+
+- `Windows Focus Baseline.pro` のTreeでSort Treeの親子、ファイルサイズ順と名前順、キーボードからの名前変更とSave Project、別起動を確認した。保存SGPは先行と同じ `3e4d93c613c893fc16c5a65e2b8a0c55e6bc345a3ca26f7a0ec4c87f91026b24`。日本語1×では浮動Treeの親子メニューと初回描画失敗からの復旧、Escを照合した。[英語の編集](../../local/juce-retirement-dec01/appkit-editor-tree-menu-model-proof.LodmET/tree-en2-verified/) · [別起動](../../local/juce-retirement-dec01/appkit-editor-tree-menu-model-proof.LodmET/tree-reopened-en2-verified/) · [日本語の浮動Tree](../../local/juce-retirement-dec01/appkit-editor-tree-menu-model-proof.LodmET/tree-floated-ja1-verified/)
+- 英語2×のStyleでPatternを複製し、ChordMapでEnd Signpostの切替とSignpost Chordのコピー・貼り付け、BandでPChannelの入力窓の取消しと既存行の削除を確認した。保存・Undo／Redoを照合し、STP、CDP、BNPは先行と全バイト一致した。Bandは別起動で行の削除を確認した。[Style](../../local/juce-retirement-dec01/appkit-editor-tree-menu-model-proof.LodmET/style-context-en2/) · [ChordMap](../../local/juce-retirement-dec01/appkit-editor-tree-menu-model-proof.LodmET/chord-context-en2/) · [Band](../../local/juce-retirement-dec01/appkit-editor-tree-menu-model-proof.LodmET/band-context-en2/) · [Bandの別起動](../../local/juce-retirement-dec01/appkit-editor-tree-menu-model-proof.LodmET/band-reopened-en2/)
+- 英語2×の `Stereo.wvp` でSelect Allから範囲設定を有効にし、Clear Sample Loop、Undo／Redo、保存・別起動を照合した。WVPは先行と同じ `13a72d039b76520a646a4e273539b95c9f82f8bf1b0eb4580fe6813547e262d2`。別起動でWave Toolsを開いて48 kHzで試聴し、停止時のピークと配送・外部コールバック・ストリームの欠落、描画期限超過は各0だった。[編集](../../local/juce-retirement-dec01/appkit-editor-tree-menu-model-proof.LodmET/wave-context-en2/) · [別起動と再生](../../local/juce-retirement-dec01/appkit-editor-tree-menu-model-proof.LodmET/wave-reopened-en2/)
+
+標準のBand、Style、Pattern Roll、Waveのオブジェクトから `juce::PopupMenu` 自身のシンボルへの直接参照を外した。Waveのオブジェクトには継承した `LookAndFeel_V2` のメニューメソッドが残る。メニュー関連のシンボルを直接参照する製品オブジェクトは10→7。最終実行ファイルには引き続き `juce_graphics` 18・`juce_gui_basics` 5の静的リンクがある。[リンク監査](../../local/juce-retirement-dec01/appkit-editor-tree-menu-model-signed.lHOjKc/linkage/)
+
+候補265件と検証資料447件をCT2000X8へ保管し、全件のファイルハッシュと展開バンドルの署名を確認した。[保管台帳](../../local/external-storage/juce-retirement-editor-tree-menu-model-2026-12-04.tsv)

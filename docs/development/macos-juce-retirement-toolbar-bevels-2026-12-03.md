@@ -1,0 +1,11 @@
+# ツールバーのベベルとステータス行の上端
+
+2026-12-03（日本時間）。標準macOSでは上下にドックしたツールバーと浮動ツールバーの境界線・区切り、作業中の書き出し行のベベル、ステータス行上端をReskiaで描いてAppKitへ提示する。ツールバーの下地と親窓の背景は残存描画台帳で引き継ぐ。[描画とレイアウト](../../apps/desktop/src/Main.cpp)
+
+先行arm64実行ファイルは `cbcb2b8724238d0e2e1496fc0884d5606462ebf42ac81d49545d296df97fe39e`。署名済みZIPから展開した今回の実行ファイルは `dfb6fd320d4c6039605bdaadf9fd53e411d770fa59281f0c27e52e4973e14727`、ZIPは `679b1de8ef376dc2381e91e140e88c28767a769e4bff3f812c1d8b459599e9a7`。標準160件と比較159件のCTestを確認した。[候補のハッシュ](../../local/juce-retirement-dec01/toolbar-bevels-signed.nwu5h7/sha256) · [標準CTest](../../local/juce-retirement-dec01/toolbar-bevels-signed.nwu5h7/release-ctest.log) · [比較CTest](../../local/juce-retirement-dec01/toolbar-bevels-signed.nwu5h7/compat-ctest.log)
+
+英語1280 pt・2×で、StandardとTransportを掴んでEsc、浮動化、上部・下部への再ドックまで照合した。再ドックしたStandardは413×30 pt、Transportは399×30 pt。先行との画素比較では、Standardの右線と区切りとドラッグ像が一致し、上下線・ステータス上端での最大差は3階調だった。英語と日本語900 ptの試験では、右端に寄せたWave/MIDI Export Toolbarの両Browseボタンが60 pt離れて折り返された。日本語1×の診断PNGと実画面は、比較した上線の内側114画素と右端から2列目の120画素が一致し、ウィンドウ右端の1列は最大18階調差。初回作成の障害から復旧し、1×→2×→1×では倍率変更の障害時に既存フレームを保持した。[再ドック後のStandard](../../local/juce-retirement-dec01/toolbar-bevel-proof.IeTJxu/final-standard-en2/redocked.layout.json) · [下部Transport](../../local/juce-retirement-dec01/toolbar-bevel-proof.IeTJxu/final-transport-en2/redocked.layout.json) · [日本語の折返しと倍率変更](../../local/juce-retirement-dec01/toolbar-bevel-proof.IeTJxu/final-wrapped-ja1/) · [画素比較](../../local/juce-retirement-dec01/toolbar-bevel-proof.IeTJxu/signed-bevel-pixels.txt)
+
+`BandProject.pro` の長時間用作業コピーを開き、`Band Host.sgp`（`24e9dc2d…`）の1,000秒範囲のWAV書き出し中に進捗行を表示した。行の上下線は先行と最大2階調差、右線とCancel Exportは一致した。取消しで行が消え、出力先と一時ファイルは残らなかった。続いて0〜3,072 tickを書き出し、両候補で48 kHz、96,000フレーム、16-bitステレオのWAVが全バイト一致した。SHA-256は `aa7a37c23a725fdf051d5dbe097c722569b846b08c9ee4b40e687206ae985deb`。作業コピーのProjectと子文書は操作前後で一致した。[書き出し中の画面](../../local/juce-retirement-dec01/toolbar-bevel-proof.IeTJxu/final-export/exporting.png) · [取消し後](../../local/juce-retirement-dec01/toolbar-bevel-proof.IeTJxu/final-export/cancelled.png) · [短い範囲のWAV](../../local/juce-retirement-dec01/toolbar-bevel-proof.IeTJxu/final-export/offline/short.wav)
+
+署名済み候補257ファイルと検証資料385ファイルをCT2000X8へ保管し、転送元と各ファイルのハッシュを照合した。[保管台帳](../../local/external-storage/juce-retirement-toolbar-bevels-2026-12-03.tsv)

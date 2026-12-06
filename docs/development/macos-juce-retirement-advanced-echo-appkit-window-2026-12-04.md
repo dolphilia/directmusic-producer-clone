@@ -1,0 +1,13 @@
+# Advanced Echoの独立窓をAppKitへ移行
+
+MIDI/Performance OptionsのAdvancedから開くEcho MIDI InputをAppKitの独立窓へ移した。8行の機器一覧、読み取り専用のPChannel範囲、スピンと上下キーをAppKitが扱い、Reskiaで表示する。1行目のSame as MIDI Input、保存済みの未接続機器とNone、範囲指定前のInput Port引継ぎを維持した。子のOKは親の下書きに反映し、親のOKで既存のMIDI設定を適用する。MIDI/Performance Optionsの親フォームのJUCEホストは引き継ぐ。[AppKit独立窓](../../apps/desktop/src/appearance/EchoRoutesWindow_mac.mm) · [親の設定と適用](../../apps/desktop/src/appearance/TransportOptions.cpp) · [Advancedの先行確認](ui-fidelity-uif-04-70-2026-11-14.md)
+
+arm64展開候補の実行ファイルは `c7d3dc80dd1a3317f47d2abee63c756b0378f6e57a0557e28bae18d99869c248`、ZIPは `68ce2e6ad34bffe2d793c2c5222cd93d13d586c7bad14d5e0d5c152977ef3a84`。標準ReleaseのCTest 160件と比較構成159件が通過した。旧 `EchoRoutesDialog` は比較構成で使う。描画専用ターゲット53オブジェクトにJUCEヘッダー参照は0件。再リンクの実行コードは展開候補と一致し、標準の静的リンクに `juce_graphics` 18入力と `juce_gui_basics` 5入力が残る。[署名候補](../../local/juce-retirement-dec01/appkit-echo-routes-signed.du42dn/) · [旧フォームの監査](../../local/juce-retirement-dec01/appkit-echo-routes-signed.du42dn/linkage/echo-route-imports.json) · [リンク監査](../../local/juce-retirement-dec01/appkit-echo-routes-signed.du42dn/linkage/linkage/summary.json)
+
+英語2×・日本語900 ptの1×で未接続機器と同一入力の表示、Noneの選択、親子の取消しを照合した。英語では同じ404×272 ptの位置・寸法で、1・2行目の機器欄は各16,272画素が一致した。先行がAXの静的ラベルとして公開していたPChannel範囲は、読み取り専用の値33–48などとして取得できる。2行目をNoneにして33–48から49–64へ変更し、スピンと上下キー、子の取消し、親の確定、別起動での復元を確認した。3行目の上限4,081–4,096では増加ボタンが無効だった。[英語2×](../../local/juce-retirement-dec01/appkit-echo-routes-proof.ItZFRU/visual-en2/choices/) · [日本語1×](../../local/juce-retirement-dec01/appkit-echo-routes-proof.ItZFRU/visual-ja1/choices/) · [画素計測](../../local/juce-retirement-dec01/appkit-echo-routes-proof.ItZFRU/region-pixels.txt) · [範囲と別起動](../../local/juce-retirement-dec01/appkit-echo-routes-proof.ItZFRU/port-roundtrip-en2/)
+
+窓全体では439,552画素中9,268画素、第1行の範囲とスピンでは8,352画素中395画素に差があった。診断PNGは本文の808×488 pxを採取した。初回のサーフェス作成障害と2×→1×→2×でのリサイズ障害の後に、範囲変更、取消し、親での保存と復元を再試験した。[初回復旧](../../local/juce-retirement-dec01/appkit-echo-routes-proof.ItZFRU/port-initial-en2/) · [倍率往復と復旧](../../local/juce-retirement-dec01/appkit-echo-routes-proof.ItZFRU/port-resize-en2/)
+
+仮想Core MIDI入力2本をAdvancedの第1・第2行へ割り当て、各行のチャンネル1と16をそれぞれPChannel 17／32と33／48へ配送した。Output Statusと48 kHzのCore Audio callbackで各PChannelの発音を確認した。親のOKで保存し、別起動でPChannel 48と17に再配送した。各Note Off後のピークは0。入力・収録・ルーティング・外部callbackの欠落と期限超過は0件だった。[仮想Core MIDIと音声の集計](../../local/juce-retirement-dec01/appkit-echo-routes-proof.ItZFRU/virtual-midi-en2/summary.json) · [割当・保存と各発音記録](../../local/juce-retirement-dec01/appkit-echo-routes-proof.ItZFRU/virtual-midi-en2/)
+
+候補265ファイルと検証資料472ファイルをCT2000X8へ保管し、全ファイルのSHA-256と展開後の署名を照合した。[保管台帳](../../local/external-storage/juce-retirement-echo-routes-2026-12-04.tsv)

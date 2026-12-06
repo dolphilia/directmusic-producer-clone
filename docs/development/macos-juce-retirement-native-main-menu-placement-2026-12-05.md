@@ -1,0 +1,11 @@
+# 主窓内のメニューをAppKit窓へ直接配置
+
+2026-12-05。段階4・6b。主窓内のメニュー見出し、最大化した子文書の3ボタン、Reskia描画面をAppKitの窓へ置いた。見出しから開く一覧は同じAppKitビューを基準に配置する。メニューを開く前の編集フォーカスを保持し、Escで元の操作へ戻る。浮動Propertiesでは、前候補で埋め込みpeerを外した後の未使用の背景とスクロール表示を撤去した。[主窓とメニュー](../../apps/desktop/src/Main.cpp) · [AppKitの見出し](../../apps/desktop/src/appearance/AppKitMenuHeadings_mac.mm) · [浮動Properties](../../apps/desktop/src/editors/ProducerProperties.cpp)
+
+署名ZIPは `c367852d630d971badb0ca0b90bf0d3e50cb0bdb2ebbfd3c30403fec4aa296ef`。新規展開したarm64実行ファイルは `cc5b1ac251ce6620ac6c33bc7aed326ac9e3ea2f1a9fd8fce903ee5dcc7f024a`。標準のCTest 160件と比較159件が通過した。再リンクの実行コードは展開候補と一致し、描画専用140オブジェクトのJUCEヘッダー参照は0件。製品の静的リンクには `juce_graphics` 18入力と `juce_gui_basics` 5入力が残る。[署名候補と監査](../../local/juce-retirement-dec01/appkit-native-main-menu-placement-signed.caq8oX/)
+
+- `Windows Focus Baseline.pro` で英語2×のマウス、AXPress、ホバー切替、Command＋E、左右キー、Escと子文書への復帰を確認した。日本語1×の独立方式では、メニュー描画の初回失敗から復旧後に同じ操作を行った。英語と日本語で主窓内のViewからmacOSのFileメニューに切り替え、古い一覧の消去と再表示、Command＋Qの終了を確認した。[英語](../../local/juce-retirement-dec01/appkit-native-main-menu-placement-proof.z3xQiB/menu-en2/) · [日本語と復旧](../../local/juce-retirement-dec01/appkit-native-main-menu-placement-proof.z3xQiB/menu-ja1/) · [macOSメニューへの切替](../../local/juce-retirement-dec01/appkit-native-main-menu-placement-proof.z3xQiB/dismiss-ja1/)
+- 共有・独立方式の英語2×で、3ボタンのクリック領域とAXの矩形、タイトルのダブルクリックからの最大化、復元、最小化・再表示と閉鎖を確認した。先行 `a71ec864…` と画面上の4領域を比較し、3ボタンの計14,848画素は全て一致した。[共有](../../local/juce-retirement-dec01/appkit-native-main-menu-placement-proof.z3xQiB/shared-en2/) · [独立](../../local/juce-retirement-dec01/appkit-native-main-menu-placement-proof.z3xQiB/separate-en2/) · [画素比較](../../local/juce-retirement-dec01/appkit-native-main-menu-placement-proof.z3xQiB/child-control-pixels.txt)
+- 浮動Propertiesは、日英の空表示と復旧、Wave配置、Parameterの4タブ、DLS・Styleの文書案内、Muteを再試験した。Muteの保存SGPは先行と全バイト一致し、別起動の48 kHz再生と停止も確認した。[空表示](../../local/juce-retirement-dec01/appkit-native-main-menu-placement-proof.z3xQiB/main-menu-cleanup-empty-ja1/) · [Parameter](../../local/juce-retirement-dec01/appkit-native-main-menu-placement-proof.z3xQiB/main-menu-cleanup-tabs-en2/) · [Mute](../../local/juce-retirement-dec01/appkit-native-main-menu-placement-proof.z3xQiB/main-menu-cleanup-mute-en2/)
+
+候補と操作ログ、画像、保存値をCT2000X8へ保管した。[保管台帳](../../local/external-storage/juce-retirement-native-main-menu-placement-2026-12-05.tsv)

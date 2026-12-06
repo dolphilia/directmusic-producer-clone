@@ -1,0 +1,7 @@
+# Project PropertiesをAppKitへ移行
+
+2026-12-05。段階6b。TreeのProject PropertiesのNameとProject Fileを、共用Properties窓が直接配置するAppKitの読み取り専用入力に移した。空表示、ファイル、Container参照、Projectは同じ窓でAppKitの本文を切り替える。Projectの本文を表示している間は埋め込みJUCE peerを外す。[Project Propertiesの実装](../../apps/desktop/src/editors/NativeProjectProperties_mac.mm) · [共用窓との接続](../../apps/desktop/src/Main.cpp)
+
+署名済みZIPから展開したarm64実行ファイルは `6707418a3b8abed6047219a5f860488a2c139e13f45389d1ff0555f826ef8e9c`、ZIPは `f80681d76201f16c147bfd0c545868114e35fec832e3cd98d2dba668edbf15c4`。 `Project2.pro` の英語2×で、先行と同じ左上(1162, 218)、410×410 ptの窓と4つのAX領域を確認した。Project Fileへ文字を入力しても値を保持し、Shift＋TabでNameへ移動した。F11でエディターへ戻り、TreeでProjectを選び直して同じ位置に表示した。入力ファイルのハッシュは前後で一致し、埋め込みpeerの診断値は `false` だった。日本語1×では見出しの初回描画失敗と復旧を照合した。[英語の先行](../../local/juce-retirement-dec01/appkit-native-project-properties-proof.KIuBMY/before-en2/) · [英語と診断PNG](../../local/juce-retirement-dec01/appkit-native-project-properties-proof.KIuBMY/signed-en2-retry/) · [日本語と復旧](../../local/juce-retirement-dec01/appkit-native-project-properties-proof.KIuBMY/signed-ja1/)
+
+標準ReleaseのCTest全160件と比較構成全159件が通過した。展開アプリと再リンクの `__TEXT,__text` が一致し、描画専用96オブジェクトのJUCEヘッダー参照は0件だった。標準リンクには `juce_graphics` 18入力と `juce_gui_basics` 5入力が残る。候補265件と証拠115件をCT2000X8へ保管し、ハッシュと展開アプリの署名を照合した。[候補とリンク監査](../../local/juce-retirement-dec01/appkit-native-project-properties-signed.szB3fh/) · [外部保管台帳](../../local/external-storage/juce-retirement-native-project-properties-2026-12-05.tsv)

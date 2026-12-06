@@ -1,5 +1,7 @@
 # macOS C++版に残るJUCE描画のReskia移行計画
 
+**2026-11-30に次段階へ移行。** Reskia移行はJUCE描画の退役に着手できる段階まで進んだ。以下は比較基準と実行記録として保存し、残る確認は新計画の該当段階で扱う。macOS C++版の描画に関する今後の実施順序と受入条件は[JUCE描画退役の完了計画](macos-juce-rendering-retirement-completion-plan.md)を正本とする。
+
 2026-11-29。前回受け入れたクラシック外観と編集操作を基準に、`apps/desktop` が描く画面の残りをReskiaへ移す。前回のarm64展開候補と現在の作業ツリー（ベース `d9ecc76d`）を比較の起点とする。Reskia対応済みの領域も、隣接する未移行描画と最後の画面合成を照合する。既存のJUCEコンポーネントから編集、フォーカス、コマンド処理を引き継ぎ、AppKitの窓管理を利用する。C移植は別計画で扱う。[前回の受入結果](macos-reskia-rendering-migration-plan.md#受入結果と配布判断) · [展開候補の統合検証](../development/macos-reskia-integrated-2026-11-29.md)
 
 ## 残る描画の台帳

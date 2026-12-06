@@ -1,0 +1,11 @@
+# 縦TimelineのメニューとDLS Wave GUID
+
+縦TimelineのWave Variations、SequenceのCC見出し、時刻ルーラーを共用AppKitメニューへ移した。Wave Variationsは見出しからの左クリックで開くため、開いたクリックのマウスアップと選択操作を区別する。診断は開いている階層の最前面を採取する。DLS WaveのEdit GUIDは浮動Propertiesから開き、AppKitシートで値を生成して確定する。[縦Timeline](../../apps/desktop/src/editors/VerticalSegment.inc) · [共用メニュー](../../apps/desktop/src/appearance/ClassicChoicePopup_mac.mm) · [DLS WaveのGUID](../../apps/desktop/src/editors/ProducerProperties.cpp)
+
+署名済みarm64展開実行ファイルのSHA-256は `c6b9639e2b854db4d2d07c1fd1169e440fb5962774eeee0bfd5d809d0a233cdd`、ZIPは `955a8d765959d392f4e18104bd821043c121950a2dcc9f08818ae0e18efc0eb0`。標準160件と比較159件のCTest、保管先のハッシュと展開アプリの署名を確認した。[保管台帳](../../local/external-storage/juce-retirement-vertical-menus-dls-guid-2026-12-03.tsv)
+
+- `Layer Study.pro` の縦Wave見出しでVariation 1・2、Hide AllとShow All、履歴、保存、別起動を確認した。英語2×で診断、日本語1×で初回描画失敗からの復旧と日本語のチェック値を確認した。保存SGPは日英とも生成条件が同じ先行と一致し、英語の非表示は `73b0793a7f75f509754dc4eb9948745241c4d97270d5f012b2e1ed18b0f05a12`、再表示は `055d29b78baadb94f23ac618b53eb2a3ef6dccd7da62e9a4d0fe50615f1585b7`。[英語の編集](../../local/juce-retirement-dec01/appkit-vertical-menus-dls-guid-proof.obHAni/vertical-wave-en2/) · [日本語](../../local/juce-retirement-dec01/appkit-vertical-menus-dls-guid-proof.obHAni/vertical-wave-ja1-localized/)
+- 英語2×の縦Sequence見出しで、無効なHide CC Tracks、Properties、Add New CC Trackから開いた入力と取消しを確認した。縦の時間ルーラーはMusic Time、Music TimeとClock Time、Clock Time、Music Timeへの復元を確認した。両試験でSGPを保持した。[CC見出し](../../local/juce-retirement-dec01/appkit-vertical-menus-dls-guid-proof.obHAni/vertical-controller-en2/) · [時間ルーラー](../../local/juce-retirement-dec01/appkit-vertical-menus-dls-guid-proof.obHAni/vertical-ruler-en2/)
+- `S3 Study.pro` のDLS Waveの330 Hz行からEdit GUIDを開き、生成後のEsc、Propertiesのボタンへの復帰、確定、履歴、保存、別起動を確認した。独立RIFF検査では `S3 Collection.dlp` のオフセット96,714のGUID 16バイトだけが変わった。[DLS WaveのRIFF検査](../../local/juce-retirement-dec01/appkit-vertical-menus-dls-guid-proof.obHAni/comparison.json)
+
+同じ候補を同じビルドから再リンクし、`__TEXT,__text` の照合値 `352133cf18eee809a8ee781687ce3963060d46657890586c69aef28e6e60aeeb` が一致した。リンク入力は `juce_graphics` が18、`juce_gui_basics` が5、`juce_audio_processors_headless` が3。`juce_gui_extra` とGUI付き `juce_audio_processors` の入力は各0で、描画専用ターゲット32オブジェクトのCMake実依存からJUCEヘッダーは検出されなかった。[リンク監査](../../local/juce-retirement-dec01/appkit-vertical-owner-linkage.94uquT/linkage/summary.json)

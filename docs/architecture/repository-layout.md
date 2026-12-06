@@ -4,7 +4,7 @@
 
 | 配置 | 責務 |
 | --- | --- |
-| `apps/desktop/` | JUCEアプリ、編集画面、文書と再生の接続 |
+| `apps/desktop/` | macOSアプリ、AppKit／Reskiaの編集画面、文書と再生の接続 |
 | `modules/music/` | 曲、音符、テンポ・拍子、和声、Pattern、音符生成 |
 | `modules/engine/` | 再生プラン、Transport、音声・MIDI、デバイス |
 | `modules/project/` | 編集コマンド、履歴、保存復元、資産参照 |
@@ -30,7 +30,9 @@ desktop ──→ project ──→ formats ──→ music
 
 各モジュールの`include/producer/<module>/`に公開ヘッダー、`src/`に実装と内部ヘッダーを置く。他モジュールの内部ヘッダーを直接includeしない。ターゲット名は`producer_music`、`producer_engine`、`producer_project`、`producer_formats`、`producer_desktop`。
 
-macOSのReskia／AppKit試作は `apps/desktop/src/appearance/` と各エディターで組み立てる。Reskiaは選択した描画領域をラスタ化し、AppKitはメイン窓、浮動Properties、作業領域の子文書ビューを管理する。既存の編集コンポーネントがフォーカス、入力、コマンドを受け取り、文書と音声の処理を既存モジュールへ渡す。[移行計画と試作の有効化](../plans/macos-reskia-rendering-migration-plan.md)
+macOS版のAppKit／Reskia構成は `apps/desktop/src/appearance/` と各エディターで組み立てる。Reskiaは文書、部品と窓枠の面を描き、AppKitはメイン窓、浮動Properties、浮動ツールバーとTree、作業領域の子文書ビューを管理する。AppKitのビューがフォーカス、入力、コマンドを受け取り、各エディターが文書と音声の処理を既存モジュールへ渡す。[JUCE描画退役の完了計画](../plans/macos-juce-rendering-retirement-completion-plan.md)
+
+macOS標準構成のプラグイン列挙・音声処理・保存状態は `apps/desktop/src/playback/PluginRack.cpp` でJUCEの音声専用ホストを使う。汎用パラメーター画面は製品のReskia部品が描き、プラグインが提供する専用ビューは `apps/desktop/src/appearance/` のAppKit窓が提示する。VST3のAppKit接続は固定JUCEが保持する同一インスタンスの `IPlugView` をSDK経由で受け取り、既存Projectの状態形式を引き継ぐ。[プラグインホストの実装と試験](../development/macos-juce-retirement-plugin-probe-2026-11-30.md)
 
 ## 新旧の境界
 

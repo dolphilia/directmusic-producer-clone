@@ -1,0 +1,11 @@
+# Motifの開始位置・ループ・反復の数値入力
+
+開始位置とループ両端の各4欄、Repeatsから旧 `PropertyNumberEditor` の生成を外した。開始位置と端点はReturnで行全体を確定し、Escで行を復元する。Repeatsはフォーカスを離れる際にも確定する。有限回数とInfiniteの記憶、0回の端点無効化、スピンと全域リセットは既存の編集処理を使う。[実装](../../apps/desktop/src/editors/ProducerProperties.cpp) · [標準・比較の直接参照](../../local/juce-retirement-dec01/appkit-note-curve-number-input-signed.6GBljY/linkage/motif-note-curve-number-symbols.json)
+
+署名済みarm64展開候補は `6326a9226fb06a4742f5114fb2e4c7bffae440425ceea53a938babeb7217f63b`、ZIPは `3a752d37ee0dc141f9588d4d83a47dda72cee9f5f51450834bcada00c0ce3d0b`。標準160件と比較159件のCTestが通過した。比較元には `5cbb5de4…` を使った。[候補とCTest](../../local/juce-retirement-dec01/appkit-motif-number-input-signed.Rh3yKM/)
+
+`Motif Workflows.pro` の `accordion` をTreeから選び、英語と日本語で1×・2×を往復した。BeatからGridへのTabとReturn、Tickのスピン、複数欄を編集してのEsc、RepeatsのTab、Infiniteから3回への復帰、0回での端点無効化、両端の変更、全域リセットのUndo、保存と別起動を確認した。英語の診断PNGは782×344。日本語の初回描画失敗の試行で状態表示と再描画を記録した。先行の検証スクリプトは長さ入力を独立窓として探して止まったため、現行のAppKitシートと実際のSave Fileボタンを使う手順で試験を繰り返した。[操作ドライバ](../../local/juce-retirement-dec01/appkit-motif-number-input-proof.kqWjWR/number-actions.zsh) · [英語と診断](../../local/juce-retirement-dec01/appkit-motif-number-input-proof.kqWjWR/native-numbers/) · [日本語](../../local/juce-retirement-dec01/appkit-motif-number-input-proof.kqWjWR/native-numbers-ja/) · [初回失敗のログ](../../local/juce-retirement-dec01/appkit-motif-number-input-proof.kqWjWR/native-ja/runtime.log)
+
+日英・先行の保存Styleは全バイト一致し、SHA-256は `8509c77614c4e749d61b8518a8fa5174b05dee2cb303e65916529cc8d43f6c4f`。独立RIFF検査でStart 961 tick、Loop Start 960 tick、Loop End 2,304 tick、Repeats 3、2小節とVariation Resetを確認した。48 kHzの0〜6,144 tickの範囲WAVは384,000フレームで先行と全バイト一致し、SHA-256は `2ba37eff54ba7cc9cb0ebf7eb6f47917fc13024c5eca79bd35c6ccca99598fbf`。保存したProjectを別起動し、Core Audioで `accordion` のDLSを2回再生・停止した。両停止後のピークと、外部callback欠落・期限超過・ルーティング欠落は0だった。[独立RIFF検査](../../local/juce-retirement-dec01/appkit-motif-number-input-proof.kqWjWR/motif-riff.json) · [WAV比較](../../local/juce-retirement-dec01/appkit-motif-number-input-proof.kqWjWR/audio-validation.log) · [再生と停止](../../local/juce-retirement-dec01/appkit-motif-number-input-proof.kqWjWR/motif-playback-numbers/)
+
+候補253件と検証資料435件をCT2000X8へ保管した。展開候補の署名と各ファイルのハッシュを照合した。[保管台帳](../../local/external-storage/juce-retirement-motif-number-input-2026-12-04.tsv)

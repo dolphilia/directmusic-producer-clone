@@ -1,0 +1,11 @@
+# 内蔵Pattern TrackのPartをAppKitへ直接接続
+
+2026-12-05。段階4・6b。内蔵Pattern TrackのPartを浮動AppKit窓に直接載せ、PChannel、反転範囲、4つの候補欄、配色と長さを既存のPart／PartRef更新へ接続した。長さと配色のシートは本文を親とする。内蔵Pattern Trackの全4タブがAppKit本文になり、旧フォームは比較構成に残る。[AppKit本文](../../apps/desktop/src/editors/NativePatternTrackPartProperties_mac.mm) · [タブと文書の更新](../../apps/desktop/src/editors/ProducerProperties.cpp)
+
+再展開した署名済みarm64実行ファイルは `7eaa19fb7e616ef904ae29ad6aec93aa225ea2c8018ca678c3314f8bbd36f103`、ZIPは `b39f35e9ddeb3cea09a1dad7c69e7fc04afa4dffcfeae4eb7952e03a2443c164`。標準160件と比較159件のCTestが通過した。再リンクの `__TEXT,__text` は候補と一致し、描画専用140オブジェクトのJUCEヘッダー参照は0件、標準リンクは `juce_graphics` 18入力と `juce_gui_basics` 5入力だった。[候補とCTest](../../local/juce-retirement-dec01/appkit-native-pattern-track-clean-signed.HsoySE/) · [リンク監査](../../local/juce-retirement-dec01/appkit-native-pattern-track-clean-signed.HsoySE/linkage/linkage/summary.json)
+
+- `Project2.pro` の `Segment1.sgp` で英語2×と日本語1×の入力取消し、PChannel 8、反転範囲C#2〜C7、無効値、履歴、別起動を照合した。埋め込みpeerは両条件とも0件。保存SGPは先行と `89179f64f8413821f442f29e97516ca8a3e74aa47223f2404e4026c182bb75ea` で一致し、独立RIFF検査ではPartとPartRefの値に変更が収まった。[英語](../../local/juce-retirement-dec01/appkit-native-pattern-track-all-tabs-proof.fxy3QT/clean-part-en2/) · [日本語](../../local/juce-retirement-dec01/appkit-native-pattern-track-all-tabs-proof.fxy3QT/clean-part-ja1/)
+- 英語2×で演奏順とモード一覧のEsc、Lengthと配色の取消しから各ボタンへの復帰、演奏順の確定・履歴・別起動を同じ候補で照合した。日本語1×はフォーム整理前の `b67a262a…` で同じ操作と保存を確認した。保存SGPは先行と `cbce19073c486988c17905e50d09ff29424f155d93154f32f77eb5c9893ff04c` で一致し、演奏順の変更はPartRefの `prfc` に記録された。先行版ではLength取消し直後にAX上のフォーカスを取得できなかった。[英語](../../local/juce-retirement-dec01/appkit-native-pattern-track-all-tabs-proof.fxy3QT/clean-choices-en2/) · [日本語](../../local/juce-retirement-dec01/appkit-native-pattern-track-all-tabs-proof.fxy3QT/signed-choices-ja1/)
+- 数値と演奏順の0〜6,144 tickの範囲WAVは先行、新候補とも48 kHz・ステレオ203,689フレームで、5本が全バイト一致した。Core Audioでの内蔵Patternの発音・停止は先行するPattern本文の候補で確認した。[独立RIFFとWAV](../../local/juce-retirement-dec01/appkit-native-pattern-track-all-tabs-proof.fxy3QT/part-riff-wav.json) · [Core Audio](macos-juce-retirement-native-pattern-track-pattern-2026-12-05.md)
+
+候補と検証資料をCT2000X8へ保管した。[保管台帳](../../local/external-storage/juce-retirement-native-pattern-track-part-2026-12-05.tsv)

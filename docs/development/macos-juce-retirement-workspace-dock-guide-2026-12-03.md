@@ -1,0 +1,11 @@
+# ドック先とTreeの幅ガイド
+
+2026-12-03（日本時間）。Treeの幅調整の市松線と、Treeおよびツールバーのドック先の青い枠・半透明の塗りをReskiaへ渡す。AppKit子文書がある場合は作業領域内の部分を子文書の前面へ、外側の部分をメイン窓へ出す。入力、ドラッグの位置とドックの判定は既存処理を使う。[ガイドの幾何と描画](../../apps/desktop/src/Main.cpp) · [AppKit子文書の前面ビュー](../../apps/desktop/src/appearance/AppKitWorkspaceView_mac.mm)
+
+先行候補は `3225441e408137e8d264c216fadbb9d493327fce9d8e147295be4f199c11300b`。新規展開・署名を確認したarm64実行ファイルは `42fdf824f844894375f6b5f750d7fafe5a085f9b67cb202a4b8d869bf8f351f8`、ZIPは `91ee13f2b68f8f7ab2b25e5297afa802167ea5e8a0d0c5b307522472a580c579`。標準160件と互換159件のCTestが通過した。[候補のハッシュ](../../local/juce-retirement-dec01/workspace-dock-guide-signed.lasWbG/sha256) · [標準CTest](../../local/juce-retirement-dec01/workspace-dock-guide-signed.lasWbG/release-ctest.log) · [互換CTest](../../local/juce-retirement-dec01/workspace-dock-guide-signed.lasWbG/compat-ctest.log)
+
+日本語900 pt・2×の `Windows Focus Baseline.pro` を使い、DenseStripsを開いて幅調整をEscで取り消し、29 ptの変更を確定した。Treeの浮動化を一度Escで取り消してから解放し、右ドック先を表示して取消しと確定を照合した。通常とAppKit子文書の各12状態で、先行候補との位置・選択・プレビュー座標が一致した。右ドック直後はAppKit子文書の起動でTreeにフォーカスがあり、通常起動でも先行候補と同じフォーカス状態を記録した。両経路ともVelocityを選んでEnterで再生対象を切り替えた。通常の別起動で右ドックとTree本文幅195 ptを復元し、Project内のファイルは前後で一致した。[通常の12状態](../../local/juce-retirement-dec01/workspace-dock-guide-proof.8aMXC8/signed-standard-geometry.json) · [AppKit子文書の12状態](../../local/juce-retirement-dec01/workspace-dock-guide-proof.8aMXC8/signed-native-geometry.json) · [別起動](../../local/juce-retirement-dec01/workspace-dock-guide-proof.8aMXC8/tree-reskia-signed-standard/edit/reopen.ax)
+
+子文書に重なる分割線5,440画素と右ドック枠2,720画素は先行候補と全画素一致した。半透明の塗りは最大7階調の差があり、Escの前後は87,040画素で一致した。分割線を保持した状態の診断PNGは実画面の線5,440画素と一致した。初回作成障害を通常窓とAppKit子文書側に別々に注入した試作では、ログに状態提示を記録し、復旧後に取消し、幅の確定、右ドックを照合した。[画素差](../../local/juce-retirement-dec01/workspace-dock-guide-proof.8aMXC8/signed-guide-pixels.txt) · [診断PNG](../../local/juce-retirement-dec01/workspace-dock-guide-proof.8aMXC8/tree-reskia-signed-native/edit/diagnostic.png) · [通常窓の初回障害](../../local/juce-retirement-dec01/workspace-dock-guide-proof.8aMXC8/tree-reskia-standard-initial-failure/edit/) · [子文書側の初回障害](../../local/juce-retirement-dec01/workspace-dock-guide-proof.8aMXC8/tree-reskia-workspace-initial-failure/edit/)
+
+署名済み候補257ファイルと検証資料437ファイルをCT2000X8へ保管し、転送元とハッシュを照合した。[保管台帳](../../local/external-storage/juce-retirement-workspace-dock-guide-2026-12-03.tsv)

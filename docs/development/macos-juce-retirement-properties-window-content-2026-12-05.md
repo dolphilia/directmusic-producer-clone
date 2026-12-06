@@ -1,0 +1,11 @@
+# 共用Properties窓の外枠と埋め込み本文
+
+2026-12-05。段階6b。標準の共用Properties窓から外枠の `juce::Component` 継承を外した。既にAppKitへ移した本文は窓に直接載る。残るフォームを表示するときに、編集コンポーネント用の埋め込みpeerを作り、AppKit本文に移ると破棄する。数値警告とChoose DLS Instrumentの親には浮動窓のAppKitビューを渡す。[共用Propertiesの外枠](../../apps/desktop/src/Main.cpp) · [本文の接続と取り外し](../../apps/desktop/src/appearance/AppKitWindow_mac.mm)
+
+署名済みZIPは `09ba4f9c6240458012d40c2008a08f1d9a30b227068fdd0e899fe9d254ef5f9a`。展開したarm64実行ファイルは `b7858e0d2d4ec520e8d9244223cdc37be428d86cf63ac20017fdbc6156f3e25e`。標準160件と比較159件のCTestが通過した。標準の `Main.cpp.o` は旧本文の `PropertiesWindow::EmbeddedContent` の型情報と仮想関数表を持ち、比較構成は `PropertiesWindow` の型情報と仮想関数表を持つ。再リンクした実行コードは候補と一致した。描画専用113オブジェクトのJUCEヘッダー参照は0件。静的リンクに `juce_graphics` 18入力と `juce_gui_basics` 5入力が残る。[候補とオブジェクトの監査](../../local/juce-retirement-dec01/appkit-properties-window-content-signed.ZX32sr/linkage/)
+
+英語2×のVelocityでCurve(s)からObject、Track Group Assignment、Flagsへ移り、Curve(s)に戻った。Object表示時にpeerが付き、Curve(s)に戻ると外れることを通常起動の診断で確認した。画面外のStart ModeをAXから開き、数値のEscと両反転も再試験した。Script Routineでは外枠の初回描画障害から復旧し、位置 `(608,388)` ptを `(665,422)` ptへ移動、幅と高さを444×285 ptに変更した。閉鎖で主窓へ戻り、同一プロセスと別起動で位置・寸法が一致した。[本文の往復](../../local/juce-retirement-dec01/appkit-properties-window-content-proof.UN3Vew/curve-tabs-en2/) · [位置・寸法、復旧と別起動](../../local/juce-retirement-dec01/appkit-properties-window-content-proof.UN3Vew/geometry-initial-en2/)
+
+Echoの秒欄に70を入れたときの警告は、先行 `825801b1…` と同じ `(628,416)` pt、350×150 ptに開いた。Returnで閉じるとStart Time Secに戻り、作業コピーを保持した。BandのPChannel PropertiesではOther DLSの取消し、確定、履歴と別起動を照合し、保存BNPは先行と全バイト一致した。Segment Linksから開いたAdd/Remove Container Filesで一覧間の追加、Sort By、取消しを確認し、作業コピーの全ファイルが一致した。[警告とフォーカス復帰](../../local/juce-retirement-dec01/appkit-properties-window-content-proof.UN3Vew/candidate-echo-warning-en2/) · [Other DLSの選択](../../local/juce-retirement-dec01/appkit-properties-window-content-proof.UN3Vew/dls-editor-en2/) · [SegmentのContainer Files](../../local/juce-retirement-dec01/appkit-properties-window-content-proof.UN3Vew/container-segment-en2/)
+
+同じ保存済みEcho Projectの範囲WAVは先行と全バイト一致した。48 kHzのCore Audioでは非無音96,474フレームで自然終了し、末尾のピークと3種の欠落は0件だった。[音声結果](../../local/juce-retirement-dec01/appkit-properties-window-content-proof.UN3Vew/echo-audio/report.json) · [外部保管台帳](../../local/external-storage/juce-retirement-properties-window-content-2026-12-05.tsv)

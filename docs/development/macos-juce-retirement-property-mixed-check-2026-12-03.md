@@ -1,0 +1,9 @@
+# Var Switch Pointの混合チェックと共用Properties行
+
+Var Switch PointのVariations枠と説明をReskiaへ移し、選択の違う複数項目を同時に表示する共用チェックボックスを修正した。全件オンの真偽値と混合状態は別に渡る。混合では真偽値がオフでも灰色のチェックを描く。操作と履歴は既存の選択編集を使う。あわせて共用Properties行のラベルをReskia、選択欄と一覧をAppKitとReskiaへ接続した。Parameter CurveのTypeとStart Modeは選択行に揃える従来の配置を引き継ぐ。[チェックの描画](../../apps/desktop/src/appearance/PropertyFrame.cpp) · [Properties](../../apps/desktop/src/editors/ProducerProperties.cpp)
+
+修正前の署名展開候補は `966c91eeb0af3a02d3ad3727733e27577e8f6bb618576b1e53ff1a253b4d9ea5`。受入候補の実行ファイルは `338976d998522c79585ffcd9c9f2e6bf731d660f9e93fd18388e3200dea06f5a`、ZIPは `1f18c8348d0a737034928dc664d8c2d0b291492572dd13c826369708006aea9b`。回帰試験は修正前の描画で失敗し、修正後は1×と2×で通過した。標準160件と比較159件のCTestが成功した。保管先で新旧の候補253ファイルずつ、混合チェックの試験資料641件と共用行186件の内容、両展開アプリの署名を照合した。[回帰試験](../../tests/unit/sequence_raster_tests.cpp) · [保管台帳](../../local/external-storage/juce-retirement-property-mixed-check-2026-12-03.tsv)
+
+- `SSBird.sgp` のPChannel 13で複数のVar Switch Pointを選択した。英語2×と日本語1×の実画面で、Enter側Chord ChangeとVariation 2のチェック印の最暗値は混合時119、全件オン時0、未選択のVariation 3は255。修正前は混合と未選択がともに255だった。順に確定して保存、2回のUndo／Redo、別起動での復元を確認した。英語2×で診断PNGを採取し、日本語1×で説明面とチェック面の初回失敗から復旧した。
+- 固定の保存SGPは先行と全バイト一致し、SHA-256は `07918358c14ed0816488aeb5bba95be0b245265c88958166bf1c48018c3b68c4`。RIFFのマーカーレコードを独立に読み、位置12のChord Changeと位置16のVariationマスクだけを変更した。0〜4,608 tickの範囲WAVも先行と全バイト一致し、48 kHz・ステレオ16-bit・172,800フレーム、SHA-256 `aa618fa8ad702a320572e5f85725cf30ebf872f8b8a03a1fa4ab08605ca7b8d5`。別起動のPlay From Startでは内蔵スピーカーの48 kHz Core Audioで614 tickまでに8,614の非ゼロフレームを確認し、即時停止後のピークは0。処理期限超過、外部コールバック欠落、ルーティング欠落は各0件だった。
+- `Controller Proof.pro` の `Curve Proof.sgp` で、PBendの「開始値の取得元」を英語2×と日本語1×で開いた。Escで保存値を維持し、「現在値から」を確定して保存・Undo／Redo・別起動を確認した。日本語1×では欄と候補の初回作成失敗から復旧した。日英と先行の保存SGPは全バイト一致し、SHA-256は `8aca97ce115323b912b3881578965148a080489c58478061d7fcddb26d8f1b95`。`seqt` のフラグ1バイトが1から3へ変わった。比較に使った共用行の通常画面と一覧は保管資料に含めた。

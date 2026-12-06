@@ -1,0 +1,13 @@
+# 標準ビルドから横Timelineの旧描画を分離
+
+横のSegmentは標準構成で既にReskiaの専用ビューから描いていた。呼び出されていなかったJUCEのSegment本体とPatternレーンの描画を比較構成に移した。PatternRollでJUCE画像に敷いていたリピートの斜線も比較ビルドでだけコンパイルする。[横Timeline](../../apps/desktop/src/editors/Timeline.cpp) · [Patternのリピート背景](../../apps/desktop/src/editors/PatternRoll.cpp)
+
+署名済みarm64展開実行ファイルは `0b4dfe0969cb2fd8b3893035747cfa2821d71bb327145c950b01efbc0e464709`、ZIPは `198aed8ccc8dc169a2b9a8bb46d661dd6336cc8693072fbab199136180772dd1`。標準ReleaseのCTest 160件と比較構成159件が通過した。[候補・署名とCTest](../../local/juce-retirement-dec01/timeline-comparison-paint-signed.bafZgT/)
+
+- 英語2×で内蔵PatternのSwitch Point、Variation、CCの描画と編集、Undo／Redo、保存を確認した。保存SGPは先行と全バイト一致した。Pattern CCの別起動では48 kHzのCore Audioで再生・停止を確認した。日本語1×でSequence CCの初回描画障害、診断、Esc、Propertiesの開始値0とLinearを照合した。[Pattern](../../local/juce-retirement-dec01/appkit-timeline-pattern-cc-proof.E0QL0UZN/comparison-paint-pattern-en2/) · [CC編集](../../local/juce-retirement-dec01/appkit-timeline-pattern-cc-proof.E0QL0UZN/comparison-paint-pattern-cc-en2/) · [別起動](../../local/juce-retirement-dec01/appkit-timeline-pattern-cc-proof.E0QL0UZN/comparison-paint-cc-reopened/) · [日本語1×](../../local/juce-retirement-dec01/appkit-timeline-pattern-cc-proof.E0QL0UZN/comparison-paint-sequence-cc-verified-ja1/)
+- 縦の `Vertical Integration.pro` で、SequenceのBandボタンから3項目のメニューを表示した。Escで閉鎖し、再表示と428×140 pxの診断PNGを照合した。Tempoの挿入と履歴を別試行で保存し、先行とSGPが全バイト一致した。ページ送り表示の48 kHz Core Audio再生・停止では、1261×3〜7 ptの部分更新を56件採取し、Stop後のピークと経路・外部コールバック欠落・描画期限超過は0だった。[縦Band](../../local/juce-retirement-dec01/timeline-comparison-paint-proof.t4HF6qzQ/vertical-part-band-verified-en2/) · [縦Tempoの保存](../../local/juce-retirement-dec01/timeline-comparison-paint-proof.t4HF6qzQ/vertical-tempo-en2/) · [縦の再生・部分更新](../../local/juce-retirement-dec01/timeline-comparison-paint-proof.t4HF6qzQ/vertical-playback-en2/partial-updates.json)
+- 保存したPatternとCCを別起動からWAVに書き出した。48 kHzでそれぞれ192,000と230,400フレームを生成し、先行候補の範囲WAVと全バイト一致した。[WAVのハッシュとフレーム数](../../local/juce-retirement-dec01/appkit-timeline-pattern-cc-proof.E0QL0UZN/comparison-paint-wave-report.json)
+
+展開候補と再リンクの `__TEXT,__text` は `5e38eeba9e50714b12dfdfe26871a4259d9802f5b590073079b8b50ff489a948` で一致した。先行 `b8363396…` との比較でJUCE Graphicsのシンボル行は1,010から893に減り、`PatternRoll.cpp` の直接参照は0件になった。描画専用ターゲット37オブジェクトのJUCEヘッダーは0件。標準のリンク入力には `juce_graphics` 18、`juce_gui_basics` 5がある。[リンク監査](../../local/juce-retirement-dec01/timeline-comparison-paint-proof.t4HF6qzQ/linkage/summary.json) · [リンク入力別の参照](../../local/juce-retirement-dec01/timeline-comparison-paint-proof.t4HF6qzQ/linkage/direct-juce-gui-imports.json)
+
+署名済み候補と検証資料を各253ファイル保管し、転送元とのハッシュと展開アプリの署名を照合した。[CT2000X8の保管台帳](../../local/external-storage/juce-retirement-timeline-comparison-paint-2026-12-03.tsv)

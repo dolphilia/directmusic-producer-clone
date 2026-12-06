@@ -9,3 +9,11 @@
 ## 残存描画の移行候補
 
 2026-11-30。残存描画の移行対象を含む候補 `816576dfed04b9fbd6d2d6b5c42e47a623a597e273bb0cb3077d8e96d8ffbf8c` は既定切替を保留する。全対象面について通常表示と最終合成を台帳の状態に対応づけ、横・縦Timelineの入力から画面更新までのp95の差を評価する。倍率の異なる物理ディスプレイ間では、メイン窓・浮動Properties・Helpを移動して再描画と入力を確認する。これらが揃った候補で既定切替を再判定する。[残存描画の完了条件と進捗](../plans/macos-reskia-remaining-rendering-plan.md#比較方法と完了判定) · [再展開候補での試験](../development/macos-reskia-workspace-release-2026-11-30.md)
+
+## JUCE描画の退役への引き継ぎ
+
+2026-11-30。Reskia移行は次段階へ進めるのに十分と判断した。候補 `816576df…` を外観・操作・性能の比較基準とし、同候補の通常134実行・描画名209種類の観測を引き継ぐ。以降は、Reskiaへの描画先切替に加えて、描画命令・文字・部品・最終提示に残っているJUCEへの依存を削除する。追加の通常操作、更新時間差、物理画面間の倍率変更は新計画の配布候補で判定する。[JUCE描画退役計画](../plans/macos-juce-rendering-retirement-plan.md) · [引き継いだ実行結果](../development/macos-reskia-workspace-release-2026-11-30.md#再実行と台帳への対応)
+
+## 標準起動のメイン窓
+
+2026-12-03。候補 `9212e82b…` で、標準macOSのメイン窓をAppKitが所有する方式を採用した。移動・最小化・全画面、通常と全画面の別起動復元、OSパネル、日本語IMEと実機再生を照合した。入力用のpeerと、残る親窓・文書の描画はJUCE描画退役計画で扱う。[メイン窓の受入](../development/macos-juce-retirement-appkit-main-window-2026-12-03.md)

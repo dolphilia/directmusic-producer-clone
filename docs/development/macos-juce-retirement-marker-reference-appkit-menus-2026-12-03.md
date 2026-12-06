@@ -1,0 +1,9 @@
+# Marker・Script・Segment TriggerのAppKitメニュー
+
+Markerの範囲操作、Script TrackとSegment Triggerの貼り付けを、共用AppKitパネルの親子メニューに移した。浮動Propertiesの上にパネルを置き、キー、マウス、AXをAppKitで扱う。貼り付けの子を開いたときの親項目の色、文書コマンド、取消し後の編集面への復帰を引き継ぐ。[Timeline](../../apps/desktop/src/editors/Timeline.cpp) · [親子メニュー](../../apps/desktop/src/appearance/ClassicChoicePopup_mac.mm)
+
+署名済みarm64展開実行ファイルのSHA-256は `1884d1a4a4aa34c0fbf454fac3f567989b2aebc5c96d592bf954992d783f6de2`、ZIPは `053e3f81ffe54a37e1aff857dd313ec1b317d5377efe9c7e7afc0b04458f153d`。標準160件と比較159件のCTest、保管先のファイルハッシュとアプリ署名を確認した。[候補のハッシュ](../../local/juce-retirement-dec01/timeline-marker-references-menu-signed.py8BwJ/sha256) · [保管台帳](../../local/external-storage/juce-retirement-timeline-marker-reference-appkit-menus-2026-12-03.tsv)
+
+- `Event Track Study.pro` でMarkerのMark AllからBeatsを選び、`Timed Event Proof.pro` でScript TrackのCopyとPaste Mergeを実行した。両方でEscを2回使い親子を順に閉じ、取消し・確定、履歴と保存を確認した。編集後のSGPは先行と全バイト一致した。日英の表示、Markerの子メニューの診断PNGと日本語1×の初回障害からの復旧を確認した。[Marker](../../local/juce-retirement-dec01/appkit-timeline-marker-reference-proof.mrbcclul/candidate-marker-en2/) · [Script](../../local/juce-retirement-dec01/appkit-timeline-marker-reference-proof.mrbcclul/candidate-script-en2/) · [初回復旧](../../local/juce-retirement-dec01/appkit-timeline-marker-reference-proof.mrbcclul/candidate-marker-ja1/)
+- Segment Triggerで参照付きイベントをCopyし、Pasteの子のMergeを表示して親子をEscで閉じた。元イベントをDeleteし、Undo／Redoと保存を照合した。削除後のSGPは先行と全バイト一致し、SHA-256は `2bf114005a73f6d7d6420c9d60031b3f9967f27a2ef780312f4644988aad43a6`。[Segment Trigger](../../local/juce-retirement-dec01/appkit-timeline-marker-reference-proof.mrbcclul/candidate-trigger-normalized-en2/)
+- 変更した各Projectを別起動し、0〜6,144 tickの48 kHz・16 bitステレオWAVを書き出した。各192,000フレームのMarker、Script、Segment Triggerの3本はそれぞれ先行と全バイト一致した。[範囲WAV](../../local/juce-retirement-dec01/appkit-timeline-marker-reference-proof.mrbcclul/range-wav-verification.json)

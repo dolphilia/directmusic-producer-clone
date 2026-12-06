@@ -1,0 +1,9 @@
+# Pattern Partの数値欄と標準構成のJUCE入力参照
+
+内蔵Pattern TrackのPartにあるPChannelと反転範囲の2欄をAppKitへ直接接続した。旧 `PropertyNumberEditor`、旧 `PropertyNumberField` と `ProducerInsetTextEditor` は比較構成に限ってコンパイルする。標準のアプリケーションオブジェクト70件で `juce::TextEditor` または `ProducerInsetTextEditor` の直接生成参照は0件。比較構成で旧数値欄のコンストラクターを確認した。標準の再リンクでは `juce_graphics` 18入力と `juce_gui_basics` 5入力が残った。描画専用59オブジェクトにJUCEヘッダー参照は0件だった。[Propertiesの実装](../../apps/desktop/src/editors/ProducerProperties.cpp) · [共用枠](../../apps/desktop/src/appearance/ProducerLook.cpp) · [オブジェクトの監査](../../local/juce-retirement-dec01/appkit-comparison-only-text-editor-signed.gixXpO/linkage/text-editor-construction.json)
+
+署名済みarm64展開候補 `f07ad12f02a290c2c63836470a4f79aeb9663ba69477de4ac96633c8a6893b41`。ZIPは `dc146e17207efc8dc8f597daf690ad324a7814422a86fd21c31a6faddd3c37ac`。標準160件と比較159件のCTestが通過した。[展開候補とログ](../../local/juce-retirement-dec01/appkit-comparison-only-text-editor-signed.gixXpO/) · [外付け保管台帳](../../local/external-storage/juce-retirement-comparison-only-text-editor-2026-12-04.tsv)
+
+`Project2.pro` で英語2×と日本語1×の数値と名前を編集した。範囲欄の無効状態、無効な音名とPChannelの下書きの取消し、Tabとスピン、確定、履歴、保存と別起動を確認した。日本語は両試行で初回サーフェス作成の失敗から復旧した。英語の数値編集画面の診断PNGも採取した。[数値操作](../../local/juce-retirement-dec01/appkit-pattern-part-number-input-proof.0eHCCX/latest-numbers-en2/) · [日本語の数値操作](../../local/juce-retirement-dec01/appkit-pattern-part-number-input-proof.0eHCCX/latest-numbers-ja1/) · [日本語の名前操作](../../local/juce-retirement-dec01/appkit-pattern-part-number-input-proof.0eHCCX/latest-names-ja1/)
+
+数値の保存SGPは先行と全バイト一致した。独立RIFF検査で `prth` の25／84、`pptd` のAutomatic Inversionと `prfc` のゼロ起点PChannel 7を読み取った。名前の保存結果も先行と一致し、SGPに `Arrangement part`、Projectに `Lead channel` が残った。候補間のProject差は `filh` の時刻に限られた。[数値のRIFF検査](../../local/juce-retirement-dec01/appkit-pattern-part-number-input-proof.0eHCCX/numbers-riff.json) · [名前のRIFF検査](../../local/juce-retirement-dec01/appkit-pattern-part-number-input-proof.0eHCCX/names-riff.json)

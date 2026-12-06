@@ -1,0 +1,11 @@
+# 標準macOSアプリの起動と終了
+
+標準の `main` はAppKitの `NSApplication` とデリゲートを作り、起動通知から復元、引数の処理、メイン窓の作成へ進む。macOSメニューとメイン窓の終了ボタンは同じ保存確認を通り、確定後にAppKitの実行ループを抜け、窓と音声を閉じる。既存のタイマー・メッセージキューは引き続きJUCEのイベントランタイムを使う。比較構成は `START_JUCE_APPLICATION` を使う。[AppKitのエントリー](../../apps/desktop/src/appearance/AppKitApplication_mac.mm) · [製品の起動と終了](../../apps/desktop/src/Main.cpp)
+
+比較候補は `eb4a171978633f34deb12b705f2b69bf70be44c0f76d734329f251a02ecde1d4`。新しい展開候補は `86fcda60a655d9ff5d984db18c93990d42ed75f5d810c6a19a6391a3fbd0387c`、ZIPは `6fc2a2ceed3581305aff80e503ff833fc2dd3402b81fd1d6ae0396653c795edd`。標準160件と比較159件のCTestが通過した。署名と候補257ファイル、証拠91ファイルを外部保管先と照合した。未strip実行ファイルでは先行の `juce_CreateApplication` が標準候補から外れ、AppKitの起動・終了コールバックを確認した。JUCEのGUIモジュールと既存peerは標準に残る。[候補](../../local/juce-retirement-dec01/appkit-application-signed.LwiHx9/) · [エントリーのシンボル](../../local/juce-retirement-dec01/appkit-application-accepted.86fcda60.RcZcQG5K/entrypoints.txt) · [保管台帳](../../local/external-storage/juce-retirement-appkit-application-2026-12-03.tsv)
+
+- **直接起動とLaunchServices。** 空白、引用符、日本語を含むパスの `Meter Study.pro` を経由ごとに開き、診断PNGを出力して終了した。相対 `--ui-settings` は画面を開かず終了コード1、通常のスモーク試験は終了コード0だった。LaunchServicesの初回試験では外部ディスク上の設定ファイルを開く処理が待機した。短時間のローカルコピーで再実行し、PNGと設定を外部ディスクへ移して一時ディレクトリを削除した。[起動と出力](../../local/juce-retirement-dec01/appkit-application-accepted.86fcda60.RcZcQG5K/signed-cli/) · [初回のサンプル](../../local/juce-retirement-dec01/appkit-application-accepted.86fcda60.RcZcQG5K/old-launch/)
+- **終了と前後関係。** 英語2×でメイン窓を実際のボタンから最小化し、復元後にウィンドウの閉じるボタンで終了した。別起動でInsert Noteの変更を作り、アプリメニューのQuitの保存確認をEscで取り消し、Command＋Qで再度開いてNoで破棄した。日本語1×ではメニュー、Settings、参照Projectパネルの取消し、Quitを再試験して元の2×へ戻した。[最小化と復元](../../local/juce-retirement-dec01/appkit-application-accepted.86fcda60.RcZcQG5K/signed-window/) · [未保存の終了](../../local/juce-retirement-dec01/appkit-application-accepted.86fcda60.RcZcQG5K/signed-en2-dirty/) · [日本語1×](../../local/juce-retirement-dec01/appkit-application-accepted.86fcda60.RcZcQG5K/signed-ja1/)
+- **再生。** 48 kHzのCore Audioで最初の再生まで10,892有音フレーム、再演奏後の累計33,560有音フレームだった。各停止後のピークは0で、試験前後の入力ハッシュは一致した。[Core Audioの記録](../../local/juce-retirement-dec01/appkit-application-accepted.86fcda60.RcZcQG5K/signed-cli/core-audio.json)
+
+次は標準バンドルの定義を製品側のCMakeへ移し、JUCEの旧メニュー用Nibを外す。バンドル情報、固定Reskia、資源、署名と新規展開後の起動を照合する。

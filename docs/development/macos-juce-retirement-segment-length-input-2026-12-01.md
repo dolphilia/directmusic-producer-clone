@@ -1,0 +1,23 @@
+# Segment Lengthの数値入力
+
+標準Reskia構成の `Segment Length`、`Set Extra Bar Length`、`Set Part Length` を、アプリが所有するAppKit窓に載せた。入力可能な数値はAppKitの数値欄が文字、選択、キャレットとAXを扱う。ベベルと無効時の黒い読み取り値はReskiaが描く。長さのプレビュー、入力の正規化、スピン、確定と履歴は既存のフォームと音楽時刻モデルへ接続した。JUCE側の入力位置はTab順とボタンの操作に使い、標準構成では数値を描く `TextEditor` を作らない。[フォーム](../../apps/desktop/src/editors/SegmentCreation.cpp) · [AppKit数値欄](../../apps/desktop/src/appearance/PropertyNumberInput_mac.mm)
+
+比較候補は `742b0b8f7d1ed1d3c815b2881460a947006f26e342845bc20a50b187bc5c9b9c`。移行候補のad hoc署名済みarm64 ZIPは `e0bd5e8fc1550dc1569668cc798797f3bb87fbfd0ed7f1e05c64f68d58c97fc6`、新規展開の実行ファイルは `777f9fffe16e9928fd30b3f54245be474843a651a851aaa4598de88850e9b73c`、同梱Reskiaは `f921f0b1c0ceb420b7ed676a2e8eceeadbd1b95ff70075544b8b7da61c94db0d`。展開したアプリで署名の検証に成功し、標準160件・比較構成159件のCTestが通過した。AppKit数値欄のコンパイル依存にJUCEは含まれない。[比較素材と設定](macos-juce-retirement-segment-length-controls-2026-12-01.md) · [移行候補、署名、依存](../../local/juce-retirement-dec01/length-input-appkit/) · [標準CTest](../../build/juce-retirement-dec01-release/segment-length-input-ctest.log) · [比較構成CTest](../../build/juce-retirement-dec01-compat/segment-length-input-ctest.log)
+
+## 通常操作と診断
+
+`Start Length Proof.pro` の `Segment1.sgp` を浮動Propertiesから開き、MeasuresからClocktimeラジオとExtension barsを経由し、Shift＋TabでMeasuresへ戻った。初期値21の全選択、23入力中の1:30:000のプレビュー、下キーで22に戻った直後の1:26:000を確認した。時計時刻ではSecondの3桁目が入力制限にかかり、99を入力してTabすると1分99秒が2分39秒に正規化された。Millisecondのスピンを長押しして連続更新を確認し、350を入力してReturnで確定した。エラー時はOKが無効になる。[再現手順](../../local/juce-retirement-dec01/verify-segment-length-input.zsh) · [キー、フォーカスとプレビュー](../../local/juce-retirement-dec01/length-input-appkit-keyboard/) · [時計時刻の操作](../../local/juce-retirement-dec01/length-input-appkit-clock/)
+
+英語1280 pt・2×で、5つの数値欄と無効時の数値の論理矩形が比較候補と一致した。初期ダイアログの内容408,848画素中3,892画素に差があった。数値欄のフォーカスは各欄のAppKit AXから読み取った。`--snapshot-segment-length` で選択中の21と無効な1、22、0を含む1012×404 pxの内容を撮影した。PNGのSHA-256は `efb257279b722f93546044b169afdbe10a0bad93a0e3743d091a37c04d586e10`。元のモーダル窓の試作では数値欄が診断画像から漏れたため、アプリが所有するAppKit窓のコンテンツに数値欄と描画面を載せた。[通常画面と診断PNG](../../local/juce-retirement-dec01/length-input-appkit-diagnostic/) · [画素比較](../../local/juce-retirement-dec01/length-input-appkit/initial-pixels.json)
+
+日本語900 pt・英語1280 ptの各1×／2×で、入力欄の有効・無効、取消し、空欄の警告、21→22小節の保存とUndo／Redoを確認した。初回の強制失敗ではAppKitの状態表示を撮影した。同じ画面の2×→1×→2×の試行では前フレームを保持し、復旧後に編集を続けられた。通常、初回失敗後、倍率往復後の保存SGPはすべて `7d3c1d293b6eaa960e206f1e7e61156f2913cfb87baca7915379bc6a764b6e98`。物理ディスプレイをまたぐ移動は統合試験へ引き継ぐ。[日本語2×](../../local/juce-retirement-dec01/length-input-appkit-ja/) · [英語1×](../../local/juce-retirement-dec01/length-input-appkit-1x-en/) · [日本語1×](../../local/juce-retirement-dec01/length-input-appkit-1x-ja/) · [初回の復旧](../../local/juce-retirement-dec01/length-input-appkit-initial/) · [倍率往復の復旧](../../local/juce-retirement-dec01/length-input-appkit-resize/)
+
+日本語IMEの未確定の「あ」は長さモデルに入らず、プレビューは1:22:000を表示した。最初のEscで変換が取り消されると欄は空白になり、プレビューは直前値を保持した。この状態でReturnを押すとプレビューが空になり、OKは無効になった。次のEscで閉じて再保存したSGPは入力と一致した。変換取消し直後の空欄表示とプレビューの同期は共通入力の追試に残す。[IMEのAXと取消し](../../local/juce-retirement-dec01/length-input-appkit-ime-cancel/) · [空欄でのReturn](../../local/juce-retirement-dec01/length-input-appkit-ime-validate/)
+
+## 保存、別起動と共用経路
+
+時計時刻の保存後、別プロセスのLengthで2:39:350を確認した。独立したRIFF検査で参照長159,350 ms、音楽時刻長123,917 tick、開始3,072 tickを確認し、保存SGPは比較候補と全バイト一致した。2本のSequence Partの追加小節が2と3の試験用 `DenseStrips.sgp`（`f2b136e2cd97a2e79578c44d5f4897f574d144ccf8700374286cbade7b38a71c`）では `---` を表示し、そのままReturnした回と4を入力してEscした回の両方で入力SGPを保持した。[時計時刻の別起動](../../local/juce-retirement-dec01/length-input-appkit-clock-restored/) · [混在値の表示と操作](../../local/juce-retirement-dec01/length-input-appkit-mixed/) · [保存値の独立検査](../../local/juce-retirement-dec01/length-input-appkit/saved-values.json)
+
+`PickupLength.pro` の `Segment1.sgp` でSequence Track PropertiesのPartから `Set Extra Bar Length` を開き、追加小節2→3の取消し、保存と別起動を照合した。`S4 Integration.pro` の `Embedded.sgp` ではPattern表示を展開して保存した同じ状態を比較の起点にし、Partから `Set Part Length` を開いてMeasures 1→2と追加小節0→1の取消し、保存と別起動を照合した。両入口の保存SGPはそれぞれ比較候補と全バイト一致した。共通AppKit数値欄を使うLoopでは、直前の候補で上下キー、Tab順、警告からの復帰、表示と保存を回帰試験した。[Sequence Part](../../local/juce-retirement-dec01/length-input-appkit-sequence/) · [内蔵Pattern Part](../../local/juce-retirement-dec01/length-input-appkit-pattern/) · [Loopの回帰](../../local/juce-retirement-dec01/length-loop-candidate-en/edit/)
+
+保存した時計時刻のProjectから3,072〜6,144 tickを両候補で48 kHzステレオ192,000フレームに出力した。有音のWAVは全バイト一致し、SHA-256は `fecfba923b4750cbfc5f18eb95de9bbd1f6d3dd7b1153b8d6dfba0502e202f31`。移行候補を通常の機器照会で別起動し、内蔵スピーカーの48 kHzのCore Audio callbackを255回採取した。再生と再演奏で発音し、両方のStop後ピークは0だった。音響録音と聴取は統合試験へ引き継ぐ。[範囲WAV](../../local/juce-retirement-dec01/length-input-appkit-clock/range.wav) · [Core Audioの結果](../../local/juce-retirement-dec01/length-input-appkit-clock/core-audio.json)

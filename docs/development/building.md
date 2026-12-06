@@ -4,16 +4,20 @@ macOSを初期化した場合は、[クリーンインストール後の開発�
 
 ## 現在の実装
 
-C++20＋JUCE 9.0.5でMacアプリを構築する。Project・Segment・Transport、Band・DLS・Wave、Styleと和声、参照と対応するScript・Tool・DSPの経路を、R7の代表Projectで照合した。配布候補と実行範囲、音響録音・物理MIDIの残作業は検証記録にある。[先行再構築計画](../plans/directmusic-producer-macos-reconstruction-plan.md) · [配布候補と機能別の確認範囲](reconstruction-r7-distribution-2026-11-12.md)
+C++20でMacアプリを構築する。編集画面と窓はAppKit／Reskia、音声・MIDIとプラグインホストにはJUCE 9.0.5を使う。Project・Segment・Transport、Band・DLS・Wave、Styleと和声、参照と対応するScript・Tool・DSPの経路を、R7の代表Projectで照合した。配布候補と実行範囲、音響録音・物理MIDIの残作業は検証記録にある。[先行再構築計画](../plans/directmusic-producer-macos-reconstruction-plan.md) · [配布候補と機能別の確認範囲](reconstruction-r7-distribution-2026-11-12.md)
 
 必要な環境はmacOS、XcodeまたはCommand Line Tools、CMake 3.22以上、Ninja、Git。共有presetはApple Silicon arm64、deployment target 14.0。動作を確認した環境はmacOS 15.6.1であり、14上の起動を確認したという意味ではない。
 
 ## 依存取得・構築・試験
 
-リポジトリのルートで実行する。
+macOSの既定Debug／Releaseは固定版のReskiaを使う。`PRODUCER_DESKTOP_RESKIA_ROOT` にコミット `b7e15639ead362c657bc63224b20539c536ae0b5` のGit作業ツリー、`PRODUCER_DESKTOP_RESKIA_LIBRARY` に同じ版からビルドしたarm64の `libreskia.dylib` を指定する。CMakeはソースのコミットと追跡対象のビルド入力を照合する。ライブラリのビルド先は外部ディスクの `build/` を使う。[固定依存のビルド記録](c-prototype-angle-2026-11-28.md#固定依存と展開候補) · [外部ディスクの開発手順](external-storage.md)
+
+リポジトリのルートで、既存のReskiaソースとライブラリのパスを指定して実行する。
 
 ```sh
 git submodule update --init --recursive
+export PRODUCER_DESKTOP_RESKIA_ROOT="$reskia_source"
+export PRODUCER_DESKTOP_RESKIA_LIBRARY="$reskia_library"
 cmake --preset macos-debug
 cmake --build --preset macos-debug --parallel 4
 ctest --preset macos-debug
@@ -25,6 +29,8 @@ ctest --preset macos-release
 JUCEは`third_party/JUCE/`のsubmoduleを固定commitから取得する。他の版を別の方法で重ねて取得しない。ライセンス・noticeは[THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md)を参照。
 
 デスクトップ版の初回CMake構成では、GeneralUser GS 2.0.3を固定コミットのアーカイブから取得し、SHA-256を照合する。アプリにSF2とライセンスを同梱するので、起動時はローカルのバンクを使う。JUCEを使わないcore構成ではアーカイブ取得を省く。[GeneralUser GSの出典](../../THIRD_PARTY_NOTICES.md#generaluser-gs)
+
+ReskiaのパスはCMakeの `-D` または初回構成時の環境変数で指定できる。C版用の同等のキャッシュ変数も既定値として使える。coreだけを構築する場合は `-DPRODUCER_BUILD_DESKTOP=OFF` を指定する。[JUCE描画退役の完了計画](../plans/macos-juce-rendering-retirement-completion-plan.md)
 
 主なターゲットは`producer_music`、`producer_formats`、`producer_project`、`producer_engine`、`producer_desktop`と各試験。条件付きDLSを含む配布候補のCTestはMacで144ケース（JUCE SMF相互検査を含む）。81のオフライン音声検査には`audio-offline` labelがある。Core AudioとGUIは別に検査する。[配布候補の検証](reconstruction-r7-dls-transport-2026-11-12.md)
 

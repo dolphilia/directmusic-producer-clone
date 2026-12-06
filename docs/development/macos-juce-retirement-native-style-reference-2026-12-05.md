@@ -1,0 +1,11 @@
+# 外部Style参照のAppKit本文
+
+2026-12-05。段階6b。外部Style参照のStyle選択、Measureと上下スピンを浮動AppKit窓へ直接載せた。標準の本文から埋め込みpeerを外した。参照解決、Bandとテンポの取込み、拍位置の解釈、編集履歴と保存は既存の処理を使う。[フォーム](../../apps/desktop/src/editors/NativeStyleReferenceProperties_mac.mm) · [既存の編集処理との接続](../../apps/desktop/src/editors/ProducerProperties.cpp)
+
+署名済みZIPは `d5ae91b0a23ebee74744ccc2abf487c318219922188f74f85a0ccffff1f64256`。新規展開したarm64実行ファイルは `3809d73ff30ff4eea10b9bb22edabdd1e6fb805a7e43c65856042d5af194ce91`。標準160件と比較159件のCTestが通過した。再リンクの実行コードは展開候補と一致した。描画専用111オブジェクトのJUCEヘッダー参照は0件。標準には `juce_graphics` 18入力と `juce_gui_basics` 5入力が残る。[候補とリンク監査](../../local/juce-retirement-dec01/appkit-native-style-reference-signed.YyndBR/)
+
+`S4 Integration.pro` の `External.sgp` で英語2×と日本語1×を確認した。Style一覧とMeasureのEsc、Returnでの入力確定、上向きスピンでのMeasure 2への移動、Undo／Redo、保存と別起動を照合した。英語2×のタブ、Style選択、見出し、スピンのAX矩形は先行と一致した。MeasureのAX矩形は先行の44×18 ptから42×16 ptになり、中央のクリック、入力の確定・取消しは通過した。英語2×で通常の診断PNGを採取し、日本語1×で初回障害時のAppKit状態表示と再描画を確認した。独立RIFF検査で `sttr/strf/stmp` は0→3,072 tick、保存SGPは先行と全バイト一致し、SHA-256は `a729b83895e1e003ce51453c7273365d30e05c92c0bf8e4c8cf324c930be648f`。[英語2×](../../local/juce-retirement-dec01/appkit-native-style-reference-proof.2PLcOL/style-ref-en2/) · [日本語1×と復旧](../../local/juce-retirement-dec01/appkit-native-style-reference-proof.2PLcOL/style-ref-ja1/) · [独立RIFF検査](../../local/juce-retirement-dec01/appkit-native-style-reference-proof.2PLcOL/riff-and-audio-results.json)
+
+別の作業コピーで、Relative Styleと同じ音楽データを持ち、名前とGUIDを変更したAlternate Styleを追加した。AppKitの2候補からAlternate Styleを選び、保存前のディスクのハッシュを保持した。保存SGPに新しいStyleの名前とGUIDが入り、Undoで元のSGPと全バイト一致した。Redoと別起動で新しい参照を復元した。[参照先の切替と別起動](../../local/juce-retirement-dec01/appkit-native-style-reference-proof.2PLcOL/style-source-retry-en2/)
+
+保存したMeasure 2のProjectを別起動し、内蔵スピーカーの48 kHz Core Audioで発音と即時停止を確認した。描画期限超過、外部コールバック欠落、ルーティング欠落は0件だった。Export Audioの範囲シートはメイン窓のAXから操作し、0〜6,144 tickを出力した。ステレオ・16-bit・192,000フレームのWAVは先行と全バイト一致し、SHA-256は `6f55aece3a2ecd9e53c0daaa3b1685acf2527fe1c0f4e5c89ac73b79a132f25f`。[Core Audioと通常のWAV書き出し](../../local/juce-retirement-dec01/appkit-native-style-reference-proof.2PLcOL/style-audio-sheet-en2/) · [外部保管台帳](../../local/external-storage/juce-retirement-native-style-reference-2026-12-05.tsv)

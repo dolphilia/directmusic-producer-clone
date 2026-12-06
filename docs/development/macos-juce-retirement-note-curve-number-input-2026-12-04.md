@@ -1,0 +1,14 @@
+# Note(s)とCurve(s)の数値入力
+
+SequenceとPatternのNote(s)・Curve(s)・Resetから、標準で使われていた旧 `PropertyNumberEditor` の生成を外した。AppKitが数値・音名・スピンを既存の編集操作へ渡す。NoteのMIDI音名は左側のスピンを保持する。SequenceのPBendとCCでは整数の端点を入力中にTimelineへ反映し、Patternでは所属とVariationの切替に合わせて対象欄を表示する。[実装](../../apps/desktop/src/editors/ProducerProperties.cpp) · [両フォームの直接参照](../../local/juce-retirement-dec01/appkit-note-curve-number-input-signed.6GBljY/linkage/motif-note-curve-number-symbols.json)
+
+署名済みarm64展開候補のSHA-256は `a676f6641274acb546f05a5a1a3d636fcc26580ed104c1d7971f3d968f2a36ee`、ZIPは `8b478a1d39835d9d017f416f5c9115f4a9744193825717bca1570b499ab1cb56`。標準Releaseの160件と比較159件のCTestが通過した。比較元にはMotifの数値欄を移した候補 `6326a922…` を使った。[候補とCTest](../../local/juce-retirement-dec01/appkit-note-curve-number-input-signed.6GBljY/)
+
+- `Controller Proof.pro` の `Curve Proof.sgp` の音符で、日英のVelocityのEsc、C♯のReturn、Velocity 96のTab確定とStart Time Barへの移動、Undo／Redoと別起動を確認した。日英・先行で保存SGPは全バイト一致し、SHA-256は `f452fb933391c8e8d0fea763f2c51ff5a8d34b52bbf28c9c702720e5c30cfa5a`。独立RIFF検査で `seqt` の音高72→73、Velocity 80→96だけが変わった。日本語1×は初回描画失敗から復旧した。[英語2×](../../local/juce-retirement-dec01/appkit-note-curve-number-input-proof.ljrtGD/note-native-en2/) · [日本語1×と復旧](../../local/juce-retirement-dec01/appkit-note-curve-number-input-proof.ljrtGD/note-native-ja1/)
+- 同じ素材のPBendで負のDuration Tick、Start Value 0→250の入力中表示、Reset Value 321→322のスピン、履歴と別起動を確認した。日英・先行の保存SGPは `984ebf35450baa2cd0dc8a8cc4063e913905bba1e78053ebbbfdc0b060e10cc2` で一致した。独立RIFF検査では `seqt` 内のこの2値だけが変わった。日本語1×で初回障害から復旧した。[英語2×](../../local/juce-retirement-dec01/appkit-note-curve-number-input-proof.ljrtGD/curve-native-en2/) · [日本語1×と復旧](../../local/juce-retirement-dec01/appkit-note-curve-number-input-proof.ljrtGD/curve-native-ja1/) · [曲線のRIFF検査](../../local/juce-retirement-dec01/appkit-note-curve-number-input-proof.ljrtGD/curve-riff.json)
+- `CC Study.pro` の `Single.sgp` でPatternのNote(s)とVariations/Flags、Curve(s)とReset・Variationsを往復した。対応するタブだけに欄が表示され、端点の取消し後に作業コピー一式の全バイトを保持した。[Patternのタブと取消し](../../local/juce-retirement-dec01/appkit-note-curve-number-input-proof.ljrtGD/pattern-native-en2/)
+- 各保存SGPを別起動し、0〜6,144 tickの範囲WAVを先行と照合した。両試験とも48 kHz・192,000フレームで全バイト一致した。実機Core Audioでも同じ試験同士で一致し、Note 232,879、Curve 232,824非無音フレームで自然終了した。終了時ピーク、外部callback欠落、期限超過、ルーティング欠落は各0だった。[NoteのWAVとCore Audio](../../local/juce-retirement-dec01/appkit-note-curve-number-input-proof.ljrtGD/note-audio/report.json) · [CurveのWAVとCore Audio](../../local/juce-retirement-dec01/appkit-note-curve-number-input-proof.ljrtGD/curve-audio/report.json)
+
+英語2×の両フォームを診断PNGから各820×764画素で採取した。診断と同じ試行でも保存と別起動を照合した。[Noteの診断](../../local/juce-retirement-dec01/appkit-note-curve-number-input-proof.ljrtGD/note-diagnostic-en2/diagnostic.png) · [Curveの診断](../../local/juce-retirement-dec01/appkit-note-curve-number-input-proof.ljrtGD/curve-diagnostic-en2/diagnostic.png)
+
+候補と検証資料をCT2000X8に保管し、転送先の署名・ハッシュを照合した。[保管台帳](../../local/external-storage/juce-retirement-note-curve-number-input-2026-12-04.tsv)

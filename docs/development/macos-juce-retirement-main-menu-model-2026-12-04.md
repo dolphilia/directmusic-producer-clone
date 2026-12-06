@@ -1,0 +1,12 @@
+# 主窓とmacOSメニューの項目モデル
+
+標準の主窓内メニュー、最大化した子文書のメニュー、macOSのメニューを同じ項目モデルへ接続した。コマンド管理から項目の状態を取得し、設定・文書切替・コマンド一覧の変更を受けて見出しを更新する。編集やフォーカス復帰は既存処理を使う。比較構成のメニューバーはJUCEのモデルを使う。[主窓とメニュー更新](../../apps/desktop/src/Main.cpp) · [項目モデル](../../apps/desktop/src/appearance/MenuModel.h)
+
+署名済み展開候補のarm64実行ファイルは `9cc3420feba6db72316cd65e92203ff6d35979ab4c1b2a02565970e927481184`、ZIPは `fd8e187cf8d7e6efacc748dee4277d52119308b29c6cd2b46b0d944a5d9850f7`。標準Releaseの160件と比較構成159件のCTestが通過した。[候補とCTest](../../local/juce-retirement-dec01/appkit-main-menu-model-signed.5ztHnm/)
+
+- `Windows Focus Baseline.pro` で主窓内の見出しとホバー切替、Cmd+E、左右キー、Esc後の復帰、最大化した子文書の項目とRestoreを日英で照合した。日本語1×で見出しとViewの初回サーフェス失敗から復旧した。ViewのTransport→Wave Variationの診断PNGは106×730 pxだった。英語ではFileのImportとファイルパネルの取消し、Save、Window、Add-Ins、Helpを確認した。`Path Study.pro` でChordmapの項目から詳細とChord Path and Signpostsを往復した。[英語の見出し](../../local/juce-retirement-dec01/appkit-main-menu-model-proof.VXuqSC/row-en2/) · [日本語の見出し](../../local/juce-retirement-dec01/appkit-main-menu-model-proof.VXuqSC/row-ja1/) · [Viewの復旧](../../local/juce-retirement-dec01/appkit-main-menu-model-proof.VXuqSC/view-ja1-verified/) · [File](../../local/juce-retirement-dec01/appkit-main-menu-model-proof.VXuqSC/file-en2/) · [その他の見出し](../../local/juce-retirement-dec01/appkit-main-menu-model-proof.VXuqSC/common-en2/) · [Chordmap](../../local/juce-retirement-dec01/appkit-main-menu-model-proof.VXuqSC/chord-en2/)
+- 英語2×の `Meter Study.pro` でmacOSのメニューバーとアプリ・File・Edit・ViewのAX採取136行を先行に照合し、項目、状態、ショートカットと座標が一致した。日英でImport、Undo無効、Transport→Wave Variation、Settingsとファイルパネルの取消しを確認した。英語では文書を編集してQuitの保存確認を一度取り消し、Cmd+Qから破棄を選んで正常終了した。[先行とのAX照合](../../local/juce-retirement-dec01/appkit-main-menu-model-proof.VXuqSC/system-compared-lines.txt) · [英語の操作と終了](../../local/juce-retirement-dec01/appkit-main-menu-model-proof.VXuqSC/system-en2/) · [日本語の操作](../../local/juce-retirement-dec01/appkit-main-menu-model-proof.VXuqSC/system-ja1/)
+
+標準の `Main.cpp` は `juce::MenuBarModel` を直接参照しない。`juce::PopupMenu` 自身への直接参照は、旧メニューを閉じる `dismissAllActiveMenus()` のみ。ChordMapのオブジェクトでは `juce::PopupMenu` 自身への直接参照は0件になった。描画専用56オブジェクトにJUCEヘッダーは0件で、製品には `juce_graphics` 18・`juce_gui_basics` 5の静的リンクがある。この候補は見出しの入力とAXにJUCEホストを使う。[直接参照とリンクマップ](../../local/juce-retirement-dec01/appkit-main-menu-model-signed.5ztHnm/linkage/)
+
+候補265件と検証資料431件をCT2000X8へ保管し、全件のファイルハッシュと展開バンドルの署名を確認した。[保管台帳](../../local/external-storage/juce-retirement-main-menu-model-2026-12-04.tsv)

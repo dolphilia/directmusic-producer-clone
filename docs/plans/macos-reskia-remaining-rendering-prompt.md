@@ -1,5 +1,7 @@
 # macOS C++版の残存描画をReskiaへ移す継続用プロンプト
 
+2026-11-30に[JUCE描画退役計画](macos-juce-rendering-retirement-plan.md)へ移行した。この文面は旧計画の実施手順の記録。今後の着手順と受入条件は新計画に従う。
+
 リポジトリを開いたチャットに下のブロックを貼り付ける。再開地点は計画の最新の進捗と台帳から特定するため、候補や受入範囲が変わっても同じ文面を使える。作業が中断した場合も、記録を更新してから同じブロックで再開する。[移行計画](macos-reskia-remaining-rendering-plan.md#進捗) · [残存描画台帳](../development/macos-reskia-remaining-rendering-inventory-2026-11-29.md)
 
 ```text

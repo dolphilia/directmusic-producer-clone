@@ -1,0 +1,9 @@
+# TimelineのBand・Mute・Wave Layerメニュー
+
+TimelineのBandイベントとPartのBand操作、Muteのセル・見出し、Wave LayerのメニューをAppKitのパネルへ移した。項目の有効状態や実行するコマンドは既存のデータから取得する。縦表示からPartのBand操作を開くときはクリック位置、横表示ではボタンの矩形を使う。[Timeline](../../apps/desktop/src/editors/Timeline.cpp) · [縦表示の入口](../../apps/desktop/src/editors/VerticalSegment.inc)
+
+arm64の署名済み展開実行ファイルのSHA-256は `24f27f272886a041cb8c715feaee6e9a2280b315bb825cac79a8770f95fbc3c1`、ZIPは `718fc1c2e958583ff84c16d539b0d982599dfa861ad325053ca86cf815caea09`。標準ReleaseのCTest 160件と比較構成159件が通過した。保存の比較候補は `7ddc339c…`。[候補のハッシュ](../../local/juce-retirement-dec01/timeline-band-mute-layer-menu-signed.v9FPLc/sha256) · [保管台帳](../../local/external-storage/juce-retirement-timeline-band-mute-layer-appkit-menus-2026-12-03.tsv)
+
+- `Band Study.pro` の横TimelineからBandイベントのPropertiesを開き、PartのBand操作でEsc、再表示、Open Band Editor、PChannel 1のPropertiesを確認した。英語2×の診断PNGと、日本語1×の初回描画失敗後の復旧を採取した。Projectのハッシュは各試行で操作前後に一致した。日本語の検証では、検証側で同名のボタンと実際のメニュー項目を区別して再実行した。[英語2×](../../local/juce-retirement-dec01/appkit-timeline-band-mute-layer-proof.TWs1E8xp/band-candidate-en2/) · [日本語1×](../../local/juce-retirement-dec01/appkit-timeline-band-mute-layer-proof.TWs1E8xp/band-candidate-ja1-menu/)
+- `Layer Study.pro` の `Layer Host.sgp` で空のLayer行を開き、診断PNGと初回復旧、Esc、Insert Layer、Undo／Redoを照合した。挿入後のSGPは両候補で全バイト一致し、SHA-256は `f3bf49f72d7e547265997af3f7d6aab2b92312fe5da4f71dcf518bd09d6f22cf`。[Wave Layer](../../local/juce-retirement-dec01/appkit-timeline-band-mute-layer-proof.TWs1E8xp/layer-candidate/)
+- `Event Track Study.pro` のMuteセルからRemap PChannelを開き、英語2×・日本語1×で取消し、無効な宛先0の警告、宛先6の確定、Undo／Redoと別起動を照合した。変更SGPは先行と同じ `7d6ccdb616e5105dfc8af7b21208e936d06840ea8e2e66e5593b71edd6f7d9c5`。見出しメニューと縦のBandボタンは追加の操作照合を引き継ぐ。[英語2×](../../local/juce-retirement-dec01/appkit-timeline-band-mute-layer-proof.TWs1E8xp/mute-menu-en2/) · [日本語1×](../../local/juce-retirement-dec01/appkit-timeline-band-mute-layer-proof.TWs1E8xp/mute-menu-ja1/)

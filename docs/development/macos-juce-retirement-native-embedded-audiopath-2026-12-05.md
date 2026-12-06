@@ -1,0 +1,11 @@
+# 埋め込みAudioPath PropertiesのAppKit本文
+
+2026-12-05。段階4・6b。浮動するAudiopathとInfoのタブ、名前とGUIDの読み取り専用表示をAppKit窓に直接載せ、標準Releaseからこの本文の埋め込みJUCE peerを外した。名前の編集はAudioPath Designerで行い、既存の親Segmentへの保存、履歴とGUIDを引き継ぐ。[フォーム](../../apps/desktop/src/editors/NativeEmbeddedAudioPathProperties_mac.mm) · [先行の描画移行](macos-juce-retirement-embedded-audiopath-2026-12-02.md)
+
+署名ZIPは `ad17dec2bbc29cc86b21be247f550877b7eb5951a8aa69c80ed9ea7895693abe`。新規展開したarm64実行ファイルは `1ede4c56cab4d5da3ebb1ca07484bfa7f15bc816a6b95c08390d309453e06c72`。標準ReleaseのCTest全160件、比較構成全159件を確認した。再リンクの `__TEXT,__text` は展開済み候補と一致した。描画専用109オブジェクトのJUCEヘッダー参照は0件。標準には `juce_graphics` 18入力と `juce_gui_basics` 5入力が残る。[候補・CTest・リンク監査](../../local/juce-retirement-dec01/appkit-native-embedded-audio-tabs-signed.An6djG/)
+
+`Start Length Proof.pro` の `Segment1.sgp` からTreeのAudioPathを開いた。英語1280 pt・2×と日本語900 pt・1×で、左右キーによるタブ切替とフォーカス、読み取り専用の名前とGUID、親Segmentから選び直した時のAudiopathの表示を確認した。Designerとの往復ではInfoの選択を保持し、同じ共用窓に戻った。日英の最初のAudioPath表示のAX要素と矩形は先行と一致し、`propertiesHasEmbeddedPeer` は `false` だった。英語で2×→1×→2×と直前フレームの保持、診断PNG 391×172 px、日本語で初回作成失敗からの復旧を確認した。[英語・診断・倍率変更](../../local/juce-retirement-dec01/appkit-native-embedded-audiopath-proof.jbWQK8/signed-en2/) · [日本語と初回復旧](../../local/juce-retirement-dec01/appkit-native-embedded-audiopath-proof.jbWQK8/signed-ja1/)
+
+Designerで名前の変更をEscで取り消し、「埋め込み経路 Ver.2」を確定した。浮動Propertiesでは名前が更新され、GUIDは `{9BAE9542-BF7A-42C9-88F1-D487038C7DEB}` のままだった。履歴と別起動も確認した。日英の保存 `Segment1.sgp` は先行と全バイト一致した。SHA-256は `b1075cc8676d04ed5d1134fbc345a377b382ac08c73c4988865de28706851e6c`。独立RIFF検査で埋め込み経路の名前だけが変わったことを確認した。[親SegmentのRIFF照合](../../local/juce-retirement-dec01/appkit-native-embedded-audiopath-proof.jbWQK8/segment1-riff.log)
+
+`Bus Routing Proof.pro` の `Bus Cue.sgp` も同じ操作で改名し、埋め込みGUIDと右バスの設定を保持した。別プロセスの48 kHz Core Audio再生は48,000 DLSフレームで自然終了した。終了時ピーク、経路欠落、コールバック欠落と期限超過は各0件。0〜3,072 tickの範囲WAVは先行と全バイト一致し、96,000ステレオフレームの信号は右チャンネルにあった。SHA-256は `13d478ef5632c1e4b15b3723a813de239339aced07e6ccbaa729cf6b03ca3b97`。[右バスの再演奏](../../local/juce-retirement-dec01/appkit-native-embedded-audiopath-proof.jbWQK8/bus-native/) · [範囲WAV](../../local/juce-retirement-dec01/appkit-native-embedded-audiopath-proof.jbWQK8/range-audio.log) · [外部保管台帳](../../local/external-storage/juce-retirement-native-embedded-audiopath-2026-12-05.tsv)

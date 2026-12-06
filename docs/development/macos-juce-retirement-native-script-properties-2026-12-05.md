@@ -1,0 +1,15 @@
+# Script PropertiesのAppKit本文
+
+2026-12-05。段階6b。ScriptとInfoを既存の浮動AppKit窓へ直接載せた。名前、Language、読み込みフラグ、読み取り専用のGUIDとファイル欄から埋め込みpeerを外した。Languageは一覧を開いたまま選択を文書に反映し、Escで閉じた後も値と欄のフォーカスを維持する。変更・履歴・保存は既存のScript編集処理を使う。[フォームの実装](../../apps/desktop/src/editors/NativeScriptProperties_mac.mm) · [文書への反映](../../apps/desktop/src/editors/ProducerProperties.cpp)
+
+`LangTraceTest.pro` の `Script5.spp` を使用した。先行 `f4342edd…` では、Treeでファイル行を選んでファイルPropertiesを表示し、子項目 `Script5` に戻ってReturnを押すと、Script Propertiesのタイトルが表示されても本文が空になる試行を記録した。直接配置した候補ではこの経路でLanguageを再表示し、ファイル行に移る前の選択を維持した。[先行の操作とAX](../../local/juce-retirement-dec01/appkit-native-script-properties-proof.IEDqA8/reference-en2/) · [直接配置後の操作](../../local/juce-retirement-dec01/appkit-native-script-layout-proof.29ODEf/candidate-en2/)
+
+初回の移行候補 `721a20bf…` ではLanguageの確定・取消しと保存が通過した。英語2×で先行より本文が5 pt上に、Languageが19 pt広く表示されたため、タブと本文の位置、入力・候補の幅を揃えた。補正候補の署名ZIPは `64e5b5fa6318a3bb5d7978d4c08c4a9cce6eb5273aa2ea60508e00fd983aae8c`、新規展開したarm64実行ファイルは `800d496b0f9467e8e52f2d0dd096186ceaefb622c75882d756c073acb8cc9a53`。標準160件、比較159件のCTestが通過した。[初回の移行候補](../../local/juce-retirement-dec01/appkit-native-script-properties-signed.aTsn2j/) · [補正候補とCTest](../../local/juce-retirement-dec01/appkit-native-script-layout-signed.NWqN2i/)
+
+補正後は英語2×でScript／Infoのタブ、全入力と読み取り専用欄、Languageの2候補のAX矩形が先行と一致した。Languageの閉じた欄、開いた一覧、下矢印での即時反映、Esc後の4画像は先行と全画素一致した。752×56 pxの一覧診断PNGと通常の一覧との差は42,112画素中109画素、最大RGB差1。本文の診断PNGは820×764 pxだった。日本語1×では本文と一覧の初回失敗からの再表示、英語2×では一覧を開いた状態の2×→1×→2×で前フレームの保持と候補復元を照合した。[AX矩形](../../local/juce-retirement-dec01/appkit-native-script-layout-proof.29ODEf/layout-exact.json) · [画素比較](../../local/juce-retirement-dec01/appkit-native-script-layout-proof.29ODEf/pixel-comparison.tsv) · [一覧の初回復旧](../../local/juce-retirement-dec01/appkit-native-script-layout-proof.29ODEf/candidate-ja1/) · [倍率の往復](../../local/juce-retirement-dec01/appkit-native-script-layout-proof.29ODEf/candidate-resize-en2/)
+
+未確定の名前をEscで戻し、Returnで `Script UI Proof` を確定した。読み込みフラグ2件を外し、LanguageをVBScriptへ変更した。日英で4回のUndo／Redoと別起動を照合した。独立RIFF検査では `UNAM`、`schd`、`scla` の3項目だけが変わり、フラグは3→0、保存SPPは両言語と先行で全バイト一致した。SHA-256は `72af6473a340f4e4e557de1bf8e549cef5c4803854e2106fbc7d1348f1c7f875`。Languageだけを編集したSPPも既存の受入ハッシュ `cd77c3b4…` と一致した。[保存・履歴・別起動](../../local/juce-retirement-dec01/appkit-native-script-layout-proof.29ODEf/riff-results.json) · [本文の復旧と保存](../../local/juce-retirement-dec01/appkit-native-script-layout-proof.29ODEf/script-saved-ja1/)
+
+保存したProjectを開き、48 kHzのCore Audioで `BGPredawn` を再演奏した。`TrackTrace` は物理3,840 tick、論理4,608 tickで1回実行され、`SCRIPT TRACK TEST` を通知した。Script配送と外部コールバック、描画期限、ルーティングの欠落は0件。0〜7,680 tickのステレオ・16-bitの無音WAVは288,000フレームで、先行と全バイト一致した。SHA-256は `2af484fce354d1fb7b8c63f29faf3ee48e0ca262d06ae49ba4f21479c0f1864a`。[Core Audioと範囲WAV](../../local/juce-retirement-dec01/appkit-native-script-layout-proof.29ODEf/script-language-audio/report.json)
+
+再リンクした実行コードは署名展開候補と一致した。描画専用110オブジェクトのJUCEヘッダー参照は0件で、標準アプリに `juce_graphics` 18入力と `juce_gui_basics` 5入力が残る。[リンク監査](../../local/juce-retirement-dec01/appkit-native-script-layout-signed.NWqN2i/linkage/) · [外部保管台帳](../../local/external-storage/juce-retirement-native-script-properties-2026-12-05.tsv)

@@ -1,6 +1,10 @@
 # 実施計画
 
-**現在は[Windows追加調査をmacOS版に反映する計画（9ceedcdd）](macos-windows-gui-followup-9ceedcdd-plan.md)を進める。** 新しいチャットからは[継続用プロンプト](macos-windows-gui-followup-9ceedcdd-prompt.md)を使う。[前回の5a6974aa計画](macos-windows-gui-followup-5a6974aa-plan.md)はWGUI-06-01で統合受入を終え、その候補と記録を今回の基準にする。
+**macOS C++版のJUCE描画退役は完了した。** 編集ホストとGUI部品をAppKitに移し、既定macOS ReleaseからJUCE描画とGUIリンクを外した。[完了判定](macos-juce-rendering-retirement-completion-plan.md#2026-12-06の完了判定) · [旧計画と受入履歴](macos-juce-rendering-retirement-plan.md)
+
+[JUCE描画退役後のCライブラリ導入と保持型UI移行計画](macos-post-juce-integration-plan.md)は、退役完了候補を基準に、OSサービス、ウィンドウ管理、IME、保持型UIを製品へ接続する順序と受入条件を扱う。
+
+**Windows追加調査の反映は[Windows追加調査をmacOS版に反映する計画（9ceedcdd）](macos-windows-gui-followup-9ceedcdd-plan.md)に従う。** 新しいチャットからは[継続用プロンプト](macos-windows-gui-followup-9ceedcdd-prompt.md)を使う。[前回の5a6974aa計画](macos-windows-gui-followup-5a6974aa-plan.md)はWGUI-06-01で統合受入を終え、その候補と記録を今回の基準にする。
 
 [Rust版再構築計画](rust-reconstruction-plan.md)は、[完了した試作とCPAL検証](rust-prototype-cpal-validation-plan.md#7-最終判定)を引き継ぐ。現行Mac版との比較、Windowsクラシックスタイルの適用、2文書の共通画面から統合受入までの順序を扱う。[継続用プロンプト](rust-reconstruction-prompt.md)
 
@@ -8,7 +12,7 @@
 
 [macOS C++版のReskia描画移行計画](macos-reskia-rendering-migration-plan.md)は、現行のJUCEウィンドウ内でシーケンストラックの描画を切り替える試作から、クラシック外観の共通部品とAppKitのウィンドウ管理への移行までを扱う。[継続用プロンプト](macos-reskia-rendering-migration-prompt.md)
 
-[macOS C++版に残るJUCE描画のReskia移行計画](macos-reskia-remaining-rendering-plan.md)は、前回の受入を引き継ぎ、未移行の共通部品・文書画面・Timeline・文字入力と画面への合成を扱う。[継続用プロンプト](macos-reskia-remaining-rendering-prompt.md)
+[macOS C++版に残るJUCE描画のReskia移行計画](macos-reskia-remaining-rendering-plan.md)は、共通部品・文書画面・Timeline・文字入力と画面合成の比較基準、および旧計画の実施記録として保持する。
 
 [macOS版の縦型Segment実験機能](macos-vertical-segment-plan.md)は、同じSegmentウィンドウ内で時間が下から上へ進む表示と編集を追加する。添付の配置図、トラック別の引継ぎ、実施順と受入条件を扱う。[継続用プロンプト](macos-vertical-segment-prompt.md)
 

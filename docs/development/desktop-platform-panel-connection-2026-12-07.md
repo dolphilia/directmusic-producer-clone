@@ -65,3 +65,13 @@ Producerの横・縦Timelineの描画領域を `libuisurface` の保持バッフ
 | `libaccessibilitybridge` | `2684a555a235d532799ec56a1abff2ae8f34e4e7` | `a803e8b43eb37a668f194eeca633be6a6275f0ef` |
 
 固定コミットをGitから展開する標準構成で、Producer ReleaseのCTest 160件とmacOSの独立接続CTest 16件が通過した。独立接続の初回は従来のビルドでも起動時のフォーカス待ちがタイムアウトした。GUIセッションで独立デモを開き、AXの無効項目と、通常の方向キーで子メニューを開いた際の `By name`、Escごとの `Sort options` と `Demo Project` への復帰、浮動パネルの閉鎖・親窓のフォーカス・再表示を照合した。デモを終了した後、同じ確定ソースでCTestを再実行した。VoiceOverは一時的に有効化し、開始前のオフへ戻した。VoiceOverのキーだけによる子メニュー操作と字幕は未確認。 [固定版のビルド、単体・接続試験とブランチ記録](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/desktop-platform-fixed-main.yN7yH6/>)
+
+## macOSの親子メニュー通知
+
+AccessKitを使う独立デモで、製品の行メニューと同様に `AXMenuOpened`、`AXMenuItemSelected`、`AXMenuClosed` をAppKitへ通知するようにした。`libaccessibilitybridge` が共通ツリーのフォーカスから親子メニューをたどり、`libcocoa` が対応するネイティブ要素に通知する。閉鎖は子のネイティブ要素を破棄する前に内側から送り、開く通知はツリー更新後に外側から送る。 [通知バインディング](../../local/integration-libraries/libcocoa/include/libcocoa/canvas.h) · [Macアダプター](../../local/integration-libraries/libaccessibilitybridge/src/macos.c)
+
+固定版の独立デモを外部 `AXObserver` で監視した。`Row actions` の開く通知から `Include details`、`Sort options` の選択、`Sort` の開く通知と `By name` の選択までを採取した。Escの1回目の閉鎖後に `Sort options`、2回目の閉鎖後に `Demo Project` にフォーカスが戻った。閉鎖通知の受信時点では削除済み要素の名前を取得できないため、各Esc直後のAXフォーカスも照合した。`Delete unavailable` の無効状態と、通常のSpaceで `Include details` の値がオンからオフになることを確認した。 [固定版の通知ログ](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/desktop-ax-menu-notifications.HdEepn/ax-menu-events-fixed.log>)
+
+VoiceOverを有効にした固定版では、`Include details` に `Control＋Option＋Space` を送ってもチェック状態は変わらなかった。試験終了時にVoiceOverをオフへ戻した。VoiceOverの閲覧カーソルでの無効項目の移動、子メニューの操作、読み上げ文言は継続確認とする。AccessKit C 0.23.0の行では `AXShowMenu` が公開されないため、行固有のメニュー表示と展開・折りたたみのネイティブ操作についても、Cバインディングを比較する。 [先行の操作名の照合](desktop-c-platform-libraries-initial-2026-12-07.md#確認結果)
+
+`libcocoa` の `2ac8e35e0bafe85c5b6bfb946b1096873da80e14` と `libaccessibilitybridge` の `ffba42c466618f3cb10ec627347d736e6089be74` を各 `main` に早送り統合し、GitHub Desktopから公開した。統合済みのローカル一時ブランチを削除し、双方の `main` が一致した。ライブラリ単体のCTest 8件、移設後のC利用1件、固定版のProducer Release 160件と独立接続16件が通過した。 [単体・接続試験とブランチの記録](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/desktop-ax-menu-notifications.HdEepn/>)

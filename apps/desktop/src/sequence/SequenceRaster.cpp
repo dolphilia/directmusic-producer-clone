@@ -704,6 +704,10 @@ Rect Raster::bounds() const { return storage ? storage->logical : Rect{}; }
 
 double Raster::scale() const { return storage ? storage->backingScale : 1; }
 
+Raster::Pixels Raster::pixels() const {
+    return storage ? Pixels{storage->pixels, storage->stride} : Pixels{};
+}
+
 CGImageRef Raster::copyImage(Rect region) const {
     const auto visible = region.intersect(bounds());
     if (visible.empty())

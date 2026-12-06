@@ -8,6 +8,8 @@
 #include "ScrollbarPaint.h"
 #include "../sequence/SequenceView.h"
 
+#include <accessibilitybridge/accessibilitybridge.h>
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -97,7 +99,7 @@
 
 @interface ProducerClassicPopupItem : ProducerClassicPopupElement {
 @public
-    std::function<void()> choose;
+    std::function<bool()> choose;
     std::string checkedTitle;
     std::optional<bool> checkedCell;
     BOOL menuChecked;
@@ -129,8 +131,7 @@
 - (BOOL)accessibilityPerformPress {
     if (!choose) return NO;
     const auto action = choose;
-    action();
-    return YES;
+    return action();
 }
 @end
 
@@ -219,7 +220,16 @@ struct ClassicChoicePopup::Window {
           muteParentHighlight(options.muteParentHighlight), escapeClosesMenu(options.escapeClosesMenu),
           menuBarNavigation(options.menuBarNavigation),
           surface([this](auto& painter) { paint(painter); },
-              {"Choices unavailable", {}, false, options.failureVariable, options.surfaceName}) {}
+              {"Choices unavailable", {}, false, options.failureVariable, options.surfaceName}) {
+        if (options.bridgeMenuAccessibility) {
+            menuAccessibleName = options.accessibilityLabel;
+            menuAccessibility.reset(ab_create([](void* context, ab_id id, ab_action action) {
+                const auto& menu = *static_cast<const Window*>(context);
+                return menu.host && id >= menuItemId(0) && id < menuItemId(menu.count()) &&
+                       action == AB_PRESS && menu.isEnabled(static_cast<int>(id - menuItemId(0)));
+            }, this));
+        }
+    }
 
     Window(ClassicChoiceList::Style style, std::function<void(int)> onSelection)
         : listSelection(std::move(onSelection)), inlineStyle(std::move(style)),
@@ -238,6 +248,7 @@ struct ClassicChoicePopup::Window {
         submenu.reset();
         if (std::exchange(accessibilityMenuOpen, false))
             NSAccessibilityPostNotification(host, (NSString*)kAXMenuClosedNotification);
+        menuAccessibility.reset();
         retained.reset();
         stopScrollRepeat();
         setMenuEdgeScroll(0);
@@ -711,9 +722,54 @@ struct ClassicChoicePopup::Window {
         }
     }
 
+    static ab_id menuItemId(int row) { return static_cast<ab_id>(row) + 2; }
+
+    sequence::Rect accessibleRowBounds(int row) const {
+        const auto entry = retained ? retainedRow(row) : std::nullopt;
+        const auto area = retained ? (entry ? retained->local(entry->clip) : sequence::Rect{})
+            : rowBounds(row).intersect(rowViewport());
+        return listClip ? area.intersect(*listClip) : area;
+    }
+
+    void publishMenuAccessibility() {
+        if (!menuAccessibility) return;
+        constexpr ab_id root = 1;
+        std::vector<ab_node> nodes{{root, 0, menuAccessibleName.c_str(), AB_MENU,
+            {0, 0, size.width, size.height}, 0, 0}};
+        nodes.reserve(rows.size() + 1);
+        const auto first = firstVisibleRow(), end = pastVisibleRow();
+        ab_id focus = root;
+        for (int row = 0; row < count(); ++row) {
+            const auto& item = rows[static_cast<std::size_t>(row)];
+            if (item.separator) continue;
+            const auto area = row >= first && row < end ? accessibleRowBounds(row) : sequence::Rect{};
+            unsigned state = area.empty() ? AB_HIDDEN : 0;
+            if (!isEnabled(row)) state |= AB_DISABLED;
+            if (isSelected(row)) state |= AB_SELECTED;
+            if (item.checked) state |= AB_CHECKABLE | AB_CHECKED;
+            if (submenu && row == selected) state |= AB_EXPANDED;
+            const auto id = menuItemId(row);
+            if (row == selected && !area.empty()) focus = id;
+            nodes.push_back({id, root, item.caption.c_str(), AB_MENU_ITEM,
+                {area.x, area.y, area.width, area.height}, state, AB_PRESS});
+        }
+        if (ab_replace(menuAccessibility.get(), nodes.data(), nodes.size(), root, focus) != AB_OK)
+            menuAccessibility.reset();
+    }
+
+    bool pressAccessibleMenuRow(int row) {
+        refreshActivation();
+        if (!isEnabled(row) || (menuAccessibility &&
+            ab_request(menuAccessibility.get(), menuItemId(row), AB_PRESS) != AB_OK)) return false;
+        // A command may close its menu, so dispatch it after the bridge callback returns.
+        activate(row, true);
+        return true;
+    }
+
     void updateAccessibility() {
         NSArray* previousItems = retained && !list ? [host accessibilityChildren] : nil;
         clearAccessibilityActions();
+        publishMenuAccessibility();
         if (inlineStyle) [host removeAllToolTips];
         NSMutableArray* children = [NSMutableArray arrayWithCapacity:static_cast<NSUInteger>(visibleRows)];
         NSMutableArray* selectedChildren = multipleSelection() ? [NSMutableArray array] : nil;
@@ -721,9 +777,10 @@ struct ClassicChoicePopup::Window {
             const auto& item = rows[static_cast<std::size_t>(row)];
             if (item.separator) continue;
             const auto entry = retained ? retainedRow(row) : std::nullopt;
-            auto area = retained ? (entry ? retained->local(entry->clip) : sequence::Rect{})
-                : rowBounds(row).intersect(rowViewport());
-            if (listClip) area = area.intersect(*listClip);
+            const auto* node = ab_find(menuAccessibility.get(), menuItemId(row));
+            const auto area = node ? sequence::Rect{static_cast<float>(node->bounds.x),
+                static_cast<float>(node->bounds.y), static_cast<float>(node->bounds.width),
+                static_cast<float>(node->bounds.height)} : accessibleRowBounds(row);
             if (area.empty()) continue;
             ProducerClassicPopupItem* child = nil;
             for (ProducerClassicPopupItem* previous in previousItems)
@@ -733,13 +790,15 @@ struct ClassicChoicePopup::Window {
             [child setAccessibilityParent:host];
             [child setAccessibilityRole:list ? NSAccessibilityRowRole : NSAccessibilityMenuItemRole];
             child->boundsInHost = NSMakeRect(area.x, area.y, area.width, area.height);
-            [child setAccessibilityLabel:[NSString stringWithUTF8String:entry ? entry->label : item.caption.c_str()]];
-            [child setAccessibilityEnabled:inlineStyle || (entry ? entry->enabled : isEnabled(row))];
-            [child setAccessibilitySelected:isSelected(row)];
+            const auto* label = node ? node->name : entry ? entry->label : item.caption.c_str();
+            [child setAccessibilityLabel:[NSString stringWithUTF8String:label]];
+            [child setAccessibilityEnabled:node ? !(node->state & AB_DISABLED)
+                : inlineStyle || (entry ? entry->enabled : isEnabled(row))];
+            [child setAccessibilitySelected:node ? (node->state & AB_SELECTED) != 0 : isSelected(row)];
             if (isSelected(row)) [selectedChildren addObject:child];
-            child->expanded = submenu && row == selected;
+            child->expanded = node ? (node->state & AB_EXPANDED) != 0 : submenu && row == selected;
             if (child->expanded) [child setAccessibilityLinkedUIElements:@[submenu->host]];
-            child->menuChecked = retained && !list && item.checked;
+            child->menuChecked = node ? (node->state & AB_CHECKED) != 0 : retained && !list && item.checked;
             child->checkedTitle = item.checked || (showCheckedValue && row == selectedOnOpen) ? checkedTitle : std::string{};
             if (inlineStyle) {
                 [child setAccessibilityTitle:[NSString stringWithUTF8String:item.caption.c_str()]];
@@ -757,6 +816,7 @@ struct ClassicChoicePopup::Window {
                             element->choose = [this, action = cell.activate] {
                                 [host.window makeFirstResponder:host];
                                 action();
+                                return true;
                             };
                         }
                         element->boundsInHost = NSMakeRect(visible.x, visible.y, visible.width, visible.height);
@@ -771,6 +831,7 @@ struct ClassicChoicePopup::Window {
                 child->choose = [this, row] {
                     [host.window makeFirstResponder:host];
                     selectAndActivateRow(row);
+                    return true;
                 };
                 const auto& help = item.enabled ? inlineStyle->availableTooltip : inlineStyle->unavailableTooltip;
                 if (!help.empty() || inlineStyle->tooltipsForRows)
@@ -778,10 +839,7 @@ struct ClassicChoicePopup::Window {
                 if (!help.empty())
                     [child setAccessibilityHelp:[NSString stringWithUTF8String:help.c_str()]];
             } else if (isEnabled(row)) {
-                child->choose = [this, row] {
-                    refreshActivation();
-                    if (isEnabled(row)) activate(row, true);
-                };
+                child->choose = [this, row] { return pressAccessibleMenuRow(row); };
             }
             [children addObject:child];
         }
@@ -976,6 +1034,7 @@ struct ClassicChoicePopup::Window {
             options.submenuPadding = submenuPadding;
             options.muteParentHighlight = muteParentHighlight;
             options.retainedMenu = retained != nullptr;
+            options.bridgeMenuAccessibility = menuAccessibility != nullptr;
             auto child = std::make_unique<Window>(options, item.submenu, nullptr, this);
             if (!child->open(host, options, screenBounds(rowBounds(row)))) return true;
             submenu = std::move(child);
@@ -1024,7 +1083,7 @@ struct ClassicChoicePopup::Window {
         } else {
             if (previous >= 0) surface.invalidate(rowBounds(previous));
             if (selected >= 0) surface.invalidate(rowBounds(selected));
-            if (!rowOffsets.empty() || listClip) updateAccessibility();
+            if (menuAccessibility || !rowOffsets.empty() || listClip) updateAccessibility();
             else {
                 const auto* children = [host accessibilityChildren];
                 if (previous >= firstVisibleRow() && previous < pastVisibleRow())
@@ -1576,6 +1635,8 @@ struct ClassicChoicePopup::Window {
     ClassicMenuBarNavigation menuBarNavigation;
     std::unique_ptr<Window> submenu;
     std::unique_ptr<RetainedMenuPanel> retained;
+    std::string menuAccessibleName;
+    std::unique_ptr<ab_bridge, decltype(&ab_destroy)> menuAccessibility{nullptr, ab_destroy};
     sequence::View surface;
     std::optional<sequence::Rect> listClip;
     sequence::Rect size;

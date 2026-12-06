@@ -8,10 +8,17 @@ Producerの画面と編集操作をC API越しにOSへ接続する。macOSのバ
 
 最初はmacOS用の独立デモで、既存のアプリケーション、窓の内容ビュー、サブビューのC APIを使う。製品では `libwindowhost` や各macOSアダプターが必要とする操作から移す。拡張候補は、ビューの取り外しと部分再描画、座標変換、倍率と表示状態の取得・通知、CoreGraphicsによるピクセル提示やCoreTextによる文字計測。実際に不足した操作を一つずつ追加し、所有権、スレッド、通知解除時点をAPIに明記する。既存のデリゲートがある場面では、Producerの終了確認や `libwindowhost` の閉鎖処理を維持できる接続を選ぶ。 [Producerのアプリケーションデリゲート](../../apps/desktop/src/appearance/AppKitApplication_mac.mm)
 
-1. `libcocoa` の確定コミット `48070bd4f247448bfcda225aafecb20bd101fb70` から `local/integration-libraries/libcocoa/` へ `git archive` で展開済み。元リポジトリへ戻す際はこの起点との差分を使う。
+1. 最初は `libcocoa` の確定コミット `48070bd4f247448bfcda225aafecb20bd101fb70` を `local/integration-libraries/libcocoa/` へ `git archive` で展開した。先行移行後の固定コミット `d2b448fa760eb62725c9110c7fecd11ef35b947a` を起点に、新規2本を支える追加バインディングを作成した。 [先行移行の確定版](../development/macos-libcocoa-adoption-2026-12-07.md)
 2. 統合中は作業用コピーで拡張する。Producerのサブプロジェクトとして使うため、単独インストールと `add_subdirectory` で同じ `libcocoa::libcocoa` ターゲットを参照できるようにし、デモ・テストはライブラリ固有の設定で制御する。macOSバックエンドからリンクし、Producerの共通ヘッダーにはCocoaの型を持ち込まない。
-3. 新規2本のクローンには初回コミットがないため、`local/integration-libraries/libuisurface/` と `local/integration-libraries/libaccessibilitybridge/` に取り込んだディレクトリで初期実装とパッケージの利用試験を行う。受入済みソースを元リポジトリに移して初回コミットとし、以後はそのコミットを起点に統合差分を管理する。
-4. 独立デモとProducerの通常入口で受け入れたら、起点からの差分を各元リポジトリの専用ブランチまたはworktreeへ反映する。元の変更と衝突する場合は双方の差分を照合する。単体ビルド、CTest、インストール後の別Cプロジェクトからの利用を確認してライブラリごとにコミットする。Producerの標準構成をそのコミットに固定し、固定版から独立接続と製品回帰を再実行する。 [前回の作業用コピーと確定手順](macos-post-juce-integration-plan.md#7-自作cライブラリの統合作業) · [共通CMakeヘルパー](../../cmake/ProducerLocalLibraries.cmake)
+3. `local/integration-libraries/libuisurface/` と `local/integration-libraries/libaccessibilitybridge/` で初期実装とパッケージの利用試験を行い、元リポジトリの初回コミットを以後の統合差分の起点とする。
+4. 独立デモとProducerの通常入口で受け入れたら、各元リポジトリの `main` に変更を統合する。Producerの標準構成を `main` に含まれる確定コミットに固定し、固定版から独立接続と製品回帰を再実行する。 [統合とブランチ整理](#元リポジトリのmainへ統合する手順) · [共通CMakeヘルパー](../../cmake/ProducerLocalLibraries.cmake)
+
+## 元リポジトリのmainへ統合する手順
+
+1. ローカルとGitHubの `main` および作業ブランチの先端を確認する。作業用コピーの差分を、最新の `main` を取り込んだ一時ブランチまたはworktreeに反映してコミットする。履歴が分岐している場合は双方の変更を照合し、衝突を解消した統合候補を作る。
+2. 統合候補で単体ビルド、CTest、インストール後のCプロジェクトからの利用を確認する。`main` を早送りできる場合は早送りし、分岐している場合は検証済みのマージ結果を使う。Producerが固定しているコミットと削除予定ブランチの先端を、統合後の `main` からたどれることを確認する。
+3. GitHub Desktopで `Fetch origin`、ブランチ一覧と履歴の確認、`Push origin` を行い、ローカルとGitHubの `main` が同じコミットを指すことを確認する。不要になった統合済みブランチをローカルとGitHubの両方から削除する。リモートのブランチはGitHub Desktopのブランチ一覧で `origin/` の対象を右クリックし、`Delete Remote Branch` ダイアログで対象を確認して削除する。削除の直前に対象の先端を再確認し、未統合の変更が加わっていればそのブランチの統合をやり直す。完了時は双方のブランチ一覧が `main` のみになったことを確認する。
+4. Producerでは、採用した `main` 上のコミットを固定して接続試験と製品回帰を再実行する。コピーの起点と確定コミットを記録する。
 
 ## libuisurface
 
@@ -72,3 +79,27 @@ Producerの local/integration-libraries/libaccessibilitybridge/ で、Cライブ
 1. `libcocoa` の作業用コピーと `libwindowhost` を使い、親窓と浮動パネルの独立デモで、最小化・復元、閉鎖と再表示、フォーカス復帰を照合する。
 2. 作業用コピーで作った初期版の2本を、浮動Project Treeを模した同じデモに接続する。部分更新と倍率、無効項目・チェック済み項目・子メニュー、閉じた後のフォーカスを同じ画面で確認する。macOSで現行操作と比較し、Win32で窓・提示・アクセシビリティの共通契約を確認してからAPIを安定版へ進める。
 3. Producerでは `libuisurface` をTimelineの部分提示、`libaccessibilitybridge` をProject Treeの行メニューにそれぞれ接続し、独立デモの結果と製品の回帰を照合する。受入の済んだ拡張を元リポジトリへ反映し、固定コミットに切り替える。 [既存のRelease比較条件](../development/post-juce-final-acceptance-2026-12-06.md)
+
+## 初期実装の結果
+
+2026年12月7日。2本とも共通コア、macOSアダプター、独立デモ、テストをCで実装した。共通コアの単独構成と、macOS接続を有効にした構成をそれぞれインストールし、移設後にCのみのプロジェクトから利用できることを確認した。描画先の着脱、1×／2×の実窓での部分更新と再表示、外部AXでの無効状態・チェック変更・子メニュー・Esc後のフォーカス復帰を照合した。VoiceOverは稼働時の子メニュー認識とEsc後の復帰を確認し、VoiceOver単独での無効項目への移動と子メニューを開く操作を継続課題とした。 [確定コミット、再現手順と検証結果](../development/desktop-c-platform-libraries-initial-2026-12-07.md)
+
+作業用コピー9本の元リポジトリを照合し、作業ブランチが残っていた `libimebridge` と `libuicomponents` を `main` に早送りで統合した。統合済みの3ブランチをローカルとGitHubから削除した。 [ブランチ整理の検証記録](../development/desktop-c-platform-libraries-initial-2026-12-07.md#元リポジトリのmainへの一本化)
+
+GitHub Desktopで9本の `origin` を取得してブランチ一覧を照合した。全リポジトリで `main` が唯一のブランチで、ローカルとリモート追跡の先端は一致した。
+
+## 浮動パネルの独立接続
+
+2026年12月7日。macOSの独立デモに親窓と浮動Project Treeを追加し、`libwindowhost`、`libuisurface`、`libaccessibilitybridge` を接続した。同一画面の1×／2×、部分更新と保持画素からの再表示、親窓の最小化・復元、浮動窓の閉鎖・再表示、外部AXからのチェック・無効項目・子メニュー・Esc後の復帰を確認した。固定版の独立接続16件とProducer Release 160件が通過した。 [独立接続の記録](../development/desktop-platform-panel-connection-2026-12-07.md)
+
+Win32の独立デモは同じCの画面モデルを使い、所有窓、GDI、UI Automationを接続した。x64向け実行ファイルと移設したUI AutomationパッケージをCのみの利用側からリンクした。以後のWindows 11検証にはUTMの `packer-vm-1735447014` を使う。同VMのWindows 11ビルド26100.1742で、ARM64とx64エミュレーションのGDI・所有窓を確認し、x64で外部UI Automationと独立デモも検証した。 [Win32独立デモの記録](../development/desktop-platform-panel-connection-2026-12-07.md#win32の独立デモとui-automationの追加)
+
+横・縦Timelineの提示とProject Treeの行メニューにCライブラリを接続した。Producer Release 160件、接続前後の横Timelineの画素、描画先作成失敗からの復旧、横・縦の実操作を確認した。英語2×の横Timelineを同一Releaseで比較し、152回のスクロールとズームで提示を確認した。終了時の画面は一致し、更新要求から提示完了までの中央値は1 ms未満の増加だった。製品のVoiceOverで子メニューから並べ替えし、元のProject行への復帰を確認した。読み上げ文言、修正後の製品と独立デモでのVoiceOverの確認を継続する。 [製品接続の記録](../development/desktop-platform-panel-connection-2026-12-07.md#producerのtimelineとproject-tree)
+
+## LinuxのWaylandとAT-SPI
+
+WaylandとAT-SPIのCバックエンドを作業用コピーに追加した。Debian x86_64で、Westonによる1.25×の部分提示と、別プロセスのAT-SPIから無効項目、チェック更新、子メニュー、フォーカス復帰を照合した。AccessKit CはLinuxのみ不具合修正を含む0.23.2を固定した。両パッケージの移設後にCのみの利用とASan／UBSanを確認した。 [Linuxの検証記録](../development/desktop-platform-linux-2026-12-07.md)
+
+## 固定版での再検証
+
+`libwindowhost`、`libuisurface`、`libaccessibilitybridge` の検証済み拡張をそれぞれ `main` に統合し、GitHub Desktopで公開した。ローカルの統合済み一時ブランチを削除し、GitHubとローカルの `main` が同じコミットを指すことを確認した。Producerの固定コミットを更新し、標準構成でReleaseのCTest 160件とmacOS独立接続のCTest 16件が通過した。 [固定コミットと再検証の記録](../development/desktop-platform-panel-connection-2026-12-07.md#検証済みのcライブラリのmainへの反映)

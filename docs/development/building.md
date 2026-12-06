@@ -45,7 +45,11 @@ ReskiaのパスはCMakeの `-D` または初回構成時の環境変数で指定
 open "build/macos-debug/apps/desktop/producer_desktop_artefacts/Debug/DirectMusic Producer.app"
 ```
 
-個人用の上書きはGit対象外の`CMakeUserPresets.json`へ置く。Intel Macや別OSの構築・実行は現時点の確認対象に含めていない。
+個人用の上書きはGit対象外の`CMakeUserPresets.json`へ置く。この節のProducer製品の構築・実行はApple SiliconのmacOSで確認した。
+
+## Windows 11の検証環境
+
+UTMでWindows 11の検証が必要なときは、`packer-vm-1735447014` を使う。試験記録には使ったVM名、Windowsのビルドとアーキテクチャ、ゲスト上で実際に実行した試験を記載する。 [デスクトップCライブラリの計画](../plans/desktop-c-platform-libraries-plan.md#producerでの最初の受入)
 
 ## C版プロトタイプ
 

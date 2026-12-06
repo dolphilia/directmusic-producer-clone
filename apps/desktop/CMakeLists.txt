@@ -197,6 +197,8 @@ producer_add_local_library(libfiledialogbridge filedialogbridge::filedialogbridg
 producer_add_local_library(libatomicwrite atomicwrite::atomicwrite)
 producer_add_local_library(libwindowhost windowhost::windowhost)
 producer_add_local_library(libuicomponents uicomponents::classic)
+producer_add_local_library(libuisurface uisurface::uisurface)
+producer_add_local_library(libaccessibilitybridge accessibilitybridge::accessibilitybridge)
 if(TARGET libcocoa::libcocoa)
     get_target_property(libcocoa_source_dir libcocoa::libcocoa SOURCE_DIR)
     get_filename_component(libcocoa_license "${libcocoa_source_dir}/../LICENSE" ABSOLUTE)
@@ -208,6 +210,8 @@ target_link_libraries(producer_desktop PRIVATE
     fileclipboard::fileclipboard filedialogbridge::filedialogbridge atomicwrite::atomicwrite)
 target_include_directories(producer_sequence_raster SYSTEM PRIVATE "${producer_desktop_clay}")
 target_link_libraries(producer_sequence_raster PRIVATE windowhost::windowhost uicomponents::core uicomponents::classic)
+target_link_libraries(producer_sequence_raster PRIVATE uisurface::uisurface libcocoa::libcocoa
+    accessibilitybridge::accessibilitybridge)
 find_library(producer_core_audio_kit CoreAudioKit REQUIRED)
 target_link_libraries(producer_desktop PRIVATE "${producer_core_audio_kit}")
 

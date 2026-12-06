@@ -5,13 +5,15 @@ get_filename_component(producer_sibling_dir "${CMAKE_CURRENT_LIST_DIR}/../.." AB
 set(PRODUCER_C_LIBRARY_REPOSITORIES_DIR "${producer_sibling_dir}"
     CACHE PATH "Directory containing the Git repositories for the pinned Producer C libraries")
 
-set(PRODUCER_REVISION_libcocoa d2b448fa760eb62725c9110c7fecd11ef35b947a)
+set(PRODUCER_REVISION_libcocoa ef7ab50943fbcc0ff97243904cd6ffa509a069b8)
 set(PRODUCER_REVISION_libatomicwrite af9dfc076be42a050cea11f3661a150091a025e6)
 set(PRODUCER_REVISION_libfileclipboard b791072b4038c67e03d68dd9ac9f3ac6c56c1f8f)
 set(PRODUCER_REVISION_libfiledialogbridge 22c9e89f3f24ebd07bf4ae58facd2bcc08d01156)
 set(PRODUCER_REVISION_libimebridge 6fbd757ac3411a045fdb24ceb6c62c36faf97f9a)
 set(PRODUCER_REVISION_libuicomponents 7a54286b13fd69010e02e709a8a6f508b03edf8b)
-set(PRODUCER_REVISION_libwindowhost ee0b17a183c75cfe278f563da7b937df03fb8607)
+set(PRODUCER_REVISION_libwindowhost a82ab5b6cc7aead95f1216187f01c5548d488be5)
+set(PRODUCER_REVISION_libuisurface c0584b471ab9aeb4393a01310b30816e7820cc31)
+set(PRODUCER_REVISION_libaccessibilitybridge a803e8b43eb37a668f194eeca633be6a6275f0ef)
 
 function(producer_add_local_library name target)
     if(CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND NOT name STREQUAL "libcocoa" AND NOT TARGET libcocoa::libcocoa

@@ -17,6 +17,7 @@ struct ViewOptions {
     std::optional<Point> unavailableOrigin = std::nullopt;
     bool stackBelowSubviews = false;
     bool stackBelowPeer = false;
+    bool retainedPresentation = false;
 };
 
 void drawIntoWindowSnapshot(const std::function<void()>& draw);

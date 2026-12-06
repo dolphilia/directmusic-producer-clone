@@ -141,7 +141,7 @@ Clayはレイアウトアダプターに置き、論理単位の入力から部�
 
 `apps/library-connection-tests`、`apps/retained-ui-prototype` のmacOS標準デモ、`apps/desktop` は、共通のCMakeヘルパーで必要なソースを `add_subdirectory` に渡し、公開ターゲットを静的リンクする。ライブラリ単体のCTestとインストール済みパッケージのconsumer試験は単体ビルドで実行できる。既存のReskiaは描画の比較基準として、Clayはレイアウトの依存としてそれぞれの固定方法を使う。 [共通CMakeヘルパー](../../cmake/ProducerLocalLibraries.cmake)
 
-配布候補の再構成には、次の確定コミットから展開したソースを使う。統合中の履歴は上表の初期コミットで照合できる。変更した2件は各元リポジトリの `codex/producer-post-juce-integration` ブランチにある。受入時の6ライブラリのソース一式も保管した。 [配布候補とソース一式](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-06/post-juce-integration-release.RxJNnPko/>)
+配布候補の再構成には、次の確定コミットから展開したソースを使う。統合中の履歴は上表の初期コミットで照合できる。変更した2件は当初、各元リポジトリの `codex/producer-post-juce-integration` ブランチへ反映した。受入時の6ライブラリのソース一式も保管した。 [配布候補とソース一式](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-06/post-juce-integration-release.RxJNnPko/>)
 
 | ライブラリ | 確定コミット |
 | --- | --- |
@@ -169,6 +169,6 @@ git -C "$library_repository" fetch "$library_bundle" "$branch:$branch"
 
 1. 段階5の製品受入で使ったソースを確定する。各ライブラリで初期コミットと受入済みコピーを比較し、更新・追加・意図した削除を洗い出す。CMake生成物とProducer固有の試験結果はProducer側に置く。
 2. 各元リポジトリの専用ブランチまたはworktreeで、変更対象のファイルを上書きコピーし、追加・削除も差分どおり反映する。元リポジトリが進んでいれば、初期コミットからの両側の差分を照合して統合する。元の作業ツリーにある未コミットの変更は別の作業環境に残す。
-3. 元リポジトリで単体ビルド、CTest、パッケージの利用試験を行い、ライブラリごとにコミットする。Producerはその確定コミットから静的ライブラリをクリーンビルドし、独立接続と製品回帰を再実行する。結果が揃ったら、確定コミットを参照する取得経路に切り替え、統合期間のコピーは照合記録とともに保管する。
+3. 元リポジトリで単体ビルド、CTest、パッケージの利用試験を行い、ライブラリごとにコミットする。検証済みの変更を `main` へ統合してGitHubへ反映し、不要な統合済みブランチをローカルとGitHubの両方から削除する。Producerは `main` に含まれる確定コミットから静的ライブラリをクリーンビルドし、独立接続と製品回帰を再実行する。統合期間のコピーは照合記録とともに保管する。 [統合とブランチ整理](desktop-c-platform-libraries-plan.md#元リポジトリのmainへ統合する手順)
 
 変更した `libwindowhost` と `libuicomponents` は元リポジトリの確定ブランチへ反映した。確定ソース一式を保管し、標準構成を上表の固定コミットに切り替えた。クリーンビルドした候補で、製品160件、独立接続8件、保持型UIデモ6件のCTestと統合受入を確認した。 [元リポジトリへの反映と保管](../development/post-juce-integration-release-2026-12-06.md#バイナリ監査とソース) · [確定版の受入記録](../development/post-juce-final-acceptance-2026-12-06.md)

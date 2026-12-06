@@ -77,6 +77,11 @@ private:
 
 class Raster {
 public:
+    struct Pixels {
+        std::span<const std::uint8_t> rgba;
+        std::size_t stride;
+    };
+
     Raster();
     ~Raster();
 
@@ -85,6 +90,8 @@ public:
                 const std::function<void(Painter&)>& paint, bool failSurfaceCreation = false);
     Rect bounds() const;
     double scale() const;
+    // Top-down premultiplied sRGB RGBA8, borrowed until the next update.
+    Pixels pixels() const;
 
     // The returned image owns a copy of this region and may outlive the raster.
     CGImageRef copyImage(Rect region) const;

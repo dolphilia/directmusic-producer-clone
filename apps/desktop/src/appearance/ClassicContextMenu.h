@@ -43,6 +43,7 @@ public:
         bool escapeClosesMenu = false;
         std::string_view (*iconForItem)(int) = nullptr;
         bool retained = false;
+        bool bridgeAccessibility = false;
     };
 
     void openOnScreen(void* host, sequence::Rect anchor, const MenuModel& model, const char* name,
@@ -114,6 +115,7 @@ private:
         options.escapeClosesMenu = style.escapeClosesMenu;
         options.menuBarNavigation = std::move(menuBarNavigation);
         options.retainedMenu = style.retained;
+        options.bridgeMenuAccessibility = style.bridgeAccessibility;
         popup_.open(host, options, std::move(rows), std::move(perform));
     }
 

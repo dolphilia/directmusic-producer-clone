@@ -106,6 +106,7 @@
 #include <bit>
 #include <charconv>
 #include <cmath>
+#include <cstdio>
 #include <optional>
 #include <map>
 #include <span>
@@ -1122,7 +1123,7 @@ void ProjectTree::openContextMenu(const ProjectItem& item, IntRect anchor, const
     constexpr auto name = "Project Tree menu";
     constexpr auto failure = "PRODUCER_PROJECT_TREE_MENU_SURFACE_FAILURE";
     const desktop::ClassicContextMenu::Style style{.minimumWidth=width,.padding=1,.submenuPadding=1,
-        .retained=true};
+        .retained=true,.bridgeAccessibility=true};
     const auto pointOnScreen = anchor.getBottomLeft() - IntPoint{0, 1};
     if (!presentationVisible() || contextMenu_.visible()) return;
     const auto host = presentationHost();
@@ -3562,6 +3563,15 @@ public:
     }
     bool snapshot(const juce::File& file) {
         return desktop::NativeAppKitWindow::snapshot(mainContentView(), file.getFullPathName().toRawUTF8());
+    }
+    bool timelinePresentationStep(bool zoom, bool forward) {
+        auto* timeline = currentView();
+        if (!timeline || timeline->isVertical() || !timeline->hasNativeSequenceView()) return false;
+        const auto before = timeline->viewState();
+        if (zoom) timeline->zoomTime(forward);
+        else timeline->scrollDirectEditor({}, forward ? -1.0f : 1.0f, 0, false);
+        const auto after = timeline->viewState();
+        return zoom ? after.zoom != before.zoom : after.left != before.left;
     }
     bool snapshotNativeSequence(const juce::File& file) {
         const auto* timeline=currentView();
@@ -15118,6 +15128,15 @@ public:
     void initialise(const juce::StringArray& args) {
         const auto argument=[&](const char* flag){const auto i=args.indexOf(flag);return i>=0&&i+1<args.size()?args[i+1]:juce::String{};};
         const auto viewSettings=argument("--ui-settings");
+        const auto presentationProbe=argument("--timeline-presentation-probe");
+        if (args.contains("--timeline-presentation-probe") &&
+            (!juce::File::isAbsolutePath(presentationProbe) || !juce::File::isAbsolutePath(viewSettings) ||
+             !juce::File::isAbsolutePath(argument("--open")))) {
+            juce::Logger::writeToLog("--timeline-presentation-probe requires absolute output, --ui-settings and --open paths");
+            setApplicationReturnValue(1);
+            quit();
+            return;
+        }
         if(args.contains("--ui-settings")&&!juce::File::isAbsolutePath(viewSettings)){
             juce::Logger::writeToLog("--ui-settings requires an absolute file path");setApplicationReturnValue(1);quit();return;
         }
@@ -15589,7 +15608,10 @@ public:
                 if(window&&!window->content->snapshotGuid(juce::File(guid)))setApplicationReturnValue(1);
             });
         }
-        if(const auto probe=argument("--performance-probe");probe.isNotEmpty()){
+        if (presentationProbe.isNotEmpty()) {
+            timelinePresentationProbe(juce::File(presentationProbe));
+        }
+        else if(const auto probe=argument("--performance-probe");probe.isNotEmpty()){
             const auto seconds=argument("--seconds");
             performanceProbe(juce::File(probe),std::clamp(seconds.isEmpty()?10:seconds.getIntValue(),3,3600),
                              argument("--audio-device").toStdString());
@@ -15624,6 +15646,35 @@ private:
     unsigned loadEdits=0,loadFailures=0;
     producer::engine::AudioStats loadBaseline;
     double loadBegan=0;
+    void timelinePresentationProbe(const juce::File& snapshot) {
+        juce::Timer::callAfterDelay(1200, [this, snapshot] {
+            loadTimer = std::make_unique<ProbeTimer>();
+            loadTimer->action = [this, snapshot, step = 0]() mutable {
+                constexpr int scrollSteps = 24;
+                constexpr int zoomSteps = 14;
+                if (step == scrollSteps + zoomSteps) {
+                    loadTimer->stopTimer();
+                    std::fprintf(stderr, "Timeline presentation probe complete\n");
+                    if (!window->content->snapshot(snapshot)) setApplicationReturnValue(1);
+                    quit();
+                    return;
+                }
+                const bool zoom = step >= scrollSteps;
+                const bool forward = step % 2 == 0;
+                std::fprintf(stderr, "Timeline presentation probe step=%d kind=%s direction=%d\n",
+                             step, zoom ? "zoom" : "scroll", forward ? 1 : -1);
+                if (!window->content->timelinePresentationStep(zoom, forward)) {
+                    std::fprintf(stderr, "Timeline presentation probe step=%d did not change the view\n", step);
+                    loadTimer->stopTimer();
+                    setApplicationReturnValue(1);
+                    quit();
+                    return;
+                }
+                ++step;
+            };
+            loadTimer->startTimer(150);
+        });
+    }
     void performanceProbe(const juce::File& destination,int seconds,const std::string& device) {
         const auto error=window->content->audio.configureOutput(48000,256,device.empty()?std::nullopt:std::optional(device));
         if(!error.empty()){

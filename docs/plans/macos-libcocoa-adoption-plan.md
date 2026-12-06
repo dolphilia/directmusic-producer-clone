@@ -39,7 +39,7 @@
 4. **非同期ファイルシートを切り替える。** `libcocoa` 側に最小の非同期Open／Saveデモを用意する。`libfiledialogbridge` で表示前・表示中の取消し、親窓閉鎖、成功・無効結果、同じ窓での再開始を照合する。ProducerのSMF Openと書き出しの既存経路も比較する。 [独立接続の手順](../../apps/library-connection-tests/README.md)
 5. **親子窓を切り替える。** まず生成・表示・倍率を移し、その後に閉鎖照会と通知を移す。ライブラリ管理の主窓と借用した既存の親子窓の両方で、親の最小化・復元、子の閉鎖、閉鎖の取消し、フォーカス復帰、同一画面での1×／2×を照合する。製品では浮動Synth Status、Project Tree、Propertiesを比較する。 [浮動窓の受入](../development/post-juce-windowhost-auxiliary-2026-12-06.md)
 6. **IMEとデモをCに切り替える。** IMEの共通ビュー／座標操作を先に移し、日本語の未確定・確定・取消し、絵文字を含む選択、候補位置、フォーカス切替・切断後の遅延入力を照合する。`libuicomponents` のデモは窓、入力、CoreGraphicsによる表示と文字描画、AXの順に接続し、マウス、キー、外部AXから同じ操作が一度ずつ届くことを確認する。ライブラリ付属の例・テストもCへ移す。SDKを直接使う独立比較が必要な場合は、`libcocoa` の検証またはProducerの比較用フィクスチャに置く。 [IMEの確認範囲](../development/post-juce-ime-input-inventory-2026-12-06.md)
-7. **固定版へ戻す。** 確定コミットを起点にしたコピーとの差分を取り、まず `libcocoa`、次に切り替えた各ライブラリの順で元リポジトリの専用ブランチへ反映する。各リポジトリで単体・パッケージ試験を行い、Producerはそのコミットからクリーンビルドする。作業用コピーと固定版で同じ接続試験と製品回帰を通す。 [既存の反映手順](macos-post-juce-integration-plan.md#7-自作cライブラリの統合作業)
+7. **固定版へ戻す。** 確定コミットを起点にしたコピーとの差分を取り、まず `libcocoa`、次に切り替えた各ライブラリの順で元リポジトリへ反映する。各リポジトリで単体・パッケージ試験を行い、検証済みの変更を `main` へ統合する。GitHubにも反映し、不要な作業ブランチをローカルとGitHubから削除する。Producerは `main` に含まれる確定コミットからクリーンビルドし、同じ接続試験と製品回帰を通す。 [統合とブランチ整理](desktop-c-platform-libraries-plan.md#元リポジトリのmainへ統合する手順)
 
 ### 完了条件
 
@@ -65,6 +65,8 @@ Producerの接続試験にAppKitの独立比較7件を加えた。既存6本で�
 
 ## 元リポジトリへの反映
 
-各リポジトリの基点からの差分を独立したコピーでビルドし、`codex/macos-libcocoa-adoption` に反映した。Producerの標準構成は同ブランチの確定コミットを隣接するリポジトリから展開する。移設したIMEパッケージは、Cのみを有効にした別プロジェクトで構成・リンクし、入力クライアントの接続と破棄を確認した。 [現行の固定コミット](../../cmake/ProducerLocalLibraries.cmake) · [各ライブラリの単体試験](</Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/libcocoa-adoption.jjD9OW/upstream-stage.UFzagv/>)
+各リポジトリの基点からの差分を独立したコピーでビルドし、当初は `codex/macos-libcocoa-adoption` に反映した。Producerの標準構成は確定コミットを隣接するリポジトリから展開する。移設したIMEパッケージは、Cのみを有効にした別プロジェクトで構成・リンクし、入力クライアントの接続と破棄を確認した。 [現行の固定コミット](../../cmake/ProducerLocalLibraries.cmake) · [各ライブラリの単体試験](</Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/libcocoa-adoption.jjD9OW/upstream-stage.UFzagv/>)
 
 固定版のRelease 160件、独立接続15件を再実行した。C／C++とAppKit混在時のヘッダー取り込み、Darwin専用ターゲットの動的依存、標準構成で展開したソースの内容も照合した。確定コミット、単体試験、実操作とアーカイブの参照先は実装記録にまとめた。 [実装と固定版の検証](../development/macos-libcocoa-adoption-2026-12-07.md)
+
+後続の `libuisurface` では、既存ビューへの着脱、左上原点の論理寸法とバッキング倍率の通知、入力を透過する不透明な子ビューによる部分再描画、CoreGraphicsへのsRGB・乗算済みRGBA8の提示が必要になった。ビューの寿命と再描画を `raster_view.h`、画素の提示を `drawing.h` に追加し、macOS固有の処理を `libcocoa` 内に置いた。 [独立デモと確定コミットの記録](../development/desktop-c-platform-libraries-initial-2026-12-07.md)

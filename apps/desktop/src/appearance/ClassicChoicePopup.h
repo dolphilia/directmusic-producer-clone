@@ -72,6 +72,7 @@ struct ClassicPopupOptions {
     bool escapeClosesMenu = false;
     ClassicMenuBarNavigation menuBarNavigation{};
     bool retainedMenu = false;
+    bool bridgeMenuAccessibility = false;
 };
 
 class ClassicChoicePopup {

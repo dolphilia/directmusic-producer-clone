@@ -9,6 +9,7 @@
 - 旧Windows環境は`legacy/windows/`で独立して管理する。先行再構築で成立したMac版の画面・操作・文書・音楽機能を照合に使う。旧文書の「次の作業」、全40責務、Windowsでの原版動的比較を自動的な必須条件にはしない。
 - 新ビルド入口はルートのCMake。macOSでは`cmake --preset macos-debug`または`macos-release`で構成する。構成、コンパイル、起動、callback上の音声生成、実音の録音・聴取を区別して報告する。
 - 実行手順と検証範囲は[開発環境](docs/development/building.md)を参照する。Windows実行や必要素材がない試験を合格扱いにしない。
+- UTMでWindows 11を使う検証は、ユーザーが用意した `packer-vm-1735447014` で行う。[Windows 11の検証環境](docs/development/building.md#windows-11の検証環境)
 - 外部依存はcommitを固定し、取得方式を重複させない。JUCEは`third_party/JUCE/`のGit submoduleを使用する。版と利用条件は`THIRD_PARTY_NOTICES.md`を参照。
 - ビルドと検証の作業ファイルは、[外部ディスクの開発手順](docs/development/external-storage.md)に従い、`/Volumes/RTL9210B-CG/directmusic-producer-clone/` に置く。CMakeの生成物は `build/`、検証用の作業コピー・設定・ログ・収録は `scratch/` を使う。プリセットを実行する前に、出力先の実体がRTL9210B-CG上にあることを確認する。
 - 完了した検証資料・旧ビルド・配布候補は `/Volumes/CT2000X8/directmusic-producer-clone/archive/` に保管する。内部ディスクにはソース、Git管理対象、日常的に参照する索引や代表資料を置く。正式なfixtureは出自・生成条件とともに `tests/fixtures/` で管理する。

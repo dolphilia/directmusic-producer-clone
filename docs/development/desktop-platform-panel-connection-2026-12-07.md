@@ -1,0 +1,67 @@
+# 浮動Project TreeのデスクトップCライブラリ接続
+
+2026年12月7日。macOS 15.8.3（24H241、arm64）で、Cの独立デモに `libwindowhost` の親窓と浮動パネルを接続した。行・メニューの状態と論理矩形を描画、ヒット判定、AXで共用する。背景と行の画素は `libuisurface` が保持し、透明なキャンバスが文字、キー入力、ポインタ入力と `libaccessibilitybridge` のネイティブ接続を担当する。AccessKitは0.23.0を使用した。 [試験の起動手順](../../apps/library-connection-tests/README.md#浮動project-tree)
+
+## macOSの確認
+
+| 項目 | 結果 |
+| --- | --- |
+| 親窓と浮動窓 | 親窓を実際に最小化すると浮動窓が隠れ、復元すると元の親に接続し直して表示された。浮動窓を閉じると親窓にフォーカスが戻り、開き直すとTreeの行にフォーカスが入った。親窓の閉鎖では子窓が先に閉じた。 |
+| 画素と倍率 | 32 × 16 ptの色見本を更新した。同一画面の1×では32 × 16 px、2×では64 × 32 pxだけが変わり、周囲の保持画素は変化しなかった。ネイティブ提示の矩形も一致した。再表示では保持画素を全面提示し、リサイズでは世代とAXのルート矩形が変わった。 |
+| 外部AX | AXOutline、行、無効項目、チェック状態の変更、Sortの子メニューを取得した。Escで子→親項目→元の行に戻った。閉じたメニュー項目への遅延操作は無効だった。 |
+| 固定版 | `libcocoa` の独立CTest 6件、コミットから展開した接続CTest 16件、Producer ReleaseのCTest 160件が通過した。 |
+
+透明キャンバス、追従配置、最小化・復元の追加C APIを `libcocoa` の `main`（`ef7ab50943fbcc0ff97243904cd6ffa509a069b8`）に統合し、GitHub Desktopで公開した。CMakeの固定コミットはこの版へ更新した。この段階の独立デモでは `libuisurface` と `libaccessibilitybridge` の初回コミットを使った。 [CMakeの固定版](../../cmake/ProducerLocalLibraries.cmake) · [比較画像と検証ログ](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/desktop-platform-panel-connection/>)
+
+VoiceOver単独での無効項目・子メニューの操作と、ProducerのTimelineとProject Treeへの接続は継続する。 [先行のVoiceOver照合](desktop-c-platform-libraries-initial-2026-12-07.md#確認結果) · [製品受入の順序](../plans/desktop-c-platform-libraries-plan.md#producerでの最初の受入)
+
+## Win32の作業用コピー
+
+`libuisurface` にTop-down DIBで矩形を提示するCバックエンドを追加した。部分更新と再表示は `WM_PAINT`、所定の範囲の描画は `WM_PRINTCLIENT` でも試験する。`libwindowhost` は共通の状態機械にWin32の親窓と所有パネルを接続し、開閉、最小化・復元、DPIと寸法を通知する。どちらも作業用コピーで、既存macOS版の入口も維持する。
+
+ハッシュを照合したLLVM-MinGW 20261202で、両ライブラリと試験をx64／ARM64向けに構成・コンパイル・リンクした。ARM64では移設したGDIパッケージをCのみの別プロジェクトからリンクした。CrossOver 26.3.0ではメモリー描画の試験が通過し、ネイティブ側は `COMCTL32.GetWindowSubclass` の未実装で停止した。 [LLVM-MinGW配布物](https://github.com/mstorsjo/llvm-mingw/releases/tag/20261202) · [ビルドと互換環境のログ](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/desktop-platform-panel-connection/>)
+
+既存のWindows 11 ARM64検証VMを外部ディスクにコピーし、UTMで `Desktop C Platform Windows 11` を起動した。試験用コピーはサインイン画面にあり、ゲストエージェントは応答しなかった。ARM64の試験実行ファイルを読み取り専用ISOにまとめた。サインイン後にWindows上で窓とGDIを照合し、UI Automationを同じデモへ接続する。 [試験ISO](</Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/desktop-win32-probe.yWDawI/desktop-win32-tests.iso>)
+
+## Win32の独立デモとUI Automationの追加
+
+macOSとWin32の独立デモで、行・メニュー・キーボード操作、論理矩形、部分更新を同じCのモデルから使う。Win32版は所有窓を `libwindowhost`、GDIによる提示を `libuisurface`、`WM_GETOBJECT` と外部UI Automationを `libaccessibilitybridge` に接続する。Windowsのアダプターでは対象ウィンドウのDPIから矩形を変換し、外部からの操作をUIスレッドに配送する時点でIDと状態を再検証する。
+
+LLVM-MinGWでWindows x64のデモと外部UI Automationの試験をビルドした。UI Automationのインストール先を移設し、Cのみの別プロジェクトからもリンクした。共有モデルへの変更後に、macOSの独立接続CTest 16件が通過した。 [独立デモの構成](../../apps/library-connection-tests/README.md#浮動project-tree)
+
+CrossOver 26.3.0の再試験では、GDIの1×で16 × 12 pxの更新、保持画素の再表示、リサイズ・着脱と、所有窓の最小化・復元、閉鎖の取消し、子窓を先に閉じる順序が通過した。LLVM-MinGWの `libunwind.dll` 依存を静的リンクで解消した後は、同じ互換環境で独立デモの32 × 16 px更新、メニューの内部状態、所有窓の試験が通過した。外部UI Automationは試験クライアントの `CreatePropertyCondition` 呼び出しで停止した。 [互換環境のログ](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/desktop-platform-producer-connection.4GnxIL/desktop-ui-automation-static-crossover.log>)
+
+初回の読み取り専用ISOにARM64とx64の窓・GDI試験、x64のUI Automation試験と独立デモを収めた。準備時にUTMの `Desktop C Platform Windows 11` でロック画面まで確認した。ISOのSHA-256は `5e692b765b47941dd8ed3f1d53aa994e86758f94c45c3d17dde7d965356fbd91`。 [初回の試験ISO](</Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/desktop-win32-probe.yWDawI/desktop-win32-uia-static-tests.iso>)
+
+指定されたUTM VM `packer-vm-1735447014` のWindows 11 ARM64（ビルド26100.1742）で、SHA-256を照合したZIPを展開し、`RunTests.cmd` を実行した。初回はUI Automationの試験コールバックがフォーカス要求を受けて終了した。試験モデルでフォーカスの更新も処理するように修正し、押下が1回だけ届いてチェックが変わることを再試験した。再試験の終了コードは0だった。 [試験ログと再現用ZIP](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/windows-11-desktop-c-platform.R9KelT/>)
+
+ARM64ネイティブとx64エミュレーションの双方で、96 DPIの16 × 12 px部分更新、`WM_PAINT`、保持画素の再表示、合成、リサイズ・着脱と、所有窓の最小化・復元、閉鎖取消し、子窓を先に閉じる順序を確認した。x64では別プロセスからTreeItem、無効状態、矩形、Toggle後のチェックを照合し、統合デモで32 × 16 px部分更新、メニュー状態、所有窓の復元と閉鎖を確認した。 [Windowsの通過ログ](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/windows-11-desktop-c-platform.R9KelT/guest.log>)
+
+## ProducerのTimelineとProject Tree
+
+Producerの横・縦Timelineの描画領域を `libuisurface` の保持バッファに接続した。Reskiaの更新矩形をピクセルに変換してバッファへコピーし、提示は `libcocoa` から行う。リサイズ時は新しい全面を同期する。Project Treeの行メニューと子メニューは `libaccessibilitybridge` に名前・矩形・選択・チェック・無効状態を公開し、AXからの実行要求を同じツリーで検証する。macOSへの公開は既存のAppKitメニュー要素と通知を使う。 [Timelineの接続](../../apps/desktop/src/sequence/SequenceView_mac.mm) · [行メニューの接続](../../apps/desktop/src/appearance/ClassicChoicePopup_mac.mm)
+
+固定コミットから構成したProducer ReleaseのCTest 160件が通過した。英語2×で `Vertical Integration.pro` を開き、接続前と接続後で横Timelineおよびウィンドウ全体のPNGがバイト一致した。初回の描画先作成失敗を注入すると、代替表示の後に復旧し、同じPNGを出力した。別の `Windows Focus Baseline.pro` では横・縦の切り替え、再生・停止とスクロールを操作した。横Timelineの再生線では、1回あたり17,376〜34,752バイトを保持バッファへコピーする更新を234件記録した。縦Timelineはこの操作で全面更新となった。Core Audioコールバックのレンダリング期限超過は0件だった。 [Releaseログ・画像・描画計測](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/desktop-platform-producer-connection.4GnxIL/>)
+
+横Timelineの比較では、同じReleaseバイナリで提示経路を切り替え、従来、Cライブラリ、Cライブラリ、従来の順に2回ずつ実行した。英語2×で `Vertical Integration.pro` を開き、時間倍率0.75から `--timeline-presentation-probe` が既存の横スクロール処理を24回、ズーム処理を14回呼んだ。152操作すべてに対応する提示を検出し、終了時の4枚のウィンドウPNGと試験前後の入力ハッシュは一致した。計測範囲は最初の再描画要求から描画関数内のCore Graphicsへの提示完了まで。 [集計・生ログ・再現スクリプト](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/producer-timeline-presentation.7kREKq/>)
+
+| 操作 | 更新要求から提示完了の中央値 | 同 p95 | 提示処理の中央値 |
+| --- | ---: | ---: | ---: |
+| 横スクロール | 12.73 → 13.31 ms | 18.31 → 16.83 ms | 0.80 → 1.52 ms |
+| ズーム | 12.41 → 13.33 ms | 17.97 → 16.92 ms | 0.77 → 1.50 ms |
+
+この操作列ではTimeline描画領域を全面更新し、各回の画素コピーが13,517,920バイトから27,035,840バイトになった。Cライブラリ経由では保持バッファとCore Graphicsの描画用バッファへそれぞれコピーする。 [結果のJSON](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/producer-timeline-presentation.7kREKq/presentation-comparison.json>)
+
+英語2×の製品Project Treeで、Shift＋F10からサイズ順を確定した。VoiceOverを有効にして同じ行メニューを開き、無効項目を含む位置まで移動した。実行キーを送ってもメニューの操作を続けられた。並べ替えで `VO+右矢印` と `VO+Space` を送ると、ファイル名順に戻り、外部AXのフォーカスは同じProject行に戻った。試験Projectのバイト列は一致し、VoiceOverを開始前のオフへ戻した。字幕取得はタイムアウトしたため、読み上げ文言は未照合。選択だけが変わった場合にもCツリーを更新するよう修正し、修正後のReleaseでCTest 160件が通過した。 [試験記録](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/desktop-linux-wayland-atspi.hl4KHd/>)
+
+## 検証済みのCライブラリのmainへの反映
+
+作業用コピーと元リポジトリの候補の内容を照合した。macOSでライブラリの単体試験と移設したパッケージを使うCプロジェクトの9件が通過した。3件をそれぞれ `main` に早送り統合し、GitHub Desktopで公開した。ローカルの統合済み一時ブランチ3本を削除した。ローカル・GitHubとも `main` に一本化し、先端の一致を確認した。 [Producerの固定コミット](../../cmake/ProducerLocalLibraries.cmake)
+
+| リポジトリ | 作業用コピーの起点 | 統合済みmain |
+| --- | --- | --- |
+| `libwindowhost` | `ee0b17a183c75cfe278f563da7b937df03fb8607` | `a82ab5b6cc7aead95f1216187f01c5548d488be5` |
+| `libuisurface` | `9ce594c36631040b8518854793d170f547976c78` | `c0584b471ab9aeb4393a01310b30816e7820cc31` |
+| `libaccessibilitybridge` | `2684a555a235d532799ec56a1abff2ae8f34e4e7` | `a803e8b43eb37a668f194eeca633be6a6275f0ef` |
+
+固定コミットをGitから展開する標準構成で、Producer ReleaseのCTest 160件とmacOSの独立接続CTest 16件が通過した。独立接続の初回は従来のビルドでも起動時のフォーカス待ちがタイムアウトした。GUIセッションで独立デモを開き、AXの無効項目と、通常の方向キーで子メニューを開いた際の `By name`、Escごとの `Sort options` と `Demo Project` への復帰、浮動パネルの閉鎖・親窓のフォーカス・再表示を照合した。デモを終了した後、同じ確定ソースでCTestを再実行した。VoiceOverは一時的に有効化し、開始前のオフへ戻した。VoiceOverのキーだけによる子メニュー操作と字幕は未確認。 [固定版のビルド、単体・接続試験とブランチ記録](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/desktop-platform-fixed-main.yN7yH6/>)

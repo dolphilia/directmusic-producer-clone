@@ -5,6 +5,9 @@
 #include "SequenceView.h"
 #include "../appearance/AppKitDocumentHost.h"
 
+#include <libcocoa/drawing.h>
+#include <uisurface/uisurface.h>
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -57,6 +60,49 @@ void present(CGContextRef context, CGImageRef image, SequenceRect region) {
     CGContextRestoreGState(context);
 }
 
+struct RetainedSurfaceDeleter {
+    void operator()(uisurface* surface) const { uisurface_destroy(surface); }
+};
+
+using RetainedSurface = std::unique_ptr<uisurface, RetainedSurfaceDeleter>;
+
+bool presentRetained(uisurface* surface, const Raster& raster, SequenceRect dirty, bool updated,
+                     std::size_t& retainedBytes, std::size_t& presentedBytes) {
+    const auto bounds = raster.bounds();
+    const auto scale = raster.scale();
+    auto metrics = uisurface_get_metrics(surface);
+    const bool resized = metrics.width != bounds.width || metrics.height != bounds.height || metrics.scale != scale;
+    if (resized) {
+        if (uisurface_resize(surface, bounds.width, bounds.height, scale) != UISURFACE_OK)
+            return false;
+        metrics = uisurface_get_metrics(surface);
+    }
+    const uisurface_rect damage{dirty.x, dirty.y, dirty.width, dirty.height};
+    uisurface_pixels tile;
+    if (uisurface_project(surface, damage, &tile) != UISURFACE_OK)
+        return false;
+    if (resized || (updated && tile.width && tile.height)) {
+        const auto source = raster.pixels();
+        const auto offset = resized ? 0 : static_cast<std::size_t>(tile.y) * source.stride + tile.x * std::size_t{4};
+        if (offset >= source.rgba.size() ||
+            uisurface_update(surface, metrics.generation, resized ? nullptr : &damage, source.rgba.data() + offset,
+                             source.stride, source.rgba.size() - offset) != UISURFACE_OK)
+            return false;
+        retainedBytes = resized ? source.rgba.size() : static_cast<std::size_t>(tile.width) * tile.height * 4;
+    }
+    if (!tile.width || !tile.height)
+        return true;
+    uisurface_image image;
+    if (!uisurface_get_image(surface, &image))
+        return false;
+    const auto* bytes = image.rgba + static_cast<std::size_t>(tile.y) * image.stride + tile.x * std::size_t{4};
+    const libcocoa_drawing_rect destination{tile.x / scale, tile.y / scale, tile.width / scale, tile.height / scale};
+    if (!libcocoa_drawing_rgba8(libcocoa_drawing_current(), destination, bytes, image.stride, tile.width, tile.height))
+        return false;
+    presentedBytes = static_cast<std::size_t>(tile.width) * tile.height * 4;
+    return true;
+}
+
 double millisecondsSince(std::chrono::steady_clock::time_point start) {
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
 }
@@ -67,6 +113,7 @@ double millisecondsSince(std::chrono::steady_clock::time_point start) {
 @public
     std::function<void(Painter&)> renderSequence;
     Raster raster;
+    RetainedSurface retained;
     desktop::sequence::ViewOptions options;
     std::optional<std::vector<SequenceRect>> contentClip;
     DisplayRequests displayRequests;
@@ -144,11 +191,22 @@ double millisecondsSince(std::chrono::steady_clock::time_point start) {
         }
     }
 
-    auto region = alignToPixels(toRect(dirtyRect), raster.scale()).intersect(raster.bounds());
+    const auto region = alignToPixels(toRect(dirtyRect), raster.scale()).intersect(raster.bounds());
+    bool usedRetainedSurface = false;
+    std::size_t retainedBytes = 0, presentedBytes = 0;
     if (!region.empty()) {
-        if (const auto image = raster.copyImage(region)) {
-            present(context, image, region);
-            CGImageRelease(image);
+        if (options.retainedPresentation) {
+            if (!retained) retained.reset(uisurface_create());
+            usedRetainedSurface = retained && presentRetained(retained.get(), raster, region, updated,
+                                                               retainedBytes, presentedBytes);
+            if (!usedRetainedSurface) retained.reset();
+        }
+        if (!usedRetainedSurface) {
+            if (const auto image = raster.copyImage(region)) {
+                present(context, image, region);
+                presentedBytes = CGImageGetWidth(image) * CGImageGetHeight(image) * 4;
+                CGImageRelease(image);
+            }
         }
     }
     if (!updated) {
@@ -187,10 +245,11 @@ double millisecondsSince(std::chrono::steady_clock::time_point start) {
         const auto presentTime = millisecondsSince(start) - drawTime;
         const auto end = mach_absolute_time();
         std::fprintf(stderr, "Native Sequence scale=%.2f rect=%.0f,%.0f,%.0f,%.0f draw_ms=%.3f present_ms=%.3f updated=%d"
-                     " begin=%llu end=%llu surface=%s\n",
+                     " begin=%llu end=%llu surface=%s retained=%d retained_bytes=%zu presented_bytes=%zu\n",
                      factor, dirtyRect.origin.x, dirtyRect.origin.y, dirtyRect.size.width, dirtyRect.size.height,
                      drawTime, presentTime, updated, static_cast<unsigned long long>(begin),
-                     static_cast<unsigned long long>(end), options.surfaceName);
+                     static_cast<unsigned long long>(end), options.surfaceName, usedRetainedSurface,
+                     retainedBytes, presentedBytes);
         if (requests.count != 0)
             std::fprintf(stderr, "Native display requests first=%llu latest=%llu latest_full=%llu count=%u"
                          " draw_begin=%llu surface=%s\n",
@@ -294,6 +353,8 @@ View::View(std::function<void(Painter&)> paint, ViewOptions options) : nativeVie
     view.wantsLayer = YES;
     view->renderSequence = std::move(paint);
     view->options = std::move(options);
+    if (view->options.retainedPresentation && view.profilesDisplay && std::getenv("PRODUCER_TIMELINE_REFERENCE_PRESENTATION"))
+        view->options.retainedPresentation = false;
     if (!view->options.accessibilityLabel.empty()) {
         [view setAccessibilityElement:YES];
         [view setAccessibilityRole:NSAccessibilityGroupRole];

@@ -10786,7 +10786,8 @@ private:
         },"Track header width"};
         IntRect viewport_,clip_;
         desktop::sequence::View view_{[this](auto& painter) { canvas_.paintNativeSequence(painter); },
-            {"Sequence rendering unavailable", {}, true}};
+            {.unavailableMessage = "Sequence rendering unavailable", .sequenceDiagnostics = true,
+             .retainedPresentation = true}};
     };
     std::unique_ptr<SequenceFace> nativeSequence;
     TimeZoomFace nativeTimeZoom{*this};

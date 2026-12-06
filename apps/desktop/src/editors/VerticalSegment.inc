@@ -311,8 +311,9 @@ private:
     std::optional<Tick> rangeAnchor;
     std::optional<bool> stripSelection;
     desktop::sequence::View nativeTimeline{[this](auto& painter) { paintNativeTimeline(painter); },
-        {"Vertical Timeline rendering unavailable", {}, true, "PRODUCER_VERTICAL_TIMELINE_SURFACE_FAILURE",
-         "Vertical Timeline", std::nullopt, true}};
+        {.unavailableMessage = "Vertical Timeline rendering unavailable", .sequenceDiagnostics = true,
+         .failureVariable = "PRODUCER_VERTICAL_TIMELINE_SURFACE_FAILURE", .surfaceName = "Vertical Timeline",
+         .stackBelowSubviews = true, .retainedPresentation = true}};
     desktop::AppKitEditorPointer nativeInput{"Vertical Segment Timeline","",{
         .press=[this](auto event) {
             pointerDown(nativePointerEvent(event));

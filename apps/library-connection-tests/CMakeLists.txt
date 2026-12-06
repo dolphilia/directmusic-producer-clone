@@ -1,12 +1,28 @@
 cmake_minimum_required(VERSION 3.24)
 project(producer_library_connection_tests LANGUAGES C)
 
-if(NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin")
-    message(FATAL_ERROR "The current connection tests target the macOS host.")
-endif()
-enable_language(OBJC)
 enable_testing()
 include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/ProducerLocalLibraries.cmake")
+option(PRODUCER_BUILD_DESKTOP_PANEL_DEMO "Build the floating Project Tree connection demo" OFF)
+if(WIN32 AND PRODUCER_BUILD_DESKTOP_PANEL_DEMO)
+    set(UISURFACE_WIN32 ON)
+    set(ACCESSIBILITYBRIDGE_WIN32 ON)
+    producer_add_local_library(libwindowhost windowhost::windowhost)
+    producer_add_local_library(libuisurface uisurface::uisurface)
+    producer_add_local_library(libaccessibilitybridge accessibilitybridge::win32)
+    add_executable(desktop_panel_connection desktop_panel_win32.c desktop_panel_model.c)
+    target_compile_features(desktop_panel_connection PRIVATE c_std_17)
+    target_compile_definitions(desktop_panel_connection PRIVATE _WIN32_WINNT=0x0A00)
+    target_link_libraries(desktop_panel_connection PRIVATE windowhost::windowhost uisurface::uisurface
+        accessibilitybridge::win32 comctl32 gdi32 ole32 user32)
+    add_test(NAME connection_desktop_panel COMMAND desktop_panel_connection --self-test)
+    set_tests_properties(connection_desktop_panel PROPERTIES RESOURCE_LOCK windowserver TIMEOUT 30)
+    return()
+endif()
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin")
+    message(FATAL_ERROR "Enable PRODUCER_BUILD_DESKTOP_PANEL_DEMO on Windows. Other connection tests require macOS.")
+endif()
+enable_language(OBJC)
 
 set(CMAKE_C_STANDARD 17)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -75,3 +91,18 @@ endif()
 set_tests_properties(connection_atomic_save connection_clipboard connection_clipboard_transfer connection_clipboard_policy connection_dialog_parent
     connection_dialog_transfer_cancel connection_dialog_transfer_selected connection_ime_host
     PROPERTIES TIMEOUT 15)
+
+if(PRODUCER_BUILD_DESKTOP_PANEL_DEMO)
+    set(UISURFACE_MACOS ON)
+    set(ACCESSIBILITYBRIDGE_MACOS ON)
+    producer_add_local_library(libuisurface uisurface::uisurface)
+    producer_add_local_library(libaccessibilitybridge accessibilitybridge::macos)
+
+    add_executable(desktop_panel_connection MACOSX_BUNDLE desktop_panel_connection.c desktop_panel_model.c)
+    target_link_libraries(desktop_panel_connection PRIVATE windowhost::windowhost libcocoa::libcocoa
+        uisurface::uisurface accessibilitybridge::macos)
+    set_target_properties(desktop_panel_connection PROPERTIES
+        MACOSX_BUNDLE_GUI_IDENTIFIER org.producer-reconstruction.desktop-panel-connection)
+    add_test(NAME connection_desktop_panel COMMAND desktop_panel_connection --self-test)
+    set_tests_properties(connection_desktop_panel PROPERTIES RESOURCE_LOCK windowserver TIMEOUT 30)
+endif()

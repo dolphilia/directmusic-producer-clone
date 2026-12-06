@@ -84,6 +84,8 @@ VoiceOverを有効にした固定版では、`Include details` に `Control＋Op
 
 VoiceOverを起動した状態でも、固定版で外部AXの行開閉、親子メニューとフォーカスを照合した。Escで `By name` から `Sort options`、`Demo Project` の順に戻ることを確認した。VoiceOver用の `Control＋Option＋Shift＋M` と `Control＋Option＋Space` を試したところ、メニューと実行結果は変化しなかった。VoiceOverを開始前のオフへ戻した。VoiceOverのキーだけでの無効項目の閲覧、メニュー操作、読み上げ文言の照合を継続する。 [VoiceOver稼働中の外部AXログ](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/desktop-ax-outline-rows.DSZ0GA/ax-canvas-fixed-voiceover-active.log>)
 
+追試では固定版の `Demo Project` にフォーカスした状態で、アプリを対象とする自動操作からVoiceOverの行メニューキーを送り、閉じたままであることを確認した。通常のReturnでメニューを開くと `Include details` の値は1だった。VoiceOverの実行キーを送った時点では1のままで、通常のSpaceを送り、再度開くと0になった。同じ自動操作ではmacOSのVoiceOver切替ショートカットにも反応がなく、VoiceOverへのキー到達は未確認とした。システム設定でVoiceOverをオンにして検証し、終了時にオフへ戻した。
+
 `libcocoa` の `2d02fe0c78bd881b0e81a8b42f4c78439860a56d` と `libaccessibilitybridge` の `9dfdbd4173a97e53339b0c3e71381856ee169db8` を各 `main` に早送り統合し、GitHub Desktopから公開した。統合済みのローカル一時ブランチを削除し、双方の `main` が一致した。単体CTest 8件、移設パッケージのC利用1件、固定版のProducer Release 160件と両接続を含む独立CTest 17件が通過した。 [固定版の試験とmainの記録](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/desktop-ax-outline-rows.DSZ0GA/>)
 
 ## Timelineの離れた再生線の更新
@@ -101,3 +103,5 @@ VoiceOverを起動した状態でも、固定版で外部AXの行開閉、親子
 スクロールと重なった各16回は全面更新になり、1回の合計コピー量は両方式とも27,035,840 Bだった。終了時の保持画像は4回ともバイト一致した。スクロール直前の保持画像を照合すると、部分描画の試作で2522×1340 pxのうち203画素に差があり、旧位置と新位置の間にも差が出た。採用版は外接矩形の描画を使い、再生線のみの区間とスクロールが重なった区間の両方で保持画像を保存する。 [途中画像の画素差と試作パッチ](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/timeline-playhead-damage.Wwohnu/>)
 
 採用版を2回実行し、途中と終了の両方で外接矩形の比較画像とバイト一致した。初回の描画先作成失敗を注入した実行でも表示が復旧し、両時点の保持画像が一致した。Producer ReleaseのCTest 160件が通過した。 [採用版の計測と復旧ログ](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/timeline-playhead-damage.Wwohnu/>)
+
+従来の横スクロールとズームの計測も再実行した。4回の実行で152操作すべてに対応する提示があり、終了時の4枚の画面画像がバイト一致した。 [再実行の集計と画面](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/timeline-playhead-damage.Wwohnu/scroll-zoom/>)

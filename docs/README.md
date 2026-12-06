@@ -48,5 +48,6 @@
 | [構成提案書](proposals/repository-structure-proposal-2026-11-10.md) | 今回採用した構成の背景と到達形 |
 | [Windows資料索引](reference/windows-recovery.md) | 旧ソース・契約・検証記録への案内 |
 | [計画書索引](plans/README.md) | 現在の実施計画への入口 |
+| [別リポジトリへの作業依頼](issues/README.md) | 保持型UIに関わるライブラリへの実装依頼とProducerでの受入状況 |
 
 現行設計は`architecture/`、採用理由は`decisions/`、操作・検証手順は`development/`へ置く。旧資料内の「次の作業」は、現在の実施指示ではない。

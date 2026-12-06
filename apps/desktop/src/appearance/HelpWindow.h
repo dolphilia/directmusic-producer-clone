@@ -1,17 +1,20 @@
 #pragma once
 
-#include <juce_gui_basics/juce_gui_basics.h>
+#include <juce_core/juce_core.h>
+#include "../sequence/SequenceRaster.h"
 
 namespace desktop {
 inline const juce::Identifier helpFocusTransfer{"producerHelpFocusTransfer"};
-
-class HelpWindow final : public juce::DocumentWindow {
+class HelpWindow final
+{
 public:
-    HelpWindow(juce::Component& owner, bool japanese);
-    ~HelpWindow() override;
     void show(const juce::String& topic = {});
-    void closeButtonPressed() override;
-    bool keyPressed(const juce::KeyPress&) override;
+    HelpWindow(void* owner, sequence::Rect placement, bool japanese);
+    ~HelpWindow();
+    void closeButtonPressed();
+    bool isVisible() const;
+    bool isActiveWindow() const;
+    bool snapshot(const juce::File&) const;
     std::function<void()> closed;
 
 private:

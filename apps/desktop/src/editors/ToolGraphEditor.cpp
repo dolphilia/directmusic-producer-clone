@@ -1,7 +1,13 @@
 #include "ToolGraphEditor.h"
-#include "PChannelListDialog.h"
-#include "../appearance/ProducerLook.h"
-#include "../appearance/ReskiaRaster.h"
+#include "PChannelListWindow.h"
+#include "../appearance/AppKitAssignmentCells.h"
+#include "../appearance/AppKitHorizontalScrollbar.h"
+#include "../appearance/AppKitTableHeaderInput.h"
+#include "../appearance/ChoiceListPaint.h"
+#include "../appearance/ClassicContextMenu.h"
+#include "../appearance/NativeAppKitWindow.h"
+#include "../appearance/NativeDragPreview.h"
+#include "../appearance/ViewportWheel.h"
 
 #include <producer/formats/audio_path.h>
 #include <producer/formats/directmusic.h>
@@ -29,11 +35,9 @@ constexpr auto maxGroups=310;
 constexpr auto minMatrix=112;
 constexpr auto minPalette=96;
 constexpr auto maxPalette=320;
+constexpr auto emptyGraphHint = "<Drop tools from Tool Palette here>";
+constexpr auto velocityToolLabel = "Velocity Tool";
 
-juce::KeyPress insertGroupKey() {
-    if(juce::KeyPress::insertKey>0)return juce::KeyPress(juce::KeyPress::insertKey);
-    return juce::KeyPress('i',juce::ModifierKeys::commandModifier|juce::ModifierKeys::shiftModifier,0);
-}
 
 juce::String channelsText(const std::vector<std::uint32_t>& channels,bool ranges=false) {
     juce::StringArray parts;
@@ -76,318 +80,175 @@ bool editable(const dm::ToolInstance& tool) {
     try{(void)dm::velocityToolGain(tool);return true;}
     catch(const std::runtime_error&){return false;}
 }
-void paintListText(juce::Graphics& output,const juce::String& text,int w,int h,bool selected) {
-    desktop::paintEditorRegion(output, {0, 0, w, h}, "ToolGraph group and palette rows", [&](juce::Graphics& g) {
-        g.fillAll(selected?juce::Colour(selectionColour):juce::Colours::white);
-        g.setColour(selected?juce::Colours::white:juce::Colours::black);
-        g.setFont(juce::FontOptions(12));
-        g.drawText(text,5,0,w-10,h,juce::Justification::centredLeft,true);
-    });
-}
+using ToolPropertiesForm = desktop::TextChoiceContent;
+namespace seq = desktop::sequence;
+
+constexpr desktop::ChoiceListStyle graphListStyle{.selection = selectionColour, .inset = 5, .ellipsize = true};
+
 }
 
-class ToolGraphEditor::Groups final : private juce::ListBoxModel,private juce::KeyListener {
-    ToolGraphEditor& owner_;
-public:
-    explicit Groups(ToolGraphEditor& owner):owner_(owner),list("PChannel Group",this){
-        list.setTitle("PChannel Group");
-        list.setMultipleSelectionEnabled(true);
-        list.addKeyListener(this);
-        list.setRowHeight(graphRowHeight);
-        list.setOutlineThickness(1);
-        list.setColour(juce::ListBox::outlineColourId,juce::Colours::grey);
-    }
-    ~Groups() override{list.removeKeyListener(this);list.setModel(nullptr);}
-    juce::ListBox list;
-    void selectAll() {
-        juce::SparseSet<int> rows;
-        const auto first=1-owner_.firstGroupRow();
-        if(first<getNumRows())rows.addRange({first,getNumRows()});
-        list.setSelectedRows(rows);
-    }
-    std::vector<std::size_t> selectedGroups() const {
-        std::vector<std::size_t> groups;
-        const auto rows=list.getSelectedRows();
-        for(int i=0;i<rows.size();++i){
-            const auto group=rows[i]+owner_.firstGroupRow();
-            if(group>0)groups.push_back(static_cast<std::size_t>(group-1));
-        }
-        return groups;
-    }
-private:
-    bool keyPressed(const juce::KeyPress& key,juce::Component*) override {
-        if(!owner_.valid_)return false;
-        if(key==juce::KeyPress('a',juce::ModifierKeys::commandModifier,0))selectAll();
-        else if(key==insertGroupKey())owner_.editGroup({});
-        else return false;
-        return true;
-    }
-    void deleteKeyPressed(int) override {owner_.removeGroups(selectedGroups());}
-    int getNumRows() override{return owner_.groupRowCount();}
-    juce::String getNameForRow(int row) override{return owner_.groupName(row+owner_.firstGroupRow());}
-    juce::String getTooltipForRow(int row) override{return getNameForRow(row);}
-    void paintListBoxItem(int row,juce::Graphics& g,int w,int h,bool selected) override {
-        if(row<getNumRows())paintListText(g,getNameForRow(row),w,h,selected);
-    }
-    void selectedRowsChanged(int row) override {
-        owner_.group_=row>=0?row+owner_.firstGroupRow():0;
-        owner_.syncControls();
-    }
-    void listBoxItemClicked(int row,const juce::MouseEvent& e) override {
-        if(e.mods.isPopupMenu())owner_.groupMenu(row+owner_.firstGroupRow(),e.getScreenPosition());
-    }
-    void backgroundClicked(const juce::MouseEvent& e) override{
-        if(e.mods.isPopupMenu())owner_.groupMenu(0,e.getScreenPosition());
-    }
-    void listBoxItemDoubleClicked(int row,const juce::MouseEvent&) override{returnKeyPressed(row);}
-    void returnKeyPressed(int row) override {
-        if(row<0||row>=getNumRows())return;
-        const auto group=row+owner_.firstGroupRow();
-        if(group>0)owner_.editGroup(static_cast<std::size_t>(group-1));
-    }
-    void listWasScrolled() override{owner_.syncScroll(list);}
-};
+#include "ToolGraphPanes.inc"
 
-class ToolGraphEditor::Palette final : private juce::ListBoxModel {
-    ToolGraphEditor& owner_;
-public:
-    explicit Palette(ToolGraphEditor& owner):owner_(owner),list("Tool Palette",this){
-        list.setTitle("Tool Palette");
-        list.setRowHeight(graphRowHeight);
-        list.setOutlineThickness(1);
-        list.setColour(juce::ListBox::outlineColourId,juce::Colours::grey);
-    }
-    ~Palette() override{list.setModel(nullptr);}
-    juce::ListBox list;
-private:
-    int getNumRows() override{return 1;}
-    juce::String getNameForRow(int) override{return "Velocity Tool";}
-    void paintListBoxItem(int row,juce::Graphics& g,int w,int h,bool selected) override{
-        if(row==0)paintListText(g,getNameForRow(row),w,h,selected);
-    }
-    juce::var getDragSourceDescription(const juce::SparseSet<int>& rows) override{
-        return owner_.valid_&&rows.contains(0)?juce::var("ToolGraphVelocity"):juce::var{};
-    }
-    void listBoxItemDoubleClicked(int row,const juce::MouseEvent&) override{returnKeyPressed(row);}
-    void returnKeyPressed(int row) override{
-        if(row==0)owner_.insertTool(owner_.tools_.size(),owner_.group_);
-    }
-};
+#include "ToolGraphMatrix.inc"
 
-class ToolGraphEditor::Matrix final : private juce::TableListBoxModel, private juce::TableHeaderComponent::Listener {
-    class GraphHeader final : public juce::TableHeaderComponent {
-    public:
-        explicit GraphHeader(ToolGraphEditor& owner):owner_(owner){
-            setPopupMenuActive(false);
-            setLookAndFeel(&look_);
-        }
-        ~GraphHeader() override {setLookAndFeel(nullptr);}
-        void mouseDown(const juce::MouseEvent& e) override {
-            const auto id=getColumnIdAtX(e.x);
-            const auto column=id>0?std::optional<std::size_t>(id-1):std::nullopt;
-            owner_.selectTool(column);
-            if(e.mods.isPopupMenu())owner_.toolMenu(column);
-            else TableHeaderComponent::mouseDown(e);
-        }
-        void mouseDoubleClick(const juce::MouseEvent& e) override {
-            const auto id=getColumnIdAtX(e.x);
-            if(id>0&&!e.mods.isPopupMenu())owner_.showToolProperties();
-        }
-    private:
-        ToolGraphEditor& owner_;
-        ProducerTableHeaderLook look_;
-    };
-    class Table final : public juce::TableListBox,public juce::DragAndDropTarget {
-    public:
-        Table(ToolGraphEditor& owner,juce::TableListBoxModel& model):TableListBox("Tool assignments",&model),owner_(owner){
-            setTitle("Tool assignments");
-            setHeader(std::make_unique<GraphHeader>(owner));
-            setHeaderHeight(graphRowHeight);
-            setRowHeight(graphRowHeight);
-            setOutlineThickness(1);
-            setColour(juce::ListBox::outlineColourId,juce::Colours::grey);
-            addAndMakeVisible(empty_);
-            empty_.setInterceptsMouseClicks(false,false);
-            empty_.setJustificationType(juce::Justification::centredLeft);
-            empty_.setFont(juce::FontOptions(12));
-        }
-        void resized() override {
-            TableListBox::resized();
-            empty_.setBounds(getLocalBounds().reduced(4,0).removeFromTop(graphRowHeight));
-        }
-        void refreshHint(){
-            empty_.setVisible(owner_.valid_&&owner_.tools_.empty());
-            empty_.toFront(false);
-        }
-        bool isInterestedInDragSource(const SourceDetails& details) override{
-            return owner_.valid_&&details.description.toString()=="ToolGraphVelocity"&&details.sourceComponent&&
-                details.sourceComponent->findParentComponentOfClass<ToolGraphEditor>()==&owner_;
-        }
-        void itemDropped(const SourceDetails& details) override {
-            if(!isInterestedInDragSource(details))return;
-            const auto x=getHeader().getLocalPoint(this,details.localPosition).x;
-            const auto id=getHeader().getColumnIdAtX(x);
-            const auto at=id>0?static_cast<std::size_t>(id-1):owner_.tools_.size();
-            const auto row=getRowContainingPosition(details.localPosition.x,details.localPosition.y);
-            owner_.insertTool(at,row>=0?row+owner_.firstGroupRow():owner_.group_);
-        }
-    private:
-        ToolGraphEditor& owner_;
-        juce::Label empty_{{},"<Drop tools from Tool Palette here>"};
-    };
-    class Cell final : public juce::Button {
-    public:
-        explicit Cell(ToolGraphEditor& owner):Button("Assignment"),owner_(owner){
-            onClick=[this]{owner_.toggleAssignment(row_,column_);};
-        }
-        void show(int row,std::size_t column) {
-            row_=row;
-            column_=column;
-            const auto state=owner_.assignment(row,column);
-            setTitle(owner_.names_[static_cast<int>(column)]+" / "+owner_.groupName(row)+
-                (state==Assignment::on?" / On":state==Assignment::partial?" / Partial":" / Off"));
-            setToggleState(state==Assignment::on,juce::dontSendNotification);
-            repaint();
-        }
-        void mouseDown(const juce::MouseEvent& e) override{
-            popup_=e.mods.isPopupMenu();
-            if(popup_)owner_.toolMenu(column_);
-            else Button::mouseDown(e);
-        }
-        void mouseUp(const juce::MouseEvent& e) override{
-            if(!popup_)Button::mouseUp(e);
-        }
-        void paintButton(juce::Graphics& output,bool hover,bool down) override{
-            const auto box=getLocalBounds();
-            desktop::paintEditorRegion(output, box, "ToolGraph assignment cells", [&](juce::Graphics& g) {
-                g.fillAll(juce::Colours::white);
-                g.setColour(juce::Colour(0xff8d8d8d));
-                g.drawRect(box);
-                const auto state=owner_.assignment(row_,column_);
-                if(state!=Assignment::off){
-                    g.setColour(juce::Colour(state==Assignment::on?cellColour:0xff8eabe9));
-                    g.fillRect(box.reduced(2));
-                }
-                if(hover||down||hasKeyboardFocus(false)||owner_.tool_==column_){
-                    g.setColour(juce::Colour(selectionColour));
-                    g.drawRect(box.reduced(1));
-                }
-            });
-        }
-    private:
-        ToolGraphEditor& owner_;
-        int row_=0;
-        std::size_t column_=0;
-        bool popup_=false;
-    };
-    ToolGraphEditor& owner_;
-    int dragged_=0;
-    std::uint64_t dragRevision_=0;
-public:
-    explicit Matrix(ToolGraphEditor& owner):owner_(owner),table(owner,*this){table.getHeader().addListener(this);}
-    ~Matrix() override{
-        table.getHeader().removeListener(this);
-        table.setModel(nullptr);
-    }
-    Table table;
-    void refresh(){
-        auto& header=table.getHeader();
-        const auto count=static_cast<int>(owner_.tools_.size());
-        for(int id=header.getNumColumns(false);id>count;--id)header.removeColumn(id);
-        for(int id=1;id<=count;++id){
-            const auto& name=owner_.names_[id-1];
-            if(header.getIndexOfColumnId(id,false)<0)
-                header.addColumn(name,id,118,72,320,juce::TableHeaderComponent::visible|
-                    juce::TableHeaderComponent::resizable|juce::TableHeaderComponent::draggable);
-            else{
-                header.setColumnName(id,name);
-                header.moveColumn(id,id-1);
-            }
-        }
-        table.updateContent();
-        table.refreshHint();
-        table.repaint();
-    }
-private:
-    int getNumRows() override{return owner_.groupRowCount();}
-    void paintRowBackground(juce::Graphics& output,int,int width,int height,bool) override{
-        desktop::paintEditorRegion(output, {0, 0, width, height}, "ToolGraph matrix rows",
-                                   [](juce::Graphics& g) { g.fillAll(juce::Colours::white); });
-    }
-    void paintCell(juce::Graphics&,int,int,int,int,bool) override{}
-    juce::Component* refreshComponentForCell(int row,int id,bool,juce::Component* old) override{
-        if(row>=getNumRows()||id<=0||static_cast<std::size_t>(id)>owner_.tools_.size()){delete old;return nullptr;}
-        auto* cell=old?static_cast<Cell*>(old):new Cell(owner_);
-        cell->show(row+owner_.firstGroupRow(),static_cast<std::size_t>(id-1));
-        return cell;
-    }
-    void listWasScrolled() override{owner_.syncScroll(table);}
-    void tableColumnsChanged(juce::TableHeaderComponent*) override{}
-    void tableColumnsResized(juce::TableHeaderComponent*) override{}
-    void tableSortOrderChanged(juce::TableHeaderComponent*) override{}
-    void tableColumnDraggingChanged(juce::TableHeaderComponent* header,int id) override{
-        if(id){
-            dragged_=id;
-            dragRevision_=owner_.document->revision();
-        }else if(const auto from=std::exchange(dragged_,0);from){
-            const auto to=header->getIndexOfColumnId(from,true);
-            if(to<0||from-1==to)return;
-            juce::MessageManager::callAsync([safe=juce::Component::SafePointer<ToolGraphEditor>(&owner_),revision=dragRevision_,from,to]{
-                if(!safe)return;
-                if(safe->document->revision()==revision)safe->moveTool(static_cast<std::size_t>(from-1),static_cast<std::size_t>(to));
-                else safe->refreshDocument();
-            });
-        }
-    }
-};
+bool ToolGraphEditor::hasNativeColumnHeader() const { return matrix_->hasNativeColumnHeader(); }
+
+bool ToolGraphEditor::snapshotPaletteDrag(const juce::File& file) const {
+    return palette_->snapshotDrag(file);
+}
+
+bool ToolGraphEditor::snapshotToolProperties(const juce::File& file) const {
+    return file.getParentDirectory().createDirectory() && toolPropertiesSheet_.snapshot(file.getFullPathName().toRawUTF8());
+}
+
+void ToolGraphEditor::Palette::releaseDrag(seq::Point screen) {
+    using Window = desktop::NativeAppKitWindow;
+    auto* host = owner_.directView_;
+    const auto target = Window::viewPointFromScreen(host, screen);
+    const auto frame = owner_.matrix_->bounds();
+    const bool inside = target.x >= frame.x && target.x < frame.right() && target.y >= frame.y && target.y < frame.bottom();
+    const bool accepted = host && drag_ && owner_.valid_ && owner_.documentActive_ && inside
+        && drag_->revision == owner_.document->revision() && !Window::viewBlockedByModal(host)
+        && Window::screenPointHitsView(host, screen);
+    finishDrag(accepted);
+    if (accepted) owner_.matrix_->dropVelocityTool(target);
+}
 
 ToolGraphEditor::ToolGraphEditor(std::shared_ptr<producer::project::Document> owner,Location place)
     :DocumentEditor(std::move(owner)),location(place) {
     groupList_=std::make_unique<Groups>(*this);
     matrix_=std::make_unique<Matrix>(*this);
     palette_=std::make_unique<Palette>(*this);
-    for(auto* child:std::initializer_list<juce::Component*>{&groupList_->list,&matrix_->table,&palette_->list,
-        &leftDivider_,&rightDivider_,&groupHeading_,&paletteHeading_,&name_,&notice_,&assign_,&assignPath_,
-        &addGroup_,&editGroup_,&addTool_,&properties_,&removeTool_,&earlier_,&later_})addAndMakeVisible(child);
-    groupHeading_.setText("PChannel Group",juce::dontSendNotification);
-    paletteHeading_.setText("Tool Palette",juce::dontSendNotification);
-    for(auto* label:{&groupHeading_,&paletteHeading_}){
-        label->setFont(juce::FontOptions(12));
-        label->setColour(juce::Label::backgroundColourId,juce::Colour(0xffd4d0c8));
+    chrome_ = std::make_unique<desktop::DesignerControls>(
+        desktop::sequence::ViewOptions{"ToolGraph Designer controls unavailable", {}, false,
+            "PRODUCER_TOOLGRAPH_DESIGNER_SURFACE_FAILURE", "ToolGraph Designer controls"},
+        "ToolGraph Name", graphName_, valid_, notice_,
+        [this](const std::string& name) { rename(juce::String(name)); },
+        std::initializer_list{&assign_, &assignPath_, &addGroup_, &editGroup_, &addTool_,
+            &properties_, &removeTool_, &earlier_, &later_},
+        [this](auto& painter) {
+            for (std::size_t index = 0; index < dividerFrames_.size(); ++index)
+                desktop::DesignerControls::paintDivider(painter, dividerFrames_[index], dividerHighlights_[index]);
+        }, desktop::DesignerControls::Appearance{12, 9, true, 0xffbbbbff});
+    using Divider = desktop::AppKitPaneControl;
+    constexpr std::array labels{"PChannel Group width", "Tool Palette width"};
+    for (std::size_t index = 0; index < dividerInputs_.size(); ++index) {
+        const auto resized = [this, index](const DividerDrag& drag, seq::Point point) {
+            const auto delta = juce::roundToInt(point.x - drag.start);
+            resizePane(index, index == 0 ? drag.widths.groups + delta : drag.widths.palette - delta);
+        };
+        dividerInputs_[index] = std::make_unique<Divider>(Divider::Kind::editorDivider, Divider::Actions{
+            .begin = [this](seq::Point point) {
+                dividerDrag_ = DividerDrag{point.x, currentPaneWidths_, paneWidths_};
+            },
+            .move = [this, resized](seq::Point point) { if (dividerDrag_) resized(*dividerDrag_, point); },
+            .end = [this, resized](seq::Point point) {
+                if (const auto drag = std::exchange(dividerDrag_, {})) resized(*drag, point);
+            },
+            .cancel = [this, index] {
+                const auto drag = std::exchange(dividerDrag_, {});
+                if (!drag) return false;
+                dividerInputs_[index]->finishTracking();
+                paneWidths_ = drag->previous;
+                resizeEditor(static_cast<int>(bounds_.width), static_cast<int>(bounds_.height));
+                return true;
+            },
+            .resize = [this, index](int width) { resizePane(index, width); },
+            .highlight = [this, index](bool value) {
+                dividerHighlights_[index] = value;
+                chrome_->invalidate(dividerFrames_[index]);
+            }}, labels[index]);
     }
-    name_.setTitle("ToolGraph Name");
-    useReskiaTextEditor(name_, "ToolGraph name");
-    name_.setColour(juce::TextEditor::textColourId,juce::Colours::black);
-    name_.onReturnKey=[this]{
-        const auto name=name_.getText().trim().toStdString();
-        if(!name.empty())commit("ToolGraph Name",[&](auto& root){dm::setDocumentName(root,name);});
-    };
-    name_.onEscapeKey=[this]{name_.setText(graphName_,false);};
     assign_.onClick=[this]{if(assignToPrimary)assignToPrimary();};
     assignPath_.onClick=[this]{if(assignToAudioPath)assignToAudioPath();};
     addGroup_.onClick=[this]{editGroup({});};
     editGroup_.onClick=[this]{if(group_>0)editGroup(static_cast<std::size_t>(group_-1));};
     addTool_.onClick=[this]{insertTool(tools_.size(),group_);};
     properties_.onClick=[this]{showToolProperties();};
-    removeTool_.onClick=[this]{removeTool();};
+    removeTool_.onClick = [this] {
+        removeTool();
+        if (!removeTool_.isEnabled() && !matrix_->focusNativeHeader()
+            && !chrome_->focusButton(addTool_)) groupList_->restoreNativeFocus();
+    };
     earlier_.setTitle("Move Tool Earlier");
     later_.setTitle("Move Tool Later");
-    earlier_.onClick=[this]{if(tool_&&*tool_>0)moveTool(*tool_,*tool_-1);};
-    later_.onClick=[this]{if(tool_&&*tool_+1<tools_.size())moveTool(*tool_,*tool_+1);};
-    split_.setItemLayout(0,minGroups,maxGroups,142);
-    split_.setItemLayout(1,dividerWidth,dividerWidth,dividerWidth);
-    split_.setItemLayout(2,minMatrix,-1,-.6);
-    split_.setItemLayout(3,dividerWidth,dividerWidth,dividerWidth);
-    split_.setItemLayout(4,minPalette,maxPalette,144);
-    leftDivider_.addMouseListener(this,false);
-    rightDivider_.addMouseListener(this,false);
-    setSize(770,380);
+    earlier_.onClick = [this] {
+        if (!tool_ || *tool_ == 0) return;
+        moveTool(*tool_, *tool_ - 1);
+        if (directView_ && !earlier_.isEnabled()) matrix_->focusNativeHeader();
+    };
+    later_.onClick = [this] {
+        if (!tool_ || *tool_ + 1 >= tools_.size()) return;
+        moveTool(*tool_, *tool_ + 1);
+        if (directView_ && !later_.isEnabled()) matrix_->focusNativeHeader();
+    };
+    resizeEditor(770, 380);
     refreshDocument();
 }
 ToolGraphEditor::~ToolGraphEditor()=default;
 
+void ToolGraphEditor::setDirectEditorView(void* view) {
+    directView_ = view;
+    placeNativeControls();
+}
+
+bool ToolGraphEditor::focusDirectEditor() {
+    return groupList_->restoreNativeFocus() || chrome_->focusName();
+}
+
+void* ToolGraphEditor::nativePresentationAnchor() const {
+    return directView_;
+}
+
+void ToolGraphEditor::setDocumentActive(bool active) {
+    documentActive_ = active;
+    chrome_->setActive(active);
+}
+
+bool ToolGraphEditor::hasNativeDesigner() const {
+    return chrome_->attached();
+}
+
+void ToolGraphEditor::placeNativeControls() {
+    auto* host = desktop::NativeAppKitWindow::viewIsShowing(directView_) ? directView_ : nullptr;
+    groupList_->place(host, groupsFrame_);
+    palette_->place(host, paletteFrame_);
+    matrix_->place(host, matrixFrame_);
+    for (std::size_t index = 0; index < dividerInputs_.size(); ++index) {
+        if (!host || dividerFrames_[index].empty()) {
+            dividerInputs_[index]->detach();
+            dividerHighlights_[index] = false;
+            continue;
+        }
+        auto& control = *dividerInputs_[index];
+        const bool right = index != 0;
+        const auto width = right ? currentPaneWidths_.palette : currentPaneWidths_.groups;
+        const auto available = std::max(0, static_cast<int>(matrixFrame_.width) - minMatrix);
+        control.attach(host, dividerFrames_[index]);
+        control.setPaneWidth(width, right ? minPalette : minGroups,
+            std::min(right ? maxPalette : maxGroups, width + available), right);
+    }
+    if (!host) dividerDrag_.reset();
+    syncDirectKeyViews();
+}
+
+void ToolGraphEditor::syncDirectKeyViews() {
+    if (!chrome_) return;
+    const auto groups = groupList_->bounds();
+    const auto matrix = matrix_->rowsBounds();
+    const auto palette = palette_->bounds();
+    chrome_->present(directView_, {
+        {{groups.x, groups.y}, groupList_->nativeView()},
+        {{matrix.x, matrix.y}, matrix_->nativeAssignmentView()},
+        {{palette.x, palette.y}, palette_->nativeView()}
+    });
+}
+
+void ToolGraphEditor::scrollAssignmentsTo(int offset) { matrix_->revealGroupScroll(offset); }
+void ToolGraphEditor::syncGroupScroll(int offset) { groupList_->setScrollOffset(offset); }
+
 bool ToolGraphEditor::hasPChannelGroupFocus() const {
-    return groupList_->list.hasKeyboardFocus(true);
+    return groupList_->hasFocus();
 }
 
 const ToolGraphEditor::Chunk* ToolGraphEditor::graph(const Chunk& root) const {
@@ -400,10 +261,13 @@ std::string ToolGraphEditor::title() const {
     const auto kind=TRANS("ToolGraph");
     return (kind+": "+(graphName_.empty()?kind:juce::String(graphName_))).toStdString();
 }
+void ToolGraphEditor::setNotice(std::string text) {
+    notice_ = std::move(text);
+}
 void ToolGraphEditor::refreshDocument() {
     valid_=false;
     tools_.clear();groups_.clear();names_.clear();graphName_.clear();
-    notice_.setText({},juce::dontSendNotification);
+    setNotice({});
     try{
         const auto* root=graph(document->root());
         if(!root)throw std::runtime_error("The embedded ToolGraph has been removed");
@@ -424,18 +288,16 @@ void ToolGraphEditor::refreshDocument() {
         valid_=true;
     }catch(const std::exception& e){
         tools_.clear();groups_.clear();names_.clear();
-        notice_.setText(e.what(),juce::dontSendNotification);
+        setNotice(e.what());
     }
-    if(!name_.hasKeyboardFocus(true))name_.setText(graphName_,false);
+    chrome_->updateName(true);
     if(tool_&&*tool_>=tools_.size())tool_.reset();
     group_=std::clamp(group_,0,static_cast<int>(groups_.size()));
-    groupList_->list.updateContent();
-    if(valid_)groupList_->list.selectRow(group_-firstGroupRow(),true);
+    groupList_->refresh();
     matrix_->refresh();
     syncControls();
 }
 void ToolGraphEditor::syncControls() {
-    name_.setEnabled(valid_);
     assign_.setEnabled(valid_&&bool(assignToPrimary));
     assignPath_.setEnabled(valid_&&bool(assignToAudioPath));
     addGroup_.setEnabled(valid_);
@@ -447,20 +309,14 @@ void ToolGraphEditor::syncControls() {
     later_.setEnabled(tool_&&*tool_+1<tools_.size());
     if(valid_){
         const bool unsupported=tool_&&!editable(tools_[*tool_]);
-        notice_.setText(unsupported?"Unsupported Tool. Its stored data is retained.":juce::String{},juce::dontSendNotification);
+        setNotice(unsupported ? "Unsupported Tool. Its stored data is retained." : "");
     }
+    chrome_->refresh();
 }
 void ToolGraphEditor::selectTool(std::optional<std::size_t> tool){
     tool_=tool&&*tool<tools_.size()?tool:std::nullopt;
-    matrix_->table.repaint();
+    matrix_->syncAssignmentRows();
     syncControls();
-}
-void ToolGraphEditor::syncScroll(juce::ListBox& source){
-    if(syncingScroll_||!groupList_||!matrix_)return;
-    syncingScroll_=true;
-    auto* target=(&source==&matrix_->table?groupList_->list.getViewport():matrix_->table.getViewport());
-    target->setViewPosition(target->getViewPositionX(),source.getViewport()->getViewPositionY());
-    syncingScroll_=false;
 }
 int ToolGraphEditor::firstGroupRow() const noexcept {
     // The all-channels assignment is useful once there is a tool to assign.
@@ -483,6 +339,12 @@ ToolGraphEditor::Assignment ToolGraphEditor::assignment(int row,std::size_t colu
     const auto assigned=std::ranges::count_if(group,[&](auto channel){return std::ranges::find(channels,channel)!=channels.end();});
     return assigned==0?Assignment::off:static_cast<std::size_t>(assigned)==group.size()?Assignment::on:Assignment::partial;
 }
+void ToolGraphEditor::rename(const juce::String& input) {
+    const auto name = input.trim().toStdString();
+    if (!name.empty())
+        commit("ToolGraph Name", [&](auto& root) { dm::setDocumentName(root, name); });
+}
+
 void ToolGraphEditor::commit(const std::string& label,const Mutation& mutation,const OrderEdit& reorder){
     const auto previousTool=tool_;
     const auto previousGroup=group_;
@@ -515,7 +377,7 @@ void ToolGraphEditor::commit(const std::string& label,const Mutation& mutation,c
 void ToolGraphEditor::toggleAssignment(int row,std::size_t column){
     if(!valid_||column>=tools_.size()||row<0||static_cast<std::size_t>(row)>groups_.size())return;
     selectTool(column);
-    groupList_->list.selectRow(row,true);
+    groupList_->selectRow(row);
     const auto state=assignment(row,column);
     auto channels=tools_[column].enabled?tools_[column].channels:std::vector<std::uint32_t>{};
     if(row==0)channels.clear();
@@ -532,36 +394,27 @@ void ToolGraphEditor::toggleAssignment(int row,std::size_t column){
         dm::setToolChannels(root,column,channels,enabled);
     });
 }
-void ToolGraphEditor::groupMenu(int row,juce::Point<int> position){
+void ToolGraphEditor::groupMenu(int row,MenuPoint position){
     if(!valid_)return;
     const auto index=row>0?std::optional<std::size_t>(row-1):std::nullopt;
     const auto selected=groupList_->selectedGroups();
-    juce::PopupMenu menu;
-    static ProducerMenuLook look(267,ProducerMenuLook::Scope::popupAndSubmenus);
-    menu.setLookAndFeel(&look);
-    const auto add=[&](int id,juce::String text,bool enabled,juce::String shortcut={}){
-        juce::PopupMenu::Item item(std::move(text));
-        item.itemID=id;
-        item.isEnabled=enabled;
-        item.shortcutKeyDescription=std::move(shortcut);
-        menu.addItem(std::move(item));
-    };
-    add(1,"Add/Remove PChannels",index.has_value()&&selected.size()==1);
-    menu.addSeparator();
-    add(2,"Select All",true,juce::KeyPress('a',juce::ModifierKeys::commandModifier,0).getTextDescriptionWithIcons());
-    menu.addSeparator();
-    add(3,"Insert PChannel Group",true,insertGroupKey().getTextDescriptionWithIcons());
-    add(4,"Delete PChannel Group(s)",!selected.empty(),"Del");
-    const auto options=juce::PopupMenu::Options{}.withParentComponent(getTopLevelComponent())
-        .withTargetScreenArea({position.x,position.y,1,1});
-    menu.showMenuAsync(options,[safe=juce::Component::SafePointer<ToolGraphEditor>(this),index,selected,
-                                revision=document->revision()](int choice){
+    const bool canEdit=index.has_value()&&selected.size()==1;
+    auto perform=[safe=Reference(this),index,selected,
+                  revision=document->revision()](int choice){
         if(!safe||safe->document->revision()!=revision)return;
+        safe->groupList_->restoreNativeFocus();
         if(choice==1&&index)safe->editGroup(index);
-        else if(choice==2){safe->groupList_->list.grabKeyboardFocus();safe->groupList_->selectAll();}
+        else if(choice==2){safe->groupList_->focus();safe->groupList_->selectAll();}
         else if(choice==3)safe->editGroup({});
         else if(choice==4)safe->removeGroups(selected);
-    });
+    };
+    if(!contextMenu_)contextMenu_=std::make_unique<desktop::ClassicContextMenu>();
+    using Item=desktop::ClassicContextMenu::Item;
+    contextMenu_->openOnScreen(directView_, position, {
+        {1,"Add/Remove PChannels",canEdit}, Item::separator(),
+        {2,"Select All",true,juce::String::fromUTF8("⌘A")}, Item::separator(),
+        {3,"Insert PChannel Group",true,juce::String::fromUTF8("⇧⌘I")}, {4,"Delete PChannel Group(s)",!selected.empty(),"Del"}
+    },"ToolGraph PChannel group menu","PRODUCER_TOOLGRAPH_MENU_SURFACE_FAILURE",{.embed=true,.standard=true},std::move(perform));
 }
 void ToolGraphEditor::removeGroups(const std::vector<std::size_t>& selected){
     if(selected.empty()||selected.back()>=groups_.size())return;
@@ -589,36 +442,41 @@ void ToolGraphEditor::promptInitialGroup(std::function<void()> finished){
     else if(finished)finished();
 }
 void ToolGraphEditor::editGroup(std::optional<std::size_t> index,std::function<void()> finished){
-    if(!valid_||(groupDialog_&&groupDialog_->isCurrentlyModal())){
+    if(!valid_||(groupDialog_&&groupDialog_->active())){
         if(finished)finished();
         return;
     }
     std::vector<std::uint32_t> occupied;
     for(std::size_t i=0;i<groups_.size();++i)
         if(i!=index)occupied.insert(occupied.end(),groups_[i].begin(),groups_[i].end());
-    groupDialog_=std::make_unique<PChannelListDialog>(*this,index?groups_.at(*index):std::vector<std::uint32_t>{},
-        dm::paramAllChannels,PChannelListDialog::Layout::toolGraph,pchannelName,std::move(occupied));
     const auto action=index?" Add/Remove PChannels":" Insert PChannel Group";
-    groupDialog_->setName(juce::String(graphName_)+action);
-    auto* dialog=groupDialog_.get();
-    dialog->enterModalState(true,juce::ModalCallbackFunction::create(
-        [safe=juce::Component::SafePointer<ToolGraphEditor>(this),window=juce::Component::SafePointer<PChannelListDialog>(dialog),
-         index,revision=document->revision(),finished=std::move(finished)](int result){
-            if(!window)return;
-            window->setVisible(false);
+    const auto apply = [safe=Reference(this),index,revision=document->revision(),finished]
+        (const auto& initial,const auto& channels){
             if(!safe)return;
-            if(result==1&&safe->document->revision()==revision&&window->initial()!=window->channels()){
-                if(index)safe->replaceGroup(*index,window->channels());
+            if(safe->document->revision()==revision&&initial!=channels){
+                if(index)safe->replaceGroup(*index,channels);
                 else safe->commit("Insert PChannel Group",[&](auto& root){
                     auto next=safe->groups_;
-                    next.push_back(window->channels());
+                    next.push_back(channels);
                     dm::setToolPChannelGroups(root,next);
                     safe->group_=static_cast<int>(next.size());
                 });
             }
             if(finished)finished();
-        }),false);
-    dialog->focusCandidate();
+        };
+    auto channels = index ? groups_.at(*index) : std::vector<std::uint32_t>{};
+    using Dialog = desktop::PChannelListWindow;
+    using Window = desktop::NativeAppKitWindow;
+    groupDialog_ = std::make_unique<Dialog>(std::move(channels), dm::paramAllChannels, Dialog::Layout::toolGraph,
+        [name = pchannelName](auto channel) { return name ? name(channel).toStdString() : std::string{}; }, std::move(occupied));
+    const auto area = Window::viewBoundsOnScreen(directView_, bounds_);
+    const seq::Point centre{area.x + area.width / 2, area.y + area.height / 2};
+    const auto opened = directView_ && groupDialog_->show(directView_, centre, Window::visibleScreenBoundsAt(centre),
+        (graphName_ + action).c_str(), apply);
+    if (!opened) {
+        groupDialog_.reset();
+        if(finished)finished();
+    }
 }
 void ToolGraphEditor::replaceGroup(std::size_t index,const std::vector<std::uint32_t>& channels){
     if(index>=groups_.size())return;
@@ -642,24 +500,35 @@ void ToolGraphEditor::replaceGroup(std::size_t index,const std::vector<std::uint
         group_=channels.empty()?0:static_cast<int>(index+1);
     });
 }
-void ToolGraphEditor::toolMenu(std::optional<std::size_t> column){
+void ToolGraphEditor::toolMenu(std::optional<std::size_t> column, std::optional<MenuPoint> anchor){
     if(!valid_)return;
     selectTool(column);
-    juce::PopupMenu menu;
-    menu.addItem(1,TRANS("Insert Velocity Tool"));
-    menu.addItem(2,TRANS("Edit Tool Properties"),tool_.has_value());
-    menu.addItem(3,TRANS("Move Earlier"),earlier_.isEnabled());
-    menu.addItem(4,TRANS("Move Later"),later_.isEnabled());
-    menu.addItem(5,TRANS("Remove Tool"),tool_.has_value());
-    menu.showMenuAsync({},[safe=juce::Component::SafePointer<ToolGraphEditor>(this),column,revision=document->revision()](int choice){
-        if(!safe||safe->document->revision()!=revision)return;
+    auto perform=[safe=Reference(this),column,revision=document->revision()](int choice){
+        if(!choice||!safe||safe->document->revision()!=revision)return;
         safe->selectTool(column);
         if(choice==1)safe->insertTool(column.value_or(safe->tools_.size()),safe->group_);
         else if(choice==2)safe->showToolProperties();
         else if(choice==3&&column&&*column>0)safe->moveTool(*column,*column-1);
         else if(choice==4&&column&&*column+1<safe->tools_.size())safe->moveTool(*column,*column+1);
         else if(choice==5)safe->removeTool();
-    });
+    };
+    if(!contextMenu_)contextMenu_=std::make_unique<desktop::ClassicContextMenu>();
+    const auto screen = anchor ? desktop::sequence::Point{static_cast<float>(anchor->x), static_cast<float>(anchor->y)}
+                               : desktop::NativeAppKitWindow::pointerScreenPosition();
+    contextMenu_->openOnScreen(directView_, screen, {
+        {1,TRANS("Insert Velocity Tool")},
+        {2,TRANS("Edit Tool Properties"),tool_.has_value()},
+        {3,TRANS("Move Earlier"),earlier_.isEnabled()},
+        {4,TRANS("Move Later"),later_.isEnabled()},
+        {5,TRANS("Remove Tool"),tool_.has_value()}
+    },"ToolGraph tool menu","PRODUCER_TOOLGRAPH_MENU_SURFACE_FAILURE",{},std::move(perform));
+}
+bool ToolGraphEditor::snapshotContextMenu(const juce::File& file) const {
+    return contextMenu_&&contextMenu_->snapshot(file);
+}
+bool ToolGraphEditor::snapshotPChannelChoices(const juce::File& file) const {
+    return groupDialog_ && groupDialog_->active() && file.getParentDirectory().createDirectory()
+        && groupDialog_->snapshot(file.getFullPathName().toRawUTF8());
 }
 void ToolGraphEditor::saveDefaultToolNames(Chunk& root) const {
     for(std::size_t i=0;i<tools_.size();++i)
@@ -704,97 +573,127 @@ void ToolGraphEditor::removeTool(){
     },[index](auto& order){order.erase(order.begin()+index);});
 }
 void ToolGraphEditor::showToolProperties(){
-    if(!tool_||!valid_||(toolDialog_&&toolDialog_->isCurrentlyModal()))return;
+    if(!tool_||!valid_)return;
     const auto index=*tool_;
     const auto& item=tools_[index];
     const auto supported=editable(item);
-    toolDialog_=std::make_unique<AppOwnedAlertWindow>(TRANS("Tool Properties"),supported?names_[static_cast<int>(index)]:
-        juce::String("Unsupported Tool. The stored class and data are retained."),juce::MessageBoxIconType::NoIcon,this);
-    auto* dialog=toolDialog_.get();
-    dialog->setLookAndFeel(&getLookAndFeel());
-    dialog->addTextEditor("class",guidText(item.classId),"Tool class");
-    dialog->getTextEditor("class")->setReadOnly(true);
-    dialog->addTextEditor("channels",!item.enabled?juce::String("None"):item.channels.empty()?
-        juce::String("All"):channelsText(item.channels),"PChannels (All, None or list)");
-    dialog->getTextEditor("channels")->setTitle("Tool PChannels");
-    if(supported){
-        dialog->addTextEditor("name",names_[static_cast<int>(index)],"Name");
-        dialog->getTextEditor("name")->setTitle("Tool Name");
-        dialog->addTextEditor("gain",juce::String(dm::velocityToolGain(item),8),"Velocity Gain (0 to 1)");
-        dialog->getTextEditor("gain")->setTitle("Velocity Gain");
+    const auto title = TRANS("Tool Properties");
+    const auto name = names_[static_cast<int>(index)];
+    const auto description = supported ? name : juce::String("Unsupported Tool. The stored class and data are retained.");
+    const auto toolClass = guidText(item.classId);
+    const auto routing = !item.enabled ? juce::String("None") : item.channels.empty() ? juce::String("All") : channelsText(item.channels);
+    const auto gain = supported ? juce::String(dm::velocityToolGain(item), 8) : juce::String{};
+    const auto apply = [safe = Reference(this), index, supported, routing, gain,
+                        revision = document->revision()](const juce::String& routingInput,
+                        const juce::String& nameInput, const juce::String& gainInput) {
+        if (!safe || safe->document->revision() != revision) return;
+        safe->commit("Tool Properties", [&](auto& root) {
+            const auto text = routingInput.trim();
+            if (text != routing) {
+                const bool enabled = !text.equalsIgnoreCase("None");
+                const auto channels = enabled && !text.equalsIgnoreCase("All") ? parseChannels(text) : std::vector<std::uint32_t>{};
+                dm::setToolPChannelGroups(root, safe->groups_);
+                dm::setToolChannels(root, index, channels, enabled);
+            }
+            if (!supported) return;
+            const auto editedName = nameInput.trim();
+            if (editedName != safe->names_[static_cast<int>(index)]) {
+                if (safe->names_.contains(editedName, true)) throw std::runtime_error("A Tool already uses that name");
+                dm::setToolName(root, index, editedName.toStdString());
+            }
+            const auto value = gainInput.trim();
+            if (value == gain) return;
+            std::istringstream input(value.toStdString());
+            input.imbue(std::locale::classic());
+            float editedGain = 0;
+            if (!(input >> editedGain) || input.peek() != std::char_traits<char>::eof()
+                || !std::isfinite(editedGain) || editedGain < 0 || editedGain > 1)
+                throw std::runtime_error("Velocity Gain must be between 0 and 1");
+            dm::setVelocityToolGain(root, index, editedGain);
+        });
+    };
+    const auto descriptionWidth = desktop::sequence::measureText(description.toRawUTF8(), desktop::sequence::Font::caption, 15);
+    const auto width = supported ? std::clamp(static_cast<int>(std::ceil(descriptionWidth)) + 20, 350, 560) : 400;
+    const auto extra = supported ? 15 * (std::clamp(static_cast<int>(std::ceil(descriptionWidth / (width - 20))), 1, 3) - 1) : 0;
+    const auto buttonTop = (supported ? 289.0f : 194.0f) + extra;
+    const auto buttonLeft = static_cast<float>((width - 43 - 61 - 16) / 2);
+    ToolPropertiesForm::Form form{width, (supported ? 334 : 234) + extra,
+        {buttonLeft, buttonTop, 43, 28}, {buttonLeft + 59, buttonTop, 61, 28},
+        title.toStdString(), description.toStdString(), "OK", "Cancel", "Tool Properties display unavailable",
+        "PRODUCER_TOOL_PROPERTIES_SURFACE_FAILURE", "Tool Properties", false, true, 59.0f + extra};
+    const auto fieldWidth = juce::roundToInt(width * 0.8f);
+    const auto left = static_cast<float>((width - fieldWidth + 1) / 2);
+    const auto field = [left, fieldWidth, extra](float top, const char* label, const juce::String& value,
+                                               const char* accessibilityLabel) -> ToolPropertiesForm::Field {
+        return {{left, top + extra, static_cast<float>(fieldWidth), 22}, label, value.toStdString(),
+                accessibilityLabel, true};
+    };
+    auto classField = field(104, "Tool class", toolClass, "Tool class");
+    classField.readOnly = true;
+    classField.showEndWhenClipped = true;
+    std::vector fields{std::move(classField),
+                       field(154, "PChannels (All, None or list)", routing, "Tool PChannels")};
+    if (supported) {
+        fields.push_back(field(204, "Name", name, "Tool Name"));
+        fields.push_back(field(254, "Velocity Gain (0 to 1)", gain, "Velocity Gain"));
     }
-    dialog->addButton("OK",1,juce::KeyPress(juce::KeyPress::returnKey));
-    dialog->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey));
-    const auto initialRouting=dialog->getTextEditorContents("channels");
-    const auto initialGain=dialog->getTextEditorContents("gain");
-    dialog->enterModalState(true,juce::ModalCallbackFunction::create(
-        [safe=juce::Component::SafePointer<ToolGraphEditor>(this),window=juce::Component::SafePointer<juce::AlertWindow>(dialog),
-         index,supported,initialRouting,initialGain,revision=document->revision()](int result){
-            if(!window)return;
-            window->setVisible(false);
-            if(!safe||result!=1||safe->document->revision()!=revision)return;
-            safe->commit("Tool Properties",[&](auto& root){
-                const auto text=window->getTextEditorContents("channels").trim();
-                if(text!=initialRouting){
-                    const bool enabled=!text.equalsIgnoreCase("None");
-                    const auto channels=enabled&&!text.equalsIgnoreCase("All")?parseChannels(text):std::vector<std::uint32_t>{};
-                    dm::setToolPChannelGroups(root,safe->groups_);
-                    dm::setToolChannels(root,index,channels,enabled);
-                }
-                if(!supported)return;
-                const auto name=window->getTextEditorContents("name").trim();
-                if(name!=safe->names_[static_cast<int>(index)]){
-                    if(safe->names_.contains(name,true))throw std::runtime_error("A Tool already uses that name");
-                    dm::setToolName(root,index,name.toStdString());
-                }
-                const auto value=window->getTextEditorContents("gain").trim();
-                if(value==initialGain)return;
-                std::istringstream input(value.toStdString());
-                input.imbue(std::locale::classic());
-                float gain=0;
-                if(!(input>>gain)||input.peek()!=std::char_traits<char>::eof()||!std::isfinite(gain)||gain<0||gain>1)
-                    throw std::runtime_error("Velocity Gain must be between 0 and 1");
-                dm::setVelocityToolGain(root,index,gain);
-            });
-        }),false);
+    const auto restoreAssignment = matrix_->nativeInputFocused();
+    const auto restoreHeader = matrix_->nativeHeaderFocused();
+    toolPropertiesSheet_.show(nativePresentationAnchor(), title.toRawUTF8(), true,
+        [safe=Reference(this), apply, supported, restoreAssignment, restoreHeader]
+        (std::optional<ToolPropertiesForm::Value> values) {
+            if (safe && restoreHeader) safe->matrix_->focusNativeHeader();
+            else if (safe && restoreAssignment) safe->matrix_->focusNativeInput();
+            if (!values) return;
+            apply(juce::String(std::get<std::string>((*values)[1])),
+                  supported ? juce::String(std::get<std::string>((*values)[2])) : juce::String{},
+                  supported ? juce::String(std::get<std::string>((*values)[3])) : juce::String{});
+        }, std::move(form), std::move(fields));
 }
 void ToolGraphEditor::setPaneWidths(PaneWidths widths){
     widths.groups=std::clamp(widths.groups,minGroups,maxGroups);
     widths.palette=std::clamp(widths.palette,minPalette,maxPalette);
     paneWidths_=widths;
-    const auto matrixWidth=getWidth()-2*(graphInset+dividerWidth)-widths.groups-widths.palette;
-    split_.setItemLayout(0,minGroups,maxGroups,widths.groups);
-    split_.setItemLayout(2,minMatrix,-1,std::max(minMatrix,matrixWidth));
-    split_.setItemLayout(4,minPalette,maxPalette,widths.palette);
-    resized();
+    resizeEditor(static_cast<int>(bounds_.width), static_cast<int>(bounds_.height));
 }
-void ToolGraphEditor::mouseUp(const juce::MouseEvent& event){
-    if(event.mouseWasDraggedSinceMouseDown()&&
-        (event.eventComponent==&leftDivider_||event.eventComponent==&rightDivider_))
-        paneWidths_=PaneWidths{groupList_->list.getWidth(),palette_->list.getWidth()};
+void ToolGraphEditor::resizePane(std::size_t index, int width) {
+    auto panes = currentPaneWidths_;
+    const auto room = std::max(0, static_cast<int>(matrixFrame_.width) - minMatrix);
+    auto& target = index == 0 ? panes.groups : panes.palette;
+    const auto maximum = std::min(index == 0 ? maxGroups : maxPalette, target + room);
+    const auto next = std::clamp(width, index == 0 ? minGroups : minPalette, maximum);
+    if (target == next) return;
+    target = next;
+    setPaneWidths(panes);
 }
-void ToolGraphEditor::resized(){
-    auto area=getLocalBounds().reduced(graphInset);
-    auto top=area.removeFromTop(29);
-    assign_.setVisible(isRootEditor());assignPath_.setVisible(isRootEditor());
-    if(isRootEditor()){
-        assignPath_.setBounds(top.removeFromRight(145).reduced(2));
-        assign_.setBounds(top.removeFromRight(132).reduced(2));
+
+void ToolGraphEditor::resizeEditor(int width, int height) {
+    bounds_ = {0, 0, float(width), float(height)};
+    auto area = bounds_.reduced(graphInset);
+    auto top = area.removeFromTop(29);
+    assign_.setVisible(isRootEditor());
+    assignPath_.setVisible(isRootEditor());
+    if (isRootEditor()) {
+        assignPath_.bounds = top.removeFromRight(145).reduced(2);
+        assign_.bounds = top.removeFromRight(132).reduced(2);
     }
-    name_.setBounds(top.reduced(2));
-    notice_.setBounds(area.removeFromBottom(22));
-    auto footer=area.removeFromBottom(29);
-    later_.setBounds(footer.removeFromRight(30).reduced(2));
-    earlier_.setBounds(footer.removeFromRight(30).reduced(2));
-    const auto buttonWidth=footer.getWidth()/5;
-    for(auto* button:{&addGroup_,&editGroup_,&addTool_,&properties_,&removeTool_})
-        button->setBounds(footer.removeFromLeft(buttonWidth).reduced(2));
-    juce::Component* columns[]{&groupList_->list,&leftDivider_,&matrix_->table,&rightDivider_,&palette_->list};
-    split_.layOutComponents(columns,5,area.getX(),area.getY(),area.getWidth(),area.getHeight(),false,true);
-    auto left=groupList_->list.getBounds();
-    auto right=palette_->list.getBounds();
-    groupHeading_.setBounds(left.removeFromTop(graphRowHeight));
-    paletteHeading_.setBounds(right.removeFromTop(graphRowHeight));
-    groupList_->list.setBounds(left);
-    palette_->list.setBounds(right);
+    const auto status = area.removeFromBottom(22);
+    auto footer = area.removeFromBottom(29);
+    later_.bounds = footer.removeFromRight(30).reduced(2);
+    earlier_.bounds = footer.removeFromRight(30).reduced(2);
+    const auto buttonWidth = std::floor(footer.width / 5);
+    for (auto* button : {&addGroup_, &editGroup_, &addTool_, &properties_, &removeTool_})
+        button->bounds = footer.removeFromLeft(buttonWidth).reduced(2);
+
+    const auto preferred = paneWidths_.value_or(PaneWidths{142, 144});
+    const auto sideWidth = std::max(minGroups + minPalette, static_cast<int>(area.width) - 2 * dividerWidth - minMatrix);
+    currentPaneWidths_.groups = std::min(preferred.groups, sideWidth - minPalette);
+    currentPaneWidths_.palette = std::min(preferred.palette, sideWidth - currentPaneWidths_.groups);
+    groupsFrame_ = area.removeFromLeft(static_cast<float>(currentPaneWidths_.groups));
+    dividerFrames_[0] = area.removeFromLeft(dividerWidth);
+    paletteFrame_ = area.removeFromRight(static_cast<float>(currentPaneWidths_.palette));
+    dividerFrames_[1] = area.removeFromRight(dividerWidth);
+    matrixFrame_ = area;
+    chrome_->layout(bounds_, top.reduced(2), status);
+    placeNativeControls();
 }

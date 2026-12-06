@@ -2,7 +2,7 @@
 
 #include <producer/engine/instrument_rack.h>
 #include <producer/formats/riff.h>
-#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_audio_processors_headless/juce_audio_processors_headless.h>
 
 namespace desktop {
 inline constexpr std::size_t maximumPluginAssignments = 64;

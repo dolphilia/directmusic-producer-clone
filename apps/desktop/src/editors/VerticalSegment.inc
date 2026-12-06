@@ -1,30 +1,34 @@
 // Both presentations use Timeline's document, selection and edit commands.
-class Timeline::VerticalCanvas final : public juce::Component,
-                                      public juce::DragAndDropTarget,
-                                      private juce::ScrollBar::Listener,
-                                      public juce::SettableTooltipClient {
+class Timeline::VerticalCanvas final :
+                                      public TimelineDropTarget {
 public:
     explicit VerticalCanvas(Timeline& owner)
         : editor(owner), source(*owner.canvas_) {
-        setOpaque(true);
-        setWantsKeyboardFocus(true);
-        setViewportIgnoreDragFlag(true);
-        setTitle("Vertical Segment Timeline");
-        for (auto* bar : {&columnsBar, &timeBar}) {
-            bar->setAutoHide(false);
-            bar->addListener(this);
-            addAndMakeVisible(*bar);
-        }
-        columnsBar.setTitle("Track columns");
-        timeBar.setTitle("Vertical Segment time");
-        columnsBar.setSingleStepSize(24);
     }
 
     ~VerticalCanvas() override {
-        columnsBar.removeListener(this);
-        timeBar.removeListener(this);
     }
 
+    bool focusNativeEditor() { return nativeInput.focus(); }
+    bool nativeEditorFocused() const { return nativeInput.focused(); }
+    void refreshDirectEditorView() { syncNativeTimeline(); }
+    desktop::ProjectTreeDropHit projectTreeDropAt(desktop::sequence::Point point, const juce::var& description) {
+        if (presented && viewport.contains(point) && isInterestedInDragSource({description, point}))
+            return {this, point};
+        return {};
+    }
+
+    void resize(int width, int height) {
+        const desktop::sequence::Rect bounds{0, 0, static_cast<float>(width), static_cast<float>(height)};
+        if (bounds == viewport) return;
+        viewport = bounds;
+        updatePlayhead();
+    }
+
+    void setPresented(bool visible) {
+        presented = visible;
+        syncNativeTimeline();
+    }
     void refresh() {
         const auto revision = editor.document->revision();
         if (revision != columnRevision) {
@@ -95,6 +99,7 @@ public:
     }
 
     void zoomTime(bool in) {
+        const TimelineZoomProfile profile("vertical");
         const auto anchor = editor.playhead_.value_or(editor.cursor);
         const auto distance = gridBottom() - timeY(anchor);
         pointsPerQuarter = std::clamp(pointsPerQuarter * (in ? 1.25 : .8), 5.0, 288.0);
@@ -146,9 +151,28 @@ public:
         return {};
     }
 
+    bool nativeViewActive() const { return nativeTimeline.attached(); }
+
+    bool snapshotNative(const juce::File& path) const {
+        return nativeViewActive() && path.getParentDirectory().createDirectory() &&
+            nativeTimeline.writePNG(path.getFullPathName().toRawUTF8());
+    }
+
+    void repaint() {
+        syncNativeTimeline();
+        if (nativeViewActive()) nativeTimeline.invalidate(viewport);
+    }
+
+    void repaint(int x, int y, int width, int height) { repaint({x, y, width, height}); }
+
+    void repaint(IntRect area) {
+        syncNativeTimeline();
+        if (nativeViewActive()) nativeTimeline.invalidate(nativeRect(area));
+    }
+
 private:
     static constexpr int rulerWidth = 54;
-    static constexpr int rail = ProducerLook::classicScrollbarThickness;
+    static constexpr int rail = scrollHeight;
     static constexpr int keyboardHeight = 39;
     static constexpr int whiteKeyFrontHeight = 10;
     static constexpr int selectorHeight = 6;
@@ -201,8 +225,8 @@ private:
 
     struct NoteLasso {
         std::size_t column;
-        juce::Point<int> start;
-        juce::Rectangle<int> bounds;
+        IntPoint start;
+        IntRect bounds;
         std::vector<std::size_t> previous, initial;
         std::optional<std::size_t> previousStatus;
         bool active = false;
@@ -255,7 +279,12 @@ private:
 
     Timeline& editor;
     Canvas& source;
-    ProducerScrollBar columnsBar{false}, timeBar{true};
+    JUCE_DECLARE_WEAK_REFERENCEABLE(VerticalCanvas)
+    using Reference = juce::WeakReference<VerticalCanvas>;
+    desktop::sequence::Rect viewport;
+    bool presented = false;
+    using RailRange = desktop::AppKitHorizontalScrollbar::Range;
+    RailRange columnsRange{}, timeRange{};
     std::vector<Column> columns;
     std::vector<int> columnOffsets;
     std::set<Canvas::PartKey> foldedControllers;
@@ -281,6 +310,66 @@ private:
     std::optional<std::pair<std::size_t,Tick>> waveDrop;
     std::optional<Tick> rangeAnchor;
     std::optional<bool> stripSelection;
+    desktop::sequence::View nativeTimeline{[this](auto& painter) { paintNativeTimeline(painter); },
+        {"Vertical Timeline rendering unavailable", {}, true, "PRODUCER_VERTICAL_TIMELINE_SURFACE_FAILURE",
+         "Vertical Timeline", std::nullopt, true}};
+    desktop::AppKitEditorPointer nativeInput{"Vertical Segment Timeline","",{
+        .press=[this](auto event) {
+            pointerDown(nativePointerEvent(event));
+            return !event.contextMenu;
+        },
+        .drag=[this](auto event) { pointerDrag(nativePointerEvent(event)); },
+        .release=[this](auto event) {
+            const auto input=nativePointerEvent(event);
+            const Reference safe(this);
+            pointerUp(input);
+            if(safe&&input.getNumberOfClicks()>=2)safe->pointerDoubleClick(input);
+        },
+        .cancel=[this] { handleTimelineKey({escapeKey}); },
+        .scrollAt=[this](auto point,float x,float y,bool shift) {
+            scrollAt(roundedPoint({point.x,point.y}),x,y,shift);
+            return true;
+        },
+        .cursor=[this](auto event) -> desktop::AppKitEditorPointer::CursorShape {
+            const auto [cursor,tooltip]=pointerStyle(roundedPoint({event.local.x,event.local.y}));
+            nativeInput.setTooltip(tooltip.toStdString());
+            return cursor;
+        },
+        .keyStroke=[this](auto key) {
+            if(handleTimelineKey(key))return true;
+            const auto command=editor.nativeEditorCommand;
+            return command&&command(key);
+        }
+    },true};
+    desktop::AppKitHorizontalScrollbar nativeColumns{TRANS("Track columns").toStdString(),[this](double offset) {
+        scrollColumns(offset);
+    },desktop::AppKitHorizontalScrollbar::WheelAxis::horizontal,"Vertical Timeline columns"};
+    desktop::AppKitVerticalScrollbar nativeTime{TRANS("Vertical Segment time").toStdString(),[this](double offset) {
+        scrollTime(offset, timeRange.length, timeRange.extent);
+    },"Vertical Timeline time"};
+
+    static Canvas::PointerInput nativePointerEvent(desktop::AppKitEditorPointer::Event event) {
+        return {event,{event.local.x,event.local.y}};
+    }
+
+    void syncDirectScrollbars(void* host) {
+        const auto sync=[host](auto& control, desktop::sequence::Rect bounds, RailRange range) {
+            if (host && !bounds.empty()) control.attachRange(host, bounds, range, bounds);
+            else if (control.attached()) control.detach();
+        };
+        sync(nativeColumns, {0, viewport.height - rail, static_cast<float>(gridRight()), rail}, columnsRange);
+        sync(nativeTime, {static_cast<float>(gridRight()), static_cast<float>(gridTop()), rail,
+            static_cast<float>(gridHeight())}, timeRange);
+    }
+
+    int getWidth() const { return static_cast<int>(viewport.width); }
+    int getHeight() const { return static_cast<int>(viewport.height); }
+
+    IntPoint screenPoint(IntPoint point) const {
+        const auto anchor = desktop::NativeAppKitWindow::viewBoundsOnScreen(editor.directEditorView(),
+            {static_cast<float>(point.x), static_cast<float>(point.y), 1, 1});
+        return {juce::roundToInt(anchor.x), juce::roundToInt(anchor.y)};
+    }
 
     double scale() const { return pointsPerQuarter / music::clocksPerQuarter; }
     int gridRight() const { return std::max(rulerWidth, getWidth() - rail); }
@@ -447,28 +536,25 @@ private:
         const auto scrollableWidth = std::max(1, gridRight() - rulerWidth);
         const auto totalWidth = columnOffsets.empty() ? 0 : columnOffsets.back();
         left = std::clamp(left, 0, std::max(0, totalWidth - scrollableWidth));
-        columnsBar.setRangeLimits(0, std::max(totalWidth, scrollableWidth), juce::dontSendNotification);
-        columnsBar.setCurrentRange(left, scrollableWidth, juce::dontSendNotification);
-        auto span = std::max(1., visibleDuration());
+        const auto span = std::max(1., visibleDuration());
         const auto end = std::max<double>(editor.document->segment().length, first + span);
-        timeBar.setRangeLimits(0, std::max(span, end - minimumTick()), juce::dontSendNotification);
-        timeBar.setCurrentRange(end - first - span, span, juce::dontSendNotification);
-        timeBar.setSingleStepSize(music::clocksPerQuarter / 2);
+        columnsRange = {static_cast<double>(std::max(totalWidth, scrollableWidth)),
+            static_cast<double>(scrollableWidth), static_cast<double>(left), 24};
+        timeRange = {std::max(span, end - minimumTick()), span, end - first - span, music::clocksPerQuarter / 2};
+        syncDirectScrollbars(presented && editor.isShowing() ? editor.directEditorView() : nullptr);
     }
 
-    void resized() override {
-        columnsBar.setBounds(0, getHeight() - rail, gridRight(), rail);
-        timeBar.setBounds(gridRight(), gridTop(), rail, gridHeight());
-        updatePlayhead();
+
+    void scrollColumns(double position) {
+        left = static_cast<int>(position);
+        syncScrollbars();
+        repaint();
     }
 
-    void scrollBarMoved(juce::ScrollBar* bar, double position) override {
-        if (bar == &columnsBar) left = static_cast<int>(position);
-        else {
-            const auto end = timeBar.getMaximumRangeLimit() + minimumTick();
-            browse = editor.playhead_.has_value();
-            first = manualStart(static_cast<Tick>(std::llround(end - timeBar.getCurrentRangeSize() - position)));
-        }
+    void scrollTime(double position, double extent, double visible) {
+        const auto end = extent + minimumTick();
+        browse = editor.playhead_.has_value();
+        first = manualStart(static_cast<Tick>(std::llround(end - visible - position)));
         syncScrollbars();
         repaint();
     }
@@ -498,7 +584,7 @@ private:
         return black[static_cast<std::size_t>(pitch % 12)];
     }
 
-    juce::Rectangle<int> keyboardKeyBounds(std::size_t i, int pitch) const {
+    IntRect keyboardKeyBounds(std::size_t i, int pitch) const {
         const auto top = gridBottom();
         if (sharp(pitch)) {
             const auto left = pitchX(i, pitch);
@@ -519,41 +605,26 @@ private:
         return {left, top, start + (index + 1) * span / count - left, keyboardHeight};
     }
 
-    int keyboardPitchAt(std::size_t i, juce::Point<int> point) const {
+    int keyboardPitchAt(std::size_t i, IntPoint point) const {
         const auto pitch = pitchAt(i, point.x);
         if (!sharp(pitch) || keyboardKeyBounds(i, pitch).contains(point)) return pitch;
         return keyboardKeyBounds(i, pitch - 1).contains(point) ? pitch - 1 : pitch + 1;
     }
 
-    void paintKeyboard(juce::Graphics& g, std::size_t i) const {
+    template<class Draw>
+    void visitKeyboard(std::size_t i, Draw draw) const {
         const auto& column = columns[i];
-        const juce::Rectangle<int> keyboard{xFor(i), gridBottom(), column.width, keyboardHeight};
-        const juce::Graphics::ScopedSaveState clip(g);
-        if (!g.reduceClipRegion(keyboard)) return;
-        g.setColour(juce::Colour(desktop::timelinePianoWhiteKeyColour));
-        g.fillRect(keyboard);
-
         const auto endPitch = column.lowPitch + pitchCount(column);
         // A cropped black key can still leave part of a neighbouring white key visible.
-        for (int pitch = std::max(0, column.lowPitch - 1); pitch < std::min(128, endPitch + 1); ++pitch) {
-            if (sharp(pitch)) continue;
-            const auto key = keyboardKeyBounds(i, pitch);
-            g.setColour(juce::Colour(0xff887f6d));
-            g.fillRect(key.withWidth(1));
-            if (pitch % 12 == 0) {
-                g.setColour(juce::Colours::black);
-                g.setFont(juce::FontOptions(10.0f));
-                const auto front = key.withTop(key.getBottom() - whiteKeyFrontHeight).withTrimmedLeft(1);
-                g.drawText("C" + juce::String(pitch / 12 - 1), front, juce::Justification::centredLeft);
-            }
-        }
-        g.setColour(juce::Colours::black);
+        for (int pitch = std::max(0, column.lowPitch - 1); pitch < std::min(128, endPitch + 1); ++pitch)
+            if (!sharp(pitch)) draw(pitch, keyboardKeyBounds(i, pitch), false);
         for (int pitch = column.lowPitch; pitch < endPitch; ++pitch)
-            if (sharp(pitch)) g.fillRect(keyboardKeyBounds(i, pitch));
+            if (sharp(pitch)) draw(pitch, keyboardKeyBounds(i, pitch), true);
     }
 
-    void paintGrid(juce::Graphics& g, juce::Rectangle<int> area, const music::MeterMap& meter, bool finer,
-                   bool labels = false, std::optional<Tick> sequenceEnd = {}) const {
+
+    template<class Draw>
+    void visitGrid(const music::MeterMap& meter, bool finer, std::optional<Tick> sequenceEnd, Draw drawLine) const {
         const auto topTick = std::min(lastTick(), sequenceEnd.value_or(editor.document->segment().length));
         int priorY = INT_MIN;
         const auto draw = [&](Tick firstTick, Tick last, music::Pulse pulse) {
@@ -563,18 +634,7 @@ private:
                 const bool beat = position.grid == 1;
                 const auto y = timeY(tick);
                 if (y != priorY || measure) {
-                    g.setColour(juce::Colour(measure ? desktop::timelineRuleColour :
-                        beat ? desktop::timelineBeatColour : desktop::timelineGridColour));
-                    g.fillRect(area.getX(), std::min(y, gridBottom() - 1), area.getWidth(),
-                        measure ? timelineRuleWidth : 1);
-                    if (labels && measure && showMusic) {
-                        const auto selected = editor.range_ && editor.rulerSelected_ &&
-                            tick >= editor.range_->first && tick < editor.range_->second;
-                        g.setColour(selected ? juce::Colours::white : juce::Colours::black);
-                        g.setFont(timingTrackFont());
-                        g.drawText(juce::String(position.measure), 3, y - 16, rulerWidth - 7, 15,
-                            juce::Justification::centredRight, false);
-                    }
+                    drawLine(tick, y, measure, beat, position.measure);
                     priorY = y;
                 }
                 const auto next = meter.boundaryAtOrAfter(tick + 1, pulse);
@@ -591,79 +651,59 @@ private:
         if (start <= topTick) draw(start, topTick, displayedPulse(meter, start, finer));
     }
 
-    void paintRuler(juce::Graphics& g) const {
-        const juce::Rectangle<int> ruler{0, gridTop(), rulerWidth, gridHeight()};
-        juce::Graphics::ScopedSaveState clip(g);
-        if (!g.reduceClipRegion(ruler)) return;
-        paintTimelineRowBackground(g, ruler, editor.rulerActive_,
-            desktop::TimelineBackgroundDirection::leftToRight);
-        if (editor.range_ && editor.rulerSelected_) {
-            const auto y1 = timeY(editor.range_->second), y2 = timeY(editor.range_->first);
-            g.setColour(juce::Colours::black);
-            g.fillRect(0, y1, rulerWidth, y2 - y1);
-        }
-        paintGrid(g, ruler, segmentMeter, false, true);
-        if (showClock) {
-            const auto from = std::ceil(tempo.seconds(first));
-            const auto to = std::floor(tempo.seconds(std::min(lastTick(), editor.document->segment().length)));
-            const auto step = std::max(1., std::ceil((to - from) * 25 / std::max(1, gridHeight())));
-            for (auto sec = from; sec <= to; sec += step) {
-                const auto seconds = static_cast<int>(std::clamp(sec, 0., double(INT_MAX)));
-                const auto tick = tempo.ticks(sec);
-                const auto y = timeY(tick);
-                const auto selected = editor.range_ && editor.rulerSelected_ &&
-                    tick >= editor.range_->first && tick < editor.range_->second;
-                g.setColour(selected ? juce::Colours::white : juce::Colours::black);
-                g.setFont(juce::FontOptions(10.f));
-                g.drawText(juce::String(seconds / 60) + ":" + juce::String(seconds % 60).paddedLeft('0', 2),
-                    17, y - 13, rulerWidth - 20, 12, juce::Justification::centredLeft, false);
-            }
-        }
-        paintBoundaries(g);
-        g.setColour(juce::Colours::black);
-        g.fillRect(ruler.withLeft(rulerWidth - 2));
-    }
 
     Tick clockTick(std::uint64_t referenceTime) const {
         return tempo.ticks(referenceTime / 10'000'000.0);
     }
 
-    void paintBoundaries(juce::Graphics& g) const {
+    bool rulerTickSelected(Tick tick) const {
+        return editor.range_ && editor.rulerSelected_ && tick >= editor.range_->first && tick < editor.range_->second;
+    }
+
+    template<class Draw>
+    void visitClockMarks(Draw draw) const {
+        if (!showClock) return;
+        const auto from = std::ceil(tempo.seconds(first));
+        const auto to = std::floor(tempo.seconds(std::min(lastTick(), editor.document->segment().length)));
+        const auto step = std::max(1., std::ceil((to - from) * 25 / std::max(1, gridHeight())));
+        for (auto sec = from; sec <= to; sec += step) {
+            const auto seconds = static_cast<int>(std::clamp(sec, 0., double(INT_MAX)));
+            const auto tick = tempo.ticks(sec);
+            draw(timeY(tick), juce::String(seconds / 60) + ":" + juce::String(seconds % 60).paddedLeft('0', 2),
+                rulerTickSelected(tick));
+        }
+    }
+
+    template<class Flag, class Loop>
+    void visitRulerBoundaries(Flag drawFlag, Loop drawLoop) const {
         const auto& view = editor.document->segment();
         if (view.length <= 0) return;
         const auto end = view.referenceLength ? clockTick(*view.referenceLength) : view.length;
         const auto start = view.clockLoop ? clockTick(view.referenceStart)
             : view.referenceLength ? 0 : view.playbackMusicStart();
-        const auto flag = [&](Tick tick,int x,juce::Colour colour,bool up) {
+        const auto flag = [&](Tick tick,int x,std::uint32_t colour,bool up) {
             if (tick < first || tick > lastTick()) return;
-            const auto y = static_cast<float>(std::min(timeY(tick),gridBottom() - 1));
-            juce::Path arrow;
-            arrow.addTriangle(static_cast<float>(x),y,static_cast<float>(x+6),y,
-                static_cast<float>(x+3),std::clamp(y + (up ? -6.f : 6.f),static_cast<float>(gridTop()),
-                    static_cast<float>(gridBottom()-1)));
-            g.setColour(colour);
-            g.fillPath(arrow);
-            g.fillRect(x,static_cast<int>(y),7,1);
+            const auto y = std::min(timeY(tick),gridBottom() - 1);
+            drawFlag(x,y,std::clamp(y + (up ? -6 : 6),gridTop(),gridBottom()-1),colour);
         };
-        flag(start,3,juce::Colour(0xff175d30),true);
-        flag(end,3,juce::Colours::black,false);
+        if (gridHeight() <= 0) return;
+        flag(start,3,0xff175d30,true);
+        flag(end,3,0xff000000,false);
         if (view.repeats && !view.reversedClockLoop()) {
             const auto begin = view.clockLoop ? clockTick(view.referenceLoopStart) : view.loopStart;
             const auto limit = view.clockLoop ? (view.referenceLoopEnd ? clockTick(view.referenceLoopEnd) : end)
                 : (view.loopEnd ? view.loopEnd : end);
-            const auto blue = juce::Colour(0xff263f86);
             if (limit > begin) {
                 const auto top = std::max(gridTop(),timeY(limit));
                 const auto bottom = std::min(gridBottom(),timeY(begin));
-                g.setColour(blue);
-                if (bottom > top) g.fillRect(13,top,1,bottom-top);
-                flag(begin,10,blue,true);
-                flag(limit,10,blue,false);
+                if (bottom > top) drawLoop({13,top,1,bottom-top});
+                flag(begin,10,0xff263f86,true);
+                flag(limit,10,0xff263f86,false);
             }
         }
     }
 
-    juce::Rectangle<int> noteBounds(std::size_t column, const music::Note& note) const {
+    IntRect noteBounds(std::size_t column, const music::Note& note) const {
         const auto start = note.milliseconds ? tempo.ticks(note.time / 1000.) : note.time;
         const auto end = note.milliseconds ? tempo.ticks((note.time + note.duration) / 1000.) : note.time + note.duration;
         const auto x = pitchX(column, note.pitch);
@@ -674,48 +714,284 @@ private:
         return {x + 1, y - height, width, height};
     }
 
-    void paintPiano(juce::Graphics& g, std::size_t i, juce::Rectangle<int> roll) const {
-        const auto& column = columns[i];
-        const Canvas::PartKey key{column.track, *column.channel};
-        const auto endPitch = column.lowPitch + pitchCount(column);
-        const auto& segment = editor.document->segment();
-        if (source.isPartRollActive(key)) {
-            paintTimelineRowBackground(g, roll, true, desktop::TimelineBackgroundDirection::leftToRight);
-        } else {
-            g.setColour(juce::Colours::white);
-            g.fillRect(roll);
+    static desktop::sequence::Rect nativeRect(IntRect bounds) {
+        return {static_cast<float>(bounds.getX()), static_cast<float>(bounds.getY()),
+            static_cast<float>(bounds.getWidth()), static_cast<float>(bounds.getHeight())};
+    }
+
+    IntRect rulerBounds() const { return {0, gridTop(), rulerWidth, gridHeight()}; }
+
+    void syncNativeTimeline() {
+        if (!presented || !editor.isShowing() || viewport.empty()) {
+            nativeTimeline.detach();
+            nativeInput.detach();
+            syncDirectScrollbars(nullptr);
+            return;
         }
-        for (int pitch = column.lowPitch; pitch < endPitch; ++pitch) {
-            const auto x = pitchX(i, pitch), width = pitchX(i, pitch + 1) - x;
-            if (sharp(pitch)) {
-                g.setColour(juce::Colour(desktop::timelinePianoSharpRowColour));
-                g.fillRect(x, roll.getY(), width, roll.getHeight());
-            }
-            g.setColour(juce::Colour(0xff887f6d));
-            g.fillRect(x, roll.getY(), 1, roll.getHeight());
-        }
-        paintKeyboard(g, i);
-        juce::Graphics::ScopedSaveState clip(g);
-        if (!g.reduceClipRegion(roll)) return;
-        const auto part = source.parts.find(key);
-        if (part != source.parts.end())
-            paintGrid(g, roll, column.meter, true, false,
-                Canvas::sequenceEnd(*part->second, segment, column.meter));
-        const bool active = key == source.activeKey();
-        for (const auto& ref : segment.notes) {
-            if (ref.track != column.track || ref.note.channel != *column.channel) continue;
-            const auto& note = previewNote(i,ref);
-            if (note.pitch < column.lowPitch || note.pitch >= endPitch) continue;
-            const auto bounds = noteBounds(i, note);
-            if (!bounds.intersects(roll)) continue;
-            g.setColour(desktop::pianoRollNoteColour(active && selectedContains(editor.selection_.notes, ref.index)));
-            g.fillRect(bounds);
-        }
-        if (lasso && lasso->column == i && lasso->active) {
-            g.setColour(juce::Colour(0xff000080));
-            g.drawRect(lasso->bounds);
+        auto* host = editor.directEditorView();
+        nativeTimeline.attach(host, viewport);
+        if(editor.isEnabled())nativeInput.attach(host, viewport, viewport);
+        else nativeInput.detach();
+        syncDirectScrollbars(host);
+    }
+
+    template<class Draw>
+    void visitNativeColumns(Draw draw) const {
+        const IntRect viewport{rulerWidth, gridTop(), gridRight() - rulerWidth, gridHeight() + keyboardHeight};
+        for (std::size_t i = 0; i < columns.size(); ++i) {
+            const auto& column = columns[i];
+            const auto piano = column.piano();
+            if (controllerHidden(column)) continue;
+            const IntRect area{xFor(i),gridTop(),column.width,gridHeight() + (piano ? keyboardHeight : 0)};
+            const auto clip = area.getIntersection(viewport);
+            if (!clip.isEmpty()) draw(i, area, clip);
         }
     }
+
+    template<class Draw>
+    void visitVisibleHeaders(Draw draw) const {
+        const IntRect viewport{rulerWidth,0,gridRight()-rulerWidth,gridTop()};
+        draw(std::optional<std::size_t>{},IntRect{0,0,rulerWidth,gridTop()},
+            IntRect{0,0,rulerWidth,gridTop()});
+        for (std::size_t i = 0; i < columns.size(); ++i) {
+            if (controllerHidden(columns[i])) continue;
+            const IntRect area{xFor(i),0,columns[i].width,gridTop()};
+            const auto clip = area.getIntersection(viewport);
+            if (!clip.isEmpty()) draw(std::optional(i),area,clip);
+        }
+    }
+
+    desktop::sequence::VerticalHeader describeNativeHeader(std::optional<std::size_t> index,
+            IntRect area, IntRect clip) const {
+        namespace scene = desktop::sequence;
+        const auto header = area.withTop(selectorHeight);
+        scene::VerticalHeader drawing{
+            nativeRect(header),nativeRect(clip),nativeRect(area.withHeight(selectorHeight)),{},false,false,!index,{}};
+        if (!index) {
+            drawing.selected = source.entireRulerSelected(editor.document->segment().length);
+            drawing.label = {nativeRect(header.reduced(4,0)),rulerTitle().toStdString(),0xff000000u,
+                scene::Font::caption,1,11};
+            return drawing;
+        }
+        const auto& column = columns[*index];
+        drawing.active = editor.header_ == column.track;
+        drawing.selected = editor.selectedStrips_.contains(column.track);
+        const auto instruments = instrumentArea(*index);
+        const auto variations = waveVariationArea(*index);
+        const auto end = !instruments.isEmpty() ? instruments.getX() :
+            !variations.isEmpty() ? variations.getX() : header.getRight();
+        drawing.label = {nativeRect(header.withRight(end).reduced(4,0)),column.title.toStdString()};
+        if (!variations.isEmpty())
+            drawing.buttons.push_back({nativeRect(variations),{}, {},
+                scene::TimingLabel{nativeRect(variations),"Var",0xff000000u,scene::Font::caption,1,11},
+                scene::TextAlignment::centre});
+        if (!instruments.isEmpty()) {
+            const auto part = source.parts.find({column.track,*column.channel});
+            if (part != source.parts.end()) {
+                auto field = instruments;
+                const auto actions = field.removeFromRight(19);
+                const auto name = part->second->controls.instrument.getButtonText();
+                drawing.buttons.push_back({nativeRect(field),{}, {},
+                    scene::TimingLabel{nativeRect(field.reduced(3,0)),(name.isEmpty()?TRANS("No Instrument"):name).toStdString(),
+                        0xff000000u,scene::Font::caption,1,11}});
+                static const auto keyboard = scene::bundledControlSvg("instrument-keyboard");
+                drawing.buttons.push_back({nativeRect(actions),
+                    nativeRect({actions.getCentreX()-6,actions.getCentreY()-6,13,12}),keyboard,{}});
+            }
+        }
+        return drawing;
+    }
+
+    IntRect columnRange(const Column& column, IntRect area) const {
+        if (!editor.rulerSelected_ || !editor.range_ || !editor.selectedStrips_.contains(column.track)) return {};
+        const auto top = std::max(gridTop(),timeY(editor.range_->second));
+        const auto bottom = std::min(gridBottom(),timeY(editor.range_->first));
+        return {area.getX(),top,area.getWidth(),std::max(0,bottom-top)};
+    }
+
+    desktop::sequence::VerticalColumn describeNativeColumn(std::size_t i, IntRect area,
+                                                            IntRect clip) const {
+        namespace scene = desktop::sequence;
+        const auto& column = columns[i];
+        scene::VerticalColumn body;
+        body.area = nativeRect(area);
+        body.clip = nativeRect(clip);
+        body.range = nativeRect(columnRange(column,area));
+        body.active = editor.header_ == column.track;
+        visitGrid(column.meter,false,{},[&](Tick,int y,bool measure,bool beat,auto) {
+            body.lines.push_back(nativeGridLine(std::min(y,gridBottom() - 1),measure,beat));
+        });
+        if (column.pattern) {
+            visitPatternNotes(column,area,[&](auto bounds,std::uint32_t ink) {
+                body.events.push_back({nativeRect(bounds),ink,{}});
+            });
+        } else if (column.trackClass == dm::muteTrackClass) {
+            visitMuteColumn(column,area,[&](const auto& issue) {
+                body.events.push_back({{},0,{nativeRect(area.withHeight(16).reduced(3,0)),
+                    issue,0xff800000u,scene::Font::caption}});
+            },[&](auto bounds,bool muted,std::uint32_t target) {
+                body.events.push_back({nativeRect(bounds.reduced(1,1)),muted ? 0xff6e6984u : 0xff536d87u,
+                    {nativeRect(bounds.reduced(3,0)),muted ? "Muted" : "→ " + std::to_string(target + 1),
+                        0xffffffffu,scene::Font::caption,1,11},scene::TextAlignment::centre});
+            },[&](auto outline) { body.previews.push_back(nativeRect(outline)); });
+        } else if (column.trackClass == dm::chordMapTrackClass) {
+            visitChordMapEvents(column,area,[&](auto box,std::uint32_t fill,auto label,const auto& text,std::uint32_t ink) {
+                body.events.push_back({nativeRect(box),fill,{nativeRect(label),text.toStdString(),ink}});
+            });
+        } else if (column.wave) {
+            visitWaves(i,area,[&](const auto& wave,auto rect,auto visible,bool selected,const auto* thumbnail) {
+                const auto caption = waveCaptionBounds(rect,visible);
+                scene::VerticalWave shape{nativeRect(rect),nativeRect(caption.reduced(1,0)),
+                    {nativeRect(caption.reduced(3,0)),waveCaption(wave,thumbnail).toStdString(),
+                        wave.hasSource() ? 0xff000000u : 0xff800000u},selected,{}};
+                visitWavePeaks(wave,thumbnail,rect,visible,[&](int y,float left,float right) {
+                    shape.peaks.push_back({left,static_cast<float>(y),right-left,1});
+                });
+                body.waves.push_back(std::move(shape));
+            });
+            if (waveDrop && waveDrop->first == i)
+                body.waveDrop = static_cast<float>(timeY(waveDrop->second));
+        } else if (column.parameter) {
+            visitParameterCurves(i,[&](const auto& issue) {
+                body.events.push_back({{},0,{nativeRect(area.withHeight(16).reduced(3,0)),
+                    issue,0xff800000u,scene::Font::caption}});
+            },[&](const auto& curve,bool milliseconds,float maximum,auto bounds,bool selected) {
+                scene::VerticalCurve glyph;
+                glyph.background = nativeRect(bounds);
+                glyph.backgroundColour = selected ? 0xffc0cce1u : 0xffe4e8eeu;
+                glyph.colour = selected ? 0xff000080u : 0xff22549du;
+                const auto top = bounds.getY(), bottom = bounds.getBottom();
+                if (music::knownParameterShape(curve.shape)) {
+                    glyph.points.reserve(33);
+                    visitParameterPoints(i,curve,milliseconds,maximum,top,bottom,[&](int,float x,float y) {
+                        glyph.points.push_back({x,y});
+                    });
+                    if (selected) {
+                        glyph.handles.push_back({parameterCurveX(i,curve,0,maximum)-2,
+                            static_cast<float>(bottom)-2,4,4});
+                        glyph.handles.push_back({parameterCurveX(i,curve,1,maximum)-2,
+                            static_cast<float>(top)-2,4,4});
+                    }
+                }
+                body.curves.push_back(std::move(glyph));
+            });
+        } else if (column.controller) {
+            visitControllerCurves(i,[&](const auto& curve,bool selected) {
+                scene::VerticalCurve glyph;
+                glyph.colour = selected ? 0xffff0100u : 0xff0a0affu;
+                glyph.points.reserve(33);
+                visitControllerPoints(i,curve,[&](int,float x,int y) {
+                    glyph.points.push_back({x,static_cast<float>(y)});
+                });
+                if (selected) {
+                    glyph.handles.push_back(nativeRect(controllerHandle(i,curve.time,curve.start)));
+                    glyph.handles.push_back(nativeRect(controllerHandle(i,curve.time+curve.duration,curve.end)));
+                }
+                body.curves.push_back(std::move(glyph));
+            });
+        } else if (const auto kind = Canvas::movableStrip(column.trackClass)) {
+            visitStripEvents(i,area,*kind,[&](auto box,std::uint32_t colour,auto label,const auto& text,std::uint32_t ink) {
+                body.events.push_back({nativeRect(box),colour,{nativeRect(label),text.toStdString(),ink}});
+            },[&](auto box) { body.previews.push_back(nativeRect(box)); });
+        }
+        return body;
+    }
+
+    static desktop::sequence::VerticalGridLine nativeGridLine(int y, bool measure, bool beat) {
+        using Kind = desktop::sequence::VerticalGridLine::Kind;
+        return {static_cast<float>(y),
+            measure ? Kind::measure : beat ? Kind::beat : Kind::subdivision};
+    }
+
+    desktop::sequence::VerticalRuler describeNativeRuler() const {
+        namespace scene = desktop::sequence;
+        scene::VerticalRuler ruler;
+        ruler.area = nativeRect(rulerBounds());
+        ruler.active = editor.rulerActive_;
+        if (editor.range_ && editor.rulerSelected_) {
+            const auto top = timeY(editor.range_->second);
+            ruler.selection = nativeRect({0,top,rulerWidth,timeY(editor.range_->first) - top});
+        }
+        visitGrid(segmentMeter, false, {}, [&](Tick tick, int y, bool measure, bool beat, auto bar) {
+            scene::VerticalRulerMark mark{nativeGridLine(std::min(y,gridBottom() - 1),measure,beat),{}};
+            if (measure && showMusic)
+                mark.label = scene::TimingLabel{nativeRect({3,y - 16,rulerWidth - 7,15}),std::to_string(bar),
+                    rulerTickSelected(tick) ? 0xffffffffu : 0xff000000u};
+            ruler.marks.push_back(std::move(mark));
+        });
+        visitClockMarks([&](int y, const auto& text, bool selected) {
+            ruler.seconds.push_back({nativeRect({17,y - 13,rulerWidth - 20,12}),text.toStdString(),
+                selected ? 0xffffffffu : 0xff000000u,scene::Font::caption,1,10});
+        });
+        visitRulerBoundaries([&](int x, int y, int tip, std::uint32_t colour) {
+            ruler.boundaries.push_back({{static_cast<float>(x),static_cast<float>(y)},
+                static_cast<float>(tip),colour});
+        }, [&](IntRect loop) { ruler.loop = nativeRect(loop); });
+        return ruler;
+    }
+
+    void paintNativeTimeline(desktop::sequence::Painter& painter) const {
+        namespace scene = desktop::sequence;
+        painter.fill(painter.dirty(), 0xffc0c0c0);
+        const bool playing = editor.playhead_.has_value();
+        const auto position = !editor.playhead_ || editor.verticalPages_
+            ? nativeRect(positionLine(editor.playhead_.value_or(editor.cursor))) : scene::Rect{};
+        visitVisibleHeaders([&](auto i, auto area, auto clip) {
+            if (!nativeRect(clip).intersect(painter.dirty()).empty())
+                scene::paintVerticalHeader(painter, describeNativeHeader(i, area, clip));
+        });
+        if (!nativeRect(rulerBounds()).intersect(painter.dirty()).empty())
+            scene::paintVerticalRuler(painter, describeNativeRuler(), {}, playing);
+        const auto& segment = editor.document->segment();
+        visitNativeColumns([&](std::size_t i, auto area, auto clip) {
+            const auto& column = columns[i];
+            if (!column.piano() && clip.getRight() == area.getRight())
+                painter.fill(nativeRect({area.getRight() - 1, gridBottom(), 1, keyboardHeight}), 0xff000000);
+            if (nativeRect(clip).intersect(painter.dirty()).empty()) return;
+            if (!column.piano()) {
+                scene::paintVerticalColumn(painter, describeNativeColumn(i, area, clip), {}, playing);
+                return;
+            }
+            const Canvas::PartKey key{column.track, *column.channel};
+            const auto roll = area.withHeight(gridHeight());
+            scene::VerticalScore score;
+            score.clip = nativeRect(clip);
+            score.roll = nativeRect(roll);
+            score.keyboard = nativeRect(area.withTop(gridBottom()));
+            score.active = source.isPartRollActive(key);
+            const auto endPitch = column.lowPitch + pitchCount(column);
+            for (int pitch = column.lowPitch; pitch < endPitch; ++pitch) {
+                const auto x = pitchX(i, pitch);
+                score.pitches.push_back({nativeRect(roll.withLeft(x).withRight(pitchX(i, pitch + 1))), sharp(pitch)});
+            }
+            visitKeyboard(i, [&](int pitch, auto bounds, bool black) {
+                const auto label = !black && pitch % 12 == 0 ? "C" + std::to_string(pitch / 12 - 1) : std::string{};
+                score.keys.push_back({{nativeRect(bounds), black}, false, whiteKeyFrontHeight, label});
+            });
+            if (const auto part = source.parts.find(key); part != source.parts.end()) {
+                const auto end = Canvas::sequenceEnd(*part->second, segment, column.meter);
+                visitGrid(column.meter, true, end, [&](Tick, int y, bool measure, bool beat, auto) {
+                    score.lines.push_back(nativeGridLine(std::min(y,gridBottom() - 1),measure,beat));
+                });
+            }
+            const auto active = key == source.activeKey();
+            for (const auto& ref : segment.notes) {
+                if (ref.track != column.track || ref.note.channel != *column.channel) continue;
+                const auto& note = previewNote(i, ref);
+                if (note.pitch < column.lowPitch || note.pitch >= endPitch) continue;
+                const auto bounds = noteBounds(i, note);
+                if (bounds.intersects(roll))
+                    score.notes.push_back({nativeRect(bounds), active && selectedContains(editor.selection_.notes, ref.index)});
+            }
+            if (lasso && lasso->column == i && lasso->active) score.lasso = nativeRect(lasso->bounds);
+            score.range = nativeRect(columnRange(column,area));
+            scene::paintVerticalScore(painter, score, {}, playing);
+        });
+        painter.fill(nativeRect({0, gridTop() - 1, gridRight(), 1}), 0xff000000);
+        painter.fill(nativeRect({0, gridBottom(), gridRight(), 1}), 0xff000000);
+        painter.fill(position, playing ? 0xffff0000 : 0xff1818c0);
+    }
+
 
     const music::Note& previewNote(std::size_t column,const dm::NoteRef& ref) const {
         if (dragging && dragging->column == column && dragging->revision == editor.document->revision())
@@ -724,13 +1000,12 @@ private:
         return ref.note;
     }
 
-    void paintMuteColumn(juce::Graphics& g,const Column& column,juce::Rectangle<int> area) const {
+    template<class Issue, class Draw, class Outline>
+    void visitMuteColumn(const Column& column,IntRect area,Issue issue,Draw draw,Outline outline) const {
         const auto* track = source.muteTrackData(column.track);
         if (!track || !column.channel) return;
         if (!track->issue.empty()) {
-            g.setColour(juce::Colours::darkred);
-            g.drawText(juce::String::fromUTF8(track->issue.c_str()),area.withHeight(16).reduced(3,0),
-                juce::Justification::centredLeft);
+            issue(track->issue);
             return;
         }
         const auto end = editor.document->segment().length;
@@ -740,44 +1015,39 @@ private:
                 return entry.channel == event->channel;
             });
             const auto y = timeY(next != track->events.end() ? next->time : end);
-            const auto box = juce::Rectangle<int>(area.getX(),y,area.getWidth(),timeY(event->time) - y)
+            const auto box = IntRect(area.getX(),y,area.getWidth(),timeY(event->time) - y)
                 .getIntersection(area);
             if (box.isEmpty()) continue;
-            const bool muted = event->target == music::mutedChannel;
-            g.setColour(juce::Colour(muted ? 0xff6e6984 : 0xff536d87));
-            g.fillRect(box.reduced(1,1));
-            g.setColour(juce::Colours::white);
-            g.setFont(juce::FontOptions(11.f));
-            g.drawText(muted ? "Muted" : "→ " + juce::String(event->target + 1),box.reduced(3,0),
-                juce::Justification::centred,false);
+            draw(box,event->target == music::mutedChannel,event->target);
         }
         if (muteStroke && muteStroke->first.track == column.track &&
             muteStroke->first.channel == *column.channel) {
             for (const auto& cell : {std::optional(muteStroke->first),muteStroke->last}) {
                 if (!cell) continue;
                 const auto top = timeY(cell->end);
-                g.setColour(juce::Colour(0xff172c68));
-                g.drawRect(area.withY(top).withHeight(timeY(cell->begin)-top).reduced(1,0));
+                outline(area.withY(top).withHeight(timeY(cell->begin)-top).reduced(1,0));
             }
         }
     }
 
-    void paintPatternColumn(juce::Graphics& g,const Column& column,juce::Rectangle<int> area) const {
+
+    template<class Draw>
+    void visitPatternNotes(const Column& column,IntRect area,Draw drawNote) const {
         const auto found = source.patternLanes.find(*column.pattern);
         if (found == source.patternLanes.end()) return;
         const auto& lane = *found->second;
         if (!lane.part || !lane.harmony) return;
         const auto& part = *lane.part;
         const auto end = editor.document->segment().length;
+        const auto ink = desktop::pianoRollNoteInk(false,lane.noteColours);
         const desktop::PatternRepeats repeats{lane.patternLength,dm::stylePatternLength(part.meter,part.measures),end};
         const auto draw = [&](Tick at,Tick limit,Tick duration,int pitch) {
             const auto bottom = timeY(at);
             const auto y = timeY(std::min(at + duration,limit));
             const auto x = area.getX() + 3 + pitch * (area.getWidth() - 7) / 127;
-            g.fillRect(x,y,3,std::max(1,bottom - y));
+            drawNote(IntRect{x,y,3,std::max(1,bottom - y)},ink);
         };
         const auto last = lastTick();
-        g.setColour(desktop::pianoRollNoteColour(false,lane.noteColours));
         for (const auto& note : part.notes) {
             if (note.duration <= 0 || (note.variations & lane.visibleVariations) == 0) continue;
             const auto pitch = dm::styleNotePitch(part,note,lane.level,*lane.harmony);
@@ -792,11 +1062,12 @@ private:
         }
     }
 
-    void paintChordMapColumn(juce::Graphics& g,const Column& column,juce::Rectangle<int> area) const {
-        g.setFont(timingTrackFont());
+
+    template<class Draw>
+    void visitChordMapEvents(const Column& column,IntRect area,Draw draw) const {
         if (!editor.chordMapIssue_.empty()) {
-            g.setColour(juce::Colours::darkred);
-            g.drawText(editor.chordMapIssue_,area.withHeight(16).reduced(3,0),juce::Justification::centredLeft);
+            draw(IntRect{},0,area.withHeight(16).reduced(3,0),
+                juce::String::fromUTF8(editor.chordMapIssue_.c_str()),0xff800000u);
             return;
         }
         for (const auto& ref : editor.chordMaps_) {
@@ -807,12 +1078,10 @@ private:
             const auto label = !ref.source.assigned() ? "Empty" :
                 ref.source.name.empty() ? ref.source.filename : ref.source.name;
             const auto box = area.withY(y - 15).withHeight(14).reduced(2,0);
-            g.setColour(juce::Colour(selected ? 0xffffffc0 : 0xfff1f1f1));
-            g.fillRect(box);
-            g.setColour(juce::Colours::black);
-            g.drawText(juce::String::fromUTF8(label.c_str()),box.reduced(2,0),juce::Justification::centredLeft);
+            draw(box,selected ? 0xffffffc0u : 0xfff1f1f1u,box.reduced(2,0),juce::String::fromUTF8(label.c_str()),0xff000000u);
         }
     }
+
 
     const Canvas::ParamRow* parameterRow(dm::ParamAddress address) const {
         const auto row = std::ranges::find(source.paramRows,address,&Canvas::ParamRow::address);
@@ -840,291 +1109,174 @@ private:
         return static_cast<float>(xFor(index) + 5 + (columns[index].width - 10) * std::clamp(value / maximum,0.,1.));
     }
 
+    float parameterCurveX(std::size_t index,const music::ParameterCurve& curve,double fraction,float maximum) const {
+        return parameterX(index,music::parameterValue(curve,fraction),maximum);
+    }
+
     float parameterValueAt(std::size_t index,int x,float maximum) const {
         return maximum * std::clamp(float(x - xFor(index) - 5) / (columns[index].width - 10),0.f,1.f);
     }
 
-    void paintParameterColumn(juce::Graphics& g,std::size_t index,juce::Rectangle<int> area) const {
+    template<class Issue, class Draw>
+    void visitParameterCurves(std::size_t index, Issue issue, Draw draw) const {
         const auto& column = columns[index];
         const auto address = *column.parameter;
         const auto* track = paramTrack(editor.document->segment(),address.track);
         if (!track) return;
-        if (!track->issue.empty()) {
-            g.setColour(juce::Colours::darkred);
-            g.drawText(juce::String::fromUTF8(track->issue.c_str()),area.withHeight(16).reduced(3,0),
-                juce::Justification::centredLeft);
-        }
+        if (!track->issue.empty()) issue(track->issue);
         if (address.object >= track->objects.size()) return;
         const auto& object = track->objects[address.object];
         if (address.parameter >= object.parameters.size()) return;
         const auto& lane = object.parameters[address.parameter];
         const auto maximum = parameterMaximum(column);
         const bool milliseconds = parameterUsesMilliseconds(parameterRow(address));
-        const auto draw = [&](const music::ParameterCurve& curve,bool selected) {
+        const auto visibleCurve = [&](const music::ParameterCurve& curve,bool selected) {
             const auto start = parameterTick(curve.start, milliseconds);
             const auto end = parameterTick(curve.end, milliseconds);
             if (end < first || start > lastTick()) return;
             const auto bottom = timeY(start);
             const auto top = std::min(bottom - 2,timeY(end));
-            g.setColour(juce::Colour(selected ? 0xffc0cce1 : 0xffe4e8ee));
-            g.fillRect(area.getX()+1,top,area.getWidth()-2,bottom-top);
-            if (!music::knownParameterShape(curve.shape)) return;
-            juce::Path path;
-            const auto at = [&](double fraction) {
-                return parameterX(index,music::parameterValue(curve,fraction),maximum);
-            };
-            path.startNewSubPath(at(0),static_cast<float>(bottom));
-            constexpr int samples = 32;
-            for (int i = 1; i <= samples; ++i) {
-                const auto fraction = i / double(samples);
-                auto y = bottom + (top - bottom) * fraction;
-                if (milliseconds && end > start) {
-                    const auto time = curve.start + std::llround((curve.end - curve.start) * fraction);
-                    y = timeY(parameterTick(time, true));
-                }
-                path.lineTo(at(fraction),static_cast<float>(y));
-            }
-            g.setColour(juce::Colour(selected ? 0xff000080 : 0xff22549d));
-            g.strokePath(path,juce::PathStrokeType(1.4f));
-            if (selected) {
-                g.fillRect(at(0)-2,static_cast<float>(bottom)-2,4.f,4.f);
-                g.fillRect(at(1)-2,static_cast<float>(top)-2,4.f,4.f);
-            }
+            draw(curve,milliseconds,maximum,IntRect{xFor(index)+1,top,column.width-2,bottom-top},selected);
         };
         const auto* gesture = paramDrag && paramDrag->column == index ? &*paramDrag : nullptr;
         const auto selection = editor.param_ == address ? editor.paramCurveSelection() : std::vector<std::size_t>{};
         for (std::size_t i = 0; i < lane.curves.size(); ++i) {
-            draw(gesture && gesture->index == i && gesture->preview ? *gesture->preview : lane.curves[i],
+            visibleCurve(gesture && gesture->index == i && gesture->preview ? *gesture->preview : lane.curves[i],
                 selectedContains(selection,i));
         }
-        if (gesture && !gesture->index && gesture->preview) draw(*gesture->preview,true);
+        if (gesture && !gesture->index && gesture->preview) visibleCurve(*gesture->preview,true);
     }
 
-    void paintTimedColumn(juce::Graphics& g, std::size_t i, juce::Rectangle<int> area) const {
+    template<class Draw>
+    void visitParameterPoints(std::size_t index, const music::ParameterCurve& curve, bool milliseconds,
+                              float maximum, int top, int bottom, Draw draw) const {
+        const auto start = parameterTick(curve.start,milliseconds), end = parameterTick(curve.end,milliseconds);
+        draw(0,parameterCurveX(index,curve,0,maximum),static_cast<float>(bottom));
+        constexpr int samples = 32;
+        for (int i = 1; i <= samples; ++i) {
+            const auto fraction = i / double(samples);
+            auto y = bottom + (top - bottom) * fraction;
+            if (milliseconds && end > start) {
+                const auto time = curve.start + std::llround((curve.end - curve.start) * fraction);
+                y = timeY(parameterTick(time,true));
+            }
+            draw(i,parameterCurveX(index,curve,fraction,maximum),static_cast<float>(y));
+        }
+    }
+
+
+    template<class Draw>
+    void visitControllerCurves(std::size_t i, Draw draw) const {
         const auto& column = columns[i];
-        juce::Graphics::ScopedSaveState clip(g);
-        if (!g.reduceClipRegion(area)) return;
-        paintTimelineRowBackground(g, area, editor.header_ == column.track,
-            desktop::TimelineBackgroundDirection::leftToRight);
-        paintGrid(g, area, column.meter, false);
-        if (column.wave) {
-            paintWave(g, i, area);
-            return;
+        for (const auto& ref : editor.document->segment().curves) {
+            if (!inControllerColumn(column, ref)) continue;
+            const auto& curve = draggingCurve && draggingCurve->column == i &&
+                draggingCurve->index == ref.index && draggingCurve->revision == editor.document->revision()
+                ? draggingCurve->preview : ref.curve;
+            const auto selected = editor.kind_ == Selection::curve && editor.track_ == column.track &&
+                editor.partChannel_ == column.channel && selectedContains(editor.selection_.curves, ref.index);
+            if (curve.time + curve.duration >= first && curve.time <= lastTick()) draw(curve,selected);
         }
-        if (column.pattern) {
-            paintPatternColumn(g,column,area);
-            return;
+        if (drawingCurve && drawingCurve->column == i && drawingCurve->preview &&
+            drawingCurve->curve.time + drawingCurve->curve.duration >= first &&
+            drawingCurve->curve.time <= lastTick())
+            draw(drawingCurve->curve,true);
+    }
+
+    template<class Draw>
+    void visitControllerPoints(std::size_t i, const music::Curve& curve, Draw draw) const {
+        constexpr int points = 32;
+        for (int point = 0; point <= points; ++point) {
+            const auto fraction = point / double(points);
+            const auto value = music::curveValue(curve, fraction);
+            draw(point, static_cast<float>(curveX(i,value)),
+                timeY(curve.time + static_cast<Tick>(curve.duration * fraction)));
         }
-        if (column.trackClass == dm::muteTrackClass) {
-            paintMuteColumn(g,column,area);
-            return;
-        }
-        if (column.trackClass == dm::chordMapTrackClass) {
-            paintChordMapColumn(g,column,area);
-            return;
-        }
-        if (column.parameter) {
-            paintParameterColumn(g,i,area);
-            return;
-        }
-        if (column.controller) {
-            const auto draw = [&](const music::Curve& curve,bool selected) {
-                const auto end = curve.time + curve.duration;
-                if (end < first || curve.time > lastTick()) return;
-                juce::Path shape;
-                constexpr int points = 32;
-                for (int point = 0; point <= points; ++point) {
-                    const auto fraction = point / double(points);
-                    const auto value = music::curveValue(curve, fraction);
-                    const auto x = static_cast<float>(curveX(i, value));
-                    const auto y = static_cast<float>(timeY(curve.time + static_cast<Tick>(curve.duration * fraction)));
-                    if (point == 0) shape.startNewSubPath(x, y);
-                    else shape.lineTo(x, y);
+    }
+
+    IntRect controllerHandle(std::size_t i, Tick tick, int value) const {
+        return {static_cast<int>(std::lround(curveX(i,value))) - 2,timeY(tick) - 2,5,5};
+    }
+
+    template<class Event, class Outline>
+    void visitStripEvents(std::size_t i, IntRect area, Selection kind, Event event, Outline outline) const {
+        const auto& column = columns[i];
+        std::array<int,2> previousY{INT_MIN,INT_MIN};
+        const auto items = source.stripItems(column.track, kind, column.meter);
+        const auto selectedItem = editor.kind_ == kind && editor.event_ && editor.event_->first == column.track
+            ? std::ranges::find(items,editor.event_->second,&Canvas::StripItem::index) : items.end();
+        const bool showsContext = kind == Selection::tempo || kind == Selection::meter ||
+            kind == Selection::band || kind == Selection::chord || kind == Selection::command ||
+            kind == Selection::styleRef || kind == Selection::signpost ||
+            kind == Selection::scriptCall || kind == Selection::segmentRef;
+        const Canvas::StripItem* context = nullptr;
+        for (const auto& item : items) {
+            if (showsContext && item.anchor < first &&
+                (!context || item.anchor >= context->anchor)) context = &item;
+            const auto y = timeY(item.anchor);
+            const auto lane = kind == Selection::marker && item.lower ? 1u : 0u;
+            if (y <= gridTop() || y > gridBottom() || y == previousY[lane]) continue;
+            if (selectedItem != items.end() && selectedItem->anchor == item.anchor &&
+                selectedItem->lower == item.lower && &*selectedItem != &item)
+                continue;
+            if (selectedItem == items.end() || selectedItem->anchor != item.anchor) {
+                if (kind == Selection::tempo) {
+                    const auto tempo = source.tempoLabels.find({column.track,item.anchor});
+                    if (tempo != source.tempoLabels.end() && tempo->second != item.index) continue;
                 }
-                g.setColour(desktop::pianoRollNoteColour(selected));
-                g.strokePath(shape, juce::PathStrokeType(1.4f));
-                if (selected) {
-                    g.fillRect(static_cast<int>(std::lround(curveX(i, curve.start))) - 2,
-                        timeY(curve.time) - 2, 5, 5);
-                    g.fillRect(static_cast<int>(std::lround(curveX(i, curve.end))) - 2,
-                        timeY(end) - 2, 5, 5);
-                }
-            };
-            for (const auto& ref : editor.document->segment().curves) {
-                if (!inControllerColumn(column, ref)) continue;
-                const auto& curve = draggingCurve && draggingCurve->column == i &&
-                    draggingCurve->index == ref.index && draggingCurve->revision == editor.document->revision()
-                    ? draggingCurve->preview : ref.curve;
-                const auto selected = editor.kind_ == Selection::curve && editor.track_ == column.track &&
-                    editor.partChannel_ == column.channel && selectedContains(editor.selection_.curves, ref.index);
-                draw(curve,selected);
-            }
-            if (drawingCurve && drawingCurve->column == i && drawingCurve->preview)
-                draw(drawingCurve->curve,true);
-        } else if (const auto kind = Canvas::movableStrip(column.trackClass)) {
-            g.setFont(timingTrackFont());
-            std::array<int,2> previousY{INT_MIN,INT_MIN};
-            const auto items = source.stripItems(column.track, *kind, column.meter);
-            const auto selectedItem = editor.kind_ == *kind && editor.event_ && editor.event_->first == column.track
-                ? std::ranges::find(items,editor.event_->second,&Canvas::StripItem::index) : items.end();
-            const bool showsContext = *kind == Selection::tempo || *kind == Selection::meter ||
-                *kind == Selection::band || *kind == Selection::chord || *kind == Selection::command ||
-                *kind == Selection::styleRef || *kind == Selection::signpost ||
-                *kind == Selection::scriptCall || *kind == Selection::segmentRef;
-            const Canvas::StripItem* context = nullptr;
-            for (const auto& item : items) {
-                if (showsContext && item.anchor < first &&
-                    (!context || item.anchor >= context->anchor)) context = &item;
-                const auto y = timeY(item.anchor);
-                const auto lane = *kind == Selection::marker && item.lower ? 1u : 0u;
-                if (y <= gridTop() || y > gridBottom() || y == previousY[lane]) continue;
-                if (selectedItem != items.end() && selectedItem->anchor == item.anchor &&
-                    selectedItem->lower == item.lower && &*selectedItem != &item)
+                const auto front = kind == Selection::segmentRef ? editor.segmentTriggerFront(column.track,item.anchor) :
+                    kind == Selection::scriptCall ? editor.scriptRoutineFront(column.track,item.anchor) : std::nullopt;
+                if (front && *front != item.index && std::ranges::find(items,*front,&Canvas::StripItem::index) != items.end())
                     continue;
-                if (selectedItem == items.end() || selectedItem->anchor != item.anchor) {
-                    if (*kind == Selection::tempo) {
-                        const auto tempo = source.tempoLabels.find({column.track,item.anchor});
-                        if (tempo != source.tempoLabels.end() && tempo->second != item.index) continue;
-                    }
-                    const auto front = *kind == Selection::segmentRef ? editor.segmentTriggerFront(column.track,item.anchor) :
-                        *kind == Selection::scriptCall ? editor.scriptRoutineFront(column.track,item.anchor) : std::nullopt;
-                    if (front && *front != item.index && std::ranges::find(items,*front,&Canvas::StripItem::index) != items.end())
-                        continue;
-                }
-                const auto anchor = *kind == Selection::marker
-                    ? area.withWidth(area.getWidth() / 2).translated(static_cast<int>(lane) * area.getWidth() / 2,0)
-                    : area;
-                const auto* group = editor.kind_ == *kind && *kind == Selection::scriptCall
-                    ? editor.selectedScriptRoutineGroup() : nullptr;
-                const bool selected = editor.kind_ == *kind && editor.event_ && editor.event_->first == column.track &&
-                    (editor.event_->second == item.index || (group && selectedContains(group->events,item.index)) ||
-                     (*kind == Selection::segmentRef && selectedContains(editor.selectedSegmentTriggers_,item.index)));
-                g.setColour(selected ? juce::Colour(0xffffffc0) : juce::Colour(0xfff1f1f1));
-                g.fillRect(anchor.getX() + 2, y - 15, anchor.getWidth() - 4, 14);
-                g.setColour(juce::Colours::black);
-                g.drawText(item.label, anchor.getX() + 4, y - 15, anchor.getWidth() - 8, 14,
-                    juce::Justification::centredLeft);
-                previousY[lane] = y;
             }
-            const auto pulse = Canvas::stripPulse(*kind);
-            const auto at = column.meter.boundaryAtOrAfter(first, pulse);
-            const auto y = timeY(at);
-            if (context && y >= gridTop() + 15 && std::ranges::none_of(items, [&](const auto& item) {
-                    return item.anchor >= first && item.anchor <= at;
-                })) {
-                g.setColour(juce::Colour(0xff737373));
-                g.drawText(context->label, area.getX() + 4, y - 15, area.getWidth() - 8, 14,
-                    juce::Justification::centredLeft);
-            }
-            if (timedDrag && timedDrag->source.row.index == column.track && timedDrag->destination) {
-                const auto y = timeY(timedDrag->destination->time);
-                const auto width = *kind == Selection::marker ? area.getWidth() / 2 : area.getWidth();
-                const auto x = area.getX() + (timedDrag->source.item.lower ? width : 0);
-                g.setColour(juce::Colour(0xff172c68));
-                g.drawRect(x + 1,y - 15,width - 2,14);
-            }
-            if (referenceDrag && referenceDrag->column == i && referenceDrag->destination) {
-                const auto delta = *referenceDrag->destination - referenceDrag->beat;
-                g.setColour(juce::Colour(0xff172c68));
-                for (const auto& item : items) {
-                    if (selectedContains(referenceDrag->items,item.index))
-                        g.drawRect(area.getX()+1,timeY(item.anchor+delta)-15,area.getWidth()-2,14);
-                }
+            const auto anchor = kind == Selection::marker
+                ? area.withWidth(area.getWidth() / 2).translated(static_cast<int>(lane) * area.getWidth() / 2,0)
+                : area;
+            const auto* group = editor.kind_ == kind && kind == Selection::scriptCall
+                ? editor.selectedScriptRoutineGroup() : nullptr;
+            const bool selected = editor.kind_ == kind && editor.event_ && editor.event_->first == column.track &&
+                (editor.event_->second == item.index || (group && selectedContains(group->events,item.index)) ||
+                 (kind == Selection::segmentRef && selectedContains(editor.selectedSegmentTriggers_,item.index)));
+            const auto box = anchor.withY(y - 15).withHeight(14).reduced(2,0);
+            event(box,selected ? 0xffffffc0u : 0xfff1f1f1u,box.reduced(2,0),item.label,0xff000000u);
+            previousY[lane] = y;
+        }
+        const auto pulse = Canvas::stripPulse(kind);
+        const auto at = column.meter.boundaryAtOrAfter(first, pulse);
+        const auto y = timeY(at);
+        if (context && y >= gridTop() + 15 && std::ranges::none_of(items, [&](const auto& item) {
+                return item.anchor >= first && item.anchor <= at;
+            })) {
+            event(IntRect{},0,area.withY(y-15).withHeight(14).reduced(4,0),
+                context->label,0xff737373u);
+        }
+        if (timedDrag && timedDrag->source.row.index == column.track && timedDrag->destination) {
+            const auto y = timeY(timedDrag->destination->time);
+            const auto width = kind == Selection::marker ? area.getWidth() / 2 : area.getWidth();
+            const auto x = area.getX() + (timedDrag->source.item.lower ? width : 0);
+            outline(IntRect{x+1,y-15,width-2,14});
+        }
+        if (referenceDrag && referenceDrag->column == i && referenceDrag->destination) {
+            const auto delta = *referenceDrag->destination - referenceDrag->beat;
+            for (const auto& item : items) {
+                if (selectedContains(referenceDrag->items,item.index))
+                    outline(IntRect{area.getX()+1,timeY(item.anchor+delta)-15,area.getWidth()-2,14});
             }
         }
     }
 
-    void paint(juce::Graphics& output) override {
-        static const bool profile =
-            juce::SystemStats::getEnvironmentVariable("PRODUCER_VERTICAL_PAINT_PROFILE", {}) == "1";
-        desktop::paintEditorRegion(output, getLocalBounds(), "Vertical Timeline",
-            [this](juce::Graphics& graphics) {
-                if (!profile) {
-                    paintTimeline(graphics);
-                    return;
-                }
 
-                const auto clip = graphics.getClipBounds();
-                const auto begin = juce::Time::getHighResolutionTicks();
-                paintTimeline(graphics);
-                const auto end = juce::Time::getHighResolutionTicks();
-#if PRODUCER_DESKTOP_RESKIA
-                const auto* renderer = desktop::isReskiaRaster(graphics) ? "Reskia" : "JUCE";
-#else
-                const auto* renderer = "JUCE";
-#endif
-                juce::Logger::writeToLog(juce::String("Vertical Timeline paint renderer=") + renderer
-                    + " playing=" + juce::String(editor.playhead_.has_value() ? 1 : 0)
-                    + " begin=" + juce::String(begin) + " end=" + juce::String(end)
-                    + " clip=" + juce::String(clip.getWidth()) + "x" + juce::String(clip.getHeight()));
-            });
+    juce::String rulerTitle() const {
+        return TRANS(browse ? "Follow" : showClock ? (showMusic ? "Bar / Sec" : "Sec") : "Bar");
     }
 
-    void paintTimeline(juce::Graphics& g) {
-        g.fillAll(juce::Colour(0xffc0c0c0));
-        paintRuler(g);
-        {
-            juce::Graphics::ScopedSaveState clip(g);
-            g.reduceClipRegion(rulerWidth, 0, gridRight() - rulerWidth, getHeight() - rail);
-            for (std::size_t i = 0; i < columns.size(); ++i) {
-                const auto x = xFor(i);
-                const auto& column = columns[i];
-                if (controllerHidden(column) || x + column.width <= rulerWidth || x >= gridRight()) continue;
-                const juce::Rectangle<int> roll{x, gridTop(), column.width, gridHeight()};
-                if (column.piano()) paintPiano(g, i, roll);
-                else paintTimedColumn(g, i, roll);
-                if (editor.rulerSelected_ && editor.range_ && editor.selectedStrips_.contains(column.track)) {
-                    const auto top = std::max(gridTop(),timeY(editor.range_->second));
-                    const auto bottom = std::min(gridBottom(),timeY(editor.range_->first));
-                    if (bottom > top) {
-                        g.setColour(juce::Colour(0x44232c57));
-                        g.fillRect(x,top,column.width,bottom-top);
-                    }
-                }
-                const auto header = juce::Rectangle<int>{x, selectorHeight, column.width, headerHeight};
-                Canvas::paintStripHeader(g, header, editor.header_ == column.track,
-                    desktop::TimelineBackgroundDirection::leftToRight);
-                paintSelector(g, {x, 0, column.width, selectorHeight}, editor.selectedStrips_.contains(column.track));
-                g.setColour(juce::Colours::black);
-                g.setFont(timingTrackFont());
-                const auto instruments = instrumentArea(i);
-                const auto variations = waveVariationArea(i);
-                const auto titleEnd = !instruments.isEmpty() ? instruments.getX() :
-                    !variations.isEmpty() ? variations.getX() : header.getRight();
-                g.drawText(column.title, header.withRight(titleEnd).reduced(4,0),juce::Justification::centredLeft);
-                if (!instruments.isEmpty()) paintInstrumentControls(g,i,instruments);
-                if (!variations.isEmpty()) paintWaveVariation(g,variations);
-                g.fillRect(x + column.width - 1, 0, 1, gridBottom() + keyboardHeight);
-            }
-        }
-        g.setColour(juce::Colours::black);
-        g.fillRect(0, gridBottom(), gridRight(), 1);
-        g.fillRect(0, gridTop() - 1, gridRight(), 1);
-        paintSelector(g,{0,0,rulerWidth,selectorHeight},
-            source.entireRulerSelected(editor.document->segment().length));
-        g.setColour(juce::Colours::black);
-        g.setFont(juce::FontOptions(11.f));
-        g.drawText(TRANS(browse ? "Follow" : showClock ? (showMusic ? "Bar / Sec" : "Sec") : "Bar"),
-            4, selectorHeight, rulerWidth - 8, headerHeight, juce::Justification::centredLeft);
-        if (!editor.playhead_ || editor.verticalPages_) {
-            g.setColour(editor.playhead_ ? juce::Colours::red : juce::Colour(0xff1818c0));
-            g.fillRect(positionLine(editor.playhead_.value_or(editor.cursor)));
-        }
-    }
-
-    juce::Rectangle<int> positionLine(Tick tick) const {
+    IntRect positionLine(Tick tick) const {
         const auto y = timeY(tick);
         if (y < gridTop() || y > gridBottom() || gridHeight() <= 0)
             return {};
         return {0, std::min(y, gridBottom() - 1), gridRight(), 1};
     }
 
-    static void paintSelector(juce::Graphics& g,juce::Rectangle<int> area,bool selected) {
-        g.setColour(juce::Colour(0xfff3f3f3));
-        g.fillRect(area);
-        g.setColour(juce::Colour(selected ? 0xffe72c36 : 0xffb8b8b8));
-        g.fillRect(area.reduced(1));
-    }
 
     void setStripSelection(std::size_t track,bool selected) {
         const auto changed = selected ? editor.selectedStrips_.insert(track).second
@@ -1132,7 +1284,7 @@ private:
         if (changed) editor.notifySelection();
     }
 
-    const dm::NoteRef* hitNote(std::size_t i, juce::Point<int> point) const {
+    const dm::NoteRef* hitNote(std::size_t i, IntPoint point) const {
         const auto& column = columns[i];
         const auto& notes = editor.document->segment().notes;
         for (const auto& ref : notes | std::views::reverse)
@@ -1177,13 +1329,13 @@ private:
         return lane && source.waveVisible(*lane, item, lane->visible(), false);
     }
 
-    juce::Rectangle<int> waveBounds(std::size_t i, const dm::WaveItem& item) const {
+    IntRect waveBounds(std::size_t i, const dm::WaveItem& item) const {
         const auto [begin, end] = dm::waveDisplaySpan(item, tempo);
         const auto bottom = timeY(begin), top = timeY(end);
         return {xFor(i) + 2, top, columns[i].width - 4, std::max(2, bottom - top)};
     }
 
-    void previewWave(const juce::MouseEvent& event) {
+    void previewWave(const Canvas::PointerInput& event) {
         auto& drag = *draggingWave;
         drag.preview = drag.initial;
         if (event.getDistanceFromDragStart() < 3 || drag.revision != editor.document->revision()) return;
@@ -1229,7 +1381,8 @@ private:
         drag.preview = std::move(preview);
     }
 
-    void paintWave(juce::Graphics& g, std::size_t i, juce::Rectangle<int> area) const {
+    template<class Draw>
+    void visitWaves(std::size_t i, IntRect area, Draw draw) const {
         for (const auto& event : source.waveItems) {
             const bool preview = draggingWave && draggingWave->initial.address == event.address &&
                 draggingWave->revision == editor.document->revision();
@@ -1239,54 +1392,47 @@ private:
             const auto visible = rect.getIntersection(area);
             if (visible.isEmpty()) continue;
             const auto selected = selectedContains(editor.waves_, event.address);
-            g.setColour(juce::Colour(selected ? 0xffffffb8 : 0xffd8e4ef));
-            g.fillRect(rect);
-            g.setColour(juce::Colour(selected ? 0xff25205c : 0xff485c74));
-            g.drawRect(rect);
             const auto* thumbnail = editor.waveThumbnail ? editor.waveThumbnail(wave.reference) : nullptr;
-            if (thumbnail && thumbnail->frames && !thumbnail->peaks.empty()) {
-                const auto offset = thumbnail->rate * (wave.placement.offset / 10000000.0);
-                const auto seconds = wave.clockTime ? wave.placement.duration / 10000000.0 :
-                    std::max(0.0, tempo.seconds(wave.placement.time + wave.placement.duration) -
-                        tempo.seconds(wave.placement.time) - wave.placement.offset / 10000000.0);
-                const auto length = thumbnail->rate * seconds * std::exp2(wave.placement.pitch / 1200.0);
-                const auto halfWidth = std::max(1, rect.getWidth() / 2 - 4);
-                for (int y = visible.getY(); y < visible.getBottom(); ++y) {
-                    auto frame = offset + length * (rect.getBottom() - y - 1) / rect.getHeight();
-                    if ((wave.loopStart || wave.loopEnd) && wave.loopEnd >= wave.loopStart &&
-                        frame >= wave.loopEnd + 1.0)
-                        frame = wave.loopStart + std::fmod(frame - wave.loopStart,
-                            wave.loopEnd - wave.loopStart + 1.0);
-                    if (!std::isfinite(frame) || frame < 0 || frame >= thumbnail->frames) continue;
-                    const auto peak = static_cast<std::size_t>(frame * thumbnail->peaks.size() / thumbnail->frames);
-                    const auto& [low, high] = thumbnail->peaks[std::min(peak, thumbnail->peaks.size() - 1)];
-                    g.drawHorizontalLine(y, static_cast<float>(rect.getCentreX() + low * halfWidth),
-                        static_cast<float>(rect.getCentreX() + high * halfWidth));
-                }
-            }
-            auto label = thumbnail ? thumbnail->name :
-                juce::String(wave.reference.filename).fromLastOccurrenceOf("\\", false, false)
-                    .fromLastOccurrenceOf("/", false, false);
-            if (label.isEmpty()) label = wave.hasSource() ? "Wave" : "Empty Wave";
-            const auto caption = rect.withY(std::max(rect.getY(), visible.getBottom() - 14))
-                .withHeight(std::min(rect.getHeight(), 14));
-            g.setColour(juce::Colour(selected ? 0xffffffb8 : 0xffeef4ff));
-            g.fillRect(caption.reduced(1, 0));
-            g.setColour(wave.hasSource() ? juce::Colours::black : juce::Colours::darkred);
-            g.setFont(timingTrackFont());
-            g.drawText(label, caption.reduced(3, 0),
-                juce::Justification::centredLeft);
-        }
-        if (waveDrop && waveDrop->first == i) {
-            g.setColour(juce::Colour(0x22173672));
-            g.fillRect(area);
-            g.setColour(juce::Colour(0xff173672));
-            g.drawRect(area);
-            g.fillRect(area.getX(), timeY(waveDrop->second), area.getWidth(), 1);
+            draw(wave,rect,visible,selected,thumbnail);
         }
     }
 
-    void selectWave(std::size_t i, juce::Point<int> point,bool extend,bool gesture) {
+    template<class Draw>
+    void visitWavePeaks(const dm::WaveItem& wave, const WaveThumbnail* thumbnail, IntRect rect,
+                        IntRect visible, Draw draw) const {
+        if (!thumbnail || !thumbnail->frames || thumbnail->peaks.empty()) return;
+        const auto offset = thumbnail->rate * (wave.placement.offset / 10000000.0);
+        const auto seconds = wave.clockTime ? wave.placement.duration / 10000000.0 :
+            std::max(0.0, tempo.seconds(wave.placement.time + wave.placement.duration) -
+                tempo.seconds(wave.placement.time) - wave.placement.offset / 10000000.0);
+        const auto length = thumbnail->rate * seconds * std::exp2(wave.placement.pitch / 1200.0);
+        const auto halfWidth = std::max(1, rect.getWidth() / 2 - 4);
+        for (int y = visible.getY(); y < visible.getBottom(); ++y) {
+            auto frame = offset + length * (rect.getBottom() - y - 1) / rect.getHeight();
+            if ((wave.loopStart || wave.loopEnd) && wave.loopEnd >= wave.loopStart && frame >= wave.loopEnd + 1.0)
+                frame = wave.loopStart + std::fmod(frame - wave.loopStart,wave.loopEnd - wave.loopStart + 1.0);
+            if (!std::isfinite(frame) || frame < 0 || frame >= thumbnail->frames) continue;
+            const auto peak = static_cast<std::size_t>(frame * thumbnail->peaks.size() / thumbnail->frames);
+            const auto& [low, high] = thumbnail->peaks[std::min(peak, thumbnail->peaks.size() - 1)];
+            draw(y,static_cast<float>(rect.getCentreX() + low * halfWidth),
+                static_cast<float>(rect.getCentreX() + high * halfWidth));
+        }
+    }
+
+    static juce::String waveCaption(const dm::WaveItem& wave, const WaveThumbnail* thumbnail) {
+        auto label = thumbnail ? thumbnail->name :
+            juce::String(wave.reference.filename).fromLastOccurrenceOf("\\", false, false)
+                .fromLastOccurrenceOf("/", false, false);
+        if (label.isEmpty()) label = wave.hasSource() ? "Wave" : "Empty Wave";
+        return label;
+    }
+
+    static IntRect waveCaptionBounds(IntRect rect, IntRect visible) {
+        return rect.withY(std::max(rect.getY(), visible.getBottom() - 14)).withHeight(std::min(rect.getHeight(),14));
+    }
+
+
+    void selectWave(std::size_t i, IntPoint point,bool extend,bool gesture) {
         const auto& column = columns[i];
         if (!isGridY(point.y)) {
             editor.clearSelection(false);
@@ -1319,7 +1465,7 @@ private:
         editor.notifySelection();
     }
 
-    void selectController(std::size_t i, juce::Point<int> point, bool extend,bool gesture = false) {
+    void selectController(std::size_t i, IntPoint point, bool extend,bool gesture = false) {
         const auto& column = columns[i];
         source.activate({column.track, *column.channel});
         if (!extend) editor.clearSelection(false);
@@ -1371,20 +1517,16 @@ private:
         editor.notifySelection();
     }
 
-    void showControllerMenu(const Column& column,juce::Point<int> position) {
+    void showControllerMenu(const Column& column,IntPoint position) {
         const Canvas::PartKey key{column.track,*column.channel};
         const auto part = source.parts.find(key);
         if (part == source.parts.end()) return;
-        static ProducerMenuLook look{220,ProducerMenuLook::Scope::popupAndSubmenus};
-        juce::PopupMenu menu;
-        menu.setLookAndFeel(&look);
+        desktop::MenuModel menu;
         menu.addItem(1,TRANS("Add New CC Track..."));
         menu.addItem(2,foldedControllers.contains(key) ? "Show CC Tracks" : "Hide CC Tracks",!part->second->info.controllers.empty());
         menu.addSeparator();
         menu.addItem(3,TRANS("Properties"),bool(editor.requestProperties));
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this)
-            .withTargetScreenArea({position.x,position.y,1,1}),
-            [safe = juce::Component::SafePointer<VerticalCanvas>(this),key](int action) {
+        const auto perform=[safe = Reference(this),key](int action) {
                 if (!safe || !safe->source.parts.contains(key)) return;
                 if (action == 1) {
                     safe->foldedControllers.erase(key);
@@ -1397,10 +1539,34 @@ private:
                     safe->syncScrollbars();
                 } else if (action == 3 && safe->editor.requestProperties) safe->editor.requestProperties();
                 safe->repaint();
-            });
+            };
+        openContextMenu(position,menu,{.standard=true,.minimumWidth=220,.fontHeight=12},perform);
     }
 
-    void previewController(const juce::MouseEvent& event) {
+    void showRulerMenu(IntPoint position) {
+        desktop::MenuModel menu;
+        menu.addItem(1, TRANS("Music Time"), true, showMusic);
+        menu.addItem(2, TRANS("Clock Time"), true, showClock);
+        const auto perform=[safe = Reference(this)](int item) {
+            if (!safe) return;
+            if (item == 1) safe->showMusic = !safe->showMusic;
+            if (item == 2) safe->showClock = !safe->showClock;
+            if (!safe->showClock && !safe->showMusic) safe->showMusic = true;
+            safe->repaint();
+        };
+        openContextMenu(position,menu,{},perform);
+    }
+
+    void openContextMenu(IntPoint position,const desktop::MenuModel& menu,desktop::ClassicContextMenu::Style style,
+                         std::function<void(int)> perform = {}) {
+        if(!editor.nativeContextMenu_)editor.nativeContextMenu_=std::make_unique<desktop::ClassicContextMenu>();
+        editor.nativeContextMenu_->openOnScreen(editor.directEditorView(),
+            {static_cast<float>(position.x), static_cast<float>(position.y), 1, 1}, menu, "Vertical Timeline menu",
+            "PRODUCER_VERTICAL_MENU_SURFACE_FAILURE", style,
+            [safe = Reference(this)] { return safe != nullptr; }, std::move(perform));
+    }
+
+    void previewController(const Canvas::PointerInput& event) {
         auto& draw = *drawingCurve;
         const auto length = editor.document->segment().length;
         if (draw.revision != editor.document->revision() || event.getDistanceFromDragStart() < 3 ||
@@ -1414,7 +1580,7 @@ private:
         draw.preview = true;
     }
 
-    static Canvas::NoteHandle noteHandle(juce::Rectangle<int> bounds,juce::Point<int> point) {
+    static Canvas::NoteHandle noteHandle(IntRect bounds,IntPoint point) {
         if (bounds.getHeight() >= 11) {
             if (point.y < bounds.getY() + 3) return Canvas::NoteHandle::end;
             if (point.y >= bounds.getBottom() - 3) return Canvas::NoteHandle::start;
@@ -1429,7 +1595,7 @@ private:
             editor.stopEditedNoteAudition();
     }
 
-    void selectPiano(std::size_t i, juce::Point<int> point, bool extend,bool gesture) {
+    void selectPiano(std::size_t i, IntPoint point, bool extend,bool gesture) {
         const auto& column = columns[i];
         source.activate({column.track, *column.channel});
         source.clearCCFocus();
@@ -1486,7 +1652,7 @@ private:
         editor.notifySelection();
     }
 
-    void selectColumn(std::size_t index, juce::Point<int> point, bool popup) {
+    void selectColumn(std::size_t index, IntPoint point, bool popup) {
         const auto& column = columns[index];
         if (!isGridY(point.y)) {
             if (column.piano()) source.activate({column.track, *column.channel});
@@ -1563,7 +1729,7 @@ private:
         source.selectHeader(column.track);
     }
 
-    std::optional<Canvas::MuteCell> muteCellAt(juce::Point<int> point) const {
+    std::optional<Canvas::MuteCell> muteCellAt(IntPoint point) const {
         const auto i = columnAt(point.x);
         if (!i || !isGridY(point.y)) return {};
         const auto& column = columns[*i];
@@ -1577,7 +1743,7 @@ private:
             std::min(editor.document->segment().length,nextBeat(column.meter,begin))};
     }
 
-    std::optional<Canvas::MuteCell> muteStrokeEnd(juce::Point<int> point) const {
+    std::optional<Canvas::MuteCell> muteStrokeEnd(IntPoint point) const {
         const auto cell = muteCellAt(point);
         if (cell && cell->track == muteStroke->first.track && cell->channel == muteStroke->first.channel)
             return cell;
@@ -1596,7 +1762,7 @@ private:
         timedDrag = Canvas::StripDrag{{*row,editor.kind_,*item},editor.document->revision(),{}};
     }
 
-    std::optional<Canvas::StripPlacement> timedDestination(const juce::MouseEvent& event) const {
+    std::optional<Canvas::StripPlacement> timedDestination(const Canvas::PointerInput& event) const {
         const auto column = columnAt(event.x);
         if (!column || columns[*column].track != timedDrag->source.row.index || !isGridY(event.y) ||
             std::abs(event.getDistanceFromDragStartY()) < 3) return {};
@@ -1608,7 +1774,7 @@ private:
         return destination;
     }
 
-    void pressReference(std::size_t i,const juce::MouseEvent& event,Selection kind) {
+    void pressReference(std::size_t i,const Canvas::PointerInput& event,Selection kind) {
         const auto& column = columns[i];
         const auto& view = editor.document->segment();
         if (!isGridY(event.y) || view.length <= 0) {
@@ -1617,7 +1783,7 @@ private:
             editor.header_ = column.track;
             editor.event_ = std::pair(column.track,SIZE_MAX);
             editor.notifySelection();
-            if (event.mods.isPopupMenu()) editor.contextMenu(event.getScreenPosition());
+            if (event.mods.isPopupMenu()) editor.contextMenu(screenPosition(event.getScreenPosition()));
             return;
         }
         const auto at = std::clamp<Tick>(tickOnGrid(event.y,column.meter,false),0,view.length-1);
@@ -1644,7 +1810,7 @@ private:
                 source.segmentTriggerMenu(event.getScreenPosition());
                 return;
             }
-            source.beginTriggerSelection(event,column.track,at,hit);
+            source.beginTriggerSelection(event.mods,column.track,at,hit);
             auto drag = std::exchange(source.triggerDrag,{});
             source.gesture = Canvas::Gesture::none;
             if (!popup && !drag.items.empty())
@@ -1663,7 +1829,7 @@ private:
             if (popup) source.scriptCellMenu(event.getScreenPosition(),at);
             return;
         }
-        source.beginScriptSelection(event,*track,at,hit);
+        source.beginScriptSelection(event.mods,*track,at,hit);
         auto drag = std::exchange(source.scriptDrag,{});
         source.gesture = Canvas::Gesture::none;
         if (!drag.items.empty() || drag.rangeOnRelease)
@@ -1671,7 +1837,7 @@ private:
                 drag.rangeOnRelease ? std::optional(drag.press) : std::nullopt,{}};
     }
 
-    std::optional<Tick> referenceDestination(const juce::MouseEvent& event) const {
+    std::optional<Tick> referenceDestination(const Canvas::PointerInput& event) const {
         const auto& drag = *referenceDrag;
         if (drag.revision != editor.document->revision() || drag.items.empty() ||
             columnAt(event.x) != drag.column || !isGridY(event.y) ||
@@ -1693,7 +1859,7 @@ private:
         return beat;
     }
 
-    void commitReference(const juce::MouseEvent& event) {
+    void commitReference(const Canvas::PointerInput& event) {
         const auto destination = referenceDestination(event);
         const auto drag = std::exchange(referenceDrag,{});
         if (drag->revision != editor.document->revision()) return;
@@ -1723,7 +1889,7 @@ private:
         }
     }
 
-    void pressParameter(std::size_t i,const juce::MouseEvent& event) {
+    void pressParameter(std::size_t i,const Canvas::PointerInput& event) {
         const auto& column = columns[i];
         const auto address = *column.parameter;
         const auto length = editor.document->segment().length;
@@ -1786,7 +1952,7 @@ private:
         if (row && event.mods.isPopupMenu()) source.parameterMenu(*row,inRoll,event.getScreenPosition(),at);
     }
 
-    void previewParameter(const juce::MouseEvent& event) {
+    void previewParameter(const Canvas::PointerInput& event) {
         auto& drag = *paramDrag;
         if (drag.revision != editor.document->revision() || event.getDistanceFromDragStart() < 3) return;
         const auto& column = columns[drag.column];
@@ -1838,82 +2004,54 @@ private:
         drag.preview = curve != drag.initial ? std::optional(curve) : std::nullopt;
     }
 
-    juce::Rectangle<int> instrumentArea(std::size_t i) const {
+    IntRect instrumentArea(std::size_t i) const {
         const auto& column = columns[i];
         if (!column.piano()) return {};
         const auto width = std::min(105,column.width / 2);
         return {xFor(i + 1) - width - 6,selectorHeight + 1,width,headerHeight - 3};
     }
 
-    juce::Rectangle<int> waveVariationArea(std::size_t i) const {
+    IntRect waveVariationArea(std::size_t i) const {
         const auto& column = columns[i];
         if (!column.wave || column.wave->part == SIZE_MAX || column.layer != 0) return {};
         constexpr int width = 27;
         return {xFor(i+1)-width-6,selectorHeight + 1,width,headerHeight - 3};
     }
 
-    void paintWaveVariation(juce::Graphics& g,juce::Rectangle<int> area) const {
-        g.setColour(juce::Colour(0xfff5f5f5));
-        g.fillRect(area);
-        g.setColour(juce::Colour(0xff858585));
-        g.drawRect(area);
-        g.setColour(juce::Colours::black);
-        g.setFont(juce::FontOptions(11.f));
-        g.drawText("Var",area,juce::Justification::centred);
-    }
 
-    void paintInstrumentControls(juce::Graphics& g,std::size_t i,juce::Rectangle<int> area) const {
-        const auto& column = columns[i];
-        const auto part = source.parts.find({column.track,*column.channel});
-        if (part == source.parts.end()) return;
-        auto actions = area.removeFromRight(19);
-        for (const auto button : {area,actions}) {
-            g.setColour(juce::Colour(0xfff5f5f5));
-            g.fillRect(button);
-            g.setColour(juce::Colour(0xff858585));
-            g.drawRect(button);
-        }
-        g.setColour(juce::Colours::black);
-        g.setFont(juce::FontOptions(11.f));
-        const auto name = part->second->controls.instrument.getButtonText();
-        g.drawText(name.isEmpty() ? TRANS("No Instrument") : name,area.reduced(3,0),juce::Justification::centredLeft);
-        desktop::drawControlIcon(g,"instrument-keyboard",actions.getCentreX() - 6,actions.getCentreY() - 6);
-    }
-
-    void mouseMove(const juce::MouseEvent& event) override {
-        const auto i = columnAt(event.x);
-        const bool inHeader = isHeaderY(event.y);
-        const bool onSelector = isSelectorY(event.y);
-        const auto divider = i && inHeader && !onSelector && xFor(*i + 1) - event.x <= 5;
-        auto cursor = divider ? juce::MouseCursor::LeftRightResizeCursor : juce::MouseCursor::NormalCursor;
-        if (i && columns[*i].piano() && isGridY(event.y))
-            if (const auto* hit = hitNote(*i,event.getPosition())) {
-                switch (noteHandle(noteBounds(*i,hit->note),event.getPosition())) {
-                    case Canvas::NoteHandle::move: cursor = juce::MouseCursor::DraggingHandCursor; break;
-                    case Canvas::NoteHandle::velocity: cursor = juce::MouseCursor::LeftRightResizeCursor; break;
-                    default: cursor = juce::MouseCursor::UpDownResizeCursor; break;
+    std::pair<Cursor,juce::String> pointerStyle(IntPoint point) const {
+        const auto i = columnAt(point.x);
+        const bool inHeader = isHeaderY(point.y);
+        const bool onSelector = isSelectorY(point.y);
+        const auto divider = i && inHeader && !onSelector && xFor(*i + 1) - point.x <= 5;
+        auto cursor = divider ? Cursor::horizontalResize : Cursor::arrow;
+        if (i && columns[*i].piano() && isGridY(point.y))
+            if (const auto* hit = hitNote(*i,point)) {
+                switch (noteHandle(noteBounds(*i,hit->note),point)) {
+                    case Canvas::NoteHandle::move: cursor = Cursor::closedHand; break;
+                    case Canvas::NoteHandle::velocity: cursor = Cursor::horizontalResize; break;
+                    default: cursor = Cursor::verticalResize; break;
                 }
             }
-        setMouseCursor(cursor);
         juce::String tooltip;
         if (i && inHeader) {
             tooltip = columns[*i].title;
             if (onSelector) tooltip = "Select Track: " + tooltip;
-            else if (waveVariationArea(*i).contains(event.getPosition())) tooltip = "Wave Variation Visibility";
-            else if (const auto area = instrumentArea(*i); area.contains(event.getPosition())) {
-                if (event.x >= area.getRight() - 19) tooltip = "Band actions";
+            else if (waveVariationArea(*i).contains(point)) tooltip = "Wave Variation Visibility";
+            else if (const auto area = instrumentArea(*i); area.contains(point)) {
+                if (point.x >= area.getRight() - 19) tooltip = "Band actions";
                 else if (const auto part = source.parts.find({columns[*i].track,*columns[*i].channel});
                          part != source.parts.end())
                     tooltip = part->second->controls.instrument.getTooltip();
             }
         }
-        if (event.x < rulerWidth && inHeader)
+        if (point.x < rulerWidth && inHeader)
             tooltip = onSelector ? "Select All Time" : browse ? "Follow Playback" : "Music Time / Clock Time";
-        setTooltip(tooltip);
+        return {cursor,tooltip};
     }
 
-    void mouseDown(const juce::MouseEvent& event) override {
-        grabKeyboardFocus();
+
+    void pointerDown(const Canvas::PointerInput& event) {
         const bool inHeader = isHeaderY(event.y);
         const bool inGrid = isGridY(event.y);
         const bool onSelector = isSelectorY(event.y);
@@ -1932,9 +2070,11 @@ private:
             const bool popup = event.mods.isPopupMenu();
             const bool extend = !popup && (event.mods.isShiftDown() || event.mods.isCommandDown());
             if (const auto area = waveVariationArea(*i); !popup && area.contains(event.getPosition())) {
-                if (const auto* lane = waveLane(column))
-                    source.waveVariationMenu(*lane).showMenuAsync(juce::PopupMenu::Options()
-                        .withTargetComponent(this).withTargetScreenArea(area.withPosition(localPointToGlobal(area.getPosition()))));
+                if (const auto* lane = waveLane(column)) {
+                    auto menu = source.waveVariationMenu(*lane);
+                    const auto position=screenPoint({area.getX(),area.getBottom()-1});
+                    openContextMenu(position,menu,{.openedOnMouseDown=true});
+                }
                 return;
             }
             if (column.piano() && popup && inHeader) {
@@ -1954,7 +2094,7 @@ private:
             if (const auto area = instrumentArea(*i); !popup && event.mods.isLeftButtonDown() &&
                 area.contains(event.getPosition())) {
                 const Canvas::PartKey part{column.track,*column.channel};
-                const auto anchor = localPointToGlobal(area.getBottomLeft());
+                const auto anchor = screenPoint(area.getBottomLeft());
                 if (event.x >= area.getRight() - 19) source.showPartInstruments(part,anchor);
                 else source.showPartPatchMenu(part,anchor);
                 return;
@@ -2014,7 +2154,7 @@ private:
                 else if (inGrid && editor.kind_ == Selection::marker)
                     source.markerMenu(event.getScreenPosition());
                 else if (inGrid && editor.kind_ == Selection::chord)
-                    editor.showChordMenu(event.getScreenPosition());
+                    editor.showChordMenu(screenPosition(event.getScreenPosition()));
                 else if (inGrid && editor.kind_ == Selection::command)
                     source.timedTrackCellMenu(event.getScreenPosition(),Selection::command,
                         editor.canCommand(editInsertCommand,{}),editor.selectedCommand()!=nullptr);
@@ -2024,7 +2164,7 @@ private:
                     source.timedTrackCellMenu(event.getScreenPosition(),Selection::signpost,
                         at >= 0 && at < editor.document->segment().length && !occupied,occupied);
                 }
-                else editor.contextMenu(event.getScreenPosition());
+                else editor.contextMenu(screenPosition(event.getScreenPosition()));
             }
         } else if (event.x < rulerWidth) {
             if (inHeader) {
@@ -2033,18 +2173,7 @@ private:
                     return;
                 }
                 if (event.mods.isPopupMenu()) {
-                    juce::PopupMenu options;
-                    options.addItem(1, TRANS("Music Time"), true, showMusic);
-                    options.addItem(2, TRANS("Clock Time"), true, showClock);
-                    options.showMenuAsync(juce::PopupMenu::Options().withTargetScreenArea(
-                        {event.getScreenX(), event.getScreenY(), 1, 1}),
-                        [safe = juce::Component::SafePointer<VerticalCanvas>(this)](int item) {
-                            if (!safe) return;
-                            if (item == 1) safe->showMusic = !safe->showMusic;
-                            if (item == 2) safe->showClock = !safe->showClock;
-                            if (!safe->showClock && !safe->showMusic) safe->showMusic = true;
-                            safe->repaint();
-                        });
+                    showRulerMenu(event.getScreenPosition());
                 } else if (browse) {
                     updatePlayhead(true);
                 } else if (!editor.followingPlayhead_) {
@@ -2056,7 +2185,7 @@ private:
             }
             if (!inGrid) return;
             if (event.mods.isPopupMenu()) {
-                editor.contextMenu(event.getScreenPosition(), ContextMenuTarget::ruler);
+                editor.contextMenu(screenPosition(event.getScreenPosition()), ContextMenuTarget::ruler);
                 return;
             }
             const auto length = editor.document->segment().length;
@@ -2076,7 +2205,7 @@ private:
         }
     }
 
-    void mouseDrag(const juce::MouseEvent& event) override {
+    void pointerDrag(const Canvas::PointerInput& event) {
         if (stripSelection) {
             if (isSelectorY(event.y))
                 if (const auto i = columnAt(event.x)) setStripSelection(columns[*i].track,*stripSelection);
@@ -2171,8 +2300,8 @@ private:
         if (lasso && event.getDistanceFromDragStart() >= 3) {
             auto& selection = *lasso;
             const auto& column = columns[selection.column];
-            const juce::Rectangle<int> roll{xFor(selection.column),gridTop(),column.width,gridHeight()};
-            selection.bounds = juce::Rectangle<int>(selection.start,event.getPosition()).getIntersection(roll);
+            const IntRect roll{xFor(selection.column),gridTop(),column.width,gridHeight()};
+            selection.bounds = IntRect(selection.start,event.getPosition()).getIntersection(roll);
             selection.active = true;
             editor.selection_.notes = selection.initial;
             const auto endPitch = column.lowPitch + pitchCount(column);
@@ -2215,7 +2344,7 @@ private:
         repaint();
     }
 
-    void mouseUp(const juce::MouseEvent& event) override {
+    void pointerUp(const Canvas::PointerInput& event) {
         stripSelection.reset();
         resizing.reset();
         rangeAnchor.reset();
@@ -2329,7 +2458,7 @@ private:
         repaint();
     }
 
-    void mouseDoubleClick(const juce::MouseEvent& event) override {
+    void pointerDoubleClick(const Canvas::PointerInput& event) {
         if (!event.mods.isLeftButtonDown() || event.mods.isPopupMenu()) return;
         const auto i = columnAt(event.x);
         if (!i) return;
@@ -2376,26 +2505,28 @@ private:
         });
     }
 
-    void mouseWheelMove(const juce::MouseEvent& event, const juce::MouseWheelDetails& wheel) override {
-        if (const auto i = columnAt(event.x); i && columns[*i].piano() &&
-            event.y >= gridBottom() && event.y < gridBottom() + keyboardHeight &&
-            std::abs(wheel.deltaY) > std::abs(wheel.deltaX)) {
+
+    void scrollAt(IntPoint point,float dx,float dy,bool shift) {
+        if (const auto i = columnAt(point.x); i && columns[*i].piano() &&
+            point.y >= gridBottom() && point.y < gridBottom() + keyboardHeight &&
+            std::abs(dy) > std::abs(dx)) {
             auto& column = columns[*i];
-            column.lowPitch = std::clamp(column.lowPitch + (wheel.deltaY > 0 ? 3 : -3),
+            column.lowPitch = std::clamp(column.lowPitch + (dy > 0 ? 3 : -3),
                 0, std::max(0, 128 - column.width / 10));
-        } else if (event.mods.isShiftDown() || std::abs(wheel.deltaX) > std::abs(wheel.deltaY)) {
-            left -= static_cast<int>(std::lround((event.mods.isShiftDown() ? wheel.deltaY : wheel.deltaX) * 160));
+        } else if (shift || std::abs(dx) > std::abs(dy)) {
+            left -= static_cast<int>(std::lround((shift ? dy : dx) * 160));
         } else {
             browse = editor.playhead_.has_value();
-            first = manualStart(first + static_cast<Tick>(std::llround(wheel.deltaY * visibleDuration())));
+            first = manualStart(first + static_cast<Tick>(std::llround(dy * visibleDuration())));
         }
         syncScrollbars();
         repaint();
     }
 
-    bool keyPressed(const juce::KeyPress& key) override {
+    bool handleTimelineKey(desktop::KeyStroke key) {
+        key.character = static_cast<char16_t>(juce::CharacterFunctions::toUpperCase(key.character));
         auto* part = source.activePart();
-        if (key == juce::KeyPress::escapeKey &&
+        if (key.character == escapeKey && key.unmodified() &&
             (dragging || lasso || draggingCurve || draggingWave || resizing || rangeAnchor || muteStroke || timedDrag ||
                 paramDrag || source.armedParam || referenceDrag || drawingCurve || (part && part->armedController))) {
             if (resizing) {
@@ -2425,23 +2556,22 @@ private:
             return true;
         }
         if (part && source.ccFocus && editor.kind_ == Selection::curve &&
-            (key.isKeyCode(juce::KeyPress::insertKey) ||
-             key == juce::KeyPress(juce::KeyPress::returnKey,juce::ModifierKeys::altModifier,0))) {
+            (isInsertKey(key) || isOptionReturn(key))) {
             source.armCurve(*part);
             return true;
         }
-        if (!key.getModifiers().isAnyModifierKeyDown() && (key.isKeyCode('I') || key.isKeyCode('O'))) {
-            zoomTime(key.isKeyCode('I'));
+        if (key.unmodified() && (key.character == u'I' || key.character == u'O')) {
+            zoomTime(key.character == u'I');
             return true;
         }
-        if (key.getKeyCode() == juce::KeyPress::upKey || key.getKeyCode() == juce::KeyPress::downKey) {
-            const auto direction = key.getKeyCode() == juce::KeyPress::upKey ? 1 : -1;
+        if (key.character == upKey || key.character == downKey) {
+            const auto direction = key.character == upKey ? 1 : -1;
             const auto at = editor.cursor;
             const auto& view = editor.document->segment();
             const auto track = editor.rulerActive_ ? SIZE_MAX : editor.event_
                 ? editor.event_->first : editor.header_.value_or(editor.track_);
-            auto target = at + direction * (key.getModifiers().isAltDown() ? 1 : std::max<Tick>(1,editor.snap_));
-            if (!key.getModifiers().isAltDown()) {
+            auto target = at + direction * (key.option ? 1 : std::max<Tick>(1,editor.snap_));
+            if (!key.option) {
                 if (const auto pulse = snapPulse(editor.snap_)) {
                     const auto meter = track == SIZE_MAX ? segmentMeter : dm::trackMeter(view,track);
                     const auto [begin,end] = source.timingCell(meter,at,*pulse);
@@ -2455,7 +2585,7 @@ private:
             editor.notifySelection();
             return true;
         }
-        return source.keyPressed(key);
+        return source.handleTimelineKey(key);
     }
 
     bool isInterestedInDragSource(const SourceDetails& details) override {
@@ -2469,7 +2599,7 @@ private:
         const auto* drag = dynamic_cast<ProjectTreeDrag*>(details.description.getObject());
         const auto document = drag ? drag->document.lock() : nullptr;
         if (!document || document->kind() != dm::Kind::wave) return;
-        const auto point = details.localPosition;
+        const auto point = timelineDropPoint(details);
         const auto i = columnAt(point.x);
         const auto raw = tickAt(point.y);
         const auto length = editor.document->segment().length;
@@ -2492,12 +2622,6 @@ private:
         const auto document = drag ? drag->document.lock() : nullptr;
         if (!document) return;
         if (document->kind() == dm::Kind::script) {
-            const auto point = details.localPosition;
-            const auto column = columnAt(point.x);
-            if (drag->fileRow && column && columns[*column].trackClass == dm::scriptTrackClass &&
-                isGridY(point.y) && tickAt(point.y) < editor.document->segment().length)
-                if (auto* tree = dynamic_cast<juce::TreeView*>(details.sourceComponent.get()))
-                    tree->clearSelectedItems();
             return;
         }
         itemDragMove(details);
@@ -2507,7 +2631,7 @@ private:
         const auto& column = columns[target->first];
         const auto* lane = waveLane(column);
         if (!lane) return;
-        juce::MessageManager::callAsync([safe = juce::Component::SafePointer<VerticalCanvas>(this),
+        juce::MessageManager::callAsync([safe = Reference(this),
             sourceDocument = drag->document, part = *column.wave, layer = column.layer,
             mask = lane->visible() & lane->info.settings.variations, tick = target->second,
             revision = editor.document->revision()] {

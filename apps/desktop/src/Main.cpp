@@ -1,4 +1,3 @@
-#include <juce_gui_extra/juce_gui_extra.h>
 #include <juce_audio_basics/juce_audio_basics.h>
 #include <producer/project/document.h>
 #include <producer/formats/project.h>
@@ -8,25 +7,65 @@
 #include <producer/engine/audio_player.h>
 #include <producer/engine/midi_take.h>
 
-#include "appearance/ProducerLook.h"
+#include "appearance/MenuCommandBinding.h"
+#include "appearance/ClassicMessageWindow.h"
 #include "appearance/ReskiaDragImage.h"
-#include "appearance/ReskiaRaster.h"
+#include "appearance/SaveConfirmationWindow.h"
 #include "appearance/ApplicationSettings.h"
-#include "appearance/IconAssets.h"
 #include "appearance/SecondaryToolbar.h"
 #include "appearance/OutputStatusToolbar.h"
 #include "appearance/FloatingStatusWindow.h"
 #include "appearance/DlsConditionsToolbar.h"
 #include "appearance/PluginInstruments.h"
 #include "appearance/TransportOptions.h"
-#include "appearance/DragCursor.h"
+#include "appearance/ExportRangeContent.h"
+#include "appearance/TextChoiceContent.h"
+#include "appearance/TextEntryContent.h"
 #include "appearance/Workspace.h"
-#if JUCE_MAC
-#include "appearance/AppKitWindow.h"
-#endif
-#if PRODUCER_DESKTOP_RESKIA
-#include "appearance/WindowBackingRepaint.h"
-#endif
+#include "appearance/AddWavePartWindow.h"
+#include "appearance/AlternateTempoWindow.h"
+#include "appearance/AppKitApplication.h"
+#include "appearance/NativeApplicationCommands.h"
+#include "appearance/ApplicationWarningWindow.h"
+#include "appearance/AppKitContentSheet.h"
+#include "appearance/AppKitControlButtons.h"
+#include "appearance/AppKitMainMenu.h"
+#include "appearance/AppKitProjectTreeDockControl.h"
+#include "appearance/AppKitProjectTreeRows.h"
+#include "appearance/AppKitFilePanel.h"
+#include "appearance/AppKitHorizontalScrollbar.h"
+#include "appearance/NativeExportToolbar.h"
+#include "appearance/NativeMainStatus.h"
+#include "appearance/NativeToolbarDockFrame.h"
+#include "appearance/NativeStandardToolbar.h"
+#include "appearance/NativeTransportToolbar.h"
+#include "appearance/NativeWorkspaceToolbar.h"
+#include "appearance/ClassicChoicePopup.h"
+#include "appearance/ClassicContextMenu.h"
+#include "appearance/AppKitMenuHeadings.h"
+#include "appearance/FileOutputWarningWindow.h"
+#include "appearance/MidiExportStartWindow.h"
+#include "editors/AddParameterWindow.h"
+#include "editors/DlsInstrumentWindow.h"
+#include "sequence/IntegerGeometry.h"
+#include "sequence/SequenceRegion.h"
+#include "appearance/ClassicButtonPaint.h"
+#include "appearance/ClassicTextInput.h"
+#include "appearance/ClassicWarningPaint.h"
+#include "appearance/NativeBookmarksToolbar.h"
+#include "appearance/NativeAppKitWindow.h"
+#include "appearance/NativeIconAssets.h"
+#include "appearance/PropertiesPlaceholder.h"
+#include "editors/NativeFileProperties.h"
+#include "editors/NativeProjectProperties.h"
+#include "editors/FilePropertyValues.h"
+#include "appearance/NativeDragPreview.h"
+#include "appearance/ProducerNotice.h"
+#include "appearance/NativeSynthStatus.h"
+#include "appearance/NativeTransportOptionsControls.h"
+#include "appearance/PropertyFrame.h"
+#include "appearance/PropertyNumberInput.h"
+#include "appearance/ViewportWheel.h"
 #include "editors/Timeline.h"
 #include "editors/SegmentCreation.h"
 #include "editors/NewFileDialog.h"
@@ -44,7 +83,9 @@
 #include <producer/formats/tool_graph.h>
 #include "editors/DlsEditor.h"
 #include "editors/WaveEditor.h"
+#include "editors/WaveTrackEditor.h"
 #include "editors/StyleEditor.h"
+#include "editors/PatternEditor.h"
 #include "editors/StylePlayerDialog.h"
 #include "editors/ChordMapEditor.h"
 #include <producer/formats/dls_edit.h>
@@ -72,27 +113,41 @@ namespace engine = producer::engine;
 namespace project = producer::project;
 using ProducerDocument = producer::project::Document;
 
-#if JUCE_MAC
 namespace desktop {
 juce::Array<juce::File> clipboardProjectFiles();
 juce::int64 projectClipboardChangeCount();
 void trashProjectFiles(const juce::Array<juce::File>&);
 }
-#endif
 
 namespace {
-class ReferenceSegmentPreview final : public juce::Component {
+using desktop::sequence::IntPoint;
+using desktop::sequence::IntRect;
+using desktop::sequence::containedIntegerBounds;
+using desktop::sequence::roundedBounds;
+using desktop::sequence::roundedPoint;
+namespace shortcuts {
+constexpr int shift = 1, control = 2, option = 4, command = 8;
+constexpr char16_t space = u' ', escape = u'\x1b', backspace = u'\x7f', deleteForward = u'\uf728';
+constexpr char16_t insert = u'\uf727', f1 = u'\uf704', f4 = u'\uf707', f6 = u'\uf709', f11 = u'\uf70e';
+}
+constexpr std::uint32_t editorWindowColour = 0xffc0c0c0u;
+
+class ReferenceSegmentPreview final : public desktop::DirectEditorPresentation
+{
 public:
     ReferenceSegmentPreview(std::shared_ptr<const project::Session> reference,const ProducerDocument& source)
         : project(std::move(reference)), document(&source),
           timeline(std::make_shared<ProducerDocument>(source.root())) {
-        setName(juce::String(project->name())+": "+source.name()+" (Reference)");
         timeline.setEnabled(false);
-        addAndMakeVisible(timeline);
         timeline.refreshDocument();
-        setSize(760,540);
     }
-    void resized() override {timeline.setBounds(getLocalBounds());}
+    void* directEditorView() const override { return timeline.directEditorView(); }
+    void setDirectEditorView(void* view) override { timeline.setDirectEditorView(view); }
+    void resizeEditor(int width,int height) override { timeline.resizeEditor(width,height); }
+    desktop::sequence::Point preferredEditorSize() const override { return {760,540}; }
+    std::string editorWindowTitle() const override {
+        return (juce::String(project->name())+": "+document->name()+" (Reference)").toStdString();
+    }
     const std::shared_ptr<const project::Session> project;
     const ProducerDocument* const document;
 private:
@@ -110,161 +165,408 @@ struct ProjectFolderDrag final : juce::ReferenceCountedObject {
     juce::File folder;
 };
 
-class ProjectTree final : public juce::TreeView {
+class ProjectTreeSurface final {
 public:
-    void beginRename(juce::Rectangle<int>,juce::String,std::function<void(const juce::String&)>);
+    ProjectTreeSurface(std::function<void(desktop::sequence::Painter&)> paint, desktop::sequence::ViewOptions options,
+                       bool staysInFront = false)
+        : staysInFront_(staysInFront), surface_(std::move(paint), std::move(options)) {}
+
+    void clear() {
+        bounds_ = {};
+        surface_.detach();
+        if (placeInput) placeInput(nullptr, {});
+    }
+
+    void place(void* host, IntRect bounds) {
+        if (!host || bounds.isEmpty()) {
+            clear();
+            return;
+        }
+        bounds_ = bounds;
+        surface_.attach(host, nativeRect(bounds));
+        if (placeInput) placeInput(host, bounds);
+        if (staysInFront_) surface_.raise();
+        surface_.invalidate(nativeRect(bounds.withZeroOrigin()));
+    }
+
+    bool attached() const { return surface_.attached(); }
+    IntRect localBounds() const { return bounds_.withZeroOrigin(); }
+    void redraw(IntRect area) { surface_.invalidate(nativeRect(area)); }
+    std::function<void(void*, IntRect)> placeInput;
+
+    static desktop::sequence::Rect nativeRect(IntRect bounds) {
+        return bounds.toFloat();
+    }
+
+private:
+    IntRect bounds_;
+    const bool staysInFront_;
+    desktop::sequence::View surface_;
+};
+
+class ProjectItem;
+
+using TreeDropDetails = desktop::ProjectTreeDropTarget::SourceDetails;
+
+static IntPoint treeDropPosition(const TreeDropDetails& details) {
+    return {static_cast<int>(details.localPosition.x), static_cast<int>(details.localPosition.y)};
+}
+
+class ProjectTree;
+
+class ProjectTreeItem {
+public:
+    virtual ~ProjectTreeItem() = default;
+    ProjectTreeItem* getParentItem() const { return parent_; }
+    ProjectTree* getOwnerView() const { return owner_; }
+    int getNumSubItems() const { return static_cast<int>(children_.size()); }
+    ProjectTreeItem* getSubItem(int index) const {
+        return juce::isPositiveAndBelow(index, getNumSubItems()) ? children_[static_cast<std::size_t>(index)].get() : nullptr;
+    }
+    bool isLastOfSiblings() const { return !parent_ || parent_->children_.back().get() == this; }
+    bool isOpen() const { return open_; }
+    bool isSelected() const { return selected_; }
+    void addSubItem(ProjectTreeItem*);
+    void setOpen(bool);
+    void setSelected(bool, bool, juce::NotificationType = juce::sendNotification);
+    juce::String getItemIdentifierString() const;
+
+    template<class Comparator>
+    void sortSubItems(const Comparator& comparator) {
+        std::stable_sort(children_.begin(), children_.end(), [&](const auto& left, const auto& right) {
+            return comparator.compareElements(left.get(), right.get()) < 0;
+        });
+    }
+
+    virtual int getItemWidth() const = 0;
+    virtual int getItemHeight() const = 0;
+    virtual bool canBeSelected() const = 0;
+    virtual bool mightContainSubItems() = 0;
+    virtual juce::String getUniqueName() const = 0;
+    virtual juce::String getAccessibilityName() = 0;
+    virtual juce::String getTooltip() = 0;
+    virtual void itemSelectionChanged(bool) = 0;
+    virtual void itemOpennessChanged(bool) = 0;
+    virtual bool isInterestedInDragSource(const TreeDropDetails&) = 0;
+    virtual void itemDropped(const TreeDropDetails&, int) = 0;
+
+private:
+    friend class ProjectTree;
+    void setOwner(ProjectTree*);
+    std::unique_ptr<juce::XmlElement> opennessState(bool includeClosed) const;
+    void restoreOpenness(const juce::XmlElement&);
+    ProjectTreeItem* findIdentifier(const juce::String&);
+
+    ProjectTreeItem* parent_ = nullptr;
+    ProjectTree* owner_ = nullptr;
+    std::vector<std::unique_ptr<ProjectTreeItem>> children_;
+    bool open_ = false;
+    bool selected_ = false;
+};
+
+class ProjectTree final : public desktop::ProjectTreeDropTarget, private juce::AsyncUpdater
+{
+public:
+    using Reference = juce::WeakReference<ProjectTree>;
+    ProjectTree();
+    ~ProjectTree() override;
+    void setRootItem(ProjectTreeItem*);
+    ProjectTreeItem* getRootItem() const { return root_; }
+    void setRootItemVisible(bool);
+    bool isRootItemVisible() const { return rootVisible_; }
+    bool areOpenCloseButtonsVisible() const { return true; }
+    void setIndentSize(int size) { indent_ = size; invalidateRows(); }
+    int getIndentSize() const { return indent_; }
+    ProjectTreeItem* getSelectedItem(int index) const { return index == 0 ? selected_ : nullptr; }
+    std::unique_ptr<juce::XmlElement> getOpennessState(bool includeScroll) const;
+    void restoreOpennessState(const juce::XmlElement&, bool restoreSelection);
+    void scrollToKeepItemVisible(const ProjectTreeItem*);
+    void revealHorizontally(const ProjectItem&);
+    void invalidateRows() { layoutDirty_ = true; triggerAsyncUpdate(); }
+    bool hasNativeScrollbar() const { return vertical_.attached() || horizontal_.attached(); }
+    bool usesNativeRows() const { return rows_.attached(); }
+    IntRect rowBounds(const ProjectItem&, bool viewportCoordinates);
+    void placeInDockedWindow(void* host, IntRect frame);
+    void placeInFloatingWindow(void* host, desktop::sequence::Rect frame);
+    void leaveFloatingWindow();
+    IntRect getBounds() const { return bounds_; }
+    IntRect getLocalBounds() const { return bounds_.withZeroOrigin(); }
+    int getWidth() const { return bounds_.getWidth(); }
+    int getHeight() const { return bounds_.getHeight(); }
+    bool hasRenameFocus() const { return nativeRename_ && nativeRename_->focused(); }
+    IntRect treeAreaOnScreen(IntRect) const;
+    bool startRowDrag(ProjectItem&, const juce::var& description, IntPoint screen);
+    void paintDockPreview(desktop::sequence::Painter&);
+    void openContextMenu(IntRect anchor,const desktop::MenuModel& model,int width);
+    bool snapshotContextMenu(const juce::File& file) const { return contextMenu_.snapshot(file); }
+    std::function<bool()> requestContextHelp;
+    std::function<desktop::ProjectTreeDropHit(desktop::sequence::Point, const juce::var&)> editorDropAt;
+    ProjectItem* rowAtY(int treeY);
+    bool presentationVisible() const {
+        return desktop::NativeAppKitWindow::viewIsShowing(presentationHost());
+    }
+    void focusTree() {
+        nativeRows_.focus();
+    }
+    bool treeHasFocus() const {
+        return nativeRows_.focused();
+    }
+    void selectItem(ProjectTreeItem& item, juce::NotificationType notification = juce::dontSendNotification) {
+        item.setSelected(true, true, notification);
+        if (notification == juce::dontSendNotification) invalidateRows();
+    }
+    void beginRename(IntRect,juce::String,std::function<void(const juce::String&)>);
     void cancelRename();
-    bool startRowDrag(juce::TreeViewItem&, const juce::var& description);
-    void finishRowDrag();
     std::function<bool(const juce::var&,const juce::File&,bool)> canTransfer;
     std::function<void(juce::var,juce::File,bool)> transfer;
 private:
-    std::unique_ptr<juce::TextEditor> renameField_;
+    friend class ProjectTreeItem;
+    struct OpenRow {
+        ProjectItem* item;
+        int level;
+        int top;
+    };
+    ProjectTreeItem* root_ = nullptr;
+    ProjectTreeItem* selected_ = nullptr;
+    bool rootVisible_ = true;
+    bool layoutDirty_ = false;
+    bool layingOut_ = false;
+    int indent_ = 19;
+    IntPoint contentSize_, scrollPosition_;
+    IntRect viewportFrame_, verticalFrame_, horizontalFrame_;
+    IntRect bounds_;
+    IntRect dockedFrame_, floatingFrame_;
+    void* dockedHost_ = nullptr;
+    void* floatingHost_ = nullptr;
+    bool floatingTree_ = false;
+    void* presentationHost() const { return floatingTree_ ? floatingHost_ : dockedHost_; }
+    IntRect presentationFrame() const { return floatingTree_ ? floatingFrame_ : dockedFrame_; }
+    std::vector<OpenRow> openRows_;
+    ProjectItem* pointerRow_ = nullptr;
+    IntPoint pointerOrigin_;
+    bool pressRow(const desktop::AppKitProjectTreeRows::Press&);
+    void beginPointerDrag(desktop::sequence::Point);
+    bool handleTreeKey(desktop::AppKitProjectTreeRows::Key);
+    ProjectItem* itemForRow(desktop::AppKitProjectTreeRows::RowId) const;
+    void setSelection(ProjectTreeItem&, bool selected, juce::NotificationType);
+    void layoutRows();
+    void setViewPosition(IntPoint);
+    IntPoint constrainViewPosition(IntPoint) const;
+    bool scrollWheel(float x, float y, bool shift, bool overRow);
+    void scrollNearEdge(IntPoint);
+    void placeRowControls(void*, IntRect frame);
+    void presentRows();
+    void publishAccessibleRows();
+    void moveSelection(int delta);
+    void pageSelection(int direction);
+    bool isVisibleRow(const ProjectItem&);
+    bool isInterestedInDragSource(const SourceDetails&) override { return true; }
+    void itemDragEnter(const SourceDetails& details) override { itemDragMove(details); }
+    template<class Visit> void visitOpenRows(Visit&&, bool includeHiddenRoot = false) const;
+    IntRect rowRectangle(const ProjectItem&, int level, int top);
+    IntRect subtreeBounds(const ProjectItem&);
+    void paintRows(desktop::sequence::Painter&);
+    static constexpr auto treeArrowExtent = desktop::AppKitHorizontalScrollbar::ArrowExtent::thickness;
+    desktop::AppKitVerticalScrollbar vertical_{"Project Tree vertical scroll", [this](int y) {
+        setViewPosition({scrollPosition_.x, y});
+    }, "Project Tree vertical scrollbar", treeArrowExtent};
+    desktop::AppKitHorizontalScrollbar horizontal_{"Project Tree horizontal scroll", [this](int x) {
+        setViewPosition({x, scrollPosition_.y});
+    }, desktop::AppKitHorizontalScrollbar::WheelAxis::horizontal, "Project Tree horizontal scrollbar", treeArrowExtent};
+    desktop::AppKitProjectTreeRows nativeRows_;
+    ProjectTreeSurface rows_{[this](auto& painter) { paintRows(painter); }, desktop::sequence::ViewOptions{
+        "Project Tree rendering unavailable", {}, false, "PRODUCER_PROJECT_TREE_ROWS_SURFACE_FAILURE",
+        "Project Tree rows", std::nullopt, true}};
+    desktop::ProjectTreeRowDrag rowDrag_;
+    desktop::ClassicContextMenu contextMenu_;
+    std::unique_ptr<desktop::ClassicTextInput> nativeRename_;
+    std::uint64_t renameGeneration_ = 0;
+    bool beginNativeRename(IntRect, const juce::String&);
+    struct Insertion {
+        ProjectItem* target = nullptr;
+        IntPoint point;
+    };
+    Insertion insertionAt(const SourceDetails&);
+    void showInsertion(Insertion);
+    IntRect insertionLine_, insertionGroup_;
     std::function<void(const juce::String&)> renameFileOrDocument_;
-    void finishRename(bool);
-    bool keyPressed(const juce::KeyPress&) override;
     void itemDragMove(const SourceDetails&) override;
     void itemDragExit(const SourceDetails&) override;
     void itemDropped(const SourceDetails&) override;
-    juce::Rectangle<int> dropArea() const;
-    juce::Rectangle<int> dropHighlight;
+    IntRect dropArea() const;
+    IntRect dropHighlight;
     bool copyDrop=false;
-    juce::Component::SafePointer<juce::Component> dragScrollComponent;
-    bool previousIgnoreDragFlag=false;
-    void paint(juce::Graphics& output) override {
-        desktop::paintClassicControl(output, getLocalBounds(), "Project Tree background", [this](juce::Graphics& g) {
-            g.fillAll(findColour(backgroundColourId));
-        });
+    void handleAsyncUpdate() override {
+        if (layoutDirty_) layoutRows();
+        else publishAccessibleRows();
+        if (usesNativeRows()) rows_.redraw(getLocalBounds());
     }
-    void paintOverChildren(juce::Graphics&) override;
-    void focusGained(FocusChangeType) override { repaint(); }
-    void focusLost(FocusChangeType) override { repaint(); }
-    void focusOfChildComponentChanged(FocusChangeType) override { repaint(); }
+    JUCE_DECLARE_WEAK_REFERENCEABLE(ProjectTree)
 };
 
-bool ProjectTree::startRowDrag(juce::TreeViewItem& item, const juce::var& description) {
-    if (!desktop::useReskiaDragImages() || description.isVoid())
-        return false;
 
-    auto& desktopInstance = juce::Desktop::getInstance();
-    auto* input = desktopInstance.getNumDraggingMouseSources() == 1 ? desktopInstance.getDraggingMouseSource(0) : nullptr;
-    auto* container = juce::DragAndDropContainer::findParentDragContainerFor(this);
-    auto* content = getViewport()->getViewedComponent();
-    if (!input || !container || !content || container->isDragAndDropActive())
-        return false;
-
-    const auto bounds = item.getItemPosition(false).withHeight(item.getItemHeight());
-    const auto image = desktop::makeReskiaDragImage(*content, bounds, 0.6f, "Project Tree row drag");
-    if (!image.getImage().isValid())
-        return false;
-
-    const auto offset = bounds.getPosition() - content->getLocalPoint(nullptr, input->getScreenPosition()).toInt();
-    finishRowDrag();
-    dragScrollComponent = input->getComponentUnderMouse();
-    if (dragScrollComponent) {
-        previousIgnoreDragFlag = dragScrollComponent->getViewportIgnoreDragFlag();
-        dragScrollComponent->setViewportIgnoreDragFlag(true);
+void drawDockGuides(desktop::sequence::Painter& painter, desktop::sequence::Rect toolbar,
+                    desktop::sequence::Rect tree, desktop::sequence::Rect divider) {
+    for (const auto border : {toolbar, tree}) {
+        if (border.empty()) continue;
+        constexpr auto ink = 0xff2563a8;
+        painter.fill(border, 0x3d2563a8);
+        painter.outline(border, ink);
+        if (border.width > 2 && border.height > 2)
+            painter.outline({border.x + 1, border.y + 1, border.width - 2, border.height - 2}, ink);
     }
-    container->startDragging(description, this, image, true, &offset, input);
-    if (container->isDragAndDropActive())
-        desktop::presentReskiaDragImage(*this, description, image, *input, "Project Tree row drag window");
-    else
-        finishRowDrag();
-    return container->isDragAndDropActive();
+    const auto visible = divider.intersect(painter.dirty());
+    if (visible.empty()) return;
+    painter.fill(divider, 0xffffffff);
+    for (auto y = std::floor(visible.y); y < visible.bottom(); ++y)
+        for (auto x = divider.x + static_cast<int>(y - divider.y) % 2; x < divider.right(); x += 2)
+            painter.fill({x, y, 1, 1}, 0xff000000);
 }
 
-void ProjectTree::finishRowDrag() {
-    if (dragScrollComponent)
-        dragScrollComponent->setViewportIgnoreDragFlag(previousIgnoreDragFlag);
-    dragScrollComponent = nullptr;
-}
+class DockGuides final {
+public:
+    void show(void* windowContent, IntRect client, IntRect toolbar,
+              IntRect tree, IntRect divider, IntRect workspace) {
+        const auto bounds = toolbar.getUnion(tree).getUnion(divider).getIntersection(client);
+        if (!windowContent || bounds.isEmpty()) {
+            surface_.detach();
+            return;
+        }
+        const auto origin = bounds.getPosition();
+        toolbar_ = (toolbar - origin).toFloat();
+        tree_ = (tree - origin).toFloat();
+        divider_ = (divider - origin).toFloat();
+        const auto region = bounds.toFloat();
+        clips_ = {(bounds - origin).toFloat()};
+        desktop::sequence::subtract(clips_, (workspace - origin).toFloat());
+        if (clips_.empty()) {
+            surface_.detach();
+            return;
+        }
+        surface_.attach(windowContent, desktop::NativeAppKitWindow::viewBoundsFromTopLeft(windowContent, region));
+        surface_.raise();
+        surface_.invalidate(bounds.withZeroOrigin().toFloat());
+    }
 
-void drawProjectTreeFrame(juce::Graphics& output, juce::Rectangle<int> content) {
-    if (content.isEmpty()) return;
-    const auto frame = content.expanded(1);
-    desktop::paintClassicControl(output, frame, "Project Tree frame", [&](juce::Graphics& g) {
-        g.setColour(juce::Colour(0xffd9d9d9));
-        g.drawRect(frame);
-        g.setColour(juce::Colour(0xff737373));
-        g.fillRect(frame.withHeight(1));
-        g.fillRect(frame.withWidth(1));
-    });
-}
+private:
+    void paintNative(desktop::sequence::Painter& painter) const {
+        for (const auto& clip : clips_)
+            painter.clip(clip, [&] { drawDockGuides(painter, toolbar_, tree_, divider_); });
+    }
 
-void drawDockTarget(juce::Graphics& g, juce::Rectangle<int> border) {
-    if (border.isEmpty()) return;
-    g.setColour(juce::Colour(0xff2563a8).withAlpha(0.24f));
-    g.fillRect(border);
-    g.setColour(juce::Colour(0xff2563a8));
-    g.drawRect(border, 2);
-}
+    desktop::sequence::Rect toolbar_, tree_, divider_;
+    std::vector<desktop::sequence::Rect> clips_;
+    desktop::sequence::View surface_{[this](auto& painter) { paintNative(painter); }, {
+        .unavailableMessage = "Dock guide unavailable",
+        .failureVariable = "PRODUCER_DOCK_GUIDE_SURFACE_FAILURE", .surfaceName = "Dock guide"}};
+};
 
-void drawTreeDividerGuide(juce::Graphics& g, juce::Rectangle<int> guide) {
-    const auto clip = guide.getIntersection(g.getClipBounds());
-    if (clip.isEmpty()) return;
-    g.setColour(juce::Colours::white);
-    g.fillRect(guide);
-    juce::RectangleList<int> dots;
-    for (int y = clip.getY(); y < clip.getBottom(); ++y)
-        for (int x = guide.getX() + (y - guide.getY()) % 2; x < guide.getRight(); x += 2)
-            dots.addWithoutMerging({x, y, 1, 1});
-    g.setColour(juce::Colours::black);
-    g.fillRectList(dots);
-}
-
-juce::Rectangle<int> dockGuideBounds(juce::Rectangle<int> preview) {
+IntRect dockGuideBounds(IntRect preview) {
     return preview.isEmpty() ? preview : preview.expanded(2, 1);
 }
 
-class ProjectTreeFrame final : public juce::Component {
+class ProjectTreeFrame final {
 public:
-    ProjectTreeFrame() {
-        setInterceptsMouseClicks(false, false);
-        setAccessible(false);
+    void place(void* host, IntRect content) {
+        surface_.place(host, content.isEmpty() ? content : content.expanded(1));
     }
+
+    void clear() { surface_.clear(); }
 
 private:
-    void paint(juce::Graphics& g) override {
-        drawProjectTreeFrame(g, getLocalBounds().reduced(1));
+    void paintNative(desktop::sequence::Painter& painter) const {
+        const auto frame = ProjectTreeSurface::nativeRect(surface_.localBounds());
+        painter.outline(frame, 0xffd9d9d9);
+        painter.fill({0, 0, frame.width, 1}, 0xff737373);
+        painter.fill({0, 0, 1, frame.height}, 0xff737373);
     }
+
+    ProjectTreeSurface surface_{[this](auto& painter) { paintNative(painter); }, desktop::sequence::ViewOptions{
+        "Project Tree frame unavailable", {}, false, "PRODUCER_PROJECT_TREE_FRAME_SURFACE_FAILURE", "Project Tree frame"}, true};
 };
 
-class FloatingProjectTreeWindow final : public desktop::FloatingStatusWindow, public juce::DragAndDropContainer {
+static desktop::FloatingStatusWindow::Point palettePoint(IntPoint point) {
+    return {static_cast<float>(point.x), static_cast<float>(point.y)};
+}
+
+static IntPoint paletteScreenPoint(desktop::FloatingStatusWindow::Point point) {
+    return {juce::roundToInt(point.x), juce::roundToInt(point.y)};
+}
+
+static IntRect paletteScreenBounds(const desktop::FloatingStatusWindow& window) {
+    const auto bounds = window.screenContentBounds();
+    return roundedBounds(bounds);
+}
+
+class FloatingProjectTreeWindow final : public desktop::FloatingStatusWindow {
 public:
-    using FloatingStatusWindow::FloatingStatusWindow;
-
-private:
-    void dragOperationEnded(const juce::DragAndDropTarget::SourceDetails& details) override {
-        if (auto* tree = dynamic_cast<ProjectTree*>(details.sourceComponent.get()))
-            tree->finishRowDrag();
-    }
-
-    void paintOverChildren(juce::Graphics& g) override {
-        if (const auto* content = getContentComponent()) drawProjectTreeFrame(g, content->getBounds());
-    }
+    FloatingProjectTreeWindow(void* ownerView, const juce::String& title, ProjectTree& tree,
+                              IntPoint dropPoint, int treeWidth, std::function<int(int)> heightForWidth,
+                              IntPoint dropGrip)
+        : FloatingStatusWindow(ownerView, title, palettePoint(dropPoint), treeWidth, std::move(heightForWidth), palettePoint(dropGrip),
+            std::nullopt, [&tree](void* host, const auto& frame) { tree.placeInFloatingWindow(host, frame); },
+            NativeContentLayout::full) {}
 };
 
-class ProjectTreeDragControl : public juce::Component, private juce::KeyListener {
+class ProjectTreeDragControl {
 public:
-    ProjectTreeDragControl() { setMouseClickGrabsKeyboardFocus(false); }
-    ~ProjectTreeDragControl() override {
-        if (keyTarget) keyTarget->removeKeyListener(this);
-    }
+    using Kind = desktop::AppKitProjectTreeDockControl::Kind;
 
-    std::function<void(juce::Rectangle<int>)> onPreviewChanged;
-    std::function<void(juce::Point<int> start, juce::Point<int> position)> onDrag;
-    std::function<void()> onDragEnded;
-    virtual juce::Rectangle<int> previewBounds() const { return {}; }
+    explicit ProjectTreeDragControl(Kind kind, std::function<void(int)> resize = {})
+        : input_(kind, {
+            [this](auto screen) {
+                cancelDrag();
+                const auto start = screenPoint(screen);
+                drag = Drag{start, start};
+                repaintPreview({});
+            },
+            [this](auto screen) {
+                if (!drag) return;
+                const auto previous = previewBounds();
+                drag->position = screenPoint(screen);
+                drag->moved |= drag->position.getDistanceFrom(drag->start) >= 4;
+                repaintPreview(previous);
+                if (onDrag && drag->moved) onDrag(drag->start, drag->position);
+            },
+            [this](auto screen) {
+                if (!drag) return;
+                const auto state = *drag;
+                const auto position = screenPoint(screen);
+                cancelDrag();
+                if (position != state.start && (state.moved || position.getDistanceFrom(state.start) >= 4))
+                    drop(state.start, position);
+            },
+            [this] { return cancelDrag(); },
+            std::move(resize)}) {}
+
+    virtual ~ProjectTreeDragControl() = default;
+
+    void place(void* host, IntRect bounds) {
+        if (!host || bounds.isEmpty()) {
+            cancelDrag();
+            input_.detach();
+            host_ = nullptr;
+            bounds_ = {};
+            return;
+        }
+        host_ = host;
+        bounds_ = bounds;
+        input_.attach(host_, ProjectTreeSurface::nativeRect(bounds_));
+    }
+    bool isVisible() const noexcept { return host_ != nullptr; }
+    bool hasKeyboardFocus(bool) const { return input_.focused(); }
+    IntRect getBounds() const noexcept { return bounds_; }
     bool isDragging() const noexcept { return drag.has_value(); }
 
-protected:
-    using juce::Component::keyPressed;
-    bool keyPressed(const juce::KeyPress& key, juce::Component*) override {
-        return key.isKeyCode(juce::KeyPress::escapeKey) && cancelDrag();
-    }
+    std::function<void(IntRect)> onPreviewChanged;
+    std::function<void(IntPoint, IntPoint)> onDrag;
+    std::function<void()> onDragEnded;
+    virtual IntRect previewBounds() const { return {}; }
 
+protected:
     struct Drag {
-        juce::Point<int> start, position;
+        IntPoint start, position;
+        bool moved = false;
     };
     std::optional<Drag> drag;
 
@@ -272,51 +574,27 @@ protected:
         if (!drag) return false;
         const auto previous = previewBounds();
         drag.reset();
-        updateMouseCursor();
-        if (keyTarget) keyTarget->removeKeyListener(this);
-        keyTarget = nullptr;
+        input_.finishTracking();
         repaintPreview(previous);
         if (onDragEnded) onDragEnded();
         return true;
     }
 
+    IntPoint ownerPoint(IntPoint screen) const {
+        return screenPoint(desktop::NativeAppKitWindow::viewPointFromScreen(host_,
+            {static_cast<float>(screen.x), static_cast<float>(screen.y)}));
+    }
+    void setNativePaneWidth(int width, int minimum, int maximum, bool right) {
+        input_.setPaneWidth(width, minimum, maximum, right);
+    }
+
 private:
-    virtual void drop(juce::Point<int> start, juce::Point<int> position) = 0;
-
-    void visibilityChanged() override { if (!isShowing()) cancelDrag(); }
-
-    void mouseDown(const juce::MouseEvent& event) override {
-        if (!event.mods.isLeftButtonDown() || event.mods.isPopupMenu()) return;
-        cancelDrag();
-        const auto start = event.getScreenPosition();
-        drag = Drag{start, start};
-        updateMouseCursor();
-        auto* target = getCurrentlyFocusedComponent();
-        if (target == nullptr) target = getTopLevelComponent();
-        if (target != this) {
-            keyTarget = target;
-            target->addKeyListener(this);
-        }
-        repaintPreview({});
+    static IntPoint screenPoint(desktop::sequence::Point point) {
+        return roundedPoint(point);
     }
+    virtual void drop(IntPoint start, IntPoint position) = 0;
 
-    void mouseDrag(const juce::MouseEvent& event) override {
-        if (!drag) return;
-        const auto previous = previewBounds();
-        drag->position = event.getScreenPosition();
-        repaintPreview(previous);
-        if (onDrag && event.mouseWasDraggedSinceMouseDown()) onDrag(drag->start, drag->position);
-    }
-
-    void mouseUp(const juce::MouseEvent& event) override {
-        if (!drag) return;
-        const auto start = drag->start;
-        const auto position = event.getScreenPosition();
-        cancelDrag();
-        if (start != position && event.mouseWasDraggedSinceMouseDown()) drop(start, position);
-    }
-
-    void repaintPreview(juce::Rectangle<int> previous) {
+    void repaintPreview(IntRect previous) {
         if (!onPreviewChanged) return;
         const auto next = previewBounds();
         if (previous == next) return;
@@ -324,36 +602,23 @@ private:
         if (!next.isEmpty()) onPreviewChanged(next);
     }
 
-    juce::Component::SafePointer<juce::Component> keyTarget;
+    void* host_ = nullptr;
+    IntRect bounds_;
+    desktop::AppKitProjectTreeDockControl input_;
 };
 
 class ProjectTreeDockHandle final : public ProjectTreeDragControl {
 public:
     static constexpr int thickness = 4;
     static constexpr int resizeInset = 6;
-    std::function<void(juce::Point<int>, juce::Point<int>)> onDrop;
+    ProjectTreeDockHandle() : ProjectTreeDragControl(Kind::grip) {}
 
-    ProjectTreeDockHandle() { setAccessible(false); }
+    std::function<void(IntPoint, IntPoint)> onDrop;
+    void cancelPreview() { cancelDrag(); }
 
 private:
-    juce::MouseCursor getMouseCursor() override {
-        return isDragging() ? desktop::closedHandCursor() : juce::MouseCursor::DraggingHandCursor;
-    }
-
-    void drop(juce::Point<int> start, juce::Point<int> position) override {
+    void drop(IntPoint start, IntPoint position) override {
         if (onDrop) onDrop(start, position);
-    }
-
-    void paint(juce::Graphics& output) override {
-        const auto bounds = getLocalBounds();
-        desktop::paintClassicControl(output, bounds, "Project Tree dock handle", [&](juce::Graphics& g) {
-            auto area = bounds;
-            g.setColour(juce::Colours::white);
-            const bool vertical = area.getWidth() == thickness;
-            g.fillRect(vertical ? area.removeFromLeft(1) : area.removeFromTop(1));
-            g.setColour(juce::Colour(0xffa0a0a0));
-            g.fillRect(vertical ? area.removeFromRight(1) : area.removeFromBottom(1));
-        });
     }
 };
 
@@ -363,107 +628,41 @@ public:
     static constexpr int minimumWidth = 32;
     static constexpr int defaultWidth = 184;
 
-    ProjectTreeDivider() {
-        setTitle("Project Tree width");
-        setMouseCursor(splitterCursor());
-        setWantsKeyboardFocus(true);
-    }
+    ProjectTreeDivider() : ProjectTreeDragControl(Kind::divider, [this](int width) { onResize(width); }) {}
 
     void setPaneWidth(int width, int limit, bool right) {
-        if (paneWidth != width || maximumWidth != limit || onRight != right) cancelDrag();
-        onRight = right;
-        maximumWidth = limit;
-        if (paneWidth == width) return;
-        paneWidth = width;
-        if (auto* handler = getAccessibilityHandler())
-            handler->notifyAccessibilityEvent(juce::AccessibilityEvent::valueChanged);
+        if (paneWidth_ != width || maximumWidth_ != limit || onRight_ != right) cancelDrag();
+        paneWidth_ = width;
+        maximumWidth_ = limit;
+        onRight_ = right;
+        setNativePaneWidth(width, minimumWidth, limit, right);
     }
-
-    int getPaneWidth() const noexcept { return paneWidth; }
+    int getPaneWidth() const noexcept { return paneWidth_; }
     std::function<void(int)> onResize;
 
-    juce::Rectangle<int> previewBounds() const override {
+    IntRect previewBounds() const override {
         if (!drag) return {};
-        const auto width = std::clamp(widthAt(drag->start, drag->position), minimumWidth, maximumWidth);
-        const int shift = onRight ? paneWidth - width : width - paneWidth;
-        const int centre = getX() + getLocalPoint(nullptr, drag->start).x + shift;
-        return {centre - 2, getY(), 4, getHeight()};
+        const auto width = std::clamp(widthAt(drag->start, drag->position), minimumWidth, maximumWidth_);
+        const int shift = onRight_ ? paneWidth_ - width : width - paneWidth_;
+        const auto bounds = getBounds();
+        return {ownerPoint(drag->start).x + shift - 2, bounds.getY(), 4, bounds.getHeight()};
     }
 
 private:
-    using ProjectTreeDragControl::keyPressed;
-
-    static juce::MouseCursor splitterCursor() {
-        return desktop::createIconCursor("tree-splitter", {20, 20}, {10, 10});
+    int widthAt(IntPoint start, IntPoint position) const {
+        const auto shift = position.x - start.x;
+        return paneWidth_ + (onRight_ ? -shift : shift);
     }
+    void drop(IntPoint start, IntPoint position) override { onResize(widthAt(start, position)); }
 
-    void paint(juce::Graphics& output) override {
-        desktop::paintClassicControl(output, getLocalBounds(), "Project Tree divider", [&](juce::Graphics& g) {
-            g.setColour(juce::Colour(0xffd6d6d6));
-            g.fillRect(onRight ? 0 : getWidth() - 1, 0, 1, getHeight());
-
-            if (hasKeyboardFocus(false)) {
-                g.setColour(juce::Colour(0xff163a57));
-                const int focusX = onRight ? getWidth() - 4 : 2;
-                for (int y = 2; y < getHeight() - 2; y += 4)
-                    g.fillRect(focusX, y, 2, 2);
-            }
-        });
-    }
-
-    void focusGained(FocusChangeType) override { repaint(); }
-    void focusLost(FocusChangeType) override { repaint(); }
-
-    int widthAt(juce::Point<int> start, juce::Point<int> position) const {
-        const int shift = position.x - start.x;
-        return paneWidth + (onRight ? -shift : shift);
-    }
-
-    void drop(juce::Point<int> start, juce::Point<int> position) override {
-        onResize(widthAt(start, position));
-    }
-
-    bool keyPressed(const juce::KeyPress& key) override {
-        if (key.isKeyCode(juce::KeyPress::escapeKey)) return cancelDrag();
-        const int step = onRight ? -8 : 8;
-        if (key.getModifiers().isAnyModifierKeyDown()) return false;
-        if (key == juce::KeyPress::leftKey) onResize(paneWidth - step);
-        else if (key == juce::KeyPress::rightKey) onResize(paneWidth + step);
-        else return false;
-        return true;
-    }
-
-    class WidthValue final : public juce::AccessibilityRangedNumericValueInterface {
-    public:
-        explicit WidthValue(ProjectTreeDivider& dividerToAdjust) : divider(dividerToAdjust) {}
-
-        bool isReadOnly() const override { return false; }
-        double getCurrentValue() const override { return divider.paneWidth; }
-        void setValue(double width) override {
-            if (std::isfinite(width))
-                divider.onResize(juce::roundToInt(std::clamp(width, double(minimumWidth), double(divider.maximumWidth))));
-        }
-        AccessibleValueRange getRange() const override {
-            return {{minimumWidth, double(divider.maximumWidth)}, 1.0};
-        }
-
-    private:
-        ProjectTreeDivider& divider;
-    };
-
-    std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override {
-        return std::make_unique<juce::AccessibilityHandler>(*this, juce::AccessibilityRole::slider,
-            juce::AccessibilityActions{}, juce::AccessibilityHandler::Interfaces{std::make_unique<WidthValue>(*this)});
-    }
-
-    int paneWidth = defaultWidth;
-    int maximumWidth = defaultWidth;
-    bool onRight = false;
+    int paneWidth_ = defaultWidth;
+    int maximumWidth_ = defaultWidth;
+    bool onRight_ = false;
 };
 
 enum class ProjectTreeSort { filename, fileType, fileSize };
 
-class ProjectItem final : public juce::TreeViewItem {
+class ProjectItem final : public ProjectTreeItem {
 public:
     enum class Glyph {
         none, document, project, folder, objectFolder, segment, chordMap, style, pattern, motif,
@@ -474,11 +673,16 @@ public:
     bool mightContainSubItems() override { return getNumSubItems() > 0 || static_cast<bool>(loadChildren); }
     void itemOpennessChanged(bool isOpen) override {
         if(isOpen&&loadChildren){auto load=std::exchange(loadChildren,{});load();}
+        invalidateTreeRows();
     }
     int getItemHeight() const override { return 16; }
     int getItemWidth() const override {
         if(!allowHorizontalScroll)return -1;
-        return textX()+juce::GlyphArrangement::getStringWidthInt(juce::Font(juce::FontOptions(12.0f)),label_)+9;
+        namespace raster = desktop::sequence;
+        if (!measuredCaptionWidth_)
+            measuredCaptionWidth_ = static_cast<int>(std::ceil(raster::measureText(label_.toRawUTF8(), raster::Font::caption, 12.0f)));
+        const int width = *measuredCaptionWidth_;
+        return textX() + width + 9;
     }
     bool allowHorizontalScroll=false;
     bool unavailable=false;
@@ -505,7 +709,7 @@ public:
     void sortChildren(ProjectTreeSort order=ProjectTreeSort::filename) {
         struct Compare {
             ProjectTreeSort order;
-            int compareElements(const juce::TreeViewItem* left,const juce::TreeViewItem* right) const {
+            int compareElements(const ProjectTreeItem* left,const ProjectTreeItem* right) const {
                 const auto& a=*static_cast<const ProjectItem*>(left);
                 const auto& b=*static_cast<const ProjectItem*>(right);
                 const bool aFolder=a.glyph_==Glyph::folder, bFolder=b.glyph_==Glyph::folder;
@@ -519,18 +723,14 @@ public:
             }
         } compare{order};
         sortSubItems(compare);
+        invalidateTreeRows();
     }
-    juce::var getDragSourceDescription() override {
-        if (auto* tree = dynamic_cast<ProjectTree*>(getOwnerView()); tree && tree->startRowDrag(*this, dragDescription))
-            return {};
-        return dragDescription;
-    }
-    bool isInterestedInDragSource(const juce::DragAndDropTarget::SourceDetails& details) override {
+    bool isInterestedInDragSource(const TreeDropDetails& details) override {
         if(const auto* member=dynamic_cast<ContainerMemberDrag*>(details.description.getObject()))
             return memberDropTarget(details,*member)!=nullptr;
         return documentDropTarget(details)!=nullptr;
     }
-    void itemDropped(const juce::DragAndDropTarget::SourceDetails& details,int) override {
+    void itemDropped(const TreeDropDetails& details,int) override {
         if(const auto* member=dynamic_cast<ContainerMemberDrag*>(details.description.getObject())){
             if(auto* target=memberDropTarget(details,*member)){
                 target->setOpen(true);
@@ -552,109 +752,141 @@ public:
     juce::String getAccessibilityName() override {return label_;}
     juce::String getTooltip() override {return tooltip;}
     juce::String getUniqueName() const override{return key_;}
-    void paintItem(juce::Graphics& output,int width,int height) override {
-        const int paintWidth = std::max(width, textX());
-        desktop::paintClassicControl(output, {0, 0, paintWidth, height}, "Project Tree rows", [&](juce::Graphics& g) {
-            paintRow(g, width, height);
-        });
-    }
-    void paintRow(juce::Graphics& g,int width,int height) {
-        const auto iconTop=(height-14)/2;
-        paintGlyph(g,glyph_,iconTop,isOpen(),unavailable);
-        if (linkedObject)
-            desktop::drawIcon(g, desktop::IconGroup::tree, "reference-badge", 0, iconTop);
-        const int left=textX();
-        if(width<=left)return;
-        const juce::Font font(juce::FontOptions(12.0f));
+    struct NativeRow {
+        std::string text;
+        const char* iconName;
+        int textLeft;
+        bool unavailable, openFolder, linkedObject, selected, focused;
+
+        void paint(desktop::sequence::Painter& painter, desktop::sequence::Rect bounds) const {
+            namespace scene = desktop::sequence;
+            const scene::Rect icon{bounds.x, bounds.y + std::floor((bounds.height - 14) / 2), 18, 14};
+            desktop::paintTreeIcon(painter, icon, iconName, unavailable, openFolder);
+            if (linkedObject) desktop::paintTreeIcon(painter, icon, "reference-badge");
+
+            const auto left = bounds.x + textLeft;
+            if (left >= bounds.right()) return;
+            const auto textWidth = std::ceil(painter.textWidth(text, scene::Font::caption, 12)) + 4;
+            const auto width = std::min(bounds.right() - left, textWidth);
+            const scene::Rect label{left, bounds.y, width, bounds.height};
+            if (selected) {
+                painter.fill({left, label.y, width, label.height - 1}, focused ? 0xff0067b8 : 0xffd4d0c8);
+                if (focused) {
+                    constexpr auto ink = 0xff163a57;
+                    for (auto x = left; x < label.right(); x += 2) {
+                        painter.fill({x, label.y, 1, 1}, ink);
+                        painter.fill({x, label.bottom() - 2, 1, 1}, ink);
+                    }
+                    for (auto y = label.y + 2; y < label.bottom() - 2; y += 2) {
+                        painter.fill({left, y, 1, 1}, ink);
+                        painter.fill({label.right() - 1, y, 1, 1}, ink);
+                    }
+                }
+            }
+            if (width > 4)
+                painter.text({left + 2, label.y, width - 4, label.height}, text, scene::Font::caption, 12,
+                    unavailable ? 0xff808080 : focused ? 0xffffffff : 0xff000000,
+                    scene::TextAlignment::left, 1, width < textWidth);
+        }
+    };
+
+    NativeRow nativeRow() const {
         const auto selected = isSelected();
-        const auto focused = selected && getOwnerView()->hasKeyboardFocus(true);
-        const auto labelWidth = std::min(width-left,juce::GlyphArrangement::getStringWidthInt(font,label_)+4);
-        const juce::Rectangle<int> textBounds(left,0,labelWidth,height);
-        if(selected){
-            g.setColour(juce::Colour(focused ? 0xff0067b8 : 0xffd4d0c8));
-            g.fillRect(textBounds.withTrimmedBottom(1));
-            if(focused){
-                g.setColour(juce::Colour(0xff163a57));
-                for(int x=left;x<textBounds.getRight();x+=2){g.fillRect(x,0,1,1);g.fillRect(x,height-2,1,1);}
-                for(int y=2;y<height-2;y+=2){g.fillRect(left,y,1,1);g.fillRect(textBounds.getRight()-1,y,1,1);}
+        return {label_.toStdString(), glyphName(glyph_), textX(), unavailable, isOpen() && glyph_ == Glyph::objectFolder,
+            linkedObject, selected, selected && getOwnerView()->treeHasFocus()};
+    }
+
+    void paintNativeBranch(desktop::sequence::Painter& painter, desktop::sequence::Rect row, int levels) const {
+        namespace scene = desktop::sequence;
+        auto& tree = *getOwnerView();
+        if (!tree.areOpenCloseButtonsVisible() || levels < 1) return;
+
+        const int indent = tree.getIndentSize();
+        const auto centreX = row.x - indent * 0.5f;
+        const auto centreY = row.y + row.height * 0.5f;
+        {
+            const auto drawLine = [&](scene::Point from, scene::Point to) {
+                const scene::Point points[]{from, to};
+                constexpr float dashes[]{1, 1};
+                painter.stroke(points, 1, 0xff808080, dashes);
+            };
+            drawLine({centreX, centreY}, {row.x, centreY});
+            if (getParentItem())
+                drawLine({centreX, row.y}, {centreX, isLastOfSiblings() ? centreY : row.bottom()});
+
+            auto x = centreX - indent;
+            for (auto* parent = getParentItem(); parent != nullptr && --levels > 0; parent = parent->getParentItem()) {
+                if (!parent->isLastOfSiblings())
+                    drawLine({x, row.y}, {x, row.bottom()});
+                x -= indent;
             }
         }
-        g.setFont(font);
-        g.setColour(unavailable ? juce::Colours::grey : focused ? juce::Colours::white : juce::Colours::black);
-        g.drawText(label_,textBounds.reduced(2,0),juce::Justification::centredLeft,true);
+
+        if (getNumSubItems() == 0 && !loadChildren) return;
+        static const auto expand = scene::bundledControlSvg("expand-tree");
+        static const auto collapse = scene::bundledControlSvg("collapse-tree");
+        const scene::Rect box{std::ceil(centreX - 4.5f), std::floor(centreY - 4.5f), 9, 9};
+        painter.fill(box, 0xffffffff);
+        painter.outline(box, 0xff707070);
+        painter.svg({box.x + 2, box.y + 2, 5, 5}, isOpen() ? collapse : expand);
     }
-    void paintOpenCloseButton(juce::Graphics& output,const juce::Rectangle<float>& area,juce::Colour background,bool) override {
-        const auto box=area.toNearestInt().withSizeKeepingCentre(9,9);
-        desktop::paintClassicControl(output, box, "Project Tree disclosure", [&](juce::Graphics& g) {
-            g.setColour(background);g.fillRect(box);
-            g.setColour(juce::Colour(0xff707070));g.drawRect(box);
-            desktop::drawControlIcon(g, isOpen() ? "collapse-tree" : "expand-tree", box.getX() + 2, box.getY() + 2);
-        });
-    }
-    void paintHorizontalConnectingLine(juce::Graphics& g,const juce::Line<float>& line) override { paintBranch(g,line); }
-    void paintVerticalConnectingLine(juce::Graphics& g,const juce::Line<float>& line) override { paintBranch(g,line); }
     bool openEditor(bool fromKeyboard=false) {
         const auto open=fromKeyboard&&openWithReturn?openWithReturn:open_;
         if(!open)return false;
         open();
         return true;
     }
-    void itemDoubleClicked(const juce::MouseEvent& e) override {
-        if(!openEditor())juce::TreeViewItem::itemDoubleClicked(e);
+    void openFromPointer() {
+        if (!openEditor() && mightContainSubItems()) setOpen(!isOpen());
     }
-    void itemClicked(const juce::MouseEvent& e) override {
+    void pressFromPointer(bool context, IntPoint screen) {
+        selectFromPointer();
+        if (context && getOwnerView()) showContextMenu({screen.x, screen.y - 1, 1, 1});
+    }
+    void selectFromPointer() {
         if(isSelected()&&select_)select_();
         else setSelected(true,true);
-        if(e.mods.isPopupMenu()&&getOwnerView()){
-            auto* content=getOwnerView()->getViewport()->getViewedComponent();
-            if(e.eventComponent!=content){
-                showContextMenuForRow();
-                return;
-            }
-            // TreeView supplies a row-relative position with the viewport content as the event component.
-            const auto position=content->localPointToGlobal(getItemPosition(false).getPosition()+e.getPosition());
-            showContextMenu({position.x,position.y-1,1,1});
-        }
     }
     bool showContextMenuForRow(){
         auto* view=getOwnerView();
         if(!view)return false;
-        auto row=renameBounds().getIntersection(view->getViewport()->getBounds());
-        return !row.isEmpty()&&showContextMenu(view->localAreaToGlobal(row.removeFromLeft(1)));
+        auto row=renameBounds().getIntersection(view->getLocalBounds());
+        if (row.isEmpty()) return false;
+        return showContextMenu(view->treeAreaOnScreen(row.removeFromLeft(1)));
     }
-    bool showContextMenu(juce::Rectangle<int> anchor){
+    bool showContextMenu(IntRect anchor){
         if(!showProperties&&!populateMenu)return false;
-        juce::PopupMenu menu;
+        desktop::MenuModel menu;
         if(populateMenu)populateMenu(menu);
         if(showProperties)menu.addItem(TRANS("Properties"),showProperties);
         if(menu.getNumItems()==0||getOwnerView()==nullptr)return false;
-        static ProducerMenuLook look{0,ProducerMenuLook::Scope::popupAndSubmenus,12.0f,
-            ProducerMenuLook::SubmenuArrow::triangle,1,ProducerMenuLook::Density::compact};
-        menu.setLookAndFeel(&look);
-        // A desktop popup can extend past the docked or floating tree and is fitted to the display.
-        auto options=juce::PopupMenu::Options{}.withTargetComponent(getOwnerView())
-            .withTargetScreenArea(anchor).withMinimumWidth(producerPopupWidth);
-        menu.showMenuAsync(options);
+        auto* tree=dynamic_cast<ProjectTree*>(getOwnerView());
+        if(!tree)return false;
+        tree->openContextMenu(anchor,menu,producerPopupWidth);
         return true;
     }
-    void addOpenItem(juce::PopupMenu& menu) const {
+    void addOpenItem(desktop::MenuModel& menu) const {
         if(open_)menu.addItem(TRANS("Open"),open_);
     }
     void useOpenMenu() {
         if(open_)populateMenu=[open=open_](auto& menu){menu.addItem(TRANS("Open"),open);};
     }
-    void itemSelectionChanged(bool selected) override {if(selected&&select_)select_();}
+    void itemSelectionChanged(bool selected) override {
+        invalidateTreeRows();
+        if (selected && select_) select_();
+    }
     std::shared_ptr<ProducerDocument> motifOwner;
     std::optional<std::size_t> motifIndex;
     std::function<void()> openWithReturn;
     std::function<void()> showProperties;
     std::function<void()> rename;
-    juce::Rectangle<int> renameBounds() const {
-        return getItemPosition(true).withHeight(getItemHeight()).withTrimmedLeft(textX());
+    IntRect renameBounds() const {
+        auto* tree = static_cast<ProjectTree*>(getOwnerView());
+        return tree ? tree->rowBounds(*this, true).withTrimmedLeft(textX()) : IntRect{};
     }
     std::function<void()> deleteReference;
     juce::String tooltip;
-    std::function<void(juce::PopupMenu&)> populateMenu;
+    std::function<void(desktop::MenuModel&)> populateMenu;
     std::function<void()> loadChildren;
     juce::String fileExtension;
     juce::int64 fileSize=0;
@@ -668,23 +900,12 @@ public:
     juce::var dragDescription;
 private:
     int textX() const noexcept {return glyph_==Glyph::none?3:20;}
-    static void paintBranch(juce::Graphics& output,const juce::Line<float>& line) {
-        const juce::Rectangle<float> span(line.getStart(), line.getEnd());
-        desktop::paintClassicControl(output, span.expanded(1.0f).getSmallestIntegerContainer(),
-                                      "Project Tree branches", [&](juce::Graphics& g) {
-            constexpr float dash[]{1.0f,1.0f};
-            g.setColour(juce::Colour(0xff808080));
-            g.drawDashedLine(line,dash,2);
-        });
+    void invalidateTreeRows() const {
+        if (auto* tree = static_cast<ProjectTree*>(getOwnerView())) tree->invalidateRows();
     }
 public:
-    static void paintGlyph(juce::Graphics& g,Glyph glyph,int y,bool open=false,bool muted=false) {
-        const auto* name = glyphName(glyph);
-        if (name == nullptr)
-            return;
-        desktop::drawIcon(g, desktop::IconGroup::tree, name, 0, y,
-                          muted ? desktop::IconState::disabled : desktop::IconState::normal,
-                          open && glyph == Glyph::objectFolder);
+    static void paintNativeGlyph(desktop::sequence::Painter& painter, desktop::sequence::Rect area, Glyph glyph) {
+        desktop::paintTreeIcon(painter, area, glyphName(glyph));
     }
 private:
     static const char* glyphName(Glyph glyph) {
@@ -713,14 +934,15 @@ private:
         return nullptr;
     }
     template<class Accept>
-    ProjectItem* findDropTarget(const juce::DragAndDropTarget::SourceDetails& details,Accept accepts) {
+    ProjectItem* findDropTarget(const TreeDropDetails& details,Accept accepts) {
         if(accepts(*this))return this;
         // JUCE sends a drop on an open, populated folder's row to its parent.
-        auto* hovered=getOwnerView()?dynamic_cast<ProjectItem*>(getOwnerView()->getItemAt(details.localPosition.y)):nullptr;
+        auto* tree = static_cast<ProjectTree*>(getOwnerView());
+        auto* hovered = tree ? tree->rowAtY(treeDropPosition(details).y) : nullptr;
         if(hovered&&hovered->getParentItem()==this&&accepts(*hovered))return hovered;
         return nullptr;
     }
-    ProjectItem* documentDropTarget(const juce::DragAndDropTarget::SourceDetails& details) {
+    ProjectItem* documentDropTarget(const TreeDropDetails& details) {
         const auto* payload=dynamic_cast<ProjectTreeDrag*>(details.description.getObject());
         const auto source=payload?payload->document.lock():nullptr;
         if(!source)return nullptr;
@@ -728,144 +950,797 @@ private:
             return row.acceptDocument&&row.dropDocument&&row.acceptDocument(*source);
         });
     }
-    ProjectItem* memberDropTarget(const juce::DragAndDropTarget::SourceDetails& details,const ContainerMemberDrag& member) {
+    ProjectItem* memberDropTarget(const TreeDropDetails& details,const ContainerMemberDrag& member) {
         return findDropTarget(details,[&](const auto& row){
             return row.acceptContainerMember&&row.dropContainerMember&&row.acceptContainerMember(member);
         });
     }
-    juce::String label_,key_; std::function<void()> open_,select_;
+    const juce::String label_,key_;
+    std::function<void()> open_,select_;
     Glyph glyph_=Glyph::none;
+    mutable std::optional<int> measuredCaptionWidth_;
 };
 
-bool ProjectTree::keyPressed(const juce::KeyPress& key) {
-    if(key==juce::KeyPress::F2Key)
-        if(const auto* item=dynamic_cast<ProjectItem*>(getSelectedItem(0));item&&item->rename&&
-           getItemOnRow(item->getRowNumberInTree())==item){
-            const auto rename=item->rename;
-            rename();
-            return true;
-        }
-    if(key.getModifiers()==juce::ModifierKeys::shiftModifier&&
-       (key.isKeyCode(juce::KeyPress::upKey)||key.isKeyCode(juce::KeyPress::downKey)))
-        return juce::TreeView::keyPressed(juce::KeyPress(key.getKeyCode()));
-    if(key==juce::KeyPress::deleteKey||key==juce::KeyPress::backspaceKey)
-        if(auto* item=dynamic_cast<ProjectItem*>(getSelectedItem(0));item&&item->deleteReference&&
-           getItemOnRow(item->getRowNumberInTree())==item){
-            const auto remove=item->deleteReference;
-            remove();
-            return true;
-        }
-    if(key==juce::KeyPress::returnKey)
-        if(auto* item=dynamic_cast<ProjectItem*>(getSelectedItem(0))){
-            if(getItemOnRow(item->getRowNumberInTree())!=item)return true;
-            if(item->openEditor(/*fromKeyboard=*/true))return true;
-        }
-    if(key==juce::KeyPress(juce::KeyPress::F10Key,juce::ModifierKeys::shiftModifier,0))
-        if(auto* item=dynamic_cast<ProjectItem*>(getSelectedItem(0));item&&item->showContextMenuForRow())return true;
-    return juce::TreeView::keyPressed(key);
+void ProjectTreeItem::setOwner(ProjectTree* owner) {
+    owner_ = owner;
+    for (const auto& child : children_) child->setOwner(owner);
 }
 
-void ProjectTree::beginRename(juce::Rectangle<int> row,juce::String name,
+void ProjectTreeItem::addSubItem(ProjectTreeItem* item) {
+    std::unique_ptr<ProjectTreeItem> child(item);
+    child->parent_ = this;
+    child->setOwner(owner_);
+    children_.push_back(std::move(child));
+    if (owner_) owner_->invalidateRows();
+}
+
+void ProjectTreeItem::setOpen(bool open) {
+    if (open_ == open) return;
+    open_ = open;
+    itemOpennessChanged(open);
+}
+
+void ProjectTreeItem::setSelected(bool selected, bool, juce::NotificationType notification) {
+    if (owner_) {
+        owner_->setSelection(*this, selected, notification);
+    } else if (selected_ != selected && (!selected || canBeSelected())) {
+        selected_ = selected;
+        if (notification != juce::dontSendNotification) itemSelectionChanged(selected);
+    }
+}
+
+juce::String ProjectTreeItem::getItemIdentifierString() const {
+    return (parent_ ? parent_->getItemIdentifierString() : juce::String{}) + "/" +
+        getUniqueName().replaceCharacter('/', '\\');
+}
+
+ProjectTreeItem* ProjectTreeItem::findIdentifier(const juce::String& fullPath) {
+    const auto path = "/" + getUniqueName().replaceCharacter('/', '\\');
+    if (fullPath == path) return this;
+    if (!fullPath.startsWith(path + "/")) return nullptr;
+    const auto tail = fullPath.substring(path.length());
+    const bool wasOpen = isOpen();
+    setOpen(true);
+    for (const auto& child : children_)
+        if (auto* found = child->findIdentifier(tail)) return found;
+    setOpen(wasOpen);
+    return nullptr;
+}
+
+std::unique_ptr<juce::XmlElement> ProjectTreeItem::opennessState(bool includeClosed) const {
+    if (!open_ && !includeClosed) return {};
+    auto result = std::make_unique<juce::XmlElement>(open_ ? "OPEN" : "CLOSED");
+    result->setAttribute("id", getUniqueName());
+    if (open_)
+        for (const auto& child : children_)
+            if (auto state = child->opennessState(false)) result->addChildElement(state.release());
+    return result;
+}
+
+void ProjectTreeItem::restoreOpenness(const juce::XmlElement& state) {
+    if (state.hasTagName("CLOSED")) {
+        setOpen(false);
+        return;
+    }
+    if (!state.hasTagName("OPEN")) return;
+    setOpen(true);
+    std::vector<ProjectTreeItem*> unmatched;
+    for (const auto& child : children_) unmatched.push_back(child.get());
+    for (const auto* childState : state.getChildIterator()) {
+        if (childState->hasTagName("SELECTED")) continue;
+        const auto id = childState->getStringAttribute("id");
+        const auto matched = std::ranges::find_if(unmatched, [&](const auto* child) { return child->getUniqueName() == id; });
+        if (matched != unmatched.end()) {
+            (*matched)->restoreOpenness(*childState);
+            unmatched.erase(matched);
+        }
+    }
+    for (auto* child : unmatched) child->setOpen(false);
+}
+
+ProjectTree::ProjectTree()
+    : nativeRows_({
+        [this](const auto& press) { return pressRow(press); },
+        [this](auto point) { beginPointerDrag(point); },
+        [this](float x, float y, bool shift, bool row) { return scrollWheel(x, y, shift, row); },
+        [this](auto id, bool selected) { if (auto* item = itemForRow(id)) item->setSelected(selected, true); },
+        [this](auto id, bool opened) { if (auto* item = itemForRow(id)) item->setOpen(opened); },
+        [this](auto id) {
+            if (auto* item = itemForRow(id)) {
+                focusTree();
+                scrollToKeepItemVisible(item);
+            }
+        },
+        [this](auto id) { auto* item = itemForRow(id); return item && item->showContextMenuForRow(); },
+        [this] { return treeHasFocus(); },
+        [this](auto key) { return handleTreeKey(key); },
+        [this] { triggerAsyncUpdate(); }}) {
+    rows_.placeInput = [this](void* host, auto frame) { placeRowControls(host, frame); };
+}
+
+ProjectTree::~ProjectTree() {
+    rows_.placeInput = {};
+    nativeRows_.detach();
+    setRootItem(nullptr);
+    cancelPendingUpdate();
+}
+
+void ProjectTree::placeInDockedWindow(void* host, IntRect frame) {
+    dockedHost_ = host;
+    dockedFrame_ = frame;
+    if (floatingTree_) return;
+    if (host && frame.withZeroOrigin() != getLocalBounds()) {
+        bounds_ = frame;
+        layoutRows();
+        return;
+    }
+    if (host) bounds_ = frame;
+    else {
+        contextMenu_.close();
+        cancelRename();
+    }
+    presentRows();
+}
+
+void ProjectTree::placeInFloatingWindow(void* host, desktop::sequence::Rect frame) {
+    floatingTree_ = true;
+    floatingHost_ = host;
+    floatingFrame_ = roundedBounds(frame);
+    if (host && (getWidth() != floatingFrame_.getWidth() || getHeight() != floatingFrame_.getHeight())) {
+        bounds_ = bounds_.withSize(floatingFrame_.getWidth(), floatingFrame_.getHeight());
+        layoutRows();
+        return;
+    }
+    if (!host) {
+        contextMenu_.close();
+        cancelRename();
+    }
+    presentRows();
+}
+
+void ProjectTree::leaveFloatingWindow() {
+    floatingTree_ = false;
+    floatingHost_ = nullptr;
+    floatingFrame_ = {};
+    presentRows();
+}
+
+void ProjectTree::presentRows() {
+    rows_.place(presentationHost(), presentationFrame());
+}
+
+IntRect ProjectTree::treeAreaOnScreen(IntRect bounds) const {
+    const auto screen = desktop::NativeAppKitWindow::viewBoundsOnScreen(
+        presentationHost(), ProjectTreeSurface::nativeRect(bounds + presentationFrame().getPosition()));
+    return roundedBounds(screen);
+}
+
+void ProjectTree::openContextMenu(IntRect anchor, const desktop::MenuModel& model, int width) {
+    constexpr auto name = "Project Tree menu";
+    constexpr auto failure = "PRODUCER_PROJECT_TREE_MENU_SURFACE_FAILURE";
+    const desktop::ClassicContextMenu::Style style{.minimumWidth=width,.padding=1,.submenuPadding=1};
+    const auto pointOnScreen = anchor.getBottomLeft() - IntPoint{0, 1};
+    if (!presentationVisible()) return;
+    const auto host = presentationHost();
+    const auto position = desktop::NativeAppKitWindow::viewPointFromScreen(host,
+        {static_cast<float>(pointOnScreen.x), static_cast<float>(pointOnScreen.y)});
+    contextMenu_.openNative(host, {position.x, position.y, 1, 1}, model, name, failure, style,
+        [safe = Reference(this)] { return safe && safe->presentationVisible(); });
+}
+
+void ProjectTree::setRootItem(ProjectTreeItem* root) {
+    if (root_ == root) return;
+    pointerRow_ = nullptr;
+    openRows_.clear();
+    nativeRows_.setRows({}, 0);
+    if (auto* oldSelection = std::exchange(selected_, nullptr)) oldSelection->selected_ = false;
+    if (root_) root_->setOwner(nullptr);
+    root_ = root;
+    if (root_) {
+        root_->setOwner(this);
+        if (!rootVisible_) root_->setOpen(true);
+    }
+    invalidateRows();
+}
+
+void ProjectTree::setRootItemVisible(bool visible) {
+    if (rootVisible_ == visible) return;
+    rootVisible_ = visible;
+    if (root_ && !visible) root_->setOpen(true);
+    invalidateRows();
+}
+
+void ProjectTree::setSelection(ProjectTreeItem& item, bool selected, juce::NotificationType notification) {
+    if (item.selected_ == selected || (selected && !item.canBeSelected())) return;
+    if (auto* previous = std::exchange(selected_, selected ? &item : nullptr); previous && previous != &item) {
+        previous->selected_ = false;
+        previous->itemSelectionChanged(false);
+    }
+    item.selected_ = selected;
+    triggerAsyncUpdate();
+    if (notification != juce::dontSendNotification) item.itemSelectionChanged(selected);
+}
+
+std::unique_ptr<juce::XmlElement> ProjectTree::getOpennessState(bool includeScroll) const {
+    if (!root_) return {};
+    auto result = root_->opennessState(true);
+    if (includeScroll) result->setAttribute("scrollPos", scrollPosition_.y);
+    if (selected_) result->createNewChildElement("SELECTED")->setAttribute("id", selected_->getItemIdentifierString());
+    return result;
+}
+
+void ProjectTree::restoreOpennessState(const juce::XmlElement& state, bool restoreSelection) {
+    if (!root_) return;
+    root_->restoreOpenness(state);
+    if (restoreSelection) {
+        if (selected_) selected_->setSelected(false, false);
+        if (const auto* saved = state.getChildByName("SELECTED"))
+            if (auto* item = root_->findIdentifier(saved->getStringAttribute("id"))) item->setSelected(true, false);
+    }
+    layoutRows();
+    if (state.hasAttribute("scrollPos"))
+        setViewPosition({scrollPosition_.x, state.getIntAttribute("scrollPos")});
+}
+
+void ProjectTree::layoutRows() {
+    if (layingOut_) return;
+    const juce::ScopedValueSetter layingOut(layingOut_, true);
+    openRows_.clear();
+    int height = 0, widest = 0;
+    visitOpenRows([&](ProjectItem& item, int level, int top) {
+        openRows_.push_back({&item, level, top});
+        height = top + item.getItemHeight();
+        widest = std::max(widest, level * indent_ + std::max(0, item.getItemWidth()));
+        return true;
+    });
+    constexpr auto bar = desktop::classicScrollbarThickness;
+    const auto bounds = getLocalBounds();
+    const bool canScroll = bounds.getWidth() > bar && bounds.getHeight() > bar;
+    const int neededWidth = root_ ? widest + 50 : 0;
+    bool vertical = canScroll && height > bounds.getHeight();
+    const bool horizontal = canScroll && neededWidth > bounds.getWidth() - (vertical ? bar : 0);
+    vertical |= horizontal && height > bounds.getHeight() - bar;
+    viewportFrame_ = bounds;
+    if (vertical) viewportFrame_.removeFromRight(bar);
+    if (horizontal) viewportFrame_.removeFromBottom(bar);
+    verticalFrame_ = vertical ? IntRect{viewportFrame_.getRight(), 0, bar, viewportFrame_.getHeight()}
+                              : IntRect{};
+    horizontalFrame_ = horizontal ? IntRect{0, viewportFrame_.getBottom(), viewportFrame_.getWidth(), bar}
+                                  : IntRect{};
+    contentSize_ = {root_ ? std::max(neededWidth, viewportFrame_.getWidth()) : 0, height};
+    scrollPosition_ = constrainViewPosition(scrollPosition_);
+    layoutDirty_ = false;
+    presentRows();
+}
+
+bool ProjectTree::pressRow(const desktop::AppKitProjectTreeRows::Press& press) {
+    pointerRow_ = nullptr;
+    const auto position = roundedPoint(press.local) + pointerOrigin_;
+    auto* item = rowAtY(position.y);
+    if (!item) return false;
+    const Reference safe(this);
+    auto* root = root_;
+    if (!nativeRows_.focus(false)) focusTree();
+    if (!safe || root_ != root) return false;
+    const auto caption = rowBounds(*item, true).getX();
+    if (position.x < caption) {
+        if (position.x >= caption - indent_) item->setOpen(!item->isOpen());
+        return false;
+    }
+    const auto screen = roundedPoint(press.screen);
+    item->setSelected(true, true);
+    if (!safe || root_ != root) return false;
+    item->pressFromPointer(press.contextMenu, screen);
+    if (!safe || root_ != root || press.contextMenu) return false;
+    if (press.clicks > 1 && press.clicks != 3) {
+        item->openFromPointer();
+        return false;
+    }
+    if (!item->dragDescription.isVoid()) pointerRow_ = item;
+    return pointerRow_ != nullptr;
+}
+
+void ProjectTree::beginPointerDrag(desktop::sequence::Point screen) {
+    if (layoutDirty_) layoutRows();
+    auto* item = std::exchange(pointerRow_, nullptr);
+    if (!item || std::ranges::none_of(openRows_, [item](const auto& row) { return row.item == item; })) return;
+    startRowDrag(*item, item->dragDescription, roundedPoint(screen));
+}
+
+IntPoint ProjectTree::constrainViewPosition(IntPoint position) const {
+    const auto visible = dropArea();
+    return {std::clamp(position.x, 0, contentSize_.x - visible.getWidth()),
+            std::clamp(position.y, 0, contentSize_.y - visible.getHeight())};
+}
+
+void ProjectTree::setViewPosition(IntPoint position) {
+    if (layoutDirty_) layoutRows();
+    position = constrainViewPosition(position);
+    if (position == scrollPosition_) return;
+    scrollPosition_ = position;
+    presentRows();
+}
+
+bool ProjectTree::scrollWheel(float x, float y, bool shift, bool overRow) {
+    const auto [dx,dy] = desktop::viewportWheelOffset(x,y,shift,overRow,
+        !horizontalFrame_.isEmpty(),!verticalFrame_.isEmpty(),16,16);
+    const IntPoint offset{dx,dy};
+    if (offset.isOrigin()) return false;
+    setViewPosition(scrollPosition_ + offset);
+    return true;
+}
+
+void ProjectTree::scrollNearEdge(IntPoint point) {
+    const auto edgeStep = [](int value, int length) {
+        if (value < 20) return std::max(value - 20, -10);
+        if (value > length - 20) return std::min(value - (length - 20), 10);
+        return 0;
+    };
+    setViewPosition(scrollPosition_ + IntPoint{edgeStep(point.x, viewportFrame_.getWidth()),
+                                                       edgeStep(point.y, viewportFrame_.getHeight())});
+}
+
+void ProjectTree::placeRowControls(void* host, IntRect frame) {
+    if (!host) {
+        nativeRows_.detach();
+        vertical_.detach();
+        horizontal_.detach();
+        return;
+    }
+    const auto origin = frame.getPosition();
+    const auto visible = (dropArea() + origin).getIntersection(frame);
+    pointerOrigin_ = visible.getPosition() - origin;
+    nativeRows_.attach(host, ProjectTreeSurface::nativeRect(visible));
+    const auto vertical = ProjectTreeSurface::nativeRect(verticalFrame_ + origin);
+    const auto horizontal = ProjectTreeSurface::nativeRect(horizontalFrame_ + origin);
+    vertical_.attach(host, vertical, vertical, contentSize_.y, scrollPosition_.y);
+    horizontal_.attach(host, horizontal, horizontal, contentSize_.x, scrollPosition_.x);
+    publishAccessibleRows();
+}
+
+void ProjectTree::publishAccessibleRows() {
+    using Outline = desktop::AppKitProjectTreeRows;
+    const auto window = dropArea() + scrollPosition_;
+    const auto begin = std::lower_bound(openRows_.begin(), openRows_.end(), window.getY(),
+        [](const auto& row, int y) { return row.top + row.item->getItemHeight() < y; });
+    const auto end = std::upper_bound(openRows_.begin(), openRows_.end(), window.getBottom(),
+        [](int y, const auto& row) { return y < row.top; });
+    const auto first = begin - std::min<std::ptrdiff_t>(2, begin - openRows_.begin());
+    const auto last = end + std::min<std::ptrdiff_t>(2, openRows_.end() - end);
+    std::vector<Outline::Row> rows;
+    rows.reserve(static_cast<std::size_t>(last - first));
+    for (auto it = first; it != last; ++it) {
+        auto& item = *it->item;
+        const auto parent = std::find_if(first, it, [&](const auto& row) { return row.item == item.getParentItem(); });
+        const int parentIndex = parent == it ? -1 : static_cast<int>(parent - openRows_.begin());
+        const IntRect bounds{-window.getX() - pointerOrigin_.x,
+            it->top - window.getY() - pointerOrigin_.y, contentSize_.x, item.getItemHeight()};
+        rows.push_back({reinterpret_cast<Outline::RowId>(&item), static_cast<int>(it - openRows_.begin()),
+            parentIndex, it->level - 1, ProjectTreeSurface::nativeRect(bounds), item.getAccessibilityName().toStdString(),
+            item.getTooltip().toStdString(), item.isSelected(), item.mightContainSubItems(), item.isOpen()});
+    }
+    nativeRows_.setRows(std::move(rows), static_cast<int>(openRows_.size()));
+}
+
+ProjectItem* ProjectTree::itemForRow(desktop::AppKitProjectTreeRows::RowId id) const {
+    const auto item = std::ranges::find_if(openRows_, [id](const auto& row) {
+        return reinterpret_cast<desktop::AppKitProjectTreeRows::RowId>(row.item) == id;
+    });
+    return item == openRows_.end() ? nullptr : item->item;
+}
+
+void ProjectTree::scrollToKeepItemVisible(const ProjectTreeItem* item) {
+    if (!item || item->getOwnerView() != this) return;
+    if (layoutDirty_) layoutRows();
+    for (auto* parent = item->getParentItem(); parent; parent = parent->getParentItem())
+        if (!parent->isOpen()) item = parent;
+    const auto bounds = rowBounds(*static_cast<const ProjectItem*>(item), false);
+    if (bounds.getHeight() == 0) return;
+    const auto position = scrollPosition_;
+    const int top = bounds.getY() < position.y ? bounds.getY()
+        : std::max(position.y, bounds.getBottom() - dropArea().getHeight());
+    if (top != position.y) setViewPosition({position.x, top});
+}
+
+void ProjectTree::revealHorizontally(const ProjectItem& item) {
+    const auto row = rowBounds(item, false);
+    if (row.isEmpty()) return;
+    const auto left = std::max(0, row.getRight() - viewportFrame_.getWidth());
+    const auto right = std::max(left, row.getX() - indent_);
+    const auto x = std::clamp(scrollPosition_.x, left, right);
+    setViewPosition({x, scrollPosition_.y});
+}
+
+bool ProjectTree::isVisibleRow(const ProjectItem& item) {
+    return rowBounds(item, false).getHeight() > 0;
+}
+
+void ProjectTree::moveSelection(int delta) {
+    if (layoutDirty_) layoutRows();
+    if (openRows_.empty()) return;
+    const auto* selection = selected_;
+    for (auto* parent = selection ? selection->getParentItem() : nullptr; parent; parent = parent->getParentItem())
+        if (!parent->isOpen()) selection = parent;
+    const auto match = std::ranges::find_if(openRows_, [&](const auto& row) { return row.item == selection; });
+    const int current = match == openRows_.end() ? 0 : static_cast<int>(match - openRows_.begin());
+    const int end = static_cast<int>(openRows_.size()) - 1;
+    const int step = delta < 0 ? -1 : 1;
+    for (int index = std::clamp(current + delta, 0, end); juce::isPositiveAndBelow(index, end + 1); index += step) {
+        auto& item = *openRows_[static_cast<std::size_t>(index)].item;
+        if (!item.canBeSelected()) continue;
+        const Reference safe(this);
+        auto* root = root_;
+        item.setSelected(true, true);
+        if (safe && root == root_) scrollToKeepItemVisible(&item);
+        return;
+    }
+}
+
+void ProjectTree::pageSelection(int direction) {
+    if (!selected_) return;
+    const auto origin = subtreeBounds(*static_cast<ProjectItem*>(selected_));
+    const int target = origin.getY() + scrollPosition_.y + direction * (getHeight() - origin.getHeight());
+    for (;;) {
+        const auto* previous = selected_;
+        moveSelection(direction);
+        if (!selected_ || selected_ == previous) return;
+        const int top = rowBounds(*static_cast<ProjectItem*>(selected_), false).getY();
+        if (direction < 0 ? top <= target : top >= target) return;
+    }
+}
+
+bool ProjectTree::startRowDrag(ProjectItem& item, const juce::var& description, IntPoint screen) {
+    if (!usesNativeRows() || description.isVoid()) return false;
+    if (rowDrag_.active()) return true;
+
+    const auto bounds = rowBounds(item, false).getIntersection({0, 0, contentSize_.x, contentSize_.y});
+    if (bounds.isEmpty()) return false;
+    const desktop::sequence::Rect face{0, 0, static_cast<float>(bounds.getWidth()), static_cast<float>(bounds.getHeight())};
+    auto row = item.nativeRow();
+
+    const auto safe = Reference(this);
+    const auto renderedBounds = [safe] {
+        if (!safe || !safe->presentationVisible()) return desktop::sequence::Rect{};
+        return safe->treeAreaOnScreen(safe->getLocalBounds()).toFloat();
+    };
+    desktop::ProjectTreeRowDrag::Presentation presentation{
+        presentationHost(),
+        renderedBounds,
+        [safe, renderedBounds](auto screenPoint, const auto& payload) -> desktop::ProjectTreeDropHit {
+            if (!safe) return {};
+            const auto box = renderedBounds();
+            if (screenPoint.x >= box.x && screenPoint.x < box.right()
+                && screenPoint.y >= box.y && screenPoint.y < box.bottom()
+                && desktop::NativeAppKitWindow::screenPointHitsView(safe->presentationHost(), screenPoint))
+                return {safe.get(), {screenPoint.x - box.x, screenPoint.y - box.y}};
+            return safe->editorDropAt ? safe->editorDropAt(screenPoint, payload) : desktop::ProjectTreeDropHit{};
+        }};
+    const auto rowBounds = treeAreaOnScreen(bounds - scrollPosition_).toFloat();
+    return rowDrag_.start(std::move(presentation), description,
+        {static_cast<float>(screen.x), static_cast<float>(screen.y)},
+        rowBounds,
+        [row = std::move(row), face](auto& painter) {
+            painter.withOpacity(face, 0.6f, [&] { row.paint(painter, face); });
+        });
+}
+
+template<class Visit>
+void ProjectTree::visitOpenRows(Visit&& visit, bool includeHiddenRoot) const {
+    auto* root = static_cast<ProjectItem*>(getRootItem());
+    if (!root) return;
+    const bool showRoot = isRootItemVisible();
+    const int rootLevel = static_cast<int>(showRoot) - static_cast<int>(!areOpenCloseButtonsVisible());
+    int y = showRoot ? 0 : -root->getItemHeight();
+    const auto walk = [&](auto&& next, ProjectItem& item, int level, bool visible) -> bool {
+        if (visible && !visit(item, level, y)) return false;
+        y += item.getItemHeight();
+        if (item.isOpen()) {
+            for (int child = 0; child < item.getNumSubItems(); ++child) {
+                auto& row = *static_cast<ProjectItem*>(item.getSubItem(child));
+                if (!next(next, row, level + 1, true)) return false;
+            }
+        }
+        return true;
+    };
+    walk(walk, *root, rootLevel, showRoot || includeHiddenRoot);
+}
+
+IntRect ProjectTree::rowRectangle(const ProjectItem& row, int level, int top) {
+    const int x = level * getIndentSize();
+    const int requested = row.getItemWidth();
+    const int width = std::max(0, requested < 0 ? dropArea().getWidth() - x : requested);
+    return {x, top, width, row.getItemHeight()};
+}
+
+IntRect ProjectTree::rowBounds(const ProjectItem& target, bool viewportCoordinates) {
+    IntRect bounds;
+    visitOpenRows([&](const ProjectItem& item, int level, int top) {
+        if (&item != &target) return true;
+        bounds = rowRectangle(item, level, top);
+        if (viewportCoordinates) bounds = bounds - scrollPosition_;
+        return false;
+    });
+    return bounds;
+}
+
+IntRect ProjectTree::subtreeBounds(const ProjectItem& target) {
+    IntRect bounds;
+    std::optional<int> targetLevel;
+    visitOpenRows([&](const ProjectItem& item, int level, int top) {
+        if (!targetLevel) {
+            if (&item == &target) {
+                bounds = rowRectangle(item, level, top);
+                targetLevel = level;
+            }
+            return true;
+        }
+        if (level <= *targetLevel) return false;
+        bounds.setHeight(top + item.getItemHeight() - bounds.getY());
+        return true;
+    }, true);
+    return bounds - scrollPosition_;
+}
+
+void ProjectTree::paintRows(desktop::sequence::Painter& painter) {
+    const auto nativeRect = ProjectTreeSurface::nativeRect;
+    const auto viewport = nativeRect(viewportFrame_);
+    painter.fill(viewport, 0xffffffff);
+    const auto offset = scrollPosition_;
+    visitOpenRows([&](const ProjectItem& item, int level, int top) {
+        const auto y = static_cast<float>(top - offset.y);
+        if (y >= viewport.bottom()) return false;
+        const auto acrossRow = desktop::sequence::Rect{viewport.x, y, viewport.width, static_cast<float>(item.getItemHeight())}
+            .intersect(viewport);
+        if (acrossRow.intersect(painter.dirty()).empty()) return true;
+        const auto bounds = nativeRect(rowRectangle(item, level, top) - offset);
+        painter.clip(acrossRow, [&] {
+            painter.clip(bounds, [&] { item.nativeRow().paint(painter, bounds); });
+            item.paintNativeBranch(painter, bounds, level);
+        });
+        return true;
+    });
+
+    if (!insertionLine_.isEmpty()) {
+        const auto line = nativeRect(insertionLine_);
+        const auto group = nativeRect(insertionGroup_.reduced(1));
+        constexpr auto ink = 0x80ff0000;
+        painter.clip(viewport, [&] {
+            painter.roundedOutline({line.x + 2, line.y + 2, 8, 8}, 4, 2, ink);
+            const desktop::sequence::Point bar[]{{line.x + 10, line.y + 6}, {line.right(), line.y + 6}};
+            if (line.width > 10) painter.stroke(bar, 2, ink);
+            painter.roundedOutline(group, 3, 2, ink);
+        });
+    }
+
+    if (!dropHighlight.isEmpty()) {
+        constexpr auto ink = 0xff2367b5;
+        const auto bounds = dropHighlight;
+        painter.outline(nativeRect(bounds), ink);
+        if (copyDrop) {
+            auto inner = bounds.reduced(2, 1);
+            const auto badge = nativeRect(inner.removeFromRight(14));
+            painter.fill(badge, ink);
+            painter.text(badge, "+", desktop::sequence::Font::caption, 12, 0xffffffff,
+                desktop::sequence::TextAlignment::centre);
+        }
+    }
+    if (!verticalFrame_.isEmpty() && !horizontalFrame_.isEmpty()) {
+        const IntRect corner{verticalFrame_.getX(), horizontalFrame_.getY(),
+                                          verticalFrame_.getWidth(), horizontalFrame_.getHeight()};
+        painter.fill(nativeRect(corner), 0xffc0c0c0);
+    }
+}
+
+void ProjectTree::paintDockPreview(desktop::sequence::Painter& painter) {
+    paintRows(painter);
+    vertical_.paintPreview(painter, ProjectTreeSurface::nativeRect(verticalFrame_));
+    horizontal_.paintPreview(painter, ProjectTreeSurface::nativeRect(horizontalFrame_));
+}
+
+bool ProjectTree::handleTreeKey(desktop::AppKitProjectTreeRows::Key key) {
+    using Key = desktop::AppKitProjectTreeRows::Key;
+    if (!root_ && key != Key::help) return false;
+    auto* item = static_cast<ProjectItem*>(selected_);
+    switch (key) {
+        case Key::help:
+            return requestContextHelp && requestContextHelp();
+        case Key::rename:
+            if (item && item->rename && isVisibleRow(*item)) {
+                const auto rename = item->rename;
+                rename();
+                return true;
+            }
+            return false;
+        case Key::erase:
+            if (item && item->deleteReference && isVisibleRow(*item)) {
+                const auto remove = item->deleteReference;
+                remove();
+                return true;
+            }
+            return false;
+        case Key::enter:
+            if (!item) return false;
+            if (!isVisibleRow(*item) || item->openEditor(true)) return true;
+            if (!item->mightContainSubItems()) return false;
+            item->setOpen(!item->isOpen());
+            return true;
+        case Key::menu:
+            return item && item->showContextMenuForRow();
+        case Key::up:
+        case Key::down:
+            moveSelection(key == Key::up ? -1 : 1);
+            return true;
+        case Key::home:
+        case Key::end:
+            moveSelection(key == Key::home ? -0x3fffffff : 0x3fffffff);
+            return true;
+        case Key::pageUp:
+        case Key::pageDown:
+            pageSelection(key == Key::pageUp ? -1 : 1);
+            return true;
+        case Key::left:
+            if (item) {
+                if (item->isOpen()) item->setOpen(false);
+                else if (auto* parent = item->getParentItem(); parent && (parent != root_ || rootVisible_))
+                    parent->setSelected(true, true);
+            }
+            return true;
+        case Key::right:
+            if (item) {
+                if (item->isOpen() || !item->mightContainSubItems()) moveSelection(1);
+                else item->setOpen(true);
+            }
+            return true;
+    }
+    return false;
+}
+
+
+void ProjectTree::beginRename(IntRect row,juce::String name,
                               std::function<void(const juce::String&)> commit) {
     cancelRename();
     row.setWidth(getWidth()-row.getX()-3);
     row=row.getIntersection(getLocalBounds());
     if(row.isEmpty())return;
     renameFileOrDocument_=std::move(commit);
-    renameField_=std::make_unique<juce::TextEditor>("Rename");
-    auto& field=*renameField_;
-    useReskiaTextEditor(field);
-    field.setTitle("Rename");
-    field.setFont(juce::FontOptions(12.0f));
-    field.setIndents(2,0);
-    field.setBorder({});
-    field.setSelectAllWhenFocused(true);
-    field.setText(name,false);
-    field.setBounds(row);
-    field.onReturnKey=[this]{finishRename(true);};
-    field.onEscapeKey=[this]{finishRename(false);};
-    field.onFocusLost=[this]{finishRename(false);};
-    addAndMakeVisible(field);
-    field.toFront(true);
-    field.grabKeyboardFocus();
-    field.selectAll();
-}
-
-void ProjectTree::finishRename(bool accepted) {
-    const auto safe=juce::Component::SafePointer<ProjectTree>(this);
-    const auto field=juce::Component::SafePointer<juce::TextEditor>(renameField_.get());
-    juce::MessageManager::callAsync([safe,field,accepted]{
-        if(!safe||!field||field.getComponent()!=safe->renameField_.get())return;
-        const auto focused=field->hasKeyboardFocus(false);
-        const auto value=field->getText().trim();
-        auto commit=std::move(safe->renameFileOrDocument_);
+    if (beginNativeRename(row, name)) return;
+    juce::MessageManager::callAsync([safe = Reference(this), generation = renameGeneration_,
+                                      row, name = std::move(name)] {
+        if (!safe || safe->renameGeneration_ != generation) return;
+        if (safe->presentationVisible() && safe->beginNativeRename(row.getIntersection(safe->getLocalBounds()), name)) return;
         safe->cancelRename();
-        if(focused&&safe->isShowing())safe->grabKeyboardFocus();
-        if(accepted&&commit)commit(value);
     });
 }
 
+bool ProjectTree::beginNativeRename(IntRect row, const juce::String& name) {
+    if (!presentationVisible() || row.isEmpty()) return false;
+    auto* host = presentationHost();
+    const auto frame = row + presentationFrame().getPosition();
+    const auto finish = [safe = Reference(this), generation = renameGeneration_](
+            std::optional<std::string> value, bool restoreFocus) {
+        juce::MessageManager::callAsync([safe, generation, value = std::move(value), restoreFocus] {
+            if (!safe || !safe->nativeRename_ || safe->renameGeneration_ != generation) return;
+            auto commit = std::move(safe->renameFileOrDocument_);
+            safe->cancelRename();
+            if (restoreFocus && safe->presentationVisible()) safe->focusTree();
+            if (value && commit) commit(juce::String(*value).trim());
+        });
+    };
+    auto next = std::make_unique<desktop::ClassicTextInput>("Rename", name.toStdString(),
+        desktop::ClassicTextInput::Actions{[finish](std::string value) { finish(std::move(value), true); },
+                                          [finish](bool restoreFocus) { finish(std::nullopt, restoreFocus); }});
+    if (!next->attachAndFocus(host, ProjectTreeSurface::nativeRect(frame)))
+        return false;
+    nativeRename_ = std::move(next);
+    juce::Logger::writeToLog("Project Tree rename: AppKit text field");
+    return true;
+}
+
 void ProjectTree::cancelRename() {
-    if(renameField_)renameField_->onFocusLost={};
-    renameField_.reset();
+    ++renameGeneration_;
+    nativeRename_.reset();
     renameFileOrDocument_={};
 }
 
-juce::Rectangle<int> ProjectTree::dropArea() const {
-    const auto& viewport=*getViewport();
-    return getLocalArea(&viewport,juce::Rectangle<int>(0,0,viewport.getViewWidth(),viewport.getViewHeight()));
+IntRect ProjectTree::dropArea() const {
+    return {0, 0, std::min(contentSize_.x, viewportFrame_.getWidth()),
+                  std::min(contentSize_.y, viewportFrame_.getHeight())};
 }
+
+ProjectItem* ProjectTree::rowAtY(int treeY) {
+    const int y = treeY + scrollPosition_.y;
+    ProjectItem* found = nullptr;
+    visitOpenRows([&](ProjectItem& item, int, int top) {
+        if (y < top) return false;
+        if (y >= top + item.getItemHeight()) return true;
+        found = &item;
+        return false;
+    });
+    return found;
+}
+
+ProjectTree::Insertion ProjectTree::insertionAt(const SourceDetails& details) {
+    const auto cursor = treeDropPosition(details);
+    auto* row = rowAtY(cursor.y);
+    if (!row) {
+        auto* root = static_cast<ProjectItem*>(getRootItem());
+        return root ? Insertion{root, subtreeBounds(*root).getBottomLeft() + IntPoint{getIndentSize(), 0}}
+                    : Insertion{};
+    }
+
+    auto bounds = subtreeBounds(*row);
+    if (row->getNumSubItems() == 0 || !row->isOpen()) {
+        const auto groupCentre = bounds.reduced(0, bounds.getHeight() / 4);
+        if (cursor.y > groupCentre.getY() && cursor.y < groupCentre.getBottom()
+            && row->isInterestedInDragSource(details))
+            return {row, bounds.getBottomLeft() + IntPoint{getIndentSize(), 0}};
+    }
+
+    auto y = bounds.getY();
+    if (cursor.y > bounds.getCentreY()) {
+        y += row->getItemHeight();
+        // Dragging below the last child at a shallower indent puts the line beside its ancestor.
+        while (row->isLastOfSiblings() && cursor.x <= bounds.getX()) {
+            auto* parent = static_cast<ProjectItem*>(row->getParentItem());
+            if (!parent || !parent->getParentItem()) break;
+            row = parent;
+            bounds = subtreeBounds(*row);
+        }
+    }
+    return {static_cast<ProjectItem*>(row->getParentItem()), {bounds.getX(), y}};
+}
+
+void ProjectTree::showInsertion(Insertion insertion) {
+    IntRect line, group;
+    if (insertion.target) {
+        const auto left = insertion.point.x - 6;
+        line = {left, insertion.point.y - 6, dropArea().getWidth() - left, 12};
+        group = subtreeBounds(*insertion.target).withHeight(insertion.target->getItemHeight());
+    }
+    if (line == insertionLine_ && group == insertionGroup_) return;
+    const auto dirty = insertionLine_.getUnion(insertionGroup_).getUnion(line).getUnion(group);
+    insertionLine_ = line;
+    insertionGroup_ = group;
+    if (usesNativeRows() && !dirty.isEmpty()) rows_.redraw(dirty);
+}
+
 void ProjectTree::itemDragMove(const SourceDetails& details) {
-    TreeView::itemDragMove(details);
+    const auto position = treeDropPosition(details);
+    scrollNearEdge(position);
+    const auto candidate = insertionAt(details);
+    showInsertion(candidate.target && candidate.target->isInterestedInDragSource(details) ? candidate : Insertion{});
     const auto previous=dropHighlight;
     dropHighlight={};
-    copyDrop=juce::ModifierKeys::getCurrentModifiersRealtime().isAltDown();
+    copyDrop=desktop::optionKeyIsDown();
     const auto area=dropArea();
-    if(const auto* row=area.contains(details.localPosition)?dynamic_cast<ProjectItem*>(getItemAt(details.localPosition.y)):nullptr;
+    if(const auto* row=area.contains(position)?rowAtY(position.y):nullptr;
        row&&row->projectFolder&&canTransfer&&canTransfer(details.description,*row->projectFolder,copyDrop)){
-        dropHighlight=row->getItemPosition(true).withRight(area.getRight()).getIntersection(area).reduced(1,0);
+        const auto bounds = subtreeBounds(*row);
+        dropHighlight=bounds.withRight(area.getRight()).getIntersection(area).reduced(1,0);
     }
-    if(!previous.isEmpty()||!dropHighlight.isEmpty())repaint(previous.getUnion(dropHighlight));
+    if (!previous.isEmpty() || !dropHighlight.isEmpty()) {
+        const auto dirty = previous.getUnion(dropHighlight);
+        if (usesNativeRows()) rows_.redraw(dirty);
+    }
 }
 void ProjectTree::itemDragExit(const SourceDetails& details) {
-    TreeView::itemDragExit(details);
-    repaint(std::exchange(dropHighlight,{}));
+    const auto dirty = std::exchange(dropHighlight, {});
+    juce::ignoreUnused(details);
+    showInsertion({});
+    if (usesNativeRows() && !dirty.isEmpty()) rows_.redraw(dirty);
 }
 void ProjectTree::itemDropped(const SourceDetails& details) {
     itemDragExit(details);
-    const auto copy=juce::ModifierKeys::getCurrentModifiersRealtime().isAltDown();
-    if(const auto* row=dropArea().contains(details.localPosition)?
-        dynamic_cast<ProjectItem*>(getItemAt(details.localPosition.y)):nullptr;
+    const auto copy=desktop::optionKeyIsDown();
+    const auto position = treeDropPosition(details);
+    if(const auto* row=dropArea().contains(position)?rowAtY(position.y):nullptr;
        row&&row->projectFolder&&canTransfer&&transfer&&canTransfer(details.description,*row->projectFolder,copy)){
         transfer(details.description,*row->projectFolder,copy);
         return;
     }
-    TreeView::itemDropped(details);
-}
-void ProjectTree::paintOverChildren(juce::Graphics& output) {
-    if(!dropHighlight.isEmpty()){
-        desktop::paintClassicControl(output, dropHighlight, "Project Tree file drop highlight", [&](juce::Graphics& g) {
-            g.setColour(juce::Colour(0xff2367b5));
-            g.drawRect(dropHighlight);
-            if(copyDrop){
-                auto badge=dropHighlight.reduced(2,1).removeFromRight(14);
-                g.fillRect(badge);
-                g.setColour(juce::Colours::white);
-                g.setFont(juce::FontOptions(12.0f));
-                g.drawText("+",badge,juce::Justification::centred);
-            }
-        });
-    }
-    auto& viewport=*getViewport();
-    const auto& vertical=viewport.getVerticalScrollBar();
-    const auto& horizontal=viewport.getHorizontalScrollBar();
-    if(!vertical.isVisible()||!horizontal.isVisible())return;
-    const juce::Rectangle<int> viewportCorner{vertical.getX(),horizontal.getY(),vertical.getWidth(),horizontal.getHeight()};
-    const auto corner=getLocalArea(&viewport,viewportCorner);
-    desktop::paintClassicControl(output, corner, "Project Tree scrollbar corner", [&](juce::Graphics& g) {
-        g.setColour(findColour(juce::ResizableWindow::backgroundColourId));
-        g.fillRect(corner);
-    });
+    auto* target = insertionAt(details).target;
+    if (!target) target = static_cast<ProjectItem*>(getRootItem());
+    if (target && target->isInterestedInDragSource(details)) target->itemDropped(details, 0);
 }
 
 juce::String documentFileName(const ProducerDocument& document) {
@@ -876,569 +1751,156 @@ juce::String segmentChoiceName(const ProducerDocument& document) {
 }
 
 enum class CloseChoice {cancel,save,discard};
-enum class DocumentCloseChoice {cancel,save,saveAll,discard,discardAll};
+using desktop::DocumentCloseChoice;
 enum class ProjectAction {save,replace,close,quit};
 
-void drawWarningTriangle(juce::Graphics& g,int x,int y) {
-    desktop::drawControlIcon(g, "warning", x - 1, y - 1);
+
+
+const desktop::TextEntryContent::Layout newProjectName{
+    "New Project", "Create a Project to own its documents.", "Name:", "Create", 61,
+    "New Project display unavailable", "PRODUCER_PROJECT_NAME_SURFACE_FAILURE"};
+const desktop::TextEntryContent::Layout newBookmarkName{
+    "Add Bookmark", {}, "Name", "Add", 48, "Add Bookmark display unavailable",
+    "PRODUCER_BOOKMARK_NAME_SURFACE_FAILURE"};
+const desktop::TextEntryContent::Layout renameMotifName{
+    "Rename Motif", {}, "Name", "OK", 43, "Rename Motif display unavailable",
+    "PRODUCER_MOTIF_NAME_SURFACE_FAILURE"};
+const desktop::TextEntryContent::Layout renameTreeItemName{
+    "Rename", "Enter a name for the selected item.", "Name:", "OK", 43,
+    "Rename display unavailable", "PRODUCER_TREE_RENAME_SURFACE_FAILURE", true};
+constexpr auto composeChordsTitle = "Compose Chords";
+
+struct ProjectChoiceForm {
+    const char* title;
+    const char* description;
+    const char* fieldLabel;
+    const char* acceptLabel;
+    int acceptWidth;
+    const char* failureStatus;
+    const char* failureVariable;
+    bool labelColon = false;
+    int width = 350;
+};
+
+
+
+struct ApplicationWarningLayout {
+    int width, height;
+    IntRect messageBounds;
+    IntPoint warningOrigin;
+    std::uint32_t background = 0xfffafafa;
+};
+
+
+
+IntRect windowGeometryFromState(const juce::String& geometry) {
+    const auto state = geometry.trimStart();
+    juce::StringArray parts;
+    parts.addTokens(state.startsWithIgnoreCase("fs ") ? state.substring(3).trimStart() : state, ",; \t\r\n", "");
+    return {parts[0].getIntValue(), parts[1].getIntValue(), parts[2].getIntValue(), parts[3].getIntValue()};
 }
 
-class DocumentSaveConfirmation final : public juce::DialogWindow {
-    static constexpr int width = 466;
-    static constexpr int frame = 3;
-    static constexpr int captionHeight = 18;
-    static constexpr int messageWidth = width - 2 * frame - 70;
-    inline static const juce::Colour face{0xffcecac1};
-    inline static const juce::Colour shadow{0xff757575};
-    inline static const juce::Colour darkEdge{0xff383838};
+desktop::sequence::Rect nativeWindowBounds(IntRect bounds) {
+    return bounds.toFloat();
+}
 
-    static juce::Font systemFont(int style = juce::Font::plain) {
-        return juce::Font{juce::FontOptions("Tahoma", 12.0f, style).withPointHeight(11.0f)};
+IntRect windowBounds(desktop::sequence::Rect bounds) {
+    return roundedBounds(bounds);
+}
+
+juce::String savedWindowGeometry(const desktop::NativeAppKitWindow& window) {
+    const auto bounds = windowBounds(window.normalContentBounds());
+    juce::String geometry = window.isFullScreen() ? "fs " : "";
+    geometry << bounds.x << ' ' << bounds.y << ' ' << bounds.width << ' ' << bounds.height;
+    return geometry;
+}
+
+bool restoreNativeWindowGeometry(desktop::NativeAppKitWindow& window, const juce::String& geometry) {
+    auto bounds = windowGeometryFromState(geometry);
+    if (bounds.isEmpty()) return false;
+
+    const auto area = desktop::NativeAppKitWindow::visibleScreenBoundsFor(nativeWindowBounds(bounds));
+    const auto screen = containedIntegerBounds(area);
+    if (!screen.isEmpty()) {
+        const auto visible = screen.getIntersection(bounds);
+        if (visible.getWidth() < 32 || visible.getHeight() < 32)
+            bounds = bounds.withSize(std::min(bounds.getWidth(), screen.getWidth()),
+                                     std::min(bounds.getHeight(), screen.getHeight())).constrainedWithin(screen);
     }
+    window.setContentBounds(nativeWindowBounds(bounds));
+    return true;
+}
 
-    static void paintFace(juce::Graphics& g, juce::Rectangle<int> bounds, bool down) {
-        const auto light = juce::Colours::white;
-        drawProducerBevelEdges(g, bounds, down ? darkEdge : light, down ? light : darkEdge);
-        drawProducerBevelEdges(g, bounds.reduced(1), down ? shadow : face, down ? face : shadow);
-    }
+constexpr std::uint32_t propertiesWindowInk = 0xffc7c7c7;
 
-    struct Button final : juce::TextButton {
-        Button(const char* text, DocumentCloseChoice action, int mnemonicIndex = -1)
-            : TextButton(text), choice(action), mnemonic(mnemonicIndex) {}
-
-        DocumentCloseChoice choice;
-        int mnemonic;
-        std::function<bool()> isDefault;
-
-        void paintButton(juce::Graphics& output, bool, bool down) override {
-            desktop::paintClassicControl(output, getLocalBounds(), "Save confirmation buttons",
-                [this, down](juce::Graphics& g) { paintContents(g, down); });
-        }
-
-        void paintContents(juce::Graphics& g, bool down) {
-            auto bounds = getLocalBounds();
-            g.fillAll(face);
-            if (isDefault && isDefault()) {
-                g.setColour(juce::Colours::black);
-                g.drawRect(bounds);
-                bounds.reduce(1, 1);
-            }
-            paintFace(g, bounds, down);
-            g.setColour(juce::Colours::black);
-            const auto textArea = getLocalBounds().translated(down ? 1 : 0, down ? 1 : 0);
-            if (!getWantsKeyboardFocus()) {
-                desktop::drawControlIcon(g, "palette-close", textArea.getCentreX() - 3, textArea.getCentreY() - 3);
-                return;
-            }
-            const auto label = getButtonText();
-            const auto font = systemFont();
-            g.setFont(font);
-            g.drawText(label, textArea, juce::Justification::centred);
-            if (mnemonic >= 0) {
-                const auto advance = [&](int end) {
-                    return juce::GlyphArrangement::getStringWidthInt(font, label.substring(0, end));
-                };
-                const auto start = textArea.getCentreX() - advance(label.length()) / 2;
-                g.fillRect(start + advance(mnemonic), textArea.getBottom() - 5,
-                           advance(mnemonic + 1) - advance(mnemonic), 1);
-            }
-            if (hasKeyboardFocus(false))
-                drawProducerFocusDots(g, getLocalBounds().reduced(4, 3));
-        }
-
-        bool keyPressed(const juce::KeyPress& key) override {
-            if (key == juce::KeyPress::spaceKey) {
-                triggerClick();
-                return true;
-            }
-            return TextButton::keyPressed(key);
-        }
-
-        void focusGained(FocusChangeType cause) override {
-            TextButton::focusGained(cause);
-            if (auto* parent = getParentComponent())
-                parent->repaint();
-        }
-        void focusLost(FocusChangeType cause) override {
-            TextButton::focusLost(cause);
-            if (auto* parent = getParentComponent())
-                parent->repaint();
-        }
-    };
-
-    struct Message final : juce::Label {
-        juce::TextLayout layout;
-        void paint(juce::Graphics& output) override {
-            const auto bounds = getLocalBounds();
-            desktop::paintClassicControl(output, bounds, "Save confirmation message", [&](juce::Graphics& g) {
-                layout.draw(g, bounds.toFloat());
-            });
-        }
-    };
-
-    struct Content final : juce::Component {
-        void paint(juce::Graphics& output) override {
-            desktop::paintClassicControl(output, {11, 15, 30, 28}, "Save confirmation warning icon",
-                [](juce::Graphics& g) { drawWarningTriangle(g, 12, 16); });
-        }
-    } content;
-
-    Message message;
-    Button close{"Close", DocumentCloseChoice::cancel};
-    std::array<Button, 5> buttons{{
-        {"Yes", DocumentCloseChoice::save, 0},
-        {"Yes All", DocumentCloseChoice::saveAll, 4},
-        {"No", DocumentCloseChoice::discard, 0},
-        {"No All", DocumentCloseChoice::discardAll, 1},
-        {"Cancel", DocumentCloseChoice::cancel}
-    }};
-
+class PropertiesWindow final {
 public:
-    DocumentSaveConfirmation(juce::Component& owner, const juce::String& text, bool batch)
-        : DialogWindow("DirectMusic Producer", face, false, false) {
-        setAssociatedComponent(&owner);
-        setTitleBarHeight(captionHeight);
-        setTitleBarButtonsRequired(0, false);
-        setDropShadowEnabled(false);
-        close.setWantsKeyboardFocus(false);
-        close.onClick = [this] { closeButtonPressed(); };
-        juce::Component::addAndMakeVisible(close);
-
-        message.setText(text, juce::dontSendNotification);
-        juce::AttributedString body;
-        body.append(text, systemFont(), juce::Colours::black);
-        body.setJustification(juce::Justification::topLeft);
-        message.layout.createLayout(body, messageWidth);
-        const int textHeight = static_cast<int>(std::ceil(message.layout.getHeight()));
-        message.setBounds(56, 12, messageWidth, textHeight);
-        content.addAndMakeVisible(message);
-        const int buttonY = std::max(61, message.getBottom() + 14);
-        int x = batch ? 11 : (width - 2 * frame - (2 * 91 + 77)) / 2;
-        for (auto& button : buttons) {
-            if (!batch && (button.choice == DocumentCloseChoice::saveAll
-                           || button.choice == DocumentCloseChoice::discardAll))
-                continue;
-            button.setBounds(x, buttonY, 77, 21);
-            button.isDefault = [this, selected = &button] { return selected == defaultButton(); };
-            button.onClick = [this, choice = button.choice] { exitModalState(static_cast<int>(choice)); };
-            content.addAndMakeVisible(button);
-            x += 91;
-        }
-
-        setContentNonOwned(&content, false);
-        const int height = captionHeight + 2 * frame + buttonY + 30;
-        setResizeLimits(width, height, width, height);
-        centreAroundComponent(&owner, width, height);
-        desktop::addAppOwnedWindowToDesktop(*this, "Save confirmation");
+    enum class Layout { normal,pchannel,dlsRegion,dlsWave,standaloneWave,motif,patternTrack,patternCurve,patternSwitch,patternNote,chord,chordConnection,chordMap,styleTrack,styleReference,signpostGroup,signpostTrack,segmentLoop,groove,marker,markerTrack,lyric,parameterTrack,parameterCurve,embeddedAudioPath,segmentTrigger,segmentTriggerTrack,scriptRoutine,scriptTrack };
+    PropertiesWindow(void* ownerView, IntRect area)
+        : ownerView_(ownerView), window_(desktop::NativeAppKitWindow::Options{
+            .bounds={static_cast<float>(area.getRight()-438),static_cast<float>(area.getY()+130),410,382},
+            .minimum={320,200},.maximum={780,900},.style=desktop::NativeAppKitWindow::Style::standard,
+            .auxiliary=true,.resizable=true,.shadow=true,
+            .backdrop=desktop::NativeAppKitWindow::Backdrop{propertiesWindowInk,
+                "PRODUCER_PROPERTIES_WINDOW_SURFACE_FAILURE", "Properties window background"}},
+            [this]{closeButtonPressed();},[this]{notifyGeometryChanged();},{}) {
+        setName(TRANS("Properties"));
+        juce::Logger::writeToLog("Properties window: AppKit");
     }
-
-    ~DocumentSaveConfirmation() override { clearContentComponent(); }
-
-    void focusYes() { buttons.front().grabKeyboardFocus(); }
-
-private:
-    juce::BorderSize<int> getBorderThickness() const override { return juce::BorderSize<int>(frame); }
-
-    void paint(juce::Graphics& output) override {
-        desktop::paintClassicControl(output, getLocalBounds(), "Save confirmation frame",
-            [this](juce::Graphics& g) { paintFrame(g); });
-    }
-
-    void paintFrame(juce::Graphics& g) {
-        g.fillAll(face);
-        drawProducerBevelEdges(g, getLocalBounds(), face, darkEdge);
-        drawProducerBevelEdges(g, getLocalBounds().reduced(1), juce::Colours::white, shadow);
-        const auto caption = getTitleBarArea();
-        g.setGradientFill(juce::ColourGradient(
-            juce::Colour(0xff0d215c), static_cast<float>(caption.getX()), 0,
-            juce::Colour(0xff9dc3eb), static_cast<float>(caption.getRight() - 16), 0, false));
-        g.fillRect(caption);
-        g.setColour(juce::Colours::white);
-        g.setFont(systemFont(juce::Font::bold));
-        g.drawText(getName(), caption.withTrimmedLeft(2).withRight(close.getX() - 2), juce::Justification::centredLeft);
-    }
-
-    void resized() override {
-        DialogWindow::resized();
-        const auto caption = getTitleBarArea();
-        close.setBounds(caption.getRight() - 18, caption.getY() + 2, 16, 14);
-    }
-
-    Button* defaultButton() {
-        const auto focused = std::ranges::find_if(buttons, [](const auto& button) {
-            return button.hasKeyboardFocus(false);
-        });
-        return focused != buttons.end() ? &*focused : &buttons.front();
-    }
-
-    void closeButtonPressed() override { exitModalState(static_cast<int>(DocumentCloseChoice::cancel)); }
-
-    bool keyPressed(const juce::KeyPress& key) override {
-        if (key == juce::KeyPress::returnKey) {
-            defaultButton()->triggerClick();
-            return true;
-        }
-        if (key == juce::KeyPress::escapeKey || key == juce::KeyPress('w', juce::ModifierKeys::commandModifier, 0)) {
-            closeButtonPressed();
-            return true;
-        }
-        if (!key.getModifiers().isCommandDown() && !key.getModifiers().isCtrlDown()) {
-            const int letter = juce::CharacterFunctions::toLowerCase(static_cast<juce::juce_wchar>(key.getKeyCode()));
-            for (auto& button : buttons) {
-                if (button.isVisible() && button.mnemonic >= 0
-                    && juce::CharacterFunctions::toLowerCase(button.getButtonText()[button.mnemonic]) == letter) {
-                    button.triggerClick();
-                    return true;
-                }
-            }
-        }
-        return DialogWindow::keyPressed(key);
-    }
-};
-
-class FileOutputWarning final : public juce::DialogWindow {
-    struct Message final : juce::Label {
-        void paint(juce::Graphics& output) override {
-            const auto bounds = getLocalBounds();
-            desktop::paintClassicControl(output, bounds, "FileOutput warning message", [&](juce::Graphics& g) {
-                layout.draw(g, bounds.toFloat());
-            });
-        }
-        juce::TextLayout layout;
-    };
-    struct Content final : juce::Component {
-        void paint(juce::Graphics& output) override {
-            desktop::paintClassicControl(output, getLocalBounds(), "FileOutput warning background", [&](juce::Graphics& g) {
-                g.fillAll(juce::Colour(0xfffafafa));
-                g.setColour(juce::Colour(0xffefefef));
-                g.fillRect(getLocalBounds().removeFromBottom(42));
-                drawWarningTriangle(g,23,26);
-            });
-        }
-    };
-public:
-    FileOutputWarning(juce::Component& owner,const juce::String& path,const juce::String& detail)
-        : DialogWindow("DirectMusic Producer",juce::Colour(0xfffafafa),true,false) {
-        setAssociatedComponent(&owner);
-        setUsingNativeTitleBar(true);
-        const auto text="Not all FileOutput DMOs were started successfully. The following files may be in use by another application or marked as read-only:\n"
-            +path+"\n"+detail;
-        message.setText(text,juce::dontSendNotification);
-        juce::AttributedString body{text};
-        body.setFont(juce::Font(juce::FontOptions(11.0f)));
-        body.setColour(juce::Colours::black);
-        body.setWordWrap(juce::AttributedString::byChar);
-        body.setLineSpacing(0.0f);
-        constexpr int width=411,left=62,top=24;
-        const int textWidth=width-left-18;
-        message.layout.createLayout(body,static_cast<float>(textWidth-12));
-        const int textHeight=static_cast<int>(std::ceil(message.layout.getHeight()))+2;
-        message.setSize(textWidth-12,textHeight);
-        viewport.setViewedComponent(&message,false);
-        viewport.setScrollBarsShown(true,false);
-        const int visibleHeight=std::min(textHeight,270);
-        viewport.setBounds(left,top,textWidth,visibleHeight);
-        const int footer=top+visibleHeight+19;
-        ok.setBounds(width-91,footer+8,75,23);
-        ok.isDefault=[] {return true;};
-        ok.onClick=[this]{closeButtonPressed();};
-        content.addAndMakeVisible(viewport);
-        content.addAndMakeVisible(ok);
-        content.setSize(width,footer+42);
-        setContentNonOwned(&content,true);
-        centreAroundComponent(&owner,getWidth(),getHeight());
-        desktop::addAppOwnedWindowToDesktop(*this, "File output warning");
-    }
-    ~FileOutputWarning() override {clearContentComponent();}
-    void focusOK() {ok.grabKeyboardFocus();}
-
-private:
-    void closeButtonPressed() override {exitModalState(0);}
-    bool keyPressed(const juce::KeyPress& key) override {
-        if(key==juce::KeyPress::returnKey||key==juce::KeyPress::escapeKey){closeButtonPressed();return true;}
-        return DialogWindow::keyPressed(key);
-    }
-    Content content;
-    Message message;
-    juce::Viewport viewport;
-    ProducerDialogButton ok{"OK"};
-};
-
-class ProducerWarningDialog final : public juce::DialogWindow {
-public:
-    struct Layout {
-        int width, height;
-        juce::Rectangle<int> messageBounds;
-        juce::Point<int> warningOrigin;
-        juce::Colour background = juce::Colour(0xfffafafa);
-    };
-
-    ProducerWarningDialog(juce::Component& owner,const juce::String& title,const juce::String& text,Layout layout)
-        : DialogWindow(title,layout.background,true,false),content(layout.warningOrigin,layout.background) {
-        setAssociatedComponent(&owner);
-        setUsingNativeTitleBar(true);
-        message.setText(text,juce::dontSendNotification);
-        message.setFont(juce::FontOptions(11.0f));
-        message.setColour(juce::Label::textColourId,juce::Colours::black);
-        message.setJustificationType(juce::Justification::centredLeft);
-        message.setBorderSize({});
-        message.setMinimumHorizontalScale(1.0f);
-        message.setBounds(layout.messageBounds);
-        content.addAndMakeVisible(message);
-        ok.setBounds(layout.width-91,layout.height-33,75,23);
-        ok.isDefault=[] {return true;};
-        ok.onClick=[this]{closeButtonPressed();};
-        content.addAndMakeVisible(ok);
-        content.setSize(layout.width,layout.height);
-        setContentNonOwned(&content,true);
-        centreAroundComponent(&owner,getWidth(),getHeight());
-        desktop::addAppOwnedWindowToDesktop(*this, "Producer warning");
-    }
-    ~ProducerWarningDialog() override {clearContentComponent();}
-    void focusOK() {ok.grabKeyboardFocus();}
-
-private:
-    void closeButtonPressed() override {exitModalState(0);}
-    bool keyPressed(const juce::KeyPress& key) override {
-        if(key==juce::KeyPress::returnKey||key==juce::KeyPress::escapeKey){closeButtonPressed();return true;}
-        return DialogWindow::keyPressed(key);
-    }
-    struct Content final : juce::Component {
-        Content(juce::Point<int> origin,juce::Colour background):origin(origin),background(background){}
-        void paint(juce::Graphics& output) override {
-            desktop::paintClassicControl(output, getLocalBounds(), "Application warning background", [&](juce::Graphics& g) {
-                g.fillAll(background);
-                g.setColour(juce::Colour(0xffefefef));
-                g.fillRect(getLocalBounds().removeFromBottom(42));
-                drawWarningTriangle(g,origin.x,origin.y);
-            });
-        }
-        const juce::Point<int> origin;
-        const juce::Colour background;
-    } content;
-    struct Message final : juce::Label {
-        void paint(juce::Graphics& output) override {
-            desktop::paintClassicControl(output, getLocalBounds(), "Application warning message",
-                [this](juce::Graphics& g) { juce::Label::paint(g); });
-        }
-    } message;
-    ProducerDialogButton ok{"OK"};
-};
-
-class DlsInstrumentDialog final : public juce::DialogWindow,private juce::ListBoxModel {
-public:
-    DlsInstrumentDialog(juce::Component& owner,const juce::StringArray& collections,std::uint32_t patch)
-        : DialogWindow("Choose DLS Instrument",juce::Colour(0xffefefef),true,false),originalPatch_(patch) {
-        setAssociatedComponent(&owner);
-        setLookAndFeel(&owner.getLookAndFeel());
-        setUsingNativeTitleBar(true);
-        form_.setSize(363,253);
-        collectionsFrame_.setBounds(45,8,265,45);
-        collections_.setBounds(59,24,236,19);
-        collections_.setTitle("DLS Collections");
-        collections_.addItemList(collections,1);
-        collections_.setEnabled(!collections.isEmpty());
-        instrumentsFrame_.setBounds(13,56,335,138);
-        instruments_.setBounds(24,73,315,113);
-        instruments_.setRowHeight(16);
-        instruments_.setTitle("Instruments");
-        instruments_.setColour(juce::ListBox::backgroundColourId,juce::Colours::white);
-        instruments_.setOutlineThickness(1);
-        instruments_.setColour(juce::ListBox::outlineColourId,juce::Colour(0xffa6a6a6));
-        instruments_.setModel(this);
-        for(auto* component:std::initializer_list<juce::Component*>{&collectionsFrame_,&collections_,
-                &instrumentsFrame_,&instruments_,&ok_,&cancel_})
-            form_.addAndMakeVisible(component);
-        for(std::size_t i=0;i<readouts_.size();++i){
-            auto& field=readouts_[i];
-            const int x=13+static_cast<int>(i)*61;
-            field.caption.setText(field.title,juce::dontSendNotification);
-            field.caption.setBounds(x,202,52,17);
-            field.value.setBounds(x,222,52,18);
-            field.value.setColour(juce::Label::backgroundColourId,juce::Colours::white);
-            field.value.setColour(juce::Label::outlineColourId,juce::Colour(0xffa6a6a6));
-            for(auto* label:std::array<juce::Label*,2>{&field.caption,&field.value}){
-                label->setFont(juce::FontOptions(11));
-                label->setBorderSize({0,3,0,2});
-                form_.addAndMakeVisible(*label);
-            }
-            field.caption.setAccessible(false);
-            field.value.setTitle(field.title);
-        }
-        ok_.setBounds(202,219,70,22);
-        cancel_.setBounds(279,219,70,22);
-        ok_.isDefault=[this]{return ok_.isEnabled();};
-        ok_.onClick=[this]{accept();};
-        cancel_.onClick=[this]{closeButtonPressed();};
-        collections_.onChange=[this]{if(collectionChanged)collectionChanged(collectionIndex());};
-        if(!collections.isEmpty())collections_.setSelectedId(1,juce::dontSendNotification);
-        updateSelection();
-        setContentNonOwned(&form_,true);
-        centreAroundComponent(&owner,getWidth(),getHeight());
-        desktop::addAppOwnedWindowToDesktop(*this, "DLS instrument chooser");
-    }
-    ~DlsInstrumentDialog() override {clearContentComponent();instruments_.setModel(nullptr);}
-
-    std::function<void(int)> collectionChanged;
-    int collectionIndex() const {return collections_.getSelectedItemIndex();}
-    std::optional<std::size_t> selectedInstrument() const {
-        const auto row=instruments_.getSelectedRow();
-        if(row<0||static_cast<std::size_t>(row)>=choices_.size())return {};
-        return choices_[static_cast<std::size_t>(row)].index;
-    }
-    void setInstruments(std::vector<dm::DlsInstrument> choices) {
-        instruments_.deselectAllRows();
-        choices_=std::move(choices);
-        instruments_.updateContent();
-        instruments_.setWantsKeyboardFocus(!choices_.empty());
-        if(!choices_.empty())instruments_.selectRow(0);
-        updateSelection();
-    }
-    void focusInitial() {
-        if(collections_.isEnabled())collections_.grabKeyboardFocus();
-        else cancel_.grabKeyboardFocus();
-    }
-
-private:
-    class ReadoutValue final : public juce::Label {
-    private:
-        void paint(juce::Graphics& output) override {
-            desktop::paintClassicControl(output, getLocalBounds(), "DLS instrument readouts",
-                [this](juce::Graphics& g) { juce::Label::paint(g); });
-        }
-        void textWasChanged() override {
-            if(auto* handler=getAccessibilityHandler())
-                handler->notifyAccessibilityEvent(juce::AccessibilityEvent::valueChanged);
-        }
-        std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override {
-            class Handler final : public juce::AccessibilityHandler {
-            public:
-                explicit Handler(juce::Label& field)
-                    : AccessibilityHandler(field,juce::AccessibilityRole::label),field_(field) {}
-                juce::String getTitle() const override {return field_.getTitle()+" "+field_.getText();}
-            private:
-                juce::Label& field_;
-            };
-            return std::make_unique<Handler>(*this);
-        }
-    };
-    struct Readout {const char* title;juce::Label caption;ReadoutValue value;};
-    juce::Component form_;
-    ProducerGroupFrame collectionsFrame_{"DLS Collections"},instrumentsFrame_{"Instruments"};
-    ProducerClassicComboBox collections_;
-    ProducerChoiceList instruments_{"Instruments",nullptr};
-    ProducerDialogButton ok_{"OK"},cancel_{"Cancel"};
-    std::array<Readout,3> readouts_{{{"Bank Hi",{},{}},{"Bank Lo",{},{}},{"Patch",{},{}}}};
-    std::vector<dm::DlsInstrument> choices_;
-    const std::uint32_t originalPatch_;
-
-    void closeButtonPressed() override {exitModalState(0);}
-    void accept() {if(collectionIndex()>=0&&selectedInstrument())exitModalState(1);}
-    bool keyPressed(const juce::KeyPress& key) override {
-        if(key==juce::KeyPress::escapeKey){closeButtonPressed();return true;}
-        if(key==juce::KeyPress::returnKey){accept();return true;}
-        return DialogWindow::keyPressed(key);
-    }
-    int getNumRows() override {return static_cast<int>(choices_.size());}
-    juce::String getNameForRow(int row) override {
-        if(!juce::isPositiveAndBelow(row,getNumRows()))return {};
-        const auto& item=choices_[static_cast<std::size_t>(row)];
-        return item.name.empty()?"Instrument "+juce::String(item.program+1):juce::String(item.name);
-    }
-    void paintListBoxItem(int row, juce::Graphics& output, int width, int height, bool selected) override {
-        desktop::paintClassicControl(output, {0, 0, width, height}, "DLS instrument choice rows", [&](juce::Graphics& g) {
-            if(selected)g.fillAll(juce::Colour(0xff0067b8));
-            g.setColour(selected?juce::Colours::white:juce::Colours::black);
-            g.setFont(juce::FontOptions(11));
-            g.drawFittedText(getNameForRow(row),3,0,width-6,height,juce::Justification::centredLeft,1);
-        });
-    }
-    void selectedRowsChanged(int) override {updateSelection();}
-    void returnKeyPressed(int) override {accept();}
-    void updateSelection() {
-        auto value=originalPatch_;
-        if(selectedInstrument()){
-            const auto& choice=choices_[static_cast<std::size_t>(instruments_.getSelectedRow())];
-            value=((choice.bank&0x7f7f)<<8)|choice.program;
-        }
-        for(std::size_t i=0;i<readouts_.size();++i)
-            readouts_[i].value.setText(juce::String((value>>((2-i)*8))&127u),juce::dontSendNotification);
-        ok_.setEnabled(collectionIndex()>=0&&selectedInstrument().has_value());
-    }
-};
-
-class PropertiesWindow final : public juce::DocumentWindow {
-public:
-    enum class Layout { normal,pchannel,dlsRegion,dlsWave,standaloneWave,motif,patternTrack,patternCurve,patternSwitch,patternNote,chord,chordConnection,chordMap,styleTrack,styleReference,signpostGroup,segmentLoop,groove,marker,lyric,parameterTrack,parameterCurve,embeddedAudioPath,segmentTrigger,scriptRoutine,scriptTrack };
-    PropertiesWindow(juce::Component& owner,ProducerProperties& sheet)
-        : DocumentWindow(TRANS("Properties"),ProducerPropertyTabLook::windowColour(),closeButton,false) {
-        setAssociatedComponent(&owner);
-        setLookAndFeel(&owner.getLookAndFeel());
-        setUsingNativeTitleBar(true);
-        empty_.setJustificationType(juce::Justification::centred);
-        empty_.setFont(juce::FontOptions(12.0f));
-        empty_.setColour(juce::Label::backgroundColourId,juce::Colour(0xfff0f0f0));
-        empty_.setBorderSize({24,58,0,0});
-        empty_.setText(TRANS("No properties available"),juce::dontSendNotification);
-        setContentNonOwned(&sheet,false);
-        setResizable(true,false);
-        setResizeLimits(320,200,780,900);
-        const auto area=owner.getScreenBounds();
-        setBounds(area.getRight()-438,area.getY()+130,410,382);
-#if JUCE_MAC
-        if(desktop::appKitWindowsRequested()){
-            const auto peerOptions=juce::DesktopWindowOptions().withStyleFlags(getDesktopWindowStyleFlags())
-                                                             .withAssociatedComponent(&owner);
-            appKit.emplace(*this,peerOptions,getBounds(),juce::Point<int>{320,200},juce::Point<int>{780,900},
-                           [this]{closeButtonPressed();},&owner,[this]{notifyGeometryChanged();},true);
-            juce::Logger::writeToLog("Properties window: AppKit");
-            return;
-        }
-#endif
-        addToDesktop();
-    }
-    ~PropertiesWindow() override {
+    ~PropertiesWindow() {
         geometryChanged={};
-#if JUCE_MAC
-        appKit.reset();
-#endif
-        clearContentComponent();
-        setLookAndFeel(nullptr);
+        detachNativeContent();
     }
-    void closeButtonPressed() override {if(closeRequested)closeRequested();}
-    void display(juce::Component& sheet,bool noProperties) {
-        auto& content=noProperties?static_cast<juce::Component&>(empty_):sheet;
-        if(getContentComponent()!=&content)setContentNonOwned(&content,false);
+    void* contentView() const { return window_.contentView(); }
+    void setName(const juce::String& title) { window_.setTitle(title.toRawUTF8()); }
+    bool isVisible() const { return window_.isVisible(); }
+    bool isActiveWindow() const {
+        const auto status=desktop::NativeAppKitWindow::status(contentView());
+        return status && status->key;
     }
+    bool snapshot(const juce::File& file) const {
+        return file.getParentDirectory().createDirectory()
+            && desktop::NativeAppKitWindow::snapshot(contentView(),file.getFullPathName().toRawUTF8());
+    }
+    bool hasEmbeddedPeer() const { return false; }
+    bool shows(const desktop::AppKitPropertiesContent& pane) const { return nativeContent_ == &pane; }
+    void installNativeEmptyKeys(std::function<bool(desktop::AppKitPropertiesContent::Key)> key) { empty_.commandKey=std::move(key); }
+    void closeButtonPressed() {if(closeRequested)closeRequested();}
+    void display(desktop::AppKitPropertiesContent& pane) {
+        if (nativeContent_ == &pane) return;
+        const bool regainFocus = isActiveWindow();
+        detachNativeContent();
+        nativeContent_=&pane;
+        nativeResponder_=pane.attach(contentView());
+        if(regainFocus)activate();
+    }
+    void displayEmpty() { display(empty_); }
     void setShown(bool shown) {
-#if JUCE_MAC
-        if(appKit){appKit->setShown(shown);return;}
-#endif
-        setVisible(shown);
+        window_.setShown(shown);
+        if(shown){
+            window_.attachToOwner(ownerView_);
+            activate();
+        }
     }
     void activate() {
-#if JUCE_MAC
-        if(appKit){appKit->activate();return;}
-#endif
-        toFront(true);
+        window_.activate(nativeResponder_);
+        if(nativeContent_)nativeContent_->didActivate();
     }
-    juce::Rectangle<int> screenContentBounds() const {
-#if JUCE_MAC
-        if(appKit)return appKit->contentBounds();
-#endif
-        return getBounds();
+    IntRect screenContentBounds() const {
+        return windowBounds(window_.contentBounds());
     }
     juce::String geometryState() {
-#if JUCE_MAC
-        if(appKit)return appKit->windowState();
-#endif
-        return getWindowStateAsString();
+        return savedWindowGeometry(window_);
     }
-    void placeFor(juce::Rectangle<int> ownerArea,Layout kind,const juce::String& geometry,bool keepPosition=false) {
+    void placeFor(IntRect ownerArea,Layout kind,const juce::String& geometry,bool keepPosition=false) {
         const juce::ScopedValueSetter guard(placing,true);
         const auto previousPosition=screenContentBounds().getPosition();
         const auto compact=kind!=Layout::normal;
-        const auto height=kind==Layout::scriptRoutine?220:kind==Layout::scriptTrack?184:
+        const auto height=kind==Layout::scriptRoutine?220:
+            kind==Layout::scriptTrack||kind==Layout::segmentTriggerTrack?184:
+            kind==Layout::lyric?200:
+            kind==Layout::signpostTrack||kind==Layout::markerTrack?192:
+            kind==Layout::groove?228:
             kind==Layout::parameterCurve?208:
             kind==Layout::standaloneWave?234:kind==Layout::pchannel?187:
             kind==Layout::motif||kind==Layout::patternTrack||kind==Layout::patternCurve||
@@ -1448,16 +1910,11 @@ public:
                 kind==Layout::parameterTrack||kind==Layout::embeddedAudioPath||
                 kind==Layout::segmentTrigger?172:200;
         const auto minimumWidth=compact?391:320;
-#if JUCE_MAC
-        if(appKit)appKit->setContentLimits({minimumWidth,height},{780,900});
-        else
-#endif
-            setResizeLimits(minimumWidth,height,780,900);
+        window_.setContentLimits({static_cast<float>(minimumWidth),static_cast<float>(height)},{780,900});
         if(keepPosition){
             // Read the remembered size without moving the visible window to the old position.
-            const auto state=geometry.trimStart();
-            const auto saved=juce::Rectangle<int>::fromString(state.startsWithIgnoreCase("fs ")?state.substring(3):state);
-            const auto size=saved.isEmpty()?juce::Rectangle<int>(compact?391:410,compact?height:382):saved;
+            const auto saved=windowGeometryFromState(geometry);
+            const auto size=saved.isEmpty()?IntRect(compact?391:410,compact?height:382):saved;
             setScreenContentBounds(size.withPosition(previousPosition));
             return;
         }
@@ -1472,489 +1929,165 @@ public:
         else if(kind==Layout::pchannel||kind==Layout::motif||kind==Layout::patternTrack||
                 kind==Layout::groove||kind==Layout::marker||kind==Layout::lyric||kind==Layout::parameterTrack)
             setScreenContentBounds({ownerArea.getRight()-410,ownerArea.getY()+130,391,height});
-        else if(kind==Layout::styleReference||kind==Layout::segmentTrigger||kind==Layout::scriptRoutine||kind==Layout::scriptTrack)
+        else if(kind==Layout::styleReference||kind==Layout::segmentTrigger||kind==Layout::segmentTriggerTrack||
+                kind==Layout::scriptRoutine||kind==Layout::scriptTrack)
             setScreenContentBounds({ownerArea.getX()+ownerArea.getWidth()*44/100,
                                   ownerArea.getY()+ownerArea.getHeight()*46/100,391,height});
         else if(kind==Layout::parameterCurve||kind==Layout::embeddedAudioPath)
             setScreenContentBounds({ownerArea.getX()+ownerArea.getWidth()*44/100,
                                   ownerArea.getY()+ownerArea.getHeight()*44/100,391,height});
         else if(kind==Layout::chord||kind==Layout::chordConnection||kind==Layout::chordMap||kind==Layout::patternCurve||kind==Layout::patternSwitch||
-                kind==Layout::patternNote||kind==Layout::styleTrack||kind==Layout::signpostGroup||kind==Layout::segmentLoop)
+                kind==Layout::patternNote||kind==Layout::styleTrack||kind==Layout::signpostGroup||kind==Layout::signpostTrack||kind==Layout::segmentLoop)
             setScreenContentBounds({ownerArea.getX()+ownerArea.getWidth()*48/100,
                                   ownerArea.getY()+ownerArea.getHeight()*56/100,391,
                                   kind==Layout::patternNote?218:height});
         else setScreenContentBounds({ownerArea.getRight()-438,ownerArea.getY()+130,410,382});
     }
-    void moved() override {
-        DocumentWindow::moved();
-        notifyComponentGeometryChanged();
-    }
-    void resized() override {
-        DocumentWindow::resized();
-        notifyComponentGeometryChanged();
-    }
     std::function<void()> closeRequested,geometryChanged;
     Layout layout=Layout::normal;
 private:
-    juce::Label empty_;
+    void detachNativeContent() {
+        if (auto* pane=std::exchange(nativeContent_,nullptr)) pane->detach();
+        nativeResponder_=nullptr;
+    }
+
+    desktop::PropertiesPlaceholder empty_{TRANS("No properties available").toStdString(),
+        {.textHeight=12.0f,.background=0xfff0f0f0,.top=24,.left=58}};
+    desktop::AppKitPropertiesContent* nativeContent_=nullptr;
+    void* nativeResponder_=nullptr;
     bool placing=false;
-#if JUCE_MAC
-    std::optional<desktop::AppKitWindow> appKit;
-#endif
-    void setScreenContentBounds(juce::Rectangle<int> bounds) {
-#if JUCE_MAC
-        if(appKit){appKit->setContentBounds(bounds);return;}
-#endif
-        setBoundsConstrained(bounds);
+    void* const ownerView_;
+    desktop::NativeAppKitWindow window_;
+    void setScreenContentBounds(IntRect bounds) {
+        window_.setContentBounds(nativeWindowBounds(bounds));
     }
     bool restoreGeometry(const juce::String& geometry) {
-#if JUCE_MAC
-        if(appKit)return appKit->restoreContentBounds(geometry);
-#endif
-        return restoreWindowStateFromString(geometry);
-    }
-    void notifyComponentGeometryChanged() {
-#if JUCE_MAC
-        if(appKit)return;
-#endif
-        notifyGeometryChanged();
+        return restoreNativeWindowGeometry(window_,geometry);
     }
     void notifyGeometryChanged() {
         if(!placing&&geometryChanged)geometryChanged();
     }
 };
-class WaveItemPropertiesWindow final : public juce::DialogWindow {
+class WaveItemPropertiesWindow final {
 public:
-    explicit WaveItemPropertiesWindow(juce::Component& owner)
-        : DialogWindow(TRANS("Wave Properties"),ProducerPropertyTabLook::windowColour(),true,false) {
-        setUsingNativeTitleBar(true);
-        setAssociatedComponent(&owner);
-        setLookAndFeel(&owner.getLookAndFeel());
-        empty_.setJustificationType(juce::Justification::centred);
-        empty_.setFont(juce::FontOptions(11.0f));
-        empty_.setText("No properties available",juce::dontSendNotification);
-        corner_.setAccessible(false);
-        juce::Component::addAndMakeVisible(corner_);
+    explicit WaveItemPropertiesWindow(void* ownerView):ownerView_(ownerView) {
+        empty_.close=[this]{if(closeRequested)closeRequested();};
     }
-    ~WaveItemPropertiesWindow() override {
-#if JUCE_MAC
-        appKit.reset();
-#endif
+    ~WaveItemPropertiesWindow() {
         clearContentComponent();
-        setLookAndFeel(nullptr);
+        if(window_)window_->prepareToClose();
     }
-    void closeButtonPressed() override {if(closeRequested)closeRequested();}
-    std::function<void()> closeRequested;
-    void display(juce::Component& content,const juce::String& title,juce::Rectangle<int> ownerBounds,bool focus) {
-        setName(title);
-        setContentNonOwned(&content,true);
-#if JUCE_MAC
-        if(appKit)
-            appKit->setContentBounds(appKit->contentBounds().withSize(getWidth(),getHeight()));
-#endif
-        if(!isOnDesktop()){
-            setTopLeftPosition(ownerBounds.getX()+ownerBounds.getWidth()*3/5-getWidth()/2,ownerBounds.getCentreY()-26);
-#if JUCE_MAC
-            if(desktop::appKitWindowsRequested()){
-                auto* owner=getAssociatedComponent();
-                const auto options=juce::DesktopWindowOptions().withStyleFlags(getDesktopWindowStyleFlags())
-                                                              .withAssociatedComponent(owner);
-                appKit.emplace(*this,options,getBounds(),juce::Point<int>{1,1},juce::Point<int>{3200,2400},
-                               [this]{closeButtonPressed();},owner,std::function<void()>{},true);
-                juce::Logger::writeToLog("Wave Properties window: AppKit");
-            }else
-#endif
-                addToDesktop();
-        }
+
+    void clearContentComponent() {
+        if(auto* item=std::exchange(item_,nullptr))item->detachProperties();
+        if(auto* track=std::exchange(track_,nullptr))track->detach();
+        if(std::exchange(showingEmpty_,false))empty_.detach();
+        responder_=nullptr;
+    }
+
+    bool isVisible() const {return window_&&window_->isVisible();}
+    bool hasEmbeddedPeer() const {return false;}
+    bool showsNoProperties() const {return showingEmpty_;}
+    void* contentView() const {return window_?window_->contentView():nullptr;}
+    bool snapshot(const juce::File& file) const {
+        return window_&&file.getParentDirectory().createDirectory()&&
+            desktop::NativeAppKitWindow::snapshot(window_->contentView(),file.getFullPathName().toRawUTF8());
+    }
+
+    void display(WaveTrackProperties& track,const juce::String& title,IntRect ownerBounds,bool focus) {
+        if(!ownerView_)return;
+        clearContentComponent();
+        place(title,ownerBounds,391,211);
+        track_=&track;
         showForSelection(focus);
     }
+    void display(WaveTrackEditor& item,const juce::String& title,IntRect ownerBounds,bool focus) {
+        if(!ownerView_)return;
+        clearContentComponent();
+        const auto size = item.preferredEditorSize();
+        place(title, ownerBounds, static_cast<int>(size.x), static_cast<int>(size.y));
+        item_=&item;
+        showForSelection(focus);
+    }
+
     void showForSelection(bool focus) {
-#if JUCE_MAC
-        if(appKit){
-            appKit->setShown(true);
-            if(focus)appKit->activate();
-            return;
+        if(!window_)return;
+        focus=focus||!isVisible();
+        if(!responder_){
+            if(item_)responder_=item_->attachProperties(window_->contentView());
+            else if(track_)responder_=track_->attach(window_->contentView());
+            else if(showingEmpty_)responder_=empty_.attach(window_->contentView());
+            window_->placeContentMoveCorner();
         }
-#endif
-        setVisible(true);
-        toFront(focus);
+        window_->setShown(true);
+        window_->attachToOwner(ownerView_);
+        if(focus)window_->activate(responder_);
     }
+
     void hide() {
-#if JUCE_MAC
-        if(appKit){appKit->setShown(false);return;}
-#endif
-        setVisible(false);
-    }
-    void resized() override {
-        DialogWindow::resized();
-        corner_.setBounds(getLocalBounds().removeFromBottom(10).removeFromRight(10));
-        corner_.toFront(false);
-    }
-    bool showsNoProperties() const {return getContentComponent()==&empty_;}
-    void showNoProperties(){
-        if(auto* content=getContentComponent())empty_.setSize(content->getWidth(),content->getHeight());
-        setName("Properties");
-        setContentNonOwned(&empty_,false);
-    }
-private:
-    class MoveCorner final : public juce::Component {
-    public:
-        explicit MoveCorner(WaveItemPropertiesWindow& window) : window(window) {}
-    private:
-        void mouseDown(const juce::MouseEvent& event) override {
-            start_=window.screenOrigin();
-            pointer_=event.getScreenPosition();
+        if(!window_)return;
+        if(responder_){
+            if(item_)item_->detachProperties();
+            else if(track_)track_->detach();
+            else if(showingEmpty_)empty_.detach();
         }
-        void mouseDrag(const juce::MouseEvent& event) override {
-            window.moveTo(start_+event.getScreenPosition()-pointer_);
-        }
-        WaveItemPropertiesWindow& window;
-        juce::Point<int> start_,pointer_;
-    };
-    juce::Point<int> screenOrigin() const {
-#if JUCE_MAC
-        if(appKit)return appKit->contentBounds().getPosition();
-#endif
-        return getPosition();
-    }
-    void moveTo(juce::Point<int> point) {
-#if JUCE_MAC
-        if(appKit){appKit->setContentBounds(appKit->contentBounds().withPosition(point));return;}
-#endif
-        setTopLeftPosition(point);
-    }
-    juce::Label empty_;
-    MoveCorner corner_{*this};
-#if JUCE_MAC
-    std::optional<desktop::AppKitWindow> appKit;
-#endif
-};
-class AddWavePartDialog final : public juce::DialogWindow {
-public:
-    AddWavePartDialog(juce::Component& owner,std::set<std::uint32_t> occupied,
-                      std::function<juce::String(std::uint32_t)> channelName,
-                      std::function<void(std::uint32_t)> create)
-        : DialogWindow("Add Wave Part(s)",juce::Colour(0xfff0f0f0),true,false),
-          occupied_(std::move(occupied)),channelName_(std::move(channelName)),create_(std::move(create)) {
-        setAssociatedComponent(&owner);
-        setUsingNativeTitleBar(true);
-        setLookAndFeel(&owner.getLookAndFeel());
-        form_.setSize(310,91);
-        for(auto* label:{&caption_,&name_,&status_}){
-            label->setFont(juce::FontOptions(11));
-            label->setBorderSize({0,3,0,2});
-            form_.addAndMakeVisible(label);
-        }
-        caption_.setText("PChannel:",juce::dontSendNotification);
-        caption_.setBounds(10,9,74,18);
-        name_.setTitle("PChannel name");
-        name_.setColour(juce::Label::backgroundColourId,juce::Colour(0xffeeeeee));
-        name_.setColour(juce::Label::outlineColourId,juce::Colour(0xffa3a3a3));
-        name_.setBounds(157,9,140,18);
-        status_.setBounds(10,31,287,18);
-        number_.setTitle("PChannel");
-        number_.setFont(juce::FontOptions(11));
-        number_.setIndents(3,0);
-        number_.setInputRestrictions(10,"0123456789");
-        number_.setSelectAllWhenFocused(true);
-        number_.setBounds(86,9,52,18);
-        number_.setExplicitFocusOrder(1);
-        form_.addAndMakeVisible(number_);
-        up_.setTitle("Increase PChannel");
-        down_.setTitle("Decrease PChannel");
-        up_.setBounds(122,10,15,8);
-        down_.setBounds(122,18,15,8);
-        for(auto* spin:{&up_,&down_}){
-            spin->setWantsKeyboardFocus(false);
-            spin->setMouseClickGrabsKeyboardFocus(false);
-            form_.addAndMakeVisible(spin);
-        }
-        up_.onClick=[this]{step(1);};
-        down_.onClick=[this]{step(-1);};
-        createButton_.setBounds(12,54,157,22);
-        close_.setBounds(182,54,105,22);
-        createButton_.setExplicitFocusOrder(2);
-        close_.setExplicitFocusOrder(3);
-        form_.addAndMakeVisible(createButton_);
-        form_.addAndMakeVisible(close_);
-        createButton_.isDefault=[this]{return createButton_.isEnabled();};
-        createButton_.onClick=[this]{createPart();};
-        close_.onClick=[this]{closeButtonPressed();};
-        number_.onTextChange=[this]{updateChannel();};
-        number_.onReturnKey=[this]{createPart();};
-        number_.onEscapeKey=[this]{closeButtonPressed();};
-        setCandidate(occupied_.empty()?0:std::min(*occupied_.rbegin()+1,channelCount-1));
-        setContentNonOwned(&form_,true);
-        centreAroundComponent(&owner,getWidth(),getHeight());
-        desktop::addAppOwnedWindowToDesktop(*this, "Add Wave part");
-    }
-    ~AddWavePartDialog() override {clearContentComponent();setLookAndFeel(nullptr);}
-    void focusChannel() {number_.grabKeyboardFocus();number_.selectAll();}
-private:
-    static constexpr std::uint32_t channelCount=0xfffffffcu;
-    juce::Component form_;
-    juce::Label caption_,name_,status_;
-    ProducerInsetTextEditor number_;
-    ProducerSpinButton up_{true},down_{false};
-    ProducerDialogButton createButton_{"Create New Part"},close_{"Close"};
-    std::set<std::uint32_t> occupied_;
-    std::function<juce::String(std::uint32_t)> channelName_;
-    std::function<void(std::uint32_t)> create_;
-
-    std::optional<std::uint32_t> channel() const {
-        const auto value=number_.getText().getLargeIntValue();
-        return value>=1&&value<=channelCount?std::optional(static_cast<std::uint32_t>(value-1)):std::nullopt;
-    }
-    void updateChannel(){
-        const auto value=channel();
-        auto name=value?channelName_(*value):juce::String{};
-        if(value&&name.isEmpty())name=juce::String(static_cast<juce::int64>(*value)+1);
-        name_.setText(name,juce::dontSendNotification);
-        status_.setText(!value?"Enter a PChannel number":occupied_.contains(*value)?"PChannel is used":"PChannel is unused",
-            juce::dontSendNotification);
-        createButton_.setEnabled(value.has_value());
-        up_.setEnabled(!value||*value+1<channelCount);
-        down_.setEnabled(value&&*value>0);
-    }
-    void setCandidate(std::uint32_t value){
-        number_.setText(juce::String(static_cast<juce::int64>(value)+1),false);
-        updateChannel();
-    }
-    void step(int direction){
-        const auto value=static_cast<std::int64_t>(channel().value_or(0))+direction;
-        const auto next=number_.isEmpty()?0:std::clamp<std::int64_t>(value,0,channelCount-1);
-        setCandidate(static_cast<std::uint32_t>(next));
-        focusChannel();
-    }
-    void createPart(){
-        const auto value=channel();
-        if(!value)return;
-        try{
-            create_(*value);
-            occupied_.insert(*value);
-            setCandidate(std::min(*value+1,channelCount-1));
-            focusChannel();
-        }catch(const std::exception& e){status_.setText(e.what(),juce::dontSendNotification);}
-    }
-    void closeButtonPressed() override {exitModalState(0);}
-    bool keyPressed(const juce::KeyPress& key) override {
-        if(key==juce::KeyPress::escapeKey){closeButtonPressed();return true;}
-        return DialogWindow::keyPressed(key);
-    }
-};
-class OptionsButton final : public ProducerToolbarButton {
-public:
-    using ProducerToolbarButton::ProducerToolbarButton;
-    std::function<void()> options,activate;
-    bool activateWithSpace=false;
-    void setPrimaryActionAvailable(bool available) {
-        if(primaryActionAvailable_==available)return;
-        primaryActionAvailable_=available;
-        repaint();
-    }
-    void clicked(const juce::ModifierKeys&) override {if(isPrimaryActionEnabled()&&activate)activate();}
-    void mouseDown(const juce::MouseEvent& event) override {
-        popupPress_=event.mods.isPopupMenu();
-        if(popupPress_){if(isEnabled()&&options)options();return;}
-        if(isPrimaryActionEnabled())TextButton::mouseDown(event);
-    }
-    void mouseUp(const juce::MouseEvent& event) override {if(!popupPress_)TextButton::mouseUp(event);}
-private:
-    bool isPrimaryActionEnabled() const override {return primaryActionAvailable_&&isEnabled();}
-    bool keyPressed(const juce::KeyPress& key) override {
-        if(activateWithSpace&&isEnabled()&&key==juce::KeyPress::spaceKey){
-            if(isPrimaryActionEnabled())triggerClick();
-            return true;
-        }
-        if(isEnabled()&&options&&key==juce::KeyPress(juce::KeyPress::F10Key,juce::ModifierKeys::shiftModifier,0)){
-            options();
-            return true;
-        }
-        if(!isPrimaryActionEnabled()&&key==juce::KeyPress::returnKey)return true;
-        return ProducerToolbarButton::keyPressed(key);
-    }
-    bool popupPress_=false;
-    bool primaryActionAvailable_=true;
-};
-
-class TransportOptionsToolbar final : public juce::Component {
-public:
-    static constexpr int contentWidth = 244;
-
-    TransportOptionsToolbar() {
-        setTitle("Transport Options");
-        for (auto* control : std::array<juce::Component*, 5>{&audioPath, &metronome, &playCursor, &toggleMidi, &midiOptions})
-            addAndMakeVisible(*control);
-        audioPath.setTitle("Default AudioPath");
-        audioPath.setTooltip("Select the default AudioPath.");
-        metronome.setTooltip("Toggle Metronome. Right-click to set options.");
-        playCursor.setTooltip("Toggle Play Cursor");
-        toggleMidi.setTooltip("Toggle MIDI");
-        for (auto* toggle : {&metronome, &playCursor, &toggleMidi}) {
-            toggle->setClickingTogglesState(true);
-            toggle->activateWithSpace = true;
-        }
+        responder_=nullptr;
+        window_->setShown(false);
     }
 
-    ProducerToolbarComboBox audioPath;
-    using Icon = ProducerToolbarButton::Icon;
-    OptionsButton metronome{"Metronome", Icon::metronome},
-        playCursor{"Play Cursor", Icon::playCursor}, toggleMidi{"Toggle MIDI", Icon::midiMonitor};
-    ProducerToolbarButton midiOptions{"MIDI/Performance...", Icon::midiPerformance};
-
-    juce::String hoverStatus() {
-        if (!isShowing()) return {};
-        const std::array<ProducerToolbarButton*, 4> buttons{&metronome, &playCursor, &toggleMidi, &midiOptions};
-        for (auto* button : buttons)
-            if (button->isMouseOver()) return button->getTooltip();
-        for (auto* button : buttons)
-            if (button->hasKeyboardFocus(false)) return button->getTooltip();
-        return {};
+    void showNoProperties() {
+        if(showingEmpty_||!window_)return;
+        const auto status=desktop::NativeAppKitWindow::status(window_->contentView());
+        clearContentComponent();
+        window_->setTitle("Properties");
+        showingEmpty_=true;
+        responder_=empty_.attach(window_->contentView());
+        window_->placeContentMoveCorner();
+        if(status&&status->key)window_->activate(responder_);
     }
+
+    std::function<void()> closeRequested;
 
 private:
-    void resized() override {
-        audioPath.setBounds(0, 5, 148, ProducerToolbarComboBox::height);
-        metronome.setBounds(150, 5, 22, 20);
-        playCursor.setBounds(173, 5, 22, 20);
-        toggleMidi.setBounds(196, 5, 22, 20);
-        midiOptions.setBounds(219, 5, 22, 20);
-    }
-
-
-};
-
-class BookmarkList final : public ProducerToolbarComboBox {
-public:
-    std::function<void()> onContextMenu;
-
-private:
-    void mouseDown(const juce::MouseEvent& event) override {
-        if(event.mods.isPopupMenu()){
-            if(isEnabled()&&onContextMenu){
-                dismissList();
-                onContextMenu();
-            }
-            return;
+    void place(const juce::String& title,IntRect ownerBounds,int width,int height) {
+        const auto w=static_cast<float>(width),h=static_cast<float>(height);
+        if(window_){
+            auto bounds=window_->contentBounds();
+            bounds.width=w;
+            bounds.height=h;
+            window_->setContentBounds(bounds);
+        }else{
+            const auto x=ownerBounds.getX()+ownerBounds.getWidth()*3/5-width/2;
+            const auto y=ownerBounds.getCentreY()-26;
+            window_=std::make_unique<desktop::NativeAppKitWindow>(desktop::NativeAppKitWindow::Options{
+                .bounds={static_cast<float>(x),static_cast<float>(y),w,h},.minimum={1,1},.maximum={3200,2400},
+                .style=desktop::NativeAppKitWindow::Style::standard,.auxiliary=true,.resizable=false,.shadow=true,
+                .backdrop=desktop::NativeAppKitWindow::Backdrop{propertiesWindowInk,
+                    "PRODUCER_WAVE_PROPERTIES_WINDOW_SURFACE_FAILURE","Wave Properties window background"}},
+                [this]{if(closeRequested)closeRequested();},std::function<void()>{},std::function<void()>{});
+            juce::Logger::writeToLog("Wave Properties window: AppKit");
         }
-        ProducerToolbarComboBox::mouseDown(event);
+        window_->setTitle(title.toRawUTF8());
     }
-    bool keyPressed(const juce::KeyPress& key) override {
-        if(key==juce::KeyPress(juce::KeyPress::F10Key,juce::ModifierKeys::shiftModifier,0)){
-            if(onContextMenu)onContextMenu();
-            return true;
-        }
-        if(key==juce::KeyPress::upKey||key==juce::KeyPress::downKey||key==juce::KeyPress::leftKey||
-           key==juce::KeyPress::rightKey)
-            return ComboBox::keyPressed(juce::KeyPress(juce::KeyPress::returnKey));
-        return ProducerToolbarComboBox::keyPressed(key);
-    }
+
+    void* ownerView_;
+    std::unique_ptr<desktop::NativeAppKitWindow> window_;
+    desktop::PropertiesPlaceholder empty_{"No properties available",{.textHeight=11.0f,.background=0}};
+    WaveTrackEditor* item_=nullptr;
+    WaveTrackProperties* track_=nullptr;
+    void* responder_=nullptr;
+    bool showingEmpty_=false;
 };
 
-class ToolbarReadout final : public juce::Label {
-public:
-    explicit ToolbarReadout(const juce::String& title,bool centred=false) : centred_(centred) {
-        setTitle(title);
-        setDescription(title);
-        setFont(juce::FontOptions(11.0f));
-        setColour(backgroundColourId, juce::Colour(0xffeeeeee));
-    }
-
-private:
-    void paint(juce::Graphics& output) override {
-        const auto bounds = getLocalBounds();
-        desktop::paintClassicControl(output, bounds, "Toolbar readout text and background", [&](juce::Graphics& g) {
-            g.fillAll(findColour(backgroundColourId));
-            const auto textArea = bounds.reduced(3,1);
-            juce::Graphics::ScopedSaveState clip(g);
-            g.reduceClipRegion(textArea);
-            const auto font=getFont();
-            g.setFont(font);
-            g.setColour(findColour(textColourId));
-            const auto baseline=static_cast<int>(std::lround(textArea.getCentreY()+(font.getAscent()-font.getDescent())/2));
-            g.drawSingleLineText(getText(),centred_?textArea.getCentreX():textArea.getX(),baseline,
-                centred_?juce::Justification::horizontallyCentred:juce::Justification::left);
-        });
-    }
-    void paintOverChildren(juce::Graphics& output) override {
-        const auto bounds = getLocalBounds();
-        drawProducerInsetTextFrame(output, bounds, isEnabled());
-        const auto edge = bounds.withLeft(bounds.getRight() - 1);
-        desktop::paintClassicControl(output, edge, "Toolbar readout edge", [&](juce::Graphics& g) {
-            g.setColour(juce::Colours::white);
-            g.fillRect(edge);
-        });
-    }
-    const bool centred_;
-};
-
-class MidiCaptureFileType final : public juce::FilePreviewComponent {
-public:
-    MidiCaptureFileType() {
-        addAndMakeVisible(label);
-        label.setFont(juce::FontOptions(13.0f));
-        setSize(270, 26);
-    }
-
-    void refreshColour() {
-        const auto dark = juce::Desktop::getInstance().isDarkModeActive();
-        label.setColour(juce::Label::textColourId, juce::Colour(dark ? 0xffebebeb : 0xff202020));
-    }
-
-private:
-    void resized() override { label.setBounds(getLocalBounds()); }
-    void selectedFileChanged(const juce::File&) override {}
-
-    juce::Label label{{}, "File type: MIDI Files (*.mid, *.midi)"};
-};
-
-void drawToolbarSeparator(juce::Graphics& g, int x, int y, int height) {
-    g.setColour(juce::Colour(0xffadadad));
-    g.fillRect(x, y, 1, height);
-    g.setColour(juce::Colour(0xfffafafa));
-    g.fillRect(x+1, y, 1, height);
-}
-
-class SynthStatusToolbar final : public juce::Component {
-public:
-    static constexpr int contentWidth = 714;
-
-    SynthStatusToolbar() {
-        for (auto* control : std::array<juce::Component*, 5>{&cpu, &voices, &memory, &latency, &reset})
-            addAndMakeVisible(*control);
-        cpu.setTooltip("Audio callback time as a percentage of its block period. Peak time is measured from the last Reset or device start.");
-        voices.setTooltip("Active voices at the end of each audio callback. Peak time uses Primary elapsed time during playback, or the device clock for standalone voices.");
-        memory.setTooltip("Decoded PCM and Wave stream caches in loaded playback plans. Shared storage is counted once per renderer.");
-        reset.setTooltip("Reset peaks");
-    }
-
-    ToolbarReadout cpu{"CPU", true}, voices{"Voices", true}, memory{"Memory Use", true}, latency{"Latency", true};
-    ProducerDialogButton reset{"Reset"};
-
-private:
-    void paint(juce::Graphics& output) override {
-        const std::array<const juce::Component*, 5> controls{&cpu, &voices, &memory, &latency, &reset};
-        for (std::size_t i = 1; i < controls.size(); ++i) {
-            const auto left = controls[i-1]->getBounds();
-            const auto right = controls[i]->getBounds();
-            const auto x = (left.getRight() + right.getX() - 2) / 2;
-            const juce::Rectangle<int> separator{x, right.getY() + 2, 2, right.getHeight() - 4};
-            desktop::paintClassicControl(output, separator, "Synth Status field separators", [&](juce::Graphics& g) {
-                drawToolbarSeparator(g, separator.getX(), separator.getY(), separator.getHeight());
-            });
-        }
-    }
-
-    void resized() override {
-        cpu.setBounds(0, 4, 211, 22);
-        voices.setBounds(217, 4, 208, 22);
-        memory.setBounds(430, 4, 128, 22);
-        latency.setBounds(564, 4, 102, 22);
-        reset.setBounds(672, 4, 40, 22);
-    }
+using TransportOptionsToolbar = desktop::NativeTransportOptionsControls;
 
 
-};
+
+
+constexpr auto midiCaptureFileTypeLabel = "File type: MIDI Files (*.mid, *.midi)";
+
+
+
 
 enum Command { newFile=100,openFile,saveFile,saveAs,undo,redo,play,fromStart,stop,showPropertySheet,treeToggle,zoomIn,zoomOut,closeDocument,quit,about,
     newProject,openProject,saveProject,closeProject,cascade,tile,closeAll,stopBeat,stopMeasure,panic,importMidiFile,exportMidiFile,midiOptions,recordMidi,exportAudioFile,
@@ -1962,8 +2095,8 @@ enum Command { newFile=100,openFile,saveFile,saveAs,undo,redo,play,fromStart,sto
     standardToolbar,bookmarksToolbar,statusBar,transportControls,transportOptions,outputStatus,secondaryToolbar,
     synthStatus,exportToolbar,dlsConditions,tileVertically,minimiseChild,resizeChild,stopBoundary,showScriptMessages,helpContents,insertProjectFiles,runtimeSaveAs,importWaveFile,workspaceToolbar,sequenceToolbar,showPluginInstruments,
     closeChild,nextChild,openSettings,helpContext,toggleMainFullScreen };
-constexpr juce::CommandID firstSecondaryShortcut=250;
-bool isSecondaryShortcut(juce::CommandID id) {
+constexpr int firstSecondaryShortcut=250;
+bool isSecondaryShortcut(int id) {
     return id>=firstSecondaryShortcut&&id<firstSecondaryShortcut+desktop::SecondaryToolbar::shortcutRows;
 }
 struct ViewCommand {
@@ -1988,7 +2121,7 @@ constexpr ViewCommand viewCommands[]{
     {dlsConditions, "DLS Conditions (Audition)", "dls-conditions"},
     {showPropertySheet, "Properties", "properties"}
 };
-const ViewCommand* findViewCommand(juce::CommandID id) {
+const ViewCommand* findViewCommand(int id) {
     const auto item = std::find_if(std::begin(viewCommands), std::end(viewCommands), [id](const auto& view){ return view.id == id; });
     return item != std::end(viewCommands) ? item : nullptr;
 }
@@ -2073,397 +2206,473 @@ SecondaryLaunchChoice secondaryLaunchChoice(desktop::SecondaryAuditionOptions op
     return {boundary,alignment,stop};
 }
 
-class DockableToolbar final : public juce::Component {
+class DockableToolbar final {
 public:
-    static constexpr int rowHeight=30;
-    static constexpr int minimumVisibleWidth=14;
-    static constexpr int leftInset=6, rightInset=5;
-    struct Control {
-        juce::Component& component;
-        int width;
-        int gapBefore=0;
-        bool separatorBefore=false;
-        int height=24;
-    };
-    explicit DockableToolbar(const char* name, bool wrapControls=false) : wrapControls_(wrapControls) {
-        setName(name);
-        setTitle(name);
-        setWantsKeyboardFocus(true);
-        setMouseClickGrabsKeyboardFocus(false);
-    }
-    std::function<void(juce::Point<int> screen,juce::Point<int> grip)> onDrop;
-    std::function<void(juce::Point<int> screen,juce::Point<int> grip)> onDrag;
+    static constexpr int rowHeight=30, minimumVisibleWidth=14, leftInset=6, rightInset=5;
+    using Content=std::function<void(void*,desktop::sequence::Rect,desktop::sequence::Rect)>;
+    explicit DockableToolbar(const char* name, bool=false) : name_(name), frame_({
+        .drag=[this](auto screen,auto grip){if(onDrag)onDrag(point(screen),point(grip));},
+        .drop=[this](auto screen,auto grip){if(onDrop)onDrop(point(screen),point(grip));},
+        .ended=[this]{if(onDragEnded)onDragEnded();}
+    }) {}
+    ~DockableToolbar() = default;
+
+    std::function<void(IntPoint screen,IntPoint grip)> onDrop, onDrag;
     std::function<void()> onDragEnded;
-    int naturalWidth() const noexcept {return width;}
-    bool isGrabbed() const noexcept {return grab.has_value();}
-    juce::Component* content() const noexcept {return content_.getComponent();}
-    void setContent(juce::Component* content, std::function<int(int)> heightForWidth={}) {
-        if(content_&&content_!=content)removeChildComponent(content_.getComponent());
-        content_=content;
+    const juce::String& getName() const { return name_; }
+    int naturalWidth() const { return width_; }
+    bool isGrabbed() const { return frame_.dragging(); }
+    bool isShowing() const { return frame_.displayed(); }
+    bool isVisible() const { return visible_; }
+    IntRect getBounds() const { return bounds_; }
+    IntPoint getPosition() const { return bounds_.getPosition(); }
+    void setContentWidth(int width) { width_=width+leftInset+rightInset; }
+    int heightForWidth(int width) const {
+        return heightForWidth_?heightForWidth_(std::max(1,width-leftInset-rightInset)):rowHeight;
+    }
+
+    void setBounds(IntRect bounds) {
+        bounds_=bounds;
+        refreshNativeContent();
+    }
+    void setHost(void* host, bool visible) {
+        if(host_==host&&visible_==visible)return;
+        if(host_!=host)detach();
+        host_=host;
+        visible_=visible;
+        refreshNativeContent();
+    }
+    void bindNativeContent(Content content,std::function<int(int)> heightForWidth={}) {
+        detach();
+        content_=std::move(content);
         heightForWidth_=std::move(heightForWidth);
-        if(content){
-            addChildComponent(content);
-            content->setVisible(isVisible());
-        }
-        resized();
+        refreshNativeContent();
     }
-    void setContentWidth(int contentWidth) { width=contentWidth+leftInset+rightInset; }
-    int heightForWidth(int availableWidth) const {
-        if(heightForWidth_)return heightForWidth_(std::max(1,availableWidth-leftInset-rightInset));
-        return layoutFixedControls(availableWidth,false);
-    }
-    void layoutControls(std::initializer_list<Control> controls) {
-        controls_=std::vector<Control>(controls);
-        int x=leftInset;
-        for(const auto& [control,controlWidth,gap,separator,controlHeight]:controls_){
-            if(control.getParentComponent()!=this)addChildComponent(control);
-            control.setVisible(controlWidth>0);
-            if(controlWidth<=0)continue;
-            if(x>leftInset)x+=gap;
-            x+=controlWidth+controlSpacing;
+    void refreshNativeContent() {
+        if(!visible_||!host_||bounds_.isEmpty()||!content_){
+            detach();
+            return;
         }
-        width=std::max(leftInset,x-controlSpacing)+rightInset;
-        resized();
-        repaint();
+        frame_.attach(host_,nativeRect(bounds_));
+        const auto body=nativeRect(bounds_.withTrimmedLeft(leftInset).withTrimmedRight(rightInset));
+        content_(host_,body,body);
+        attached_=true;
     }
 
 private:
-    static constexpr int controlSpacing=2;
-    juce::MouseCursor getMouseCursor() override {
-        return grab ? desktop::closedHandCursor() : juce::MouseCursor::DraggingHandCursor;
+    static IntPoint point(desktop::sequence::Point point) {
+        return {static_cast<int>(point.x),static_cast<int>(point.y)};
     }
-
-    int layoutFixedControls(int availableWidth,bool place) const {
-        int x=leftInset,y=0;
-        const int innerWidth=std::max(0,availableWidth-leftInset-rightInset);
-        for(const auto& [control,controlWidth,gap,separator,controlHeight]:controls_){
-            if(controlWidth<=0)continue;
-            if(x>leftInset&&wrapControls_&&x+gap+controlWidth>leftInset+innerWidth){
-                x=leftInset;
-                y+=rowHeight;
-            }
-            if(x>leftInset)x+=gap;
-            if(place)
-                control.setBounds(x,y+(rowHeight-controlHeight)/2,
-                    wrapControls_?std::min(controlWidth,innerWidth):controlWidth,controlHeight);
-            x+=controlWidth+controlSpacing;
-        }
-        return y+rowHeight;
+    static desktop::sequence::Rect nativeRect(IntRect bounds) {
+        return bounds.toFloat();
     }
-    void resized() override {
-        if(content_)content_->setBounds(getLocalBounds().withTrimmedLeft(leftInset).withTrimmedRight(rightInset));
-        else layoutFixedControls(getWidth(),true);
+    void detach() {
+        frame_.detach();
+        if(std::exchange(attached_,false)&&content_)content_(nullptr,{},{});
     }
-    void paint(juce::Graphics& output) override {
-        desktop::paintClassicControl(output, getLocalBounds(), "Dockable toolbar background and separators",
-            [this](juce::Graphics& g) { paintFace(g); });
-    }
-    void paintFace(juce::Graphics& g) const {
-        g.fillAll(juce::Colour(0xffeeeeee));
-        const auto end=static_cast<float>(getWidth());
-        g.setColour(juce::Colour(0xfffafafa));
-        g.drawHorizontalLine(0,0,end);
-        g.setColour(juce::Colour(0xffadadad));
-        g.drawHorizontalLine(getHeight()-1,0,end);
-        if(content_||wrapControls_||getWidth()==width)
-            g.drawVerticalLine(getWidth()-1,0,static_cast<float>(getHeight()));
-        for(const auto& [control,controlWidth,gap,separator,controlHeight]:controls_){
-            if(!separator||controlWidth<=0||control.getX()<=leftInset)continue;
-            const int x=control.getX()-2-gap/2;
-            drawToolbarSeparator(g,x,control.getY(),control.getHeight());
-        }
-    }
-    void mouseDown(const juce::MouseEvent& event) override {
-        if(!event.mods.isLeftButtonDown()||event.mods.isPopupMenu())return;
-        grab=event.getPosition();
-        updateMouseCursor();
-        focusBeforeGrab=getCurrentlyFocusedComponent();
-        grabKeyboardFocus();
-    }
-    void mouseDrag(const juce::MouseEvent& event) override {
-        if(grab&&onDrag&&event.mouseWasDraggedSinceMouseDown())
-            onDrag(event.getScreenPosition(),*grab);
-    }
-    std::optional<juce::Point<int>> finishGrab() {
-        const auto anchor=std::exchange(grab,std::nullopt);
-        if(anchor)updateMouseCursor();
-        if(anchor&&onDragEnded)onDragEnded();
-        auto focus=std::exchange(focusBeforeGrab,nullptr);
-        if(focus&&focus->isShowing())focus->grabKeyboardFocus();
-        return anchor;
-    }
-    void mouseUp(const juce::MouseEvent& event) override {
-        const auto anchor=finishGrab();
-        if(anchor&&event.getPosition()!=*anchor&&event.mouseWasDraggedSinceMouseDown()&&onDrop)
-            onDrop(event.getScreenPosition(),*anchor);
-    }
-    bool keyPressed(const juce::KeyPress& key) override {
-        return key==juce::KeyPress::escapeKey&&finishGrab().has_value();
-    }
-    void visibilityChanged() override {
-        if(content_)content_->setVisible(isVisible());
-        if(!isVisible()&&grab)finishGrab();
-    }
-    int width=0;
-    const bool wrapControls_;
-    std::vector<Control> controls_;
-    juce::Component::SafePointer<juce::Component> content_;
+    juce::String name_;
+    int width_=0;
+    bool attached_=false, visible_=false;
+    void* host_=nullptr;
+    IntRect bounds_;
+    desktop::NativeToolbarDockFrame frame_;
+    Content content_;
     std::function<int(int)> heightForWidth_;
-    std::optional<juce::Point<int>> grab;
-    juce::Component::SafePointer<juce::Component> focusBeforeGrab;
 };
 
-class ToolbarTooltip final : public juce::Component, private juce::Timer {
+
+void paintDockDragOutline(desktop::sequence::Painter& painter, desktop::sequence::Rect bounds) {
+    painter.outline(bounds, 0xff2563a8);
+    painter.outline({1, 1, bounds.width - 2, bounds.height - 2}, 0xff2563a8);
+}
+
+class ProjectTreeDockPreview final {
 public:
-    ToolbarTooltip() : Component("Toolbar tooltip") {
-        setAlwaysOnTop(true);
-        setAccessible(false);
-        setInterceptsMouseClicks(false, false);
-        juce::Desktop::getInstance().addGlobalMouseListener(this);
-        startTimer(25);
+    ProjectTreeDockPreview(void* ownerView, ProjectTree& source, IntRect area,
+                           std::function<void()> cancel) {
+        screenBounds_ = source.treeAreaOnScreen(area);
+        const auto screen = screenBounds_.toFloat();
+        const desktop::sequence::Rect local{0, 0, screen.width, screen.height};
+        preview_.show(ownerView, screen,
+            [tree = ProjectTree::Reference(&source), bounds = local](auto& painter) {
+                if (!tree) return;
+                painter.withOpacity(bounds, 0.8f, [&] { tree->paintDockPreview(painter); });
+                paintDockDragOutline(painter, bounds);
+            }, {"Project Tree drag preview unavailable", {}, false,
+                "PRODUCER_PROJECT_TREE_DOCK_PREVIEW_SURFACE_FAILURE", "Project Tree dock preview"}, std::move(cancel));
     }
 
-    ~ToolbarTooltip() override {
-        stopTimer();
-        juce::Desktop::getInstance().removeGlobalMouseListener(this);
+    void setTopLeftPosition(IntPoint point) {
+        screenBounds_.setPosition(point);
+        preview_.move(screenBounds_.toFloat());
+    }
+    IntRect getScreenBounds() const { return screenBounds_; }
+
+private:
+    desktop::NativeDragPreview preview_;
+    IntRect screenBounds_;
+};
+
+class DockDragPreview final {
+public:
+    DockDragPreview(void* layoutAnchor, IntRect area) {
+        const auto region = area.toFloat();
+        bounds_ = desktop::NativeAppKitWindow::viewBoundsOnScreen(layoutAnchor, region);
+        const desktop::sequence::Rect face{0, 0, bounds_.width, bounds_.height};
+        const auto image = desktop::NativeAppKitWindow::copyContentRegion(layoutAnchor, region);
+        if (!image) return;
+        preview_.show(layoutAnchor, bounds_, [face](auto& painter) { paintDockDragOutline(painter, face); },
+            {"", {}, false, "PRODUCER_TOOLBAR_DRAG_SURFACE_FAILURE", "Toolbar dock preview"}, {}, image, 0.8f);
+        CGImageRelease(image);
+    }
+
+    void setTopLeftPosition(IntPoint point) {
+        bounds_.x = static_cast<float>(point.x);
+        bounds_.y = static_cast<float>(point.y);
+        preview_.move(bounds_);
     }
 
 private:
-    static constexpr int initialDelay=500, reshowDelay=100, displayTime=5000;
-
-    using Tool = std::pair<juce::Component*, juce::String>;
-    static Tool findTool(juce::Component* component) {
-        if (component == nullptr || component->isCurrentlyBlockedByAnotherModalComponent()) return {};
-        Tool tool;
-        for (; component != nullptr; component = component->getParentComponent()) {
-            if (dynamic_cast<DockableToolbar*>(component) != nullptr) return tool;
-            if (auto* client = dynamic_cast<juce::TooltipClient*>(component)) {
-                if (auto tip = client->getTooltip(); tip.isNotEmpty()) tool = {component, std::move(tip)};
-            }
-        }
-        return {};
-    }
-
-    void timerCallback() override {
-        const auto now = juce::Time::getMillisecondCounterHiRes();
-        auto& desktop = juce::Desktop::getInstance();
-        const auto source = desktop.getMainMouseSource();
-        const auto pointer = source.getScreenPosition().roundToInt();
-        // A temporary window can mask the toolbar below it in the native hit test.
-        if (isVisible() && getScreenBounds().contains(pointer)) hideTip(now);
-        const auto [tool, text] = source.canHover() && juce::Process::isForegroundProcess()
-            && !juce::ModifierKeys::getCurrentModifiersRealtime().isAnyMouseButtonDown()
-            ? findTool(desktop.findComponentAt(pointer)) : Tool{};
-        if (tool != hovered_.getComponent() || text != text_) {
-            hideTip(now);
-            hovered_ = tool;
-            text_ = text;
-            showAt_ = tool != nullptr ? now + (now < reshowUntil_ ? reshowDelay : initialDelay) : 0.0;
-        }
-        if (isVisible() && now >= hideAt_) hideTip(now);
-        if (tool != nullptr && showAt_ != 0.0 && now >= showAt_) {
-            showAt_ = 0.0;
-            showTip(*tool, pointer);
-            hideAt_ = now + displayTime;
-        }
-    }
-
-    void hideTip(double now) {
-        if (!isVisible()) return;
-        setVisible(false);
-        removeFromDesktop();
-        reshowUntil_ = now + initialDelay;
-    }
-
-    void resetHover() {
-        hideTip(juce::Time::getMillisecondCounterHiRes());
-        hovered_ = nullptr;
-        text_.clear();
-        showAt_ = reshowUntil_ = 0.0;
-    }
-
-    void mouseDown(const juce::MouseEvent&) override { resetHover(); }
-    void mouseWheelMove(const juce::MouseEvent&, const juce::MouseWheelDetails&) override { resetHover(); }
-
-    void showTip(juce::Component& tool, juce::Point<int> pointer) {
-        const auto* display = juce::Desktop::getInstance().getDisplays().getDisplayForPoint(pointer.toFloat());
-        if (display == nullptr) return;
-        const auto area = display->userBounds.getLargestIntegerWithin();
-        const auto width = std::min(area.getWidth(), juce::GlyphArrangement::getStringWidthInt(font_, text_) + 8);
-        constexpr int height=19;
-        auto position = pointer + juce::Point<int>{-1, 19};
-        if (dynamic_cast<juce::ComboBox*>(&tool) || dynamic_cast<juce::Slider*>(&tool)
-            || dynamic_cast<juce::Label*>(&tool) || dynamic_cast<juce::TextEditor*>(&tool)) {
-            const auto control = tool.getScreenBounds();
-            position = {control.getCentreX()-width/2, control.getBottom()+1};
-        }
-        if (position.y+height > area.getBottom()) position.y = std::min(pointer.y, tool.getScreenY())-height-2;
-        setBounds(juce::Rectangle<int>{position.x, position.y, width, height}.constrainedWithin(area));
-        addToDesktop(juce::DesktopWindowOptions().withStyleFlags(juce::ComponentPeer::windowIgnoresMouseClicks
-            | juce::ComponentPeer::windowIgnoresKeyPresses | juce::ComponentPeer::windowIsTemporary)
-            .withAssociatedComponent(&tool));
-        desktop::enableAppKitBackingForOwnedPeer(*this, "Toolbar tooltip");
-        setVisible(true);
-        repaint();
-    }
-
-    void paint(juce::Graphics& output) override {
-        const auto bounds = getLocalBounds();
-        desktop::paintClassicControl(output, bounds, "Toolbar tooltip", [&](juce::Graphics& g) {
-            g.fillAll(juce::Colour(0xffffffdf));
-            g.setColour(juce::Colour(0xff666666));
-            g.drawRect(bounds);
-            g.setColour(juce::Colours::black);
-            g.setFont(font_);
-            g.drawFittedText(text_, bounds.reduced(4, 0), juce::Justification::centredLeft, 1);
-        });
-    }
-
-    const juce::Font font_{juce::FontOptions(11.0f)};
-    juce::Component::SafePointer<juce::Component> hovered_;
-    juce::String text_;
-    double showAt_=0.0, hideAt_=0.0, reshowUntil_=0.0;
-};
-
-class DockDragPreview final : public juce::Component {
-public:
-    DockDragPreview(juce::Component& source, juce::Rectangle<int> area) {
-        constexpr auto scale = 2.0f;
-#if JUCE_MAC && PRODUCER_DESKTOP_RESKIA
-        if (desktop::appKitWindowsRequested() && desktop::appKitReskiaFrameRequested()) {
-            const auto visibleArea = area.getIntersection(source.getLocalBounds());
-            if (const auto* failure = desktop::rasteriseReskiaImage(image_, visibleArea, scale,
-                    [&source](juce::Graphics& g) { source.paintEntireComponent(g, true); })) {
-                juce::Logger::writeToLog(juce::String("Dock drag snapshot: using JUCE after Reskia failure: ") + failure);
-                image_ = {};
-            } else {
-                juce::Logger::writeToLog("Dock drag snapshot: Reskia raster");
-            }
-        }
-#endif
-        if (!image_.isValid())
-            image_ = source.createComponentSnapshot(area, true, scale);
-        setBounds(source.localAreaToGlobal(area));
-        setInterceptsMouseClicks(false,false);
-        addToDesktop(juce::DesktopWindowOptions().withStyleFlags(juce::ComponentPeer::windowIgnoresMouseClicks
-            |juce::ComponentPeer::windowIgnoresKeyPresses|juce::ComponentPeer::windowIsTemporary)
-            .withAssociatedComponent(&source));
-        desktop::enableAppKitBackingForOwnedPeer(*this, "Dock drag preview");
-        setAlwaysOnTop(true);
-        setVisible(true);
-    }
-private:
-    void paint(juce::Graphics& output) override {
-        const auto bounds = getLocalBounds();
-        desktop::paintClassicControl(output, bounds, "Dock drag image", [&](juce::Graphics& g) {
-            g.setOpacity(0.8f);
-            g.drawImage(image_, bounds.toFloat());
-            g.setColour(juce::Colour(0xff2563a8));
-            g.drawRect(bounds, 2);
-        });
-    }
-    juce::Image image_;
+    desktop::NativeDragPreview preview_;
+    desktop::sequence::Rect bounds_;
 };
 
 constexpr auto childWindowMenuTitle = "Child Window Menu";
 constexpr int childWindowMenuWidth = 18;
+constexpr int unavailableMaximiseChild = 3;
 constexpr int statusBarHeight = 21;
+constexpr std::uint32_t mainBackgroundInk = 0xffeeeeee;
 
-class StatusBarLabel final : public juce::Label {
-    void paint(juce::Graphics& output) override {
-        desktop::paintClassicControl(output, getLocalBounds(), "Status bar labels", [this](juce::Graphics& g) {
-#if PRODUCER_DESKTOP_RESKIA
-            desktop::paintWithSeparatedReskiaGlyphs(g, [this, &g] { juce::Label::paint(g); });
-#else
-            juce::Label::paint(g);
-#endif
-        });
-    }
-};
+using StatusField=desktop::NativeMainStatus::Field;
 
-class MainLook final : public ProducerLook {
+class MainMenuBar final : private juce::AsyncUpdater {
 public:
-    bool setChildWindowGlyph(ProjectItem::Glyph glyph) {
-        return std::exchange(childWindowGlyph, glyph) != glyph;
+    struct PopupStyle {
+        int width;
+        const char* failure;
+        const char* name;
+        std::string_view (*iconForItem)(int) = nullptr;
+    };
+
+    ~MainMenuBar() override {
+        cancelPendingUpdate();
+        popup_.close();
     }
 
-    juce::Font getMenuBarFont(juce::MenuBarComponent&,int,const juce::String& text) override {
-        return juce::Font(juce::FontOptions(producerJapaneseTextHeight(text,12.0f,10.0f)));
+    void place(void* windowContent, IntRect bounds, bool enabled) {
+        if (windowContent_ != windowContent) closeMenu();
+        windowContent_ = windowContent;
+        enabled_ = enabled;
+        const auto sizeChanged = bounds_.getWidth() != bounds.getWidth() || bounds_.getHeight() != bounds.getHeight();
+        bounds_ = bounds;
+        if (sizeChanged) layoutHeadings();
+        repaint();
     }
 
-    int getMenuBarItemWidth(juce::MenuBarComponent& bar, int index, const juce::String& text) override {
-        return text == childWindowMenuTitle ? childWindowMenuWidth : ProducerLook::getMenuBarItemWidth(bar, index, text);
+    int getBottom() const { return bounds_.getBottom(); }
+
+    void setChildWindowGlyph(ProjectItem::Glyph glyph) {
+        if (std::exchange(childGlyph_, glyph) != glyph) repaint();
     }
 
-    void drawMenuBarItem(juce::Graphics& g, int width, int height, int index, const juce::String& text,
-                         bool overItem, bool open, bool overBar, juce::MenuBarComponent& bar) override {
-        const bool showIcon = text == childWindowMenuTitle;
-        ProducerLook::drawMenuBarItem(g, width, height, index, showIcon ? juce::String{} : text,
-                                      overItem, open, overBar, bar);
-        if (showIcon) ProjectItem::paintGlyph(g, childWindowGlyph, (height - 14) / 2);
+    bool snapshotPopup(const juce::File& file) const { return popup_.snapshot(file); }
+    void showMenu(int index) { openMenu(index, false); }
+    std::function<PopupStyle(const juce::String&)> styleForMenu;
+    std::function<desktop::MenuModel(const juce::String&)> menuForName;
+    std::function<void(bool)> activationChanged;
+    std::function<void(std::size_t)> activateChildControl;
+
+    void setChildControlsVisible(bool visible) {
+        if (std::exchange(childControlsVisible_, visible) != visible) repaint();
+    }
+
+    void setNames(juce::StringArray names) {
+        if (names == names_) return;
+        closeMenu();
+        names_.swapWith(names);
+        headings_.clear();
+        headings_.reserve(static_cast<std::size_t>(names_.size()));
+        for (const auto& name : names_)
+            headings_.push_back({name.toStdString(), textHeight(name), {}});
+        layoutHeadings();
+        repaint();
     }
 
 private:
-    ProjectItem::Glyph childWindowGlyph = ProjectItem::Glyph::document;
-};
-
-class Main final : public juce::Component, public juce::DragAndDropContainer,
-    public juce::MenuBarModel, public juce::ApplicationCommandTarget, private juce::Timer {
-    void dragOperationEnded(const juce::DragAndDropTarget::SourceDetails& details) override {
-        if (details.sourceComponent == &tree)
-            tree.finishRowDrag();
+    static desktop::sequence::Rect nativeRect(IntRect bounds) {
+        return {static_cast<float>(bounds.getX()), static_cast<float>(bounds.getY()),
+                static_cast<float>(bounds.getWidth()), static_cast<float>(bounds.getHeight())};
     }
 
-    class InWindowMenuModel final : public juce::MenuBarModel {
-    public:
-        explicit InWindowMenuModel(Main& owner) : owner(owner) {}
+    IntRect childControlBounds(std::size_t index) const {
+        return {bounds_.getWidth() - 62 + static_cast<int>(index) * 20, (bounds_.getHeight() - 16) / 2, 18, 16};
+    }
 
-        juce::StringArray getMenuBarNames() override {
-            auto names = owner.getMenuBarNames();
-            if (owner.workspace.isMaximised()) names.insert(0, childWindowMenuTitle);
-            return names;
+    static float textHeight(const juce::String& text) {
+        constexpr auto caption = desktop::sequence::Font::caption;
+        constexpr float japanesePoints = 10;
+        const auto nominal = producerJapaneseTextHeight(text, 12.0f, japanesePoints);
+        if (nominal != japanesePoints) return nominal;
+        static const auto measuredHeight = [] {
+            const auto advance = desktop::sequence::measureText("字", caption, japanesePoints);
+            return advance > 0 ? japanesePoints * japanesePoints / advance : japanesePoints;
+        }();
+        return measuredHeight;
+    }
+
+    void layoutHeadings() {
+        auto row = bounds_.withZeroOrigin();
+        for (int index = 0; index < names_.size(); ++index) {
+            auto& heading = headings_[static_cast<std::size_t>(index)];
+            const auto width = names_[index] == childWindowMenuTitle ? childWindowMenuWidth : [&] {
+                const auto measured = desktop::sequence::measureText(heading.title,
+                    desktop::sequence::Font::caption, heading.fontHeight);
+                // The Japanese fallback can round a whole point advance slightly upwards.
+                const auto tolerance = heading.fontHeight != 12.0f ? 1.0f / 64.0f : 0.0f;
+                return static_cast<int>(std::ceil(measured - tolerance)) + 11;
+            }();
+            heading.bounds = nativeRect({row.getX(), 0, width, row.getHeight()});
+            row.removeFromLeft(width);
         }
+    }
 
-        juce::PopupMenu getMenuForIndex(int index, const juce::String& name) override {
-            return name == childWindowMenuTitle ? owner.createChildWindowMenu() : owner.getMenuForIndex(index, name);
+    void repaint() {
+        menuHost_ = headingInput_.attach(windowContent_, nativeRect(bounds_), headings_, enabled_);
+        const auto area = nativeRect(bounds_.withZeroOrigin());
+        if (menuHost_) {
+            surface_.attach(menuHost_, area);
+            surface_.invalidate(area);
+        } else surface_.detach();
+        if (!menuHost_ || !childControlsVisible_) {
+            childControls_.detach();
+            return;
         }
+        std::array<desktop::AppKitControlButtons::Placement, 3> placement;
+        for (std::size_t index = 0; index < placement.size(); ++index) {
+            const auto bounds = childControlBounds(index);
+            placement[index] = {nativeRect(bounds), area, enabled_};
+        }
+        childControls_.attachInView(menuHost_, placement);
+    }
 
-        void menuItemSelected(int, int) override {}
-        void menuBarActivated(bool active) override { owner.menuBarActivated(active); }
+    void paintNative(desktop::sequence::Painter& painter) const {
+        namespace scene = desktop::sequence;
+        const auto area = nativeRect(bounds_.withZeroOrigin());
+        painter.fill(area, 0xffffffff);
+        painter.fill({0, area.bottom() - 1, area.width, 1}, 0xffb0b0b0);
+        for (int index = 0; index < names_.size(); ++index) {
+            const auto& heading = headings_[static_cast<std::size_t>(index)];
+            const auto bounds = heading.bounds;
+            const bool selected = enabled_ && index == open_;
+            if (selected) painter.fill(bounds, 0xff2d91e8);
+            const std::uint32_t ink = selected ? 0xffffffff : (enabled_ ? 0xff000000 : 0x80000000);
+            if (names_[index] == childWindowMenuTitle) {
+                ProjectItem::paintNativeGlyph(painter,
+                    {bounds.x, bounds.y + std::floor((bounds.height - 14) / 2), 18, 14}, childGlyph_);
+            } else {
+                painter.text(bounds, heading.title, scene::Font::caption, heading.fontHeight, ink,
+                    scene::TextAlignment::centre, 0.7f, true);
+            }
+        }
+        if (childControlsVisible_) {
+            for (std::size_t index = 0; index < childControlIcons_.size(); ++index)
+                desktop::paintClassicWindowButton(painter, nativeRect(childControlBounds(index)), childControlIcons_[index],
+                    {.enabled = enabled_, .hovered = childControls_.hovered(index), .pressed = childControls_.pressed(index)});
+        }
+    }
 
-    private:
-        Main& owner;
-    };
+    int headingAt(desktop::sequence::Point point) const {
+        for (std::size_t index = 0; index < headings_.size(); ++index) {
+            const auto bounds = headings_[index].bounds;
+            if (point.x >= bounds.x && point.x < bounds.right() && point.y >= bounds.y && point.y < bounds.bottom())
+                return static_cast<int>(index);
+        }
+        return -1;
+    }
+
+    void queueMenu(int index, bool pressed) {
+        pending_ = std::pair(index, pressed);
+        triggerAsyncUpdate();
+    }
+
+    void handleAsyncUpdate() override {
+        if (const auto selection = std::exchange(pending_, std::nullopt)) {
+            if (selection->first < 0) closeMenu();
+            else openMenu(selection->first, selection->second);
+        }
+    }
+
+    void closeMenu() {
+        popup_.close();
+        if (std::exchange(open_, -1) < 0) return;
+        repaint();
+        if (activationChanged) activationChanged(false);
+    }
+
+    void openMenu(int index, bool pressed) {
+        if (!menuForName || !styleForMenu || !desktop::NativeAppKitWindow::viewIsShowing(menuHost_) || !enabled_ || index < 0
+            || index >= names_.size() || index == open_) return;
+        const auto style = styleForMenu(names_[index]);
+        const auto model = menuForName(names_[index]);
+        const auto heading = headings_[static_cast<std::size_t>(index)].bounds;
+        if (open_ < 0 && activationChanged) activationChanged(true);
+        popup_.close();
+        open_ = index;
+        repaint();
+        popup_.openNative(menuHost_, heading, model, style.name, style.failure,
+            {.standard=true,.minimumWidth=style.width,.fontHeight=13,.openedOnMouseDown=pressed,.iconForItem=style.iconForItem},
+            [safe = juce::WeakReference<MainMenuBar>(this)] { return safe && safe->menuHost_; },
+            [this](int) { closeMenu(); },
+            {
+                [this](desktop::sequence::Point point, bool click) {
+                    const auto local = desktop::NativeAppKitWindow::viewPointFromScreen(menuHost_, point);
+                    const auto index = headingAt(local);
+                    if (index < 0) return false;
+                    if (index != open_) queueMenu(index, click);
+                    else if (click) queueMenu(-1, false);
+                    return true;
+                },
+                [this](int direction) { queueMenu((open_ + direction + names_.size()) % names_.size(), false); }
+            });
+        if (!popup_.visible()) closeMenu();
+    }
+
+    juce::StringArray names_;
+    std::vector<desktop::AppKitMenuHeadings::Heading> headings_;
+    desktop::ClassicContextMenu popup_;
+    desktop::AppKitMenuHeadings headingInput_{[this](int index, bool pressed) {
+        if (open_ < 0) openMenu(index, pressed);
+    }};
+    desktop::sequence::View surface_{[this](auto& painter) { paintNative(painter); }, {
+        .failureVariable = "PRODUCER_MAIN_MENU_BAR_SURFACE_FAILURE", .surfaceName = "Main menu bar",
+        .stackBelowSubviews = true}};
+    void* windowContent_ = nullptr;
+    void* menuHost_ = nullptr;
+    IntRect bounds_;
+    bool enabled_ = true;
+    bool childControlsVisible_ = false;
+    const std::array<std::string, 3> childControlIcons_{
+        desktop::sequence::bundledControlSvg("window-minimise"), desktop::sequence::bundledControlSvg("window-restore"),
+        desktop::sequence::bundledControlSvg("window-close")};
+    desktop::AppKitControlButtons childControls_{
+        std::array<std::string, 3>{"Minimise child window", "Restore child window", "Close child window"},
+        [this](std::size_t index) {
+            juce::MessageManager::callAsync([safe = juce::WeakReference<MainMenuBar>(this), index] {
+                if (safe && safe->childControlsVisible_ && safe->enabled_ && safe->activateChildControl)
+                    safe->activateChildControl(index);
+            });
+        },
+        [this](std::size_t index) { if (menuHost_) surface_.invalidate(nativeRect(childControlBounds(index))); }, true};
+    ProjectItem::Glyph childGlyph_ = ProjectItem::Glyph::document;
+    int open_ = -1;
+    std::optional<std::pair<int, bool>> pending_;
+    JUCE_DECLARE_WEAK_REFERENCEABLE(MainMenuBar)
+};
+
+
+class Main final :
+    private juce::Timer,
+    private juce::AsyncUpdater {
+    using CommandDescription = desktop::NativeApplicationCommands::Description;
+    using InvocationInfo = desktop::NativeApplicationCommands::Invocation;
+    using Reference = juce::WeakReference<Main>;
+
+    std::vector<desktop::AppKitMainMenu::Item> systemMenuItems(const desktop::MenuModel& menu) {
+        std::vector<desktop::AppKitMainMenu::Item> items;
+        items.reserve(menu.items().size());
+        for (const auto& source : menu.items()) {
+            auto& item = items.emplace_back();
+            item.title = source.text.toStdString();
+            item.enabled = source.isEnabled;
+            item.checked = source.isTicked;
+            item.separator = source.isSeparator;
+            if (source.subMenu) {
+                item.submenu = true;
+                item.children = systemMenuItems(*source.subMenu);
+            } else if (source.action) {
+                item.action = [action = source.action] { juce::MessageManager::callAsync(action); };
+            } else if (source.invokeCommand) {
+                item.action = [safe = Reference(this), invoke = source.invokeCommand] {
+                    if (safe) invoke();
+                };
+                const auto& key = source.keyEquivalent;
+                item.shortcut = {key.key, key.command, key.shift, key.option, key.control};
+            }
+        }
+        return items;
+    }
+
+    void refreshSystemMenu() {
+        if (!systemMenu) return;
+        std::vector<desktop::AppKitMainMenu::Group> groups;
+        for (const auto& title : applicationMenuNames())
+            groups.push_back({title.toStdString(), systemMenuItems(createApplicationMenu(title))});
+        systemMenu->update(std::move(groups));
+    }
+
+    void installSystemMenu() {
+        desktop::MenuModel settings;
+        desktop::addMenuCommand(settings, commands, openSettings);
+        auto settingsItem = systemMenuItems(settings);
+        const auto name = std::string("DirectMusic Producer");
+        using Item = desktop::AppKitMainMenu::Item;
+        systemMenu = std::make_unique<desktop::AppKitMainMenu>(desktop::AppKitMainMenu::ApplicationMenu{
+            name, settingsItem.empty() ? Item{} : std::move(settingsItem.front()), TRANS("Services").toStdString(),
+            TRANS("Hide").toStdString() + " " + name, TRANS("Hide Others").toStdString(),
+            TRANS("Show All").toStdString(), TRANS("Quit").toStdString() + " " + name
+        }, [this](const std::string& title) {
+            const juce::String name(title);
+            return applicationMenuNames().contains(name) ? systemMenuItems(createApplicationMenu(name))
+                : std::vector<desktop::AppKitMainMenu::Item>{};
+        }, [this](bool active) {
+            if (active) desktop::ClassicChoicePopup::dismissOpenMenus();
+            handleMenuActivation(active);
+        });
+        refreshSystemMenu();
+    }
+
+    juce::StringArray inWindowMenuNames() {
+        auto names = applicationMenuNames();
+        if (workspace.isMaximised()) names.insert(0, childWindowMenuTitle);
+        return names;
+    }
+
+    void handleAsyncUpdate() override {
+        updateVerticalSegmentToolbar();
+        menu.setNames(inWindowMenuNames());
+        refreshSystemMenu();
+    }
+
+    void refreshApplicationMenus() {
+        triggerAsyncUpdate();
+    }
 
 public:
-    explicit Main(const juce::File& settingsFile)
-        : viewSettings(openViewSettings(settingsFile)),
+    Main(const juce::File& settingsFile, bool usesAppKitBackdrop, std::function<void()> quitApplication)
+        : quitApplication_(std::move(quitApplication)),
+          viewSettings(openViewSettings(settingsFile)),
           applicationSettings(desktop::loadApplicationSettings(*viewSettings)),
           japaneseUI(desktop::configureApplicationLanguage(applicationSettings.language)),
-          workspace(viewSettings->getBoolValue("maximise-child-windows")) {
+          workspace(viewSettings->getBoolValue("maximise-child-windows"), usesAppKitBackdrop) {
         transitionRequests.reserve(engine::Renderer::primaryQueueCapacity+2);
-        recentProjects.setMaxNumberOfItems(4);
-        recentProjects.restoreFromString(viewSettings->getValue("recent-projects"));
-        setLookAndFeel(&look); commands.registerAllCommandsForTarget(this);commands.setFirstCommandTarget(this);
-        for(auto* popupLook:{&fileMenuLook,&editMenuLook,&viewMenuLook,&chordMapMenuLook,&windowMenuLook,
-                            &addInsMenuLook,&helpMenuLook,&childWindowMenuLook})
-            popupLook->useJapaneseTextSize=japaneseUI;
-        addKeyListener(commands.getKeyMappings()); setApplicationCommandManagerToWatch(&commands);
-        inWindowMenuModel.setApplicationCommandManagerToWatch(&commands);
-        menu.setModel(&inWindowMenuModel);
-        menu.setColour(juce::PopupMenu::highlightedBackgroundColourId,juce::Colour(0xff2d91e8));
-#if JUCE_MAC
-        juce::PopupMenu applicationMenu;
-        applicationMenu.addCommandItem(&commands,openSettings);
-        applicationMenu.addSeparator();
-        juce::MenuBarModel::setMacMainMenu(this,&applicationMenu);
-#endif
+        recentProjects.addLines(viewSettings->getValue("recent-projects"));
+        recentProjects.removeRange(maximumRecentProjects, recentProjects.size());
+        juce::Array<int> commandIds;
+        getAllCommands(commandIds);
+        commands.registerCommands(commandIds, [this](int id, auto& info) { getCommandInfo(id, info); },
+            [this](const auto& invocation) { return perform(invocation); }, [this] { triggerAsyncUpdate(); });
+        menu.styleForMenu = [this](const juce::String& name) { return inWindowMenuStyle(name); };
+        menu.menuForName = [this](const juce::String& name) {
+            return name == childWindowMenuTitle ? createChildWindowMenu() : createApplicationMenu(name);
+        };
+        menu.activationChanged = [this](bool active) { handleMenuActivation(active); };
+        menu.setNames(inWindowMenuNames());
         tree.canTransfer=[this](const auto& source,const auto& folder,bool copy){
             return canTransferTreePath(source,folder,copy);
         };
         tree.transfer=[this](auto source,auto folder,bool copy){
             // Rebuilding the tree must wait until JUCE has finished delivering the drop.
-            juce::MessageManager::callAsync([safe=juce::Component::SafePointer<Main>(this),session=std::weak_ptr(projectSession),
+            juce::MessageManager::callAsync([safe=Reference(this),session=std::weak_ptr(projectSession),
                                             source=std::move(source),folder=std::move(folder),copy]{
                 if(safe&&session.lock()==safe->projectSession)
                     safe->transferTreePath(source,folder,copy);
@@ -2478,18 +2687,22 @@ public:
         };
         treeDivider.onPreviewChanged = [this](auto area) {
             updateWorkspaceDragOverlay();
-            repaint(area);
+            juce::ignoreUnused(area);
         };
         treeDockHandle.onDrag = [this](auto start, auto position) {
             const int width = treeDivider.getPaneWidth();
             const int gripX = projectTreeDockGripX(start, width);
             if (!projectTreeDragPreview) {
                 const auto area = tree.getLocalBounds().withHeight(std::min(tree.getHeight(), projectTreeFloatingContentHeight));
-                if (!area.isEmpty()) projectTreeDragPreview = std::make_unique<DockDragPreview>(tree, area);
+                if (!area.isEmpty())
+                    projectTreeDragPreview = std::make_unique<ProjectTreeDockPreview>(mainContentView(), tree, area,
+                        [safe = Reference(this)] {
+                            if (safe) safe->treeDockHandle.cancelPreview();
+                        });
             }
             if (projectTreeDragPreview)
-                projectTreeDragPreview->setTopLeftPosition(position - juce::Point<int>{gripX, projectTreeTitleGripY}
-                    + desktop::FloatingStatusWindow::contentOrigin());
+                projectTreeDragPreview->setTopLeftPosition(position - IntPoint{gripX, projectTreeTitleGripY}
+                    + paletteScreenPoint(desktop::FloatingStatusWindow::contentOrigin()));
             showProjectTreeDockPreview(position, gripX, width);
         };
         treeDockHandle.onDragEnded = [this] {
@@ -2500,59 +2713,38 @@ public:
             const int width = treeDivider.getPaneWidth();
             moveProjectTree(position, projectTreeDockGripX(start, width), width);
         };
-        for (auto* c : std::initializer_list<juce::Component*>{&menu,&tree,&treeDivider,&treeDockHandle,&workspace,&primary,&status}) addAndMakeVisible(c);
-        // In-window popups are also children of Main and must cover the Tree frame.
-        addChildComponent(treeFrame);
+        tree.editorDropAt = [this](auto screen, const auto& payload) { return workspace.projectTreeDropAt(screen, payload); };
         workspace.activeChanged=[this]{activeChanged();};
-        workspace.documentKeyMappings=commands.getKeyMappings();
         workspace.layoutChanged=[this]{
             updateChildWindowMenuGlyph();
-            inWindowMenuModel.menuItemsChanged();
+            refreshApplicationMenus();
             resized();updateWindowTitle();commands.commandStatusChanged();
         };
         workspace.confirmCloseDocument=[this](auto* editor,auto done){
             confirmEditorClose(editor,std::move(done));
         };
-        workspace.returnTargetForClose=[](auto* editor)->juce::Component*{
-            if(auto* band=dynamic_cast<BandEditor*>(editor))return band->returnTo.getComponent();
-            if(auto* pattern=dynamic_cast<PatternEditor*>(editor))return pattern->returnTo.getComponent();
+        workspace.returnTargetForClose=[](auto* editor)->desktop::Workspace::Document*{
+            if(auto* band=dynamic_cast<BandEditor*>(editor))
+                return band->returnTo.get();
+            if(auto* pattern=dynamic_cast<PatternEditor*>(editor))
+                return dynamic_cast<desktop::Workspace::Document*>(pattern->returnTo.get());
             return nullptr;
         };
-        addChildComponent(workspace.minimisedBar());
-        constexpr int frameButtons[]{juce::DocumentWindow::minimiseButton,juce::DocumentWindow::maximiseButton,juce::DocumentWindow::closeButton};
-        constexpr const char* frameLabels[]{"Minimise child window","Restore child window","Close child window"};
-        for(std::size_t i=0;i<childControls.size();++i){
-            auto& button=childControls[i];
-            button.reset(i==1?look.createRestoreWindowButton():look.createDocumentWindowButton(frameButtons[i]));
-            button->setTitle(frameLabels[i]);button->setTooltip(frameLabels[i]);
-            addChildComponent(*button);
-        }
-        childControls[0]->onClick=[this]{workspace.minimiseActive();};
-        childControls[1]->onClick=[this]{workspace.toggleActiveSize();};
-        childControls[2]->onClick=[this]{closeActiveEditor();};
-        tree.setTitle("Project Tree");
+        menu.activateChildControl = [this](std::size_t index) {
+            if (index == 0) workspace.minimiseActive();
+            else if (index == 1) workspace.toggleActiveSize();
+            else closeActiveEditor();
+        };
         tree.setIndentSize(19);
-        tree.setColour(juce::TreeView::selectedItemBackgroundColourId,juce::Colours::transparentBlack);
-        auto& treeViewport=*tree.getViewport();
-        treeViewport.setScrollBarThickness(ProducerLook::classicScrollbarThickness);
-        auto& treeVertical=treeViewport.getVerticalScrollBar();
-        auto& treeHorizontal=treeViewport.getHorizontalScrollBar();
-        treeVertical.setTitle("Project Tree vertical scroll");
-        treeHorizontal.setTitle("Project Tree horizontal scroll");
-        look.useClassicScrollbar(treeVertical);
-        look.useClassicScrollbar(treeHorizontal);
-        primary.setTitle("Primary Segment");primary.setTooltip("Select Transport");
-        primary.onChange=[this]{if(updating)return;waveTransport={};const auto i=primary.getSelectedId()-2;setPrimary(i>=0&&i<static_cast<int>(documents.size())?documents[static_cast<std::size_t>(i)]:nullptr);};
-        bookmarkList.setTitle("Bookmarks");
-        bookmarkList.setTextWhenNothingSelected("No bookmark selected");
-        bookmarkList.canChoose=[this]{return canRecallBookmark();};
-        bookmarkList.onChoose=[this](int id){recallBookmark(id);};
-        bookmarkList.onContextMenu=[this]{showBookmarkMenu();};
-        bookmarkAdd.onClick=[this]{showNewBookmark();};
-        bookmarkDelete.onClick=[this]{changeSelectedBookmark(true);};
-        bookmarkDeleteAll.onClick=[this]{confirmRemoveAllBookmarks();};
-        bookmarkDelete.setTooltip("Remove Bookmark");
-        bookmarkDeleteAll.setTooltip("Remove All Bookmarks");
+        tree.requestContextHelp=[this]{return perform(InvocationInfo(helpContext));};
+        bookmarkTools.connect({
+            [this]{return canRecallBookmark();},
+            [this](int id){recallBookmark(id);},
+            [this]{showBookmarkMenu();},
+            [this]{showNewBookmark();},
+            [this]{changeSelectedBookmark(true);},
+            [this]{confirmRemoveAllBookmarks();}
+        });
         secondaryTools.setRowCount(viewSettings->getIntValue("secondary-rows",4));
         secondaryTools.selected=[this](std::size_t row,int id){
             if(updating)return;
@@ -2572,120 +2764,98 @@ public:
             resized();
             commands.commandStatusChanged();
         };
-        addAndMakeVisible(transportTransition);
-        transportTransition.setTooltip(ui("Transition. Right-click or Shift+F10 to set options."));
-        transportTransition.setWantsKeyboardFocus(true);
-        transportTransition.activateWithSpace=true;
-        transportTransition.setPrimaryActionAvailable(false);
-        transportTransition.setEnabled(false);
-        transportTransition.options=[this]{showTransportTransitionOptions();};
-        transportTransition.activate=[this]{transitionToSelectedSegment();};
-        addAndMakeVisible(tempoModifierButton);
-        addAndMakeVisible(currentTempoBox);
-        currentTempoBox.addAndMakeVisible(currentTempo);
-        currentTempoBox.addAndMakeVisible(currentTempoUp);
-        currentTempoBox.addAndMakeVisible(currentTempoDown);
-        tempoModifierButton.setTitle(ui("Tempo Modifier"));
-        tempoModifierButton.setTooltip(ui("Tempo Modifier. Right-click to change."));
-        tempoModifierButton.setClickingTogglesState(true);
-        tempoModifierButton.setWantsKeyboardFocus(true);
-        tempoModifierButton.activateWithSpace=true;
-        tempoModifierButton.activate=[this]{applyTempoModifier(tempoModifier.factor,tempoModifierButton.getToggleState());};
-        tempoModifierButton.options=[this]{showAlternateTempo();};
-        currentTempo.setTitle(ui("Current Tempo"));currentTempo.setTooltip(ui("Current Tempo (BPM)"));currentTempo.setInputRestrictions(9,"0123456789.");
-        currentTempo.setFont(juce::FontOptions(12.0f));
-        currentTempo.setSelectAllWhenFocused(true);
-        currentTempo.onReturnKey=[this]{commitCurrentTempo();};
-        currentTempo.onFocusLost=[this]{commitCurrentTempo();};
-        currentTempoUp.setTitle("Increase Current Tempo");
-        currentTempoDown.setTitle("Decrease Current Tempo");
-        currentTempoUp.setTooltip("Current Tempo (BPM)");
-        currentTempoDown.setTooltip("Current Tempo (BPM)");
-        for(auto* button:{&currentTempoUp,&currentTempoDown}){
-            button->setWantsKeyboardFocus(true);
-            button->setMouseClickGrabsKeyboardFocus(false);
-        }
-        currentTempoUp.onClick=[this]{commitCurrentTempo(1);};
-        currentTempoDown.onClick=[this]{commitCurrentTempo(-1);};
+        transportControls.connect({
+            .activate=[this](TransportControl control,bool ctrl){
+                switch(control){
+                    case TransportControl::fromStart:activateTransportToolbarCommand(fromStart,ctrl);break;
+                    case TransportControl::play:activateTransportToolbarCommand(play,ctrl);break;
+                    case TransportControl::record:activateTransportToolbarCommand(recordMidi,ctrl);break;
+                    case TransportControl::transition:transitionToSelectedSegment();break;
+                    case TransportControl::tempoUp:commitCurrentTempo(1);break;
+                    case TransportControl::tempoDown:commitCurrentTempo(-1);break;
+                    case TransportControl::modifier:applyTempoModifier(tempoModifier.factor,!tempoModifier.enabled);break;
+                    case TransportControl::count:break;
+                }
+            },
+            .showOptions=[this](TransportControl control){
+                if(control==TransportControl::transition)showTransportTransitionOptions();
+                else if(control==TransportControl::modifier)showAlternateTempo();
+            },
+            .choosePrimary=[this](int id){selectPrimaryFromToolbar(id);},
+            .applyTempo=[this]{commitCurrentTempo();}},ui("Current Tempo").toStdString(),ui("Current Tempo (BPM)").toStdString());
         restoreTransportOptions();
         updateTempoModifierButton();
         updatePrimaryCaption();
         updateTransportDisplay();
-        transportTools.metronome.setToggleState(metronomeOptions.enabled,juce::dontSendNotification);
-        transportTools.metronome.activate=[this]{
-            auto next=metronomeOptions;next.enabled=transportTools.metronome.getToggleState();applyMetronomeOptions(next);
+        using Control = TransportOptionsToolbar::Control;
+        transportTools.setToggle(Control::metronome,metronomeOptions.enabled);
+        transportTools.setToggle(Control::midi,audio.midi().status().enabled);
+        transportTools.setToggle(Control::playCursor,viewSettings->getBoolValue("play-cursor",true));
+        transportTools.connect({
+            .toggled=[this](Control control,bool enabled){
+                if(control==Control::metronome){
+                    auto next=metronomeOptions;
+                    next.enabled=enabled;
+                    applyMetronomeOptions(next);
+                }else if(control==Control::midi){
+                    audio.midi().setEnabled(enabled);
+                    commands.commandStatusChanged();
+                }else if(control==Control::playCursor){
+                    viewSettings->setValue("play-cursor",enabled);
+                }
+            },
+            .metronomeOptions=[this]{showMetronomeOptions();},
+            .performanceOptions=[this]{commands.invokeDirectly(midiOptions,true);},
+            .audioPath=[this](int id){chooseTransportAudioPath(id);}});
+        using StandardControl=desktop::NativeStandardToolbar::Control;
+        using StandardLabel=desktop::NativeStandardToolbar::Label;
+        const auto standardLabel=[this](const char* title,const char* tip) {
+            return StandardLabel{title,ui(tip).toStdString()};
         };
-        transportTools.metronome.options=[this]{showMetronomeOptions();};
-        transportTools.toggleMidi.setToggleState(audio.midi().status().enabled,juce::dontSendNotification);
-        transportTools.toggleMidi.onClick=[this]{
-            audio.midi().setEnabled(transportTools.toggleMidi.getToggleState());
-            commands.commandStatusChanged();
-        };
-        const std::pair<Command, juce::TextButton&> toolbarCommands[]{
-            {newFile,newButton},{openFile,openButton},{insertProjectFiles,insertFilesButton},{saveAs,saveAsButton},
-            {saveFile,saveButton},{showPropertySheet,propertiesButton},
-            {cascade,cascadeWindows},{tile,tileWindows},{tileVertically,tileVerticalWindows},
-            {zoomIn,zoomInButton},{zoomOut,zoomOutButton},{treeToggle,treeButton},
-            {fromStart,fromStartButton},{play,playButton},{stop,stopButton},{recordMidi,recordButton},
-            {stopBeat,stopBeatButton},{stopMeasure,stopMeasureButton},{panic,panicButton}
-        };
-        for (const auto& [id,button] : toolbarCommands) {
-            if(id==fromStart||id==play||id==stop||id==stopBeat||id==stopMeasure||id==panic||id==recordMidi){
-                button.onClick=[this,id]{
-                    if(audio.primaryClockRunning()){
-                        const bool followers=!juce::ModifierKeys::getCurrentModifiers().isCtrlDown();
-                        if(id==fromStart){stopMusic(false,followers);return;}
-                        if(id==play){audio.stopAt(engine::StopMode::configured,followers);return;}
-                    }
-                    perform(InvocationInfo(id));
-                };
-                const char* help=id==fromStart?"Play From Start":id==play?"Play / Stop [Space]":id==stop?"Stop Immediately":id==stopBeat?"Stop at Next Beat":id==stopMeasure?"Stop at Next Measure":id==recordMidi?"Record MIDI into the playing Segment":"Panic (All Notes Off)";
-                button.setTooltip(ui(help));
-            }else button.setCommandToTrigger(&commands,id,true);
-            addChildComponent(button);
-        }
-        verticalSegmentButton.setToggleable(true);
-        verticalSegmentButton.setButtonText(ui("Vertical"));
-        verticalSegmentButton.setTooltip(ui("Switch between horizontal and vertical Segment"));
-        verticalSegmentButton.onClick=[this]{toggleVerticalSegment();};
-        verticalPlayback.setTitle(ui("Vertical Segment Playback Display"));
-        verticalPlayback.setTooltip(ui("Vertical Segment Playback Display"));
-        verticalPlayback.useJapaneseTextSize=japaneseUI;
-        verticalPlayback.addItem(ui("Keyboard Follow"),1);
-        verticalPlayback.addItem(ui("Page Turn"),2);
-        verticalPlayback.onChange=[this]{
-            if(auto* view=currentView();view&&view->isVertical()){
-                view->setVerticalPages(verticalPlayback.getSelectedId()==2);
-                view->focusEditor();
-            }
-        };
+        const auto verticalTitle=ui("Vertical"), treeTitle=ui("Project Tree"), settingsTitle=ui("Settings");
+        standardTools.connect({
+            standardLabel("New Files","New Files..."),standardLabel("Open","Open..."),
+            standardLabel("Insert Files","Insert Files (Ctrl+I)"),standardLabel("Save As...","Save As..."),
+            standardLabel("Save File","Save File"),standardLabel(treeTitle.toRawUTF8(),"Project Tree"),
+            standardLabel("Tile Horizontally","Tile Horizontally"),standardLabel("Tile Vertically","Tile Vertically"),
+            standardLabel(verticalTitle.toRawUTF8(),"Switch between horizontal and vertical Segment"),
+            standardLabel(settingsTitle.toRawUTF8(),"Settings")},
+            {.title=ui("Vertical Segment Playback Display").toStdString(),.keyboardFollow=ui("Keyboard Follow").toStdString(),
+             .pageTurn=ui("Page Turn").toStdString(),.change=[this](bool pages){
+                if(auto* view=currentView();view&&view->isVertical()){
+                    view->setVerticalPages(pages);
+                    view->focusEditor();
+                }
+            }},[this](StandardControl control){
+                if(control==StandardControl::vertical){toggleVerticalSegment();return;}
+                constexpr std::array ids{newFile,openFile,insertProjectFiles,saveAs,saveFile,treeToggle,tile,tileVertically,
+                    Command{},openSettings};
+                commands.invokeDirectly(ids[static_cast<std::size_t>(control)],true);
+            });
         updateVerticalSegmentToolbar();
-        insertFilesButton.setTooltip(ui("Insert Files (Ctrl+I)"));
-        propertiesButton.setToggleable(true);
-        settingsButton.setTitle(ui("Settings"));
-        settingsButton.setCommandToTrigger(&commands,openSettings,true);
-        treeButton.setToggleable(true);
-        zoomInButton.setTitle(ui("Zoom In"));zoomOutButton.setTitle(ui("Zoom Out"));treeButton.setTitle(ui("Project Tree"));
-        stopBeatButton.setTitle(ui("Stop at Next Beat"));stopMeasureButton.setTitle(ui("Stop at Next Measure"));
-        stopBeatButton.setButtonText(ui(juce::String::fromUTF8("Beat ■")));
-        stopMeasureButton.setButtonText(ui(juce::String::fromUTF8("Bar ■")));
-        panicButton.setButtonText(ui("Panic"));
+        using WorkspaceControl=desktop::NativeWorkspaceToolbar::Control;
+        using WorkspaceLabel=desktop::NativeWorkspaceToolbar::Label;
+        const auto workspaceLabel=[this](const char* title,const juce::String& caption,const char* tip) {
+            return WorkspaceLabel{title,caption.toStdString(),ui(tip).toStdString()};
+        };
+        const auto beatTitle=ui("Stop at Next Beat"), measureTitle=ui("Stop at Next Measure");
+        const auto zoomInTitle=ui("Zoom In"), zoomOutTitle=ui("Zoom Out"), panicTitle=ui("Panic");
+        workspaceTools.connect({
+            workspaceLabel("Properties",{},"Properties"), workspaceLabel("Cascade",{},"Cascade"),
+            workspaceLabel(zoomInTitle.toRawUTF8(),{},"Zoom In"), workspaceLabel(zoomOutTitle.toRawUTF8(),{},"Zoom Out"),
+            workspaceLabel(beatTitle.toRawUTF8(),ui(juce::String::fromUTF8("Beat ■")),"Stop at Next Beat"),
+            workspaceLabel(measureTitle.toRawUTF8(),ui(juce::String::fromUTF8("Bar ■")),"Stop at Next Measure"),
+            workspaceLabel(panicTitle.toRawUTF8(),panicTitle,"Panic (All Notes Off)"),
+            workspaceLabel("Stop Immediately",{},"Stop Immediately")},[this](WorkspaceControl control){
+            constexpr std::array ids{showPropertySheet,cascade,zoomIn,zoomOut,stopBeat,stopMeasure,panic,stop};
+            const auto id=ids[static_cast<std::size_t>(control)];
+            if(control==WorkspaceControl::properties||control==WorkspaceControl::cascade)commands.invokeDirectly(id,true);
+            else if(control==WorkspaceControl::zoomIn||control==WorkspaceControl::zoomOut)commands.invokeDirectly(id,false);
+            else perform(InvocationInfo(id));
+        });
         initialiseToolbarDocks();
-        addChildComponent(exportProgress);exportProgress.setName("Audio export progress");
-        addChildComponent(cancelExport);cancelExport.onClick=[this]{if(exportJob)exportJob->cancel();};
-        for(auto* field:{&noteStatus,&elapsedStatus,&offsetStatus,&bandMixStatus})addChildComponent(*field);
-        for(auto* field:{&status,&noteStatus,&elapsedStatus,&offsetStatus,&bandMixStatus}){
-            field->setFont(juce::FontOptions(11.0f));
-            field->setBorderSize(juce::BorderSize<int>(1,4,1,4));
-        }
-        noteStatus.setTitle("Note or curve status");
-        bandMixStatus.setTitle("Band pan and volume status");
-        transportTools.midiOptions.setCommandToTrigger(&commands,midiOptions,true);
-        transportTools.audioPath.onChange=[this]{chooseTransportAudioPath(transportTools.audioPath.getSelectedId());};
         setTransportAudioPathPreset(stereoReverbAudioPath);
         refreshTransportAudioPathChoices();
-        transportTools.playCursor.setToggleState(viewSettings->getBoolValue("play-cursor",true),juce::dontSendNotification);
-        transportTools.playCursor.onClick=[this]{viewSettings->setValue("play-cursor",transportTools.playCursor.getToggleState());};
         outputTools.layoutChanged=[this]{resized();};
         outputTools.allNotesOff=[this]{stopMusic(true);};
         outputTools.channelNameChanged=[this]{
@@ -2694,31 +2864,29 @@ public:
                 else if(auto* band=dynamic_cast<BandEditor*>(workspace.getDocument(i)))band->refreshDocument();
             }
         };
-        synthTools.reset.onClick=[this]{ audio.resetSynthPeaks(); };
-        waveCaptureBrowse.setTitle("Choose WAV capture destination");
-        waveCaptureBrowse.setTooltip("Set Wave Filename");
-        waveCaptureBrowse.onClick=[this]{chooseWaveCapture();};
-        waveCaptureButton.setEnabled(false);
-        waveCaptureButton.activateWithSpace=true;
-        waveCaptureButton.activate=[this]{
-            if(waveCapture)finishWaveCapture();
-            else if(fileOutputStartFailed)clearFileOutputFailure();
-            else startWaveCapture();
-        };
-        waveCaptureButton.options=[this]{showWaveCaptureOptions();};
-        midiCaptureBrowse.setTitle("Choose MIDI capture destination");
-        midiCaptureBrowse.setTooltip("Set MIDI Filename");
-        midiCaptureBrowse.activateWithSpace=true;
-        midiCaptureBrowse.activate=[this]{chooseMidiCapture();};
-        midiCaptureButton.setTooltip("Start or stop export to MIDI file. Right-click to set start time.");
-        midiCaptureButton.setEnabled(false);
-        midiCaptureButton.options=[this]{showMidiCaptureOptions();};
-        midiCaptureButton.activate=[this]{
-            if(!midiCapture)startMidiCapture();
-            else if(midiCapture->stage()==desktop::MidiPerformanceCapture::Stage::armed)cancelMidiCapture();
-            else finishMidiCapture();
-        };
-        midiCaptureCancel.onClick=[this]{cancelMidiCapture();};
+        exportTools.connect([this](ExportControl control){
+            switch(control){
+                case ExportControl::waveBrowse:chooseWaveCapture();break;
+                case ExportControl::waveCapture:
+                    if(waveCapture)finishWaveCapture();
+                    else if(fileOutputStartFailed)clearFileOutputFailure();
+                    else startWaveCapture();
+                    break;
+                case ExportControl::midiBrowse:chooseMidiCapture();break;
+                case ExportControl::midiCapture:
+                    if(!midiCapture)startMidiCapture();
+                    else if(midiCapture->stage()==desktop::MidiPerformanceCapture::Stage::armed)cancelMidiCapture();
+                    else finishMidiCapture();
+                    break;
+                case ExportControl::discardMidi:cancelMidiCapture();break;
+                case ExportControl::count:break;
+            }
+        },[this](ExportControl control){
+            if(control==ExportControl::waveCapture)showWaveCaptureOptions();
+            else if(control==ExportControl::midiCapture)showMidiCaptureOptions();
+        });
+        updateWaveCaptureControls(false);
+        updateMidiCaptureControls(false);
         midiCaptureLeadIn=viewSettings->getBoolValue("midi-capture-lead-in",false);
         dlsConditionTools.changed=[this]{
             audio.stopAudition();
@@ -2735,29 +2903,79 @@ public:
         propertySheet.tabLayoutChanged=[this]{
             showPropertiesWindow(false,nullptr,{},nullptr,nullptr,true);
         };
+        propertySheet.focusNativeSegmentLoop=[this]{
+            if(nativeSegmentLoopProperties&&propertiesWindow&&propertiesWindow->shows(*nativeSegmentLoopProperties))
+                nativeSegmentLoopProperties->focusFirst();
+        };
+        propertySheet.focusNativeDocumentInfo=[this]{
+            if(nativeDocumentInfoProperties&&propertiesWindow&&propertiesWindow->shows(*nativeDocumentInfoProperties))
+                nativeDocumentInfoProperties->focusFirst();
+        };
+        propertySheet.focusNativeMotif=[this]{
+            if(auto* pane=shownNativeMotif())pane->focusFirst();
+        };
+        propertySheet.focusNativeMotifBoundary=[this]{
+            if(nativeMotifBoundary&&propertiesWindow&&propertiesWindow->shows(*nativeMotifBoundary))
+                nativeMotifBoundary->focusFirst();
+        };
+        propertySheet.focusNativePatternTrackPattern=[this]{
+            if(nativePatternTrackPattern&&propertiesWindow&&propertiesWindow->shows(*nativePatternTrackPattern))
+                nativePatternTrackPattern->focusFirst();
+        };
+        propertySheet.focusNativePatternTrackPart=[this]{
+            if(nativePatternTrackPart&&propertiesWindow&&propertiesWindow->shows(*nativePatternTrackPart))
+                nativePatternTrackPart->focusFirst();
+        };
+        propertySheet.nativeWaveSampleChanged=[this](const dm::Region* preview){synchronizeNativeWaveSample(preview);};
+        propertySheet.focusNativeSegmentBoundary=[this]{
+            if(nativeSegmentBoundaryProperties&&propertiesWindow&&propertiesWindow->shows(*nativeSegmentBoundaryProperties))
+                nativeSegmentBoundaryProperties->focusFirst();
+        };
+        propertySheet.focusNativeTrackGroup=[this]{
+            if(!propertiesWindow)return;
+            const auto index=static_cast<std::size_t>(ProducerProperties::NativeRowsPage::track);
+            if(nativePropertyRows[index]&&propertiesWindow->shows(*nativePropertyRows[index]))
+                nativePropertyRows[index]->focusFirst();
+        };
+        propertySheet.focusNativeTrackFlags=[this]{
+            if(propertiesWindow&&nativeTimedTrackProperties&&propertiesWindow->shows(*nativeTimedTrackProperties))
+                nativeTimedTrackProperties->focusTrackFlag();
+        };
+        propertySheet.focusNativeStyleSeed=[this]{
+            if(propertiesWindow&&nativeStyleSeedProperties&&propertiesWindow->shows(*nativeStyleSeedProperties))
+                nativeStyleSeedProperties->focusToggle();
+        };
+        propertySheet.focusNativeChordTrackKey=[this]{
+            if(propertiesWindow&&nativeChordTrackKeyProperties&&propertiesWindow->shows(*nativeChordTrackKeyProperties))
+                nativeChordTrackKeyProperties->focusRoot();
+        };
         propertySheet.containerFiles=[this](const auto& owner){
             if(owner->kind()==dm::Kind::container){
-                openObjectGraph(owner,ObjectGraphEditor::Location::standalone)->addObject();
+                openObjectGraph(owner,ObjectGraphEditor::Location::standalone)->addObject(
+                    propertiesWindow?propertiesWindow->contentView():nullptr
+                );
                 return;
             }
             if(!propertiesWindow||(owner->kind()!=dm::Kind::script&&owner->kind()!=dm::Kind::segment))return;
-            using Safe=juce::Component::SafePointer<Main>;
-            const auto report=[safe=Safe(this)](const auto& message){
-                if(safe)safe->error(message,safe->propertiesWindow.get());
+            const auto report=[safe=Reference(this)](const auto& message){
+                if(safe)safe->propertyError(message);
             };
             try{
                 const auto* content=dm::embeddedContainer(owner->root());
                 if(!content)return;
-                entryDialog=ObjectGraphEditor::openFilesDialog(*propertiesWindow,owner,*content,documents,
-                    [safe=Safe(this),session=projectSession,owner](const auto& draft,auto){
+                auto dialog=ObjectGraphEditor::openFilesDialog(
+                    propertiesWindow->contentView(),
+                    owner,*content,documents,
+                    [safe=Reference(this),session=projectSession,owner](const auto& draft,auto){
                         if(!safe||safe->projectSession!=session)return;
                         if(owner->apply("Add/Remove Container Files",[&](auto& root){
                             dm::setEmbeddedContainer(root,draft);
                         }))safe->refresh();
                     },report);
+                if (dialog) containerFilesDialog_ = std::move(dialog);
             }catch(const std::exception& e){report(e.what());}
         };
-        propertySheet.failure=[this](const auto& message){error(message,propertiesWindow.get());};
+        propertySheet.failure=[this](const auto& message){propertyError(message);};
         propertySheet.auditionChord=[this](const auto& document,auto groups,auto tick,auto tones,bool inversion) {
             const unsigned basePitch=inversion?36:48;
             std::vector<std::uint8_t> pitches;
@@ -2811,12 +3029,22 @@ public:
             return choices;
         };
         propertySheet.assignStyleSource=[this](auto& view,const auto& source){assignStyleToTimeline(view,source);};
-        setSize(1280,800);
+        resized();
+        installSystemMenu();
         startTimerHz(30);
     }
     ~Main() override {
         stopTimer();
-        juce::PopupMenu::dismissAllActiveMenus();
+        if(mainWindow_){
+            rememberMainWindowState(savedWindowGeometry(*mainWindow_));
+            mainWindow_->setKeyWindowChangedCallback({});
+            mainWindow_->setKeyAction({});
+            mainWindow_->setResponderChangedCallback({});
+            mainWindow_->setUnhandledKeyCallback({});
+        }
+        for(auto* bar:dockBars())bar->bindNativeContent({});
+        if (dismissConfirmation_) dismissConfirmation_();
+        desktop::ClassicChoicePopup::dismissOpenMenus();
         audio.setOutputCapture(nullptr);
         waveCapture.reset();
         audio.setMidiPerformanceCapture(nullptr);
@@ -2826,8 +3054,9 @@ public:
         for(std::size_t i=0;i<toolbarWindows.size();++i){
             const auto key=toolbarDockKey(i);
             if(const auto& floating=toolbarWindows[i]){
-                viewSettings->setValue(key+"float-x",floating->getX());
-                viewSettings->setValue(key+"float-y",floating->getY());
+                const auto position=paletteScreenBounds(*floating).getPosition();
+                viewSettings->setValue(key+"float-x",position.x);
+                viewSettings->setValue(key+"float-y",position.y);
             }else{
                 viewSettings->removeValue(key+"float-x");
                 viewSettings->removeValue(key+"float-y");
@@ -2835,24 +3064,79 @@ public:
         }
         if(propertiesWindow&&propertiesWindow->isVisible())rememberPropertiesBounds();
         propertiesWindow.reset();
+        closeWaveItemProperties();
+        performanceOptionsWindow.reset();
         if(settingsWindow)rememberSettingsWindowState();
         settingsWindow.reset();
         projectTreeWindow.reset();
         for(auto& toolbarWindow:toolbarWindows)toolbarWindow.reset();
         metronomeOptionsWindow.reset();
         alternateTempoWindow.reset();
+        midiExportStartWindow.reset();
+        scriptRoutineWindow.reset();
+        segmentTriggerWindow.reset();
         messageWindow.reset();
         finishHelpFocusTransfer();
         helpWindow.reset();
-#if JUCE_MAC
-        juce::MenuBarModel::setMacMainMenu(nullptr);
-#endif
-        inWindowMenuModel.setApplicationCommandManagerToWatch(nullptr);
-        setApplicationCommandManagerToWatch(nullptr);
-        removeKeyListener(commands.getKeyMappings());
+        commands.disconnect();
+        cancelPendingUpdate();
+        systemMenu.reset();
         tree.setRootItem(nullptr);
         workspace.activeChanged={};workspace.layoutChanged={};workspace.closeAllDocumentsAsync(false,[](bool){});
-        setLookAndFeel(nullptr);
+        tree.placeInDockedWindow(nullptr, {});
+        treeFrame.clear();
+        treeDivider.place(nullptr, {});
+        treeDockHandle.place(nullptr, {});
+        workspace.placeInWindow(nullptr, nullptr, workspace.getBounds());
+        stylePlayerDialog_.reset();
+        newFileWindow.reset();
+        newSegmentLengthDialog.reset();
+        pluginInstruments.reset();
+        if (mainWindow_) mainWindow_->prepareToClose();
+        mainWindow_.reset();
+    }
+    void* mainContentView() const { return mainWindow_ ? mainWindow_->contentView() : nullptr; }
+
+    void showMainWindow() {
+        const auto workArea = windowWorkArea(nullptr);
+        const auto initial = workArea.isEmpty() ? getLocalBounds() : getLocalBounds().withCentre(workArea.getCentre());
+        mainWindow_.emplace(desktop::NativeAppKitWindow::Options{
+            .bounds = nativeWindowBounds(initial),
+            .minimum = {324, 580}, .maximum = {3200, 2400}, .style = desktop::NativeAppKitWindow::Style::standard,
+            .auxiliary = false, .resizable = true, .shadow = true,
+            .backdrop = desktop::NativeAppKitWindow::Backdrop{mainBackgroundInk,
+                "PRODUCER_MAIN_BACKDROP_SURFACE_FAILURE", "Main window background"},
+            .layoutUnderlay = true}, [this]{requestApplicationQuit();}, [this] {
+                if (mainWindow_) {
+                    const auto size = windowBounds(mainWindow_->contentBounds());
+                    const IntPoint next{size.getWidth(), size.getHeight()};
+                    if (contentSize_ != next) {
+                        contentSize_ = next;
+                        resized();
+                    }
+                }
+            }, [] {});
+        mainWindow_->setTitle("DirectMusic Producer");
+        mainWindow_->setKeyAction([this](auto key) { return mainWindowKey(key); });
+        mainWindow_->setUnhandledKeyCallback([this](auto key) {
+            const auto* direct = dynamic_cast<const desktop::DirectEditorPresentation*>(workspace.getActiveDocument());
+            return direct && direct->directEditorView() && propertiesCommandKey(key);
+        });
+        mainWindow_->setResponderChangedCallback([this](void* responder) {
+            workspace.nativeEditorFocusChanged(responder);
+            commands.commandStatusChanged();
+        });
+        mainWindow_->setKeyWindowChangedCallback([safe=Reference(this)](bool key){
+            if(key)juce::MessageManager::callAsync([safe]{if(safe)safe->focusOpenedProjectTree();});
+        });
+        const auto state=mainWindowState();
+        if(state.isNotEmpty())restoreNativeWindowGeometry(*mainWindow_,state);
+        restoreFloatingToolbars();
+        mainWindow_->setShown(true);
+        mainWindow_->activate(nullptr);
+        if (state.startsWithIgnoreCase("fs ")) mainWindow_->toggleFullScreen();
+        resized();
+        juce::Logger::writeToLog("Main window: AppKit");
     }
     juce::String mainWindowState() const {
         return viewSettings->getValue("main-window-state");
@@ -2861,7 +3145,7 @@ public:
         for(std::size_t i=0;i<toolbarWindows.size();++i){
             const auto key=toolbarDockKey(i);
             if(viewSettings->containsKey(key+"float-x")&&viewSettings->containsKey(key+"float-y")){
-                const juce::Point<int> position(viewSettings->getIntValue(key+"float-x"),viewSettings->getIntValue(key+"float-y"));
+                const IntPoint position(viewSettings->getIntValue(key+"float-x"),viewSettings->getIntValue(key+"float-y"));
                 floatToolbar(i,position,{},false);
             }
         }
@@ -2875,7 +3159,11 @@ public:
     std::unique_ptr<desktop::PluginInstruments> pluginInstruments;
     void statusDiagnostics(juce::DynamicObject& object) const {
         outputTools.diagnostics(object);
-        const auto appendBounds = [&object](const juce::String& property, juce::Rectangle<int> bounds) {
+        if (waveItemWindow && waveItemWindow->isVisible())
+            object.setProperty("wavePropertiesHasEmbeddedPeer", waveItemWindow->hasEmbeddedPeer());
+        if (propertiesWindow && propertiesWindow->isVisible())
+            object.setProperty("propertiesHasEmbeddedPeer", propertiesWindow->hasEmbeddedPeer());
+        const auto appendBounds = [&object](const juce::String& property, IntRect bounds) {
             auto* geometry = new juce::DynamicObject;
             geometry->setProperty("x", bounds.getX());
             geometry->setProperty("y", bounds.getY());
@@ -2883,70 +3171,81 @@ public:
             geometry->setProperty("height", bounds.getHeight());
             object.setProperty(property, juce::var(geometry));
         };
-        const auto appendGeometry = [&object, &appendBounds](const juce::String& name, const juce::DocumentWindow* window) {
-            object.setProperty(name + "Floating", window != nullptr);
-            if (window) appendBounds(name + "Bounds", window->getBounds());
-        };
-        if (const auto* mainWindow = findParentComponentOfClass<juce::DocumentWindow>()) {
-            if (const auto* peer = mainWindow->getPeer()) {
-                const auto frame = peer->getFrameSizeIfPresent();
-                if (frame)
-                    appendBounds("mainWindowFrame", frame->addedTo(mainWindow->getScreenBounds()));
-#if JUCE_MAC
-                if (const auto native = desktop::appKitWindowStatus(*mainWindow)) {
-                    if (!frame)
-                        appendBounds("mainWindowFrame", native->frame);
-                    object.setProperty("mainWindowFullScreen", native->fullScreen);
-                    object.setProperty("mainWindowMinimised", native->minimised);
-                    object.setProperty("mainWindowKey", native->key);
-                }
-#endif
-            }
+        if (const auto native = desktop::NativeAppKitWindow::status(mainContentView())) {
+            const auto frame = native->frame;
+            appendBounds("mainWindowFrame", roundedBounds(frame));
+            object.setProperty("mainWindowFullScreen", native->fullScreen);
+            object.setProperty("mainWindowMinimised", native->minimised);
+            object.setProperty("mainWindowKey", native->key);
+            object.setProperty("mainWindowEmbeddedPeer", false);
+            object.setProperty("sharedEditorEmbeddedPeer", false);
+            const auto* document = workspace.getActiveDocument();
+            object.setProperty("activeDocumentHasPeer", false);
+            object.setProperty("activeDocumentName", document ? workspace.documentTitle(*document) : juce::String{});
         }
-        appendGeometry("outputStatus",toolbarWindows[outputDockIndex].get());
-        appendGeometry("synthStatus",toolbarWindows[synthDockIndex].get());
-        appendGeometry("transportOptions",toolbarWindows[optionsDockIndex].get());
-        appendGeometry("scriptMessage", messageWindow.get());
+        const auto appendPaletteGeometry=[&](const juce::String& name,ToolbarIndex index){
+            const auto* palette=toolbarWindows[index].get();
+            object.setProperty(name+"Floating",palette!=nullptr);
+            if(palette)appendBounds(name+"Bounds",paletteScreenBounds(*palette));
+        };
+        appendPaletteGeometry("outputStatus",outputDockIndex);
+        appendPaletteGeometry("synthStatus",synthDockIndex);
+        appendPaletteGeometry("transportOptions",optionsDockIndex);
+        object.setProperty("scriptMessageFloating", messageWindow != nullptr);
+        if (messageWindow) {
+            const auto bounds = messageWindow->screenBounds();
+            appendBounds("scriptMessageBounds", {juce::roundToInt(bounds.x), juce::roundToInt(bounds.y),
+                juce::roundToInt(bounds.width), juce::roundToInt(bounds.height)});
+        }
         object.setProperty("propertiesWindowFloating", propertiesWindow != nullptr);
         if(propertiesWindow)appendBounds("propertiesWindowBounds",propertiesWindow->screenContentBounds());
         object.setProperty("propertiesWindowVisible", propertiesWindow && propertiesWindow->isVisible());
-#if JUCE_MAC
         if (propertiesWindow && propertiesWindow->isVisible()) {
-            if (const auto marked = desktop::appKitMarkedTextBounds(*propertiesWindow)) {
-                appendBounds("propertiesMarkedTextBounds", *marked);
-                if (const auto native = desktop::appKitWindowStatus(*propertiesWindow))
-                    appendBounds("propertiesNativeFrame", native->frame);
+            const auto view=propertiesWindow->contentView();
+            const auto appendNativeBounds=[&](const char* name,desktop::sequence::Rect bounds){
+                appendBounds(name,{juce::roundToInt(bounds.x),juce::roundToInt(bounds.y),
+                    juce::roundToInt(bounds.width),juce::roundToInt(bounds.height)});
+            };
+            if(const auto marked=desktop::NativeAppKitWindow::markedTextBounds(view)){
+                appendNativeBounds("propertiesMarkedTextBounds",*marked);
+                if(const auto native=desktop::NativeAppKitWindow::status(view))
+                    appendNativeBounds("propertiesNativeFrame",native->frame);
             }
         }
-#endif
         object.setProperty("scriptMessageVisible", messageWindow && messageWindow->isVisible());
-        object.setProperty("synthStatusVisible", synthTools.isShowing());
-        object.setProperty("transportOptionsVisible", transportTools.isShowing());
-        object.setProperty("defaultAudioPath", transportTools.audioPath.getText());
+        object.setProperty("synthStatusVisible", synthStatusIsShowing());
+        object.setProperty("transportOptionsVisible", transportTools.displayed());
+        object.setProperty("defaultAudioPath", juce::String(transportTools.audioPathCaption()));
         object.setProperty("persistLatency", performanceOptions.persistLatency);
         object.setProperty("metronomeEnabled", metronomeOptions.enabled);
         object.setProperty("tempoModifierPercent",tempoModifier.factor*100);
         object.setProperty("tempoModifierEnabled",tempoModifier.enabled);
-        object.setProperty("displayedCurrentTempo",currentTempo.getText());
+        object.setProperty("displayedCurrentTempo",currentTempoText());
         object.setProperty("waveVariation", selectedWaveVariation == autoWaveVariation ? 0 : selectedWaveVariation);
         object.setProperty("workspaceTop", workspace.getY());
-        appendBounds("workspaceBounds",workspace.getBounds());
-        appendBounds("projectTreeBounds",tree.isVisible()?tree.getBounds():juce::Rectangle<int>{});
-        appendBounds("projectTreeDividerBounds",treeDivider.isVisible()?treeDivider.getBounds():juce::Rectangle<int>{});
+        appendBounds("workspaceBounds",windowBounds(workspace.getBounds()));
+        auto treeBounds = tree.presentationVisible() ? tree.getBounds() : IntRect{};
+        if (projectTreeWindow && tree.presentationVisible())
+            treeBounds = tree.treeAreaOnScreen(tree.getLocalBounds()) - paletteScreenBounds(*projectTreeWindow).getPosition();
+        appendBounds("projectTreeBounds", treeBounds);
+        appendBounds("projectTreeDividerBounds",treeDivider.isVisible()?treeDivider.getBounds():IntRect{});
         appendBounds("projectTreeDividerPreview",treeDivider.previewBounds());
         appendBounds("projectTreeDockPreview",projectTreeDockPreview);
-        appendBounds("projectTreeDragPreview",projectTreeDragPreview?projectTreeDragPreview->getScreenBounds():juce::Rectangle<int>{});
-        appendBounds("projectTreeDockHandleBounds",treeDockHandle.isVisible()?treeDockHandle.getBounds():juce::Rectangle<int>{});
-        appendGeometry("projectTreeWindow", projectTreeWindow.get());
+        appendBounds("projectTreeDragPreview",projectTreeDragPreview?projectTreeDragPreview->getScreenBounds():IntRect{});
+        appendBounds("projectTreeDockHandleBounds",treeDockHandle.isVisible()?treeDockHandle.getBounds():IntRect{});
+        object.setProperty("projectTreeWindowFloating", projectTreeWindow != nullptr);
+        object.setProperty("projectTreeWindowEmbeddedPeer", projectTreeWindow && projectTreeWindow->hasEmbeddedPeer());
+        if (projectTreeWindow) appendBounds("projectTreeWindowBounds", paletteScreenBounds(*projectTreeWindow));
         object.setProperty("projectTreePlacement",projectTreeWindow?"floating":projectTreeOnRight?"right":"left");
         object.setProperty("projectTreeDragging",treeDockHandle.isDragging()||
             (projectTreeWindow&&projectTreeWindow->isTitleDragging()));
-        object.setProperty("projectTreeHasFocus",tree.hasKeyboardFocus(true));
+        object.setProperty("projectTreeHasFocus",tree.treeHasFocus());
         if (const auto* selected = tree.getSelectedItem(0))
             object.setProperty("projectTreeSelection", selected->getUniqueName());
         if (const auto openness = tree.getOpennessState(false))
             object.setProperty("projectTreeOpenness", openness->toString(juce::XmlElement::TextFormat{}.singleLine()));
-        appendBounds("statusBarBounds",status.isVisible()?status.getBounds():juce::Rectangle<int>{});
+        const auto statusBounds=mainStatus.frame(StatusField::message);
+        appendBounds("statusBarBounds",viewVisible(statusBar) ? roundedBounds(statusBounds) : IntRect{});
         appendBounds("toolbarDockPreview",toolbarDockPreview);
         if (const auto* timeline = currentView())
             timeline->appendWaveDropDiagnostics(object);
@@ -2957,22 +3256,23 @@ public:
             const auto* bar=bars[i];
             const auto& placement=toolbarDockPositions[i];
             const auto* floating=toolbarWindows[i].get();
-            appendBounds(name+"Bounds",dockedToolbarVisible(i)?bar->getBounds():juce::Rectangle<int>{});
+            appendBounds(name+"Bounds",dockedToolbarVisible(i)?bar->getBounds():IntRect{});
             object.setProperty(name+"Row",placement.row);
             object.setProperty(name+"Offset",placement.x);
             object.setProperty(name+"Bottom",placement.bottom);
             object.setProperty(name+"NaturalWidth",bar->naturalWidth());
             object.setProperty(name+"Grabbed",bar->isGrabbed());
             object.setProperty(name+"Floating",floating&&floating->isVisible());
+            object.setProperty(name+"EmbeddedPeer",floating&&floating->hasEmbeddedPeer());
             object.setProperty(name+"TitleGrabbed",floating&&floating->isTitleDragging());
-            appendBounds(name+"FloatingBounds",floating&&floating->isVisible()?floating->getScreenBounds():juce::Rectangle<int>{});
+            appendBounds(name+"FloatingBounds",floating&&floating->isVisible()?paletteScreenBounds(*floating):IntRect{});
         }
     }
     bool importMidiPath(const juce::File& file,bool report=true) {
         try {
             const auto input=producer::formats::readFile(file.getFullPathName().toStdString());auto converted=producer::formats::importMidi(input,file.getFileNameWithoutExtension().toStdString());
             auto document=std::make_shared<ProducerDocument>(std::move(converted.segment),true);addDocument(std::move(document));
-            if(report&&!converted.notices.empty()){juce::String message;for(const auto& line:converted.notices)message+=juce::String(line)+"\n";juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,"MIDI Import",message);}
+            if(report&&!converted.notices.empty()){juce::String message;for(const auto& line:converted.notices)message+=juce::String(line)+"\n";showNotice(desktop::MessageBoxIcon::information,"MIDI Import",message);}
             return true;
         }catch(const std::exception& e){error(e.what());return false;}
     }
@@ -3009,11 +3309,11 @@ public:
         viewSettings->removeValue("last-project");
     }
     void focusOpenedProjectTree() {
-        const auto* peer=getPeer();
-        if(!projectTreeFocusPending||!peer||!peer->isFocused())return;
+        if (!projectTreeFocusPending) return;
+        if (!desktop::NativeAppKitWindow::hasKeyWindow(mainContentView())) return;
         projectTreeFocusPending=false;
-        if(tree.isShowing()&&rootItem&&rootItem->isSelected()&&!workspace.getActiveDocument())
-            tree.grabKeyboardFocus();
+        if(tree.presentationVisible()&&rootItem&&rootItem->isSelected()&&!workspace.getActiveDocument())
+            tree.focusTree();
     }
     void demo() { addDocument(std::make_shared<ProducerDocument>(dm::newSegment("Sequence Demo",true))); }
     bool auditionActiveDls(){
@@ -3042,7 +3342,7 @@ public:
         try{
             if(!primaryDocument)throw std::runtime_error("Choose a Primary Segment for audio export");
             auto request=exportRequest(*primaryDocument,file,begin,end,rate);
-            auto complete=[safe=juce::Component::SafePointer<Main>(this),request=std::move(request),done=std::move(done)]
+            auto complete=[safe=Reference(this),request=std::move(request),done=std::move(done)]
                 (auto rack,auto problem) mutable{
                 if(!safe)return;
                 try{
@@ -3137,12 +3437,12 @@ public:
         output.setProperty("cancelledCountInRemaining",timing.cancelledCountInRemaining);
         const auto fileOutput=audio.playingFileOutput();
         output.setProperty("activeFileOutputBuffers",fileOutput?static_cast<int>(fileOutput->buffers):0);
-        output.setProperty("displayedElapsed",elapsedStatus.getText());
-        output.setProperty("displayedOffset",offsetStatus.getText());
-        output.setProperty("displayedNote",noteStatus.getText());
+        output.setProperty("displayedElapsed",juce::String(mainStatus.caption(StatusField::elapsed)));
+        output.setProperty("displayedOffset",juce::String(mainStatus.caption(StatusField::offset)));
+        output.setProperty("displayedNote",juce::String(mainStatus.caption(StatusField::note)));
         if(const auto sourceTick=audio.transitionStatus().sourceTick)
             output.setProperty("transitionSourceTick",static_cast<juce::int64>(*sourceTick));
-        output.setProperty("playCursor",transportTools.playCursor.getToggleState());
+        output.setProperty("playCursor",followsTransportCursor());
         juce::Array<juce::var> primaryQueue;
         for(const auto& request:transitionRequests)if(request.cue){
             auto* cue=new juce::DynamicObject;
@@ -3165,6 +3465,7 @@ public:
                     output.setProperty("verticalPlayhead",static_cast<juce::int64>(*tick));
             }
             output.setProperty("editCursor",static_cast<juce::int64>(timeline.cursor));
+            output.setProperty("timelineAppKitKeyboardFocus",view->hasAppKitKeyboardFocus());
             output.setProperty("timelineNotePointer",view->notePointer());
             if(const auto playhead=view->playhead())output.setProperty("playhead",static_cast<juce::int64>(*playhead));
         }
@@ -3217,11 +3518,11 @@ public:
         return {};
     }
     void stylePlayerDiagnostics(juce::DynamicObject& output) const {
-        const auto* dialog=dynamic_cast<const desktop::StylePlayerDialog*>(entryDialog.get());
+        const auto* dialog = stylePlayerDialog_.get();
         if(!dialog||!dialog->isShowing())return;
-        const auto bounds=dialog->getScreenBounds();
+        const auto bounds=dialog->screenBounds();
         output.setProperty("stylePlayerBounds",juce::Array<juce::var>{
-            bounds.getX(),bounds.getY(),bounds.getWidth(),bounds.getHeight()});
+            juce::roundToInt(bounds.x),juce::roundToInt(bounds.y),juce::roundToInt(bounds.width),juce::roundToInt(bounds.height)});
     }
     void performanceDemo() {
         auto root=dm::newSegment("Transport Load");dm::setSegmentSettings(root,{12288,0,0,0,UINT32_MAX});
@@ -3241,21 +3542,299 @@ public:
         return true;
     }
     bool snapshot(const juce::File& file) {
-        file.getParentDirectory().createDirectory(); juce::FileOutputStream stream(file);
-        if(!stream.openedOk())return false;
-        auto image=createComponentSnapshot(getLocalBounds());
-        juce::Graphics graphics(image);
-        graphics.reduceClipRegion(workspace.getBounds());
-        graphics.setOrigin(workspace.getPosition());
-        workspace.paintNativeDocuments(graphics);
-        return juce::PNGImageFormat().writeImageToStream(image,stream);
+        return desktop::NativeAppKitWindow::snapshot(mainContentView(), file.getFullPathName().toRawUTF8());
     }
-#if PRODUCER_DESKTOP_RESKIA
-    void selectSequenceRendererForSnapshot() {
-        if(auto* timeline=currentView();timeline&&timeline->canUseReskiaSequenceRenderer())
-            timeline->selectSequenceRenderer(true);
+    bool snapshotNativeSequence(const juce::File& file) {
+        const auto* timeline=currentView();
+        return timeline&&timeline->snapshotNativeSequence(file);
     }
-#endif
+    bool snapshotNativeWaveform(const juce::File& file) {
+        const auto* wave=dynamic_cast<const WaveEditor*>(workspace.getActiveDocument());
+        return wave&&wave->snapshotNativeWaveform(file);
+    }
+    bool snapshotProperties(const juce::File& file) const {
+        if (waveItemWindow && waveItemWindow->isVisible())
+            return waveItemWindow->snapshot(file);
+        return propertiesWindow && propertiesWindow->isVisible() && propertiesWindow->snapshot(file);
+    }
+    bool snapshotScriptMessages(const juce::File& file) const {
+        return messageWindow && file.getParentDirectory().createDirectory()
+            && messageWindow->snapshot(file.getFullPathName().toRawUTF8());
+    }
+    bool snapshotHelp(const juce::File& file) const { return helpWindow && helpWindow->snapshot(file); }
+    bool snapshotNewFileChoices(const juce::File& file) const {
+        return newFileWindow && file.getParentDirectory().createDirectory()
+            && newFileWindow->snapshot(file.getFullPathName().toRawUTF8());
+    }
+    bool snapshotNativeMenu(const juce::File& file) const {
+        if (menu.snapshotPopup(file)) return true;
+        if (waveCaptureMenu_ && waveCaptureMenu_->snapshot(file)) return true;
+        if (propertySheet.snapshotBandPatchMenu(file)) return true;
+        if (tree.snapshotContextMenu(file)) return true;
+        const auto* active = workspace.getActiveDocument();
+        if (const auto* editor = dynamic_cast<const Timeline*>(active))
+            if (editor->snapshotContextMenu(file)) return true;
+        if (const auto* editor = dynamic_cast<const ScriptEditor*>(active))
+            if (editor->snapshotContextMenu(file)) return true;
+        if (const auto* editor = dynamic_cast<const ToolGraphEditor*>(active))
+            if (editor->snapshotContextMenu(file)) return true;
+        if (const auto* editor = dynamic_cast<const AudioPathEditor*>(active))
+            if (editor->snapshotContextMenu(file)) return true;
+        if (const auto* editor = dynamic_cast<const DlsEditor*>(active))
+            if (editor->snapshotContextMenu(file)) return true;
+        if (const auto* editor = dynamic_cast<const PatternEditor*>(active))
+            if (editor->snapshotContextMenu(file)) return true;
+        if (const auto* editor = dynamic_cast<const StyleEditor*>(active))
+            if (editor->snapshotContextMenu(file)) return true;
+        if (const auto* editor = dynamic_cast<const ChordMapEditor*>(active))
+            if (editor->snapshotContextMenu(file)) return true;
+        if (const auto* editor = dynamic_cast<const BandEditor*>(active))
+            if (editor->snapshotContextMenu(file)) return true;
+        if (const auto* editor = dynamic_cast<const WaveEditor*>(active))
+            if (editor->snapshotContextMenu(file)) return true;
+        return false;
+    }
+    bool snapshotSaveConfirmation(const juce::File& file) const {
+        return documentSaveConfirmation && file.getParentDirectory().createDirectory()
+            && documentSaveConfirmation->snapshot(file.getFullPathName().toRawUTF8());
+    }
+    bool snapshotFileOutputWarning(const juce::File& file) const {
+        return fileOutputWarning && file.getParentDirectory().createDirectory()
+            && fileOutputWarning->snapshot(file.getFullPathName().toRawUTF8());
+    }
+    bool snapshotApplicationWarning(const juce::File& file) const {
+        return applicationWarning && file.getParentDirectory().createDirectory()
+            && applicationWarning->snapshot(file.getFullPathName().toRawUTF8());
+    }
+    bool snapshotTrackChoices(const juce::File& file) const {
+        return addTracksDialog && file.getParentDirectory().createDirectory()
+            && addTracksDialog->snapshot(file.getFullPathName().toRawUTF8());
+    }
+    bool snapshotAddParameter(const juce::File& file) const {
+        return addParameterDialog && file.getParentDirectory().createDirectory()
+            && addParameterDialog->snapshot(file.getFullPathName().toRawUTF8());
+    }
+    bool snapshotPluginAssignment(const juce::File& file) const {
+        return pluginInstruments && pluginInstruments->snapshotAssignment(file);
+    }
+    bool snapshotPluginParameters(const juce::File& file) const {
+        return pluginInstruments && pluginInstruments->snapshotParameters(file);
+    }
+    bool snapshotGrooveEmbellishment(const juce::File& file) const {
+        return nativeGrooveProperties&&propertiesWindow&&propertiesWindow->isVisible()&&propertiesWindow->shows(*nativeGrooveProperties)
+            &&file.getParentDirectory().createDirectory()
+            &&nativeGrooveProperties->snapshotEmbellishment(file.getFullPathName().toRawUTF8());
+    }
+    bool snapshotEchoCurveFrame(const juce::File& file) const {
+        return nativeEchoCurveProperties&&propertiesWindow&&propertiesWindow->isVisible()
+            &&propertiesWindow->shows(*nativeEchoCurveProperties)&&file.getParentDirectory().createDirectory()
+            &&nativeEchoCurveProperties->snapshotFrame(file.getFullPathName().toRawUTF8());
+    }
+    bool snapshotSegmentLength(const juce::File& file) const {
+        return propertySheet.snapshotSegmentLength(file);
+    }
+    bool snapshotMotifLength(const juce::File& file) const {
+        return propertySheet.snapshotMotifLength(file);
+    }
+    bool snapshotStyleSeed(const juce::File& file) const {
+        return propertySheet.snapshotStyleSeed(file);
+    }
+    bool snapshotClockTimeWarning(const juce::File& file) const {
+        return nativeSegmentLoopProperties&&propertiesWindow&&propertiesWindow->isVisible()
+            &&propertiesWindow->shows(*nativeSegmentLoopProperties)&&file.getParentDirectory().createDirectory()
+            &&nativeSegmentLoopProperties->snapshotClockWarning(file.getFullPathName().toRawUTF8());
+    }
+    bool snapshotTextEntry(const char* title, const juce::File& file) const {
+        return file.getParentDirectory().createDirectory() && textEntrySheet_.snapshot(title, file.getFullPathName().toRawUTF8());
+    }
+    bool snapshotExportRange(const juce::File& file) const {
+        return file.getParentDirectory().createDirectory() &&
+            exportRangeSheet_.snapshot(desktop::ExportRangeContent::title,file.getFullPathName().toRawUTF8());
+    }
+    bool snapshotDlsProfile(const juce::File& file) const {
+        return dlsConditionTools.snapshotProfile(file);
+    }
+    bool snapshotScriptVariable(const juce::File& file) const {
+        const auto* editor = dynamic_cast<const ScriptEditor*>(workspace.getActiveDocument());
+        return editor && editor->snapshotVariableForm(file);
+    }
+    bool snapshotWaveStreaming(const juce::File& file) const {
+        const auto* editor = dynamic_cast<const WaveEditor*>(workspace.getActiveDocument());
+        return editor && editor->snapshotStreamingForm(file);
+    }
+    bool snapshotProjectChoice(const juce::File& file) const {
+        if (stylePlayerDialog_ && stylePlayerDialog_->snapshot(file)) return true;
+        if (file.getParentDirectory().createDirectory() && projectChoiceSheet_.snapshot(file.getFullPathName().toRawUTF8())) return true;
+        const auto* active = workspace.getActiveDocument();
+        if (const auto* editor = dynamic_cast<const AudioPathEditor*>(active))
+            return editor->snapshotForm(file);
+        if (const auto* editor = dynamic_cast<const ToolGraphEditor*>(active))
+            return editor->snapshotToolProperties(file);
+        if (const auto* editor = dynamic_cast<const ObjectGraphEditor*>(active))
+            return editor->snapshotContentIdentifier(file) || editor->snapshotReferenceForm(file);
+        return false;
+    }
+    bool snapshotSequenceController(const juce::File& file) const {
+        const auto* view = currentView();
+        return view && view->snapshotSequenceController(file);
+    }
+    bool snapshotMuteRemap(const juce::File& file) const {
+        const auto* view = currentView();
+        return view && view->snapshotMuteRemap(file);
+    }
+    bool snapshotNoteBatch(const juce::File& file) const {
+        const auto* view = currentView();
+        return view && view->snapshotNoteBatch(file);
+    }
+    bool snapshotNoteColour(const juce::File& file) const {
+        return propertySheet.snapshotNoteColour(file);
+    }
+    bool snapshotQuantizeDivisions(const juce::File& file) const {
+        const auto* view = currentView();
+        return view && view->snapshotQuantizeDivisions(file);
+    }
+    bool snapshotDlsRegionWave(const juce::File& file) const {
+        const auto* editor = dynamic_cast<const DlsEditor*>(workspace.getActiveDocument());
+        return editor && editor->snapshotRegionWaveChoices(file);
+    }
+    bool snapshotDlsCollectionChoices(const juce::File& file) const {
+        const auto* editor = dynamic_cast<const DlsEditor*>(workspace.getActiveDocument());
+        return editor && editor->snapshotCollectionChoices(file);
+    }
+    bool snapshotChordMapChoices(const juce::File& file) const {
+        const auto* editor = dynamic_cast<const ChordMapEditor*>(workspace.getActiveDocument());
+        return editor && editor->snapshotDetailChoices(file);
+    }
+    bool snapshotWavePropertyPageChoices(const juce::File& file) const {
+        const auto* editor = dynamic_cast<const WaveEditor*>(workspace.getActiveDocument());
+        return editor && editor->snapshotPropertyPageChoices(file);
+    }
+    bool snapshotWaveTrackChoices(const juce::File& file) const {
+        return waveTrackSheet && waveItemWindow && waveItemWindow->isVisible() && waveTrackSheet->snapshotChoices(file);
+    }
+    bool snapshotPlacementWaveSourceChoices(const juce::File& file) const {
+        if (waveItemSheet && waveItemWindow && waveItemWindow->isVisible() && waveItemSheet->snapshotPlacementSourceChoices(file))
+            return true;
+        const auto* editor = dynamic_cast<const WaveTrackEditor*>(workspace.getActiveDocument());
+        return editor && editor->snapshotPlacementSourceChoices(file);
+    }
+    bool snapshotWaveTrackDocumentChoices(const juce::File& file) const {
+        const auto* editor = dynamic_cast<const WaveTrackEditor*>(workspace.getActiveDocument());
+        return editor && editor->snapshotDocumentChoices(file);
+    }
+    bool snapshotStyleBands(const juce::File& file) const {
+        const auto* editor = dynamic_cast<const StyleEditor*>(workspace.getActiveDocument());
+        return editor && editor->snapshotBandChoices(file);
+    }
+    bool snapshotPatternChoices(const juce::File& file) const {
+        const auto* editor = dynamic_cast<const PatternEditor*>(workspace.getActiveDocument());
+        return editor && editor->snapshotChoices(file);
+    }
+    bool snapshotAudioPathChoices(const juce::File& file) const {
+        const auto* editor = dynamic_cast<const AudioPathEditor*>(workspace.getActiveDocument());
+        return editor && editor->snapshotChoices(file);
+    }
+    bool snapshotAudioPathPaletteDrag(const juce::File& file) const {
+        const auto* editor = dynamic_cast<const AudioPathEditor*>(workspace.getActiveDocument());
+        return editor && editor->snapshotPaletteDrag(file);
+    }
+    bool snapshotAudioPathEffectCellDrag(const juce::File& file) const {
+        const auto* editor = dynamic_cast<const AudioPathEditor*>(workspace.getActiveDocument());
+        return editor && editor->snapshotEffectCellDrag(file);
+    }
+    bool snapshotAlertChoices(const juce::File& file) const {
+        if (propertiesWindow && file.getParentDirectory().createDirectory()) {
+            const auto path = file.getFullPathName();
+            if (nativeDlsRegionProperties && propertiesWindow->shows(*nativeDlsRegionProperties)
+                && nativeDlsRegionProperties->snapshotChoices(path.toRawUTF8())) return true;
+            if (nativeMotifBoundary && propertiesWindow->shows(*nativeMotifBoundary)
+                && nativeMotifBoundary->snapshotChoices(path.toRawUTF8())) return true;
+            if (nativeSegmentBoundaryProperties && propertiesWindow->shows(*nativeSegmentBoundaryProperties)
+                && nativeSegmentBoundaryProperties->snapshotChoices(path.toRawUTF8())) return true;
+            if (nativePatternTrackPart && propertiesWindow->shows(*nativePatternTrackPart)
+                && nativePatternTrackPart->snapshotChoices(path.toRawUTF8())) return true;
+        }
+        if (ObjectGraphEditor::snapshotContainerFileChoices(file)) return true;
+        if (metronomeOptionsWindow && file.getParentDirectory().createDirectory()
+            && desktop::MetronomeOptionsWindow::snapshotChoices(file.getFullPathName().toRawUTF8())) return true;
+        if (transitionOptionsWindow && file.getParentDirectory().createDirectory()
+            && transitionOptionsWindow->snapshot(file.getFullPathName().toRawUTF8())) return true;
+        if (scriptRoutineWindow && file.getParentDirectory().createDirectory()
+            && scriptRoutineWindow->snapshot(file.getFullPathName().toRawUTF8())) return true;
+        if (segmentTriggerWindow && file.getParentDirectory().createDirectory()
+            && segmentTriggerWindow->snapshot(file.getFullPathName().toRawUTF8())) return true;
+        if (performanceOptionsWindow && file.getParentDirectory().createDirectory()
+            && performanceOptionsWindow->snapshot(file.getFullPathName().toRawUTF8())) return true;
+        if (secondaryTools.snapshotOptions(file)) return true;
+        if (dlsInstrumentDialog && dlsInstrumentDialog->snapshot(file.getFullPathName().toRawUTF8())) return true;
+        if (file.getParentDirectory().createDirectory() && projectChoiceSheet_.snapshotChoices(file.getFullPathName().toRawUTF8())) return true;
+        if (stylePlayerDialog_ && stylePlayerDialog_->snapshotClassicChoices(file)) return true;
+        if (dlsConditionTools.snapshotProfileChoices(file)) return true;
+        if (const auto* editor = dynamic_cast<const ScriptEditor*>(workspace.getActiveDocument());
+            editor && editor->snapshotVariableChoices(file)) return true;
+        if (const auto* editor = dynamic_cast<const WaveEditor*>(workspace.getActiveDocument());
+            editor && editor->snapshotStreamingChoices(file)) return true;
+        if (!propertiesWindow || !propertiesWindow->isVisible()) return false;
+        if (nativeSignpostProperties && propertiesWindow->shows(*nativeSignpostProperties)
+            && file.getParentDirectory().createDirectory()
+            && nativeSignpostProperties->snapshotChoices(file.getFullPathName().toRawUTF8())) return true;
+        if (nativeTimedTrackProperties && propertiesWindow->shows(*nativeTimedTrackProperties)
+            && file.getParentDirectory().createDirectory()
+            && nativeTimedTrackProperties->snapshotChoices(file.getFullPathName().toRawUTF8())) return true;
+        if (nativeScriptProperties && propertiesWindow->shows(*nativeScriptProperties)
+            && file.getParentDirectory().createDirectory()
+            && nativeScriptProperties->snapshotLanguage(file.getFullPathName().toRawUTF8())) return true;
+        if (nativeStyleReferenceProperties && propertiesWindow->shows(*nativeStyleReferenceProperties)
+            && file.getParentDirectory().createDirectory()
+            && nativeStyleReferenceProperties->snapshotChoices(file.getFullPathName().toRawUTF8())) return true;
+        if (nativeParameterCurveProperties && propertiesWindow->shows(*nativeParameterCurveProperties)
+            && file.getParentDirectory().createDirectory()
+            && nativeParameterCurveProperties->snapshotChoices(file.getFullPathName().toRawUTF8())) return true;
+        if (nativeEchoCurveProperties && propertiesWindow->shows(*nativeEchoCurveProperties)
+            && file.getParentDirectory().createDirectory()
+            && nativeEchoCurveProperties->snapshotChoices(file.getFullPathName().toRawUTF8())) return true;
+        if (nativeCurveProperties && propertiesWindow->shows(*nativeCurveProperties)
+            && file.getParentDirectory().createDirectory()
+            && nativeCurveProperties->snapshotChoices(file.getFullPathName().toRawUTF8())) return true;
+        if (nativeChordScaleProperties && propertiesWindow->shows(*nativeChordScaleProperties)
+            && file.getParentDirectory().createDirectory()
+            && nativeChordScaleProperties->snapshotChoices(file.getFullPathName().toRawUTF8())) return true;
+        for(const auto& pane:nativePropertyRows)
+            if(pane&&propertiesWindow->shows(*pane)&&file.getParentDirectory().createDirectory()
+                &&pane->snapshotChoices(file.getFullPathName().toRawUTF8()))return true;
+        if (nativeGrooveProperties && propertiesWindow->shows(*nativeGrooveProperties)
+            && file.getParentDirectory().createDirectory()
+            && nativeGrooveProperties->snapshotRepeat(file.getFullPathName().toRawUTF8())) return true;
+        return scriptRoutineProperties.content
+            && propertiesWindow->shows(*scriptRoutineProperties.content)
+            && file.getParentDirectory().createDirectory()
+            && scriptRoutineProperties.content->snapshotChoices(file.getFullPathName().toRawUTF8());
+    }
+    bool snapshotToolGraphPaletteDrag(const juce::File& file) const {
+        const auto* graph = dynamic_cast<const ToolGraphEditor*>(workspace.getActiveDocument());
+        return graph && graph->snapshotPaletteDrag(file);
+    }
+    bool snapshotTriggerChoices(const juce::File& file) const {
+        if (segmentTriggerWindow && file.getParentDirectory().createDirectory()
+            && segmentTriggerWindow->snapshot(file.getFullPathName().toRawUTF8())) return true;
+        return propertiesWindow && propertiesWindow->isVisible() && triggerProperties.content
+            && propertiesWindow->shows(*triggerProperties.content)
+            && file.getParentDirectory().createDirectory()
+            && triggerProperties.content->snapshotChoices(file.getFullPathName().toRawUTF8());
+    }
+    bool snapshotPChannelChoices(const juce::File& file) const {
+        const auto* active = workspace.getActiveDocument();
+        if (const auto* timeline = dynamic_cast<const Timeline*>(active)) return timeline->snapshotPChannelChoices(file);
+        if (const auto* band = dynamic_cast<const BandEditor*>(active)) return band->snapshotPChannelChoices(file);
+        if (const auto* graph = dynamic_cast<const ToolGraphEditor*>(active)) return graph->snapshotPChannelChoices(file);
+        return false;
+    }
+    bool snapshotApplicationSettings(const juce::File& file) const {
+        return settingsWindow && settingsWindow->snapshot(file);
+    }
+    bool snapshotGuid(const juce::File& file) const { return propertySheet.snapshotGuid(file); }
+    void requestApplicationQuit() { quitApplication_(); }
+
     void requestQuit(std::function<void()> done) {
         confirmProjectClose([this,done=std::move(done)]() mutable {
             if(!exportJob&&!waveCapture&&!midiCapture){done();return;}
@@ -3265,37 +3844,37 @@ public:
             quitAfterExport=std::move(done);
         },ProjectAction::quit);
     }
-    juce::StringArray getMenuBarNames() override {
+
+    juce::StringArray applicationMenuNames() {
         juce::StringArray names{ui("File"),ui("Edit"),ui("View"),ui("Add-Ins")};
         if(dynamic_cast<ChordMapEditor*>(workspace.getActiveDocument()))names.insert(3,ui("Chordmap"));
         if(workspace.getNumDocuments()>0)names.add(ui("Window"));
         names.add(ui("Help"));
         return names;
     }
-    juce::PopupMenu getMenuForIndex(int,const juce::String& name) override {
-        juce::PopupMenu result;
-        const auto add = [&](int id) { result.addCommandItem(&commands,id); };
+    desktop::MenuModel createApplicationMenu(const juce::String& name) {
+        desktop::MenuModel result;
+        const auto add = [&](int id) { desktop::addMenuCommand(result, commands, id); };
         if(name==ui("File")) {
-            result.setLookAndFeel(&fileMenuLook);
             const auto document=saveTarget();
             const auto addImport=[&]{
-                juce::PopupMenu formats;
-                formats.addCommandItem(&commands,importMidiFile,ui("MIDI File as Segment..."));
-                formats.addCommandItem(&commands,importWaveFile,ui("Wave File as Wave Document..."));
+                desktop::MenuModel formats;
+                desktop::addMenuCommand(formats, commands, importMidiFile,ui("MIDI File as Segment..."));
+                desktop::addMenuCommand(formats, commands, importWaveFile,ui("Wave File as Wave Document..."));
                 result.addSubMenu(ui("Import"),std::move(formats));
             };
             const auto addSaveDocument=[&]{
                 if(document){
                     const auto file=documentFileName(*document);
-                    result.addCommandItem(&commands,saveFile,ui("Save %s",file));
-                    result.addCommandItem(&commands,saveAs,ui("Save %s As...",file));
+                    desktop::addMenuCommand(result, commands, saveFile,ui("Save %s",file));
+                    desktop::addMenuCommand(result, commands, saveAs,ui("Save %s As...",file));
                 }else{
                     add(saveFile);add(saveAs);
                 }
             };
             const auto addSaveProject=[&]{
                 if(projectOpen)
-                    result.addCommandItem(&commands,saveProject,ui("Save Project %s",juce::String(projectSession->name())));
+                    desktop::addMenuCommand(result, commands, saveProject,ui("Save Project %s",juce::String(projectSession->name())));
                 else
                     add(saveProject);
             };
@@ -3330,7 +3909,7 @@ public:
                 result.addSeparator();add(newProject);add(openFile);add(exportMidiFile);add(exportAudioFile);
             }
             result.addSeparator();
-            const auto safe=juce::Component::SafePointer<Main>(this);
+            const auto safe=Reference(this);
             result.addItem(ui("Open Reference Project..."),[safe]{if(safe)safe->chooseReferenceProject();});
             for(const auto& reference:projectSession->referenceProjects())
                 result.addItem(ui("Close Reference Project %s",juce::String(reference->name())),[safe,reference]{
@@ -3338,8 +3917,8 @@ public:
                 });
             juce::Array<juce::File> available;
             juce::StringArray filenames;
-            for(int i=0;i<recentProjects.getNumFiles();++i){
-                const auto file=recentProjects.getFile(i);
+            for(const auto& path:recentProjects){
+                const juce::File file(path);
                 if(!file.existsAsFile())continue;
                 available.add(file);
                 filenames.add(file.getFileName());
@@ -3350,7 +3929,7 @@ public:
                     const auto file=available[i];
                     const auto& name=filenames[i];
                     const auto label=filenames.indexOf(name,false,filenames.indexOf(name)+1)>=0?file.getFullPathName():name;
-                    result.addItem(juce::String(i+1)+" "+label,[safe=juce::Component::SafePointer<Main>(this),file]{
+                    result.addItem(juce::String(i+1)+" "+label,[safe=Reference(this),file]{
                         if(safe)safe->openPath(file);
                     });
                 }
@@ -3359,7 +3938,6 @@ public:
             add(quit);
         }
         if(name==ui("Edit")) {
-            result.setLookAndFeel(&editMenuLook);
             const auto addSettings=[&]{result.addSeparator();add(openSettings);};
             add(undo);add(redo);result.addSeparator();
             if(treeHasEditFocus()){
@@ -3385,16 +3963,16 @@ public:
                 return result;
             }
             if(currentView()&&!currentView()->selectedWavePart()){
-                juce::PopupMenu modes;
-                modes.addCommandItem(&commands,editPaste,ui("Merge"));
-                modes.addCommandItem(&commands,editPasteOverwrite,ui("Overwrite"));
+                desktop::MenuModel modes;
+                desktop::addMenuCommand(modes, commands, editPaste,ui("Merge"));
+                desktop::addMenuCommand(modes, commands, editPasteOverwrite,ui("Overwrite"));
                 const bool canPaste=modes.containsAnyActiveItems();
                 result.addSubMenu(ui("Paste"),std::move(modes),canPaste);
             }else {add(editPaste);add(editPasteOverwrite);}
             add(editSelectAll);
-            result.addSeparator();juce::PopupMenu insert;
-            for(int id:{editInsertNote,editInsertTempo,editInsertMeter,editInsertCurve,editInsertChord,editInsertSignpost,editInsertCommand,editInsertMarker,editInsertLyric,editInsertMute,editInsertParam,editInsertSegmentRef,editInsertStyleRef,editInsertScriptCall})insert.addCommandItem(&commands,id);
-            juce::PopupMenu tracks;for(int id:{editAddSequence,editAddTempo,editAddMeter,editAddBands,editAddChord,editAddSignpost,editAddCommand,editAddMarker,editAddLyric,editAddMute,editAddParam,editAddSegmentRef,editAddStyleTrack,editAddScriptTrack})tracks.addCommandItem(&commands,id);
+            result.addSeparator();desktop::MenuModel insert;
+            for(int id:{editInsertNote,editInsertTempo,editInsertMeter,editInsertCurve,editInsertChord,editInsertSignpost,editInsertCommand,editInsertMarker,editInsertLyric,editInsertMute,editInsertParam,editInsertSegmentRef,editInsertStyleRef,editInsertScriptCall})desktop::addMenuCommand(insert, commands, id);
+            desktop::MenuModel tracks;for(int id:{editAddSequence,editAddTempo,editAddMeter,editAddBands,editAddChord,editAddSignpost,editAddCommand,editAddMarker,editAddLyric,editAddMute,editAddParam,editAddSegmentRef,editAddStyleTrack,editAddScriptTrack})desktop::addMenuCommand(tracks, commands, id);
             const bool canInsertTrack=tracks.containsAnyActiveItems();
             insert.addSubMenu(ui("Track"),std::move(tracks),canInsertTrack);
             const bool canInsert=insert.containsAnyActiveItems();
@@ -3407,42 +3985,29 @@ public:
             addSettings();
         }
         if(name==ui("View")) {
-            result.setLookAndFeel(&viewMenuLook);
             for(const auto& view : viewCommands) {
                 if(!viewFeatureEnabled(view.id))continue;
                 if(view.id==showPropertySheet)result.addSeparator();
                 add(view.id);
             }
-#if JUCE_MAC
             result.addSeparator();
             add(toggleMainFullScreen);
-#endif
             if(projectWasClosed)return result;
             result.addSeparator();
             if(workspace.getNumDocuments()>0){add(zoomIn);add(zoomOut);}
             auto* timeline=currentView();
             const bool segmentActive=timeline&&timeline->document->kind()==dm::Kind::segment;
-#if PRODUCER_DESKTOP_RESKIA
-            if(segmentActive&&timeline->canUseReskiaSequenceRenderer()){
-                juce::PopupMenu renderers;
-                const auto useReskia=timeline->usesReskiaSequenceRenderer();
-                juce::Component::SafePointer<Timeline> safe(timeline);
-                renderers.addItem("JUCE",true,!useReskia,[safe]{if(safe)safe->selectSequenceRenderer(false);});
-                renderers.addItem("Reskia",true,useReskia,[safe]{if(safe)safe->selectSequenceRenderer(true);});
-                result.addSubMenu(ui("Sequence Rendering"),std::move(renderers));
-            }
-#endif
             if(applicationSettings.verticalEnabled)
                 result.addItem(ui("Vertical Segment (Experimental)"),segmentActive,
                     segmentActive&&timeline->isVertical(),
-                    [safe=juce::Component::SafePointer<Main>(this)]{if(safe)safe->toggleVerticalSegment();});
-            juce::PopupMenu transport;
+                    [safe=Reference(this)]{if(safe)safe->toggleVerticalSegment();});
+            desktop::MenuModel transport;
             for(int id:{fromStart,play,stop,stopBoundary,stopBeat,stopMeasure,panic,recordMidi,midiOptions,playSecondary,stopSecondary,transition,defaultAudioPath})
-                transport.addCommandItem(&commands,id);
-            juce::PopupMenu variations;
+                desktop::addMenuCommand(transport, commands, id);
+            desktop::MenuModel variations;
             const auto addVariation = [&](int choice, const juce::String& label) {
                 variations.addItem(label, true, selectedWaveVariation == choice,
-                    [safe = juce::Component::SafePointer<Main>(this), choice] {
+                    [safe = Reference(this), choice] {
                         if (safe) safe->changeWaveVariation(choice);
                     });
             };
@@ -3454,61 +4019,55 @@ public:
         if(name==ui("Chordmap")){
             if(auto* view=dynamic_cast<ChordMapEditor*>(workspace.getActiveDocument())){
                 auto menu=view->chordMapMenu();
-                menu.setLookAndFeel(&chordMapMenuLook);
                 return menu;
             }
         }
         if(name==ui("Add-Ins")){
-            result.setLookAndFeel(&addInsMenuLook);
             add(showScriptMessages);add(showStylePlayer);add(showPluginInstruments);
         }
         if(name==ui("Window")) {
-            result.setLookAndFeel(&windowMenuLook);
             add(cascade);add(tile);add(tileVertically);result.addSeparator();
             add(closeAll);result.addSeparator();
             int number = 1;
             for (auto* editor : workspace.documentsFrontToBack()) {
-                auto label = juce::String(number++) + " " + editor->getName();
+                auto label = juce::String(number++) + " " + workspace.documentTitle(*editor);
                 if (workspace.isMinimised(editor))
                     label += ui(" (Minimised)");
                 result.addItem(label, true, editor == workspace.getActiveDocument(),
-                    [safe = juce::Component::SafePointer<Main>(this), target = juce::Component::SafePointer<juce::Component>(editor)] {
+                    [safe = Reference(this), target = desktop::Workspace::DocumentReference(editor)] {
                         if (safe && target)
-                            safe->activateWindowMenuEditor(*target.getComponent());
+                            safe->activateWindowMenuEditor(*target);
                     });
             }
             result.addSeparator();add(minimiseChild);add(resizeChild);
         }
         if(name==ui("Help")){
-            result.setLookAndFeel(&helpMenuLook);
             add(helpContents);result.addSeparator();add(about);
         }
         return result;
     }
-    void menuItemSelected(int,int) override {}
-    juce::Component::SafePointer<juce::Component> focusBeforeMenu() const {
-        auto* focused=getCurrentlyFocusedComponent();
-        return focused&&(isParentOf(focused)||workspace.containsFocus(focused)||focused==&tree||tree.isParentOf(focused))?focused:nullptr;
+    using WindowFocus = desktop::NativeAppKitWindow::FocusReturn;
+    using FocusActivation = desktop::NativeAppKitWindow::FocusActivation;
+    WindowFocus focusBeforeMenu() {
+        auto restore = mainWindow_ ? mainWindow_->captureFocus() : WindowFocus{};
+        if (!restore) return {};
+        return [safe = Reference(this), active = desktop::Workspace::DocumentReference(workspace.getActiveDocument()),
+                restore = std::move(restore)](FocusActivation activation) {
+            return safe && safe->workspace.getActiveDocument() == static_cast<desktop::Workspace::Document*>(active)
+                && restore(activation);
+        };
     }
-    static void restoreMenuFocus(juce::Component::SafePointer<juce::Component> target) {
-        // An embedded popup can take accessibility focus while the editor
-        // keeps keyboard focus. Restore both after dismissal when appropriate.
-        if(target)juce::MessageManager::callAsync([target]{
-            if(!target||!target->isShowing()||!target->isEnabled()||target->isCurrentlyBlockedByAnotherModalComponent())return;
-            if(const auto* focused=getCurrentlyFocusedComponent();focused&&focused!=target.getComponent())return;
-            const auto* peer=target->getPeer();
-            if(!peer||!peer->isFocused())return;
-            if(!target->hasKeyboardFocus(false))target->grabKeyboardFocus();
-            if(target&&target->hasKeyboardFocus(false))
-                if(auto* accessibility=target->getAccessibilityHandler())accessibility->grabFocus();
+    static void restoreMenuFocus(WindowFocus target) {
+        if (target) juce::MessageManager::callAsync([target = std::move(target)] {
+            target(FocusActivation::preserveKeyWindow);
         });
     }
-    void menuBarActivated(bool active) override {
+    void handleMenuActivation(bool active) {
         if(active)menuReturnFocus=focusBeforeMenu();
-        else restoreMenuFocus(std::exchange(menuReturnFocus,nullptr));
+        else restoreMenuFocus(std::exchange(menuReturnFocus, {}));
     }
-    juce::ApplicationCommandTarget* getNextCommandTarget() override { return nullptr; }
-    void getAllCommands(juce::Array<juce::CommandID>& list) override {
+    void getAllCommands(juce::Array<int>& list)
+    {
         const int ids[]{newFile,openFile,saveFile,saveAs,undo,redo,play,fromStart,stop,zoomIn,zoomOut,closeDocument,quit,about,newProject,openProject,saveProject,closeProject,cascade,tile,tileVertically,closeAll,stopBoundary,stopBeat,stopMeasure,panic,importMidiFile,exportMidiFile,midiOptions,recordMidi,exportAudioFile,playSecondary,stopSecondary,transition,composeSegmentChords,showStylePlayer,assignAudioPath,defaultAudioPath,showPluginInstruments};
         list.addArray(ids,static_cast<int>(std::size(ids)));for(int id=editCut;id<=editQuantizeNotes;++id)list.add(id);
         list.add(minimiseChild);list.add(resizeChild);list.add(closeChild);list.add(nextChild);
@@ -3519,13 +4078,29 @@ public:
         list.add(importWaveFile);
         list.add(runtimeSaveAs);
         list.add(openSettings);
-#if JUCE_MAC
         list.add(toggleMainFullScreen);
-#endif
         for(const auto& view : viewCommands)list.add(view.id);
         for(int row=0;row<desktop::SecondaryToolbar::shortcutRows;++row)list.add(firstSecondaryShortcut+row);
     }
-    void getCommandInfo(juce::CommandID id,juce::ApplicationCommandInfo& info) override {
+    bool canZoomActiveDocument(bool in) const {
+        const auto* dls=dynamic_cast<const DlsEditor*>(workspace.getActiveDocument());
+        const auto* wave=dynamic_cast<const WaveEditor*>(workspace.getActiveDocument());
+        const auto* timeline=currentView();
+        return (dls&&dls->canZoomWave(in))||(wave&&wave->canZoom(in))||
+            (timeline&&timeline->document->kind()==dm::Kind::segment);
+    }
+    void updateWorkspaceToolbar(bool playing) {
+        workspaceTools.update({.properties=propertiesVisible(),.cascade=workspace.getNumDocuments()>0,
+            .zoomIn=canZoomActiveDocument(true),.zoomOut=canZoomActiveDocument(false),.playing=playing,
+            .projectOpen=projectOpen,.auxiliaryStop=showAuxiliaryStop});
+        workspaceDock.setContentWidth(workspaceTools.contentWidth());
+    }
+    void getCommandInfo(int id,CommandDescription& info)
+    {
+        const auto addShortcut = [&](int code, int flags) {
+            info.addDefaultKeypress({static_cast<char16_t>(code), (flags & shortcuts::shift) != 0,
+                (flags & shortcuts::control) != 0, (flags & shortcuts::option) != 0, (flags & shortcuts::command) != 0});
+        };
         if(isSecondaryShortcut(id)){
             const auto row=static_cast<std::size_t>(id-firstSecondaryShortcut);
             const auto title=ui("Play / Stop Secondary %s",juce::String(static_cast<int>(row)+1));
@@ -3533,7 +4108,7 @@ public:
             const auto slot=secondaryEngineSlot(row);
             info.setActive(secondaryTools.isShowing()&&row<static_cast<std::size_t>(secondaryTools.rowCount())&&
                 (slot?!secondarySlots[*slot].stopping:canStartSecondary(row)));
-            info.addDefaultKeypress('1'+static_cast<int>(row),juce::ModifierKeys::ctrlModifier|juce::ModifierKeys::altModifier);
+            addShortcut('1'+static_cast<int>(row),shortcuts::control|shortcuts::option);
             return;
         }
         if(const auto* view=findViewCommand(id)){
@@ -3541,11 +4116,24 @@ public:
             info.setInfo(label,label,"View",0);
             info.setActive(view->preference!=nullptr&&viewFeatureEnabled(view->id));
             info.setTicked(id==showPropertySheet?propertiesVisible():viewVisible(*view));
-            if(id==showPropertySheet)info.addDefaultKeypress(juce::KeyPress::F11Key,0);
-            if(id==treeToggle)info.addDefaultKeypress(juce::KeyPress::F11Key,juce::ModifierKeys::shiftModifier);
+            if(id==showPropertySheet)addShortcut(shortcuts::f11,0);
+            if(id==treeToggle)addShortcut(shortcuts::f11,shortcuts::shift);
             return;
         }
-        const auto d = target(); const bool text = dynamic_cast<juce::TextEditor*>(juce::Component::getCurrentlyFocusedComponent()) != nullptr;
+        const auto d = target();
+        bool text = tree.hasRenameFocus();
+        if (const auto* wave = dynamic_cast<const WaveEditor*>(workspace.getActiveDocument()))
+            text = text || wave->hasNativeInputFocus();
+        if (const auto* wave = dynamic_cast<const WaveTrackEditor*>(workspace.getActiveDocument()))
+            text = text || wave->hasNativeInputFocus();
+        if (const auto* map = dynamic_cast<const ChordMapEditor*>(workspace.getActiveDocument()))
+            text = text || map->hasNativeInputFocus();
+        if (const auto* style = dynamic_cast<const StyleEditor*>(workspace.getActiveDocument()))
+            text = text || style->hasNativeInputFocus();
+        if (const auto* pattern = dynamic_cast<const PatternEditor*>(workspace.getActiveDocument()))
+            text = text || pattern->hasNativeInputFocus();
+        text = text || (waveItemSheet && waveItemSheet->hasNativeInputFocus())
+                    || (waveTrackSheet && waveTrackSheet->hasNativeInputFocus());
         const auto* historyDocument=projectPropertiesSelected?&projectSession->project():d.get();
         if((id>=editCut&&id<=editInsertScriptCall)||id==editQuantizeNotes) {
             const char* names[]{"Cut","Copy","Paste","Paste Overwrite","Delete","Select All","Quantize to Snap","Edit Velocity...","Insert Tempo","Insert Time Signature","Insert Controller","Sequence","Tempo","Time Signature","Band","Chord","Insert Chord","SignPost","Insert SignPost","Command","Insert Command","Marker","Insert Marker","Lyric","Insert Lyric","Mute","Insert Mute Event","Param","Insert Parameter Curve","Segment Trigger","Insert / Assign Segment Trigger","Style","Insert / Assign Style Reference","Script","Insert Script Routine"};
@@ -3559,18 +4147,18 @@ public:
             }
             const auto label=ui(name);
             info.setInfo(label,label,"Sequence",0);
-            if(id==editCut)info.addDefaultKeypress('x',juce::ModifierKeys::commandModifier);
-            if(id==editCopy)info.addDefaultKeypress('c',juce::ModifierKeys::commandModifier);
-            if(id==editPaste)info.addDefaultKeypress('v',juce::ModifierKeys::commandModifier);
-            if(id==editPasteOverwrite)info.addDefaultKeypress('v',juce::ModifierKeys::commandModifier|juce::ModifierKeys::shiftModifier);
-            if(id==editSelectAll)info.addDefaultKeypress('a',juce::ModifierKeys::commandModifier);
-            if(id==editDelete){info.addDefaultKeypress(juce::KeyPress::deleteKey,0);info.addDefaultKeypress(juce::KeyPress::backspaceKey,0);}
-            if(id==editCut)info.addDefaultKeypress('x',juce::ModifierKeys::ctrlModifier);
-            if(id==editCopy)info.addDefaultKeypress('c',juce::ModifierKeys::ctrlModifier);
-            if(id==editPaste)info.addDefaultKeypress('v',juce::ModifierKeys::ctrlModifier);
-            if(id==editSelectAll)info.addDefaultKeypress('a',juce::ModifierKeys::ctrlModifier);
-            if(id==editQuantizeNotes)info.addDefaultKeypress('q',juce::ModifierKeys::ctrlModifier);
-            if(id==editVelocity)info.addDefaultKeypress('l',juce::ModifierKeys::ctrlModifier);
+            if(id==editCut)addShortcut('x',shortcuts::command);
+            if(id==editCopy)addShortcut('c',shortcuts::command);
+            if(id==editPaste)addShortcut('v',shortcuts::command);
+            if(id==editPasteOverwrite)addShortcut('v',shortcuts::command|shortcuts::shift);
+            if(id==editSelectAll)addShortcut('a',shortcuts::command);
+            if(id==editDelete){addShortcut(shortcuts::deleteForward,0);addShortcut(shortcuts::backspace,0);}
+            if(id==editCut)addShortcut('x',shortcuts::control);
+            if(id==editCopy)addShortcut('c',shortcuts::control);
+            if(id==editPaste)addShortcut('v',shortcuts::control);
+            if(id==editSelectAll)addShortcut('a',shortcuts::control);
+            if(id==editQuantizeNotes)addShortcut('q',shortcuts::control);
+            if(id==editVelocity)addShortcut('l',shortcuts::control);
             if(treeEdit&&isTreeClipboardCommand(id))info.setActive(canEditTree(id));
             else if(const auto* item=selectedMotifTreeItem())info.setActive(canEditTreeMotif(id,item->motifIndex));
             else if(treeEdit&&id==editDelete)info.setActive(false);
@@ -3583,51 +4171,51 @@ public:
 
         juce::String title;
         switch(id) {
-            case newProject:title="New Project...";info.addDefaultKeypress('n',juce::ModifierKeys::commandModifier|juce::ModifierKeys::shiftModifier);break;
+            case newProject:title="New Project...";addShortcut('n',shortcuts::command|shortcuts::shift);break;
             case openProject:title="Open Project...";break;
-            case saveProject:title="Save Project";info.addDefaultKeypress('s',juce::ModifierKeys::commandModifier|juce::ModifierKeys::shiftModifier);break;
+            case saveProject:title="Save Project";addShortcut('s',shortcuts::command|shortcuts::shift);break;
             case closeProject:title=projectOpen?ui("Close Project %s",juce::String(projectSession->name())):ui("Close Project");break;
             case cascade:title="Cascade";break;
             case tile:title="Tile Horizontally";break;
             case tileVertically:title="Tile Vertically";break;
             case minimiseChild:title="Minimise Child";break;
             case resizeChild:title=workspace.isMaximised()?"Restore Child":"Maximise Child";break;
-            case closeChild:title="Close Child";info.addDefaultKeypress(juce::KeyPress::F4Key,juce::ModifierKeys::ctrlModifier);break;
-            case nextChild:title="Next Window";info.addDefaultKeypress(juce::KeyPress::F6Key,juce::ModifierKeys::ctrlModifier);break;
+            case closeChild:title="Close Child";addShortcut(shortcuts::f4,shortcuts::control);break;
+            case nextChild:title="Next Window";addShortcut(shortcuts::f6,shortcuts::control);break;
             case closeAll:title="Close All";break;
-            case newFile:title="New Files...";info.addDefaultKeypress('n',juce::ModifierKeys::commandModifier);break;
+            case newFile:title="New Files...";addShortcut('n',shortcuts::command);break;
             case editAddTracks:
                 title="Add Track(s)...";
-                info.addDefaultKeypress(juce::KeyPress::insertKey,juce::ModifierKeys::ctrlModifier);
-                info.addDefaultKeypress('t',juce::ModifierKeys::commandModifier|juce::ModifierKeys::shiftModifier);
+                addShortcut(shortcuts::insert,shortcuts::control);
+                addShortcut('t',shortcuts::command|shortcuts::shift);
                 break;
             case editAddSequencePart:
                 title=currentView()&&currentView()->selectedPatternPart()?"Add Pattern Part(s)...":"Add Sequence Part(s)...";
-                info.addDefaultKeypress(juce::KeyPress::insertKey,juce::ModifierKeys::ctrlModifier|juce::ModifierKeys::shiftModifier);
+                addShortcut(shortcuts::insert,shortcuts::control|shortcuts::shift);
                 break;
             case editInsertNote:title="Insert Note";break;
-            case openFile:title="Open...";info.addDefaultKeypress('o',juce::ModifierKeys::commandModifier);break;
-            case insertProjectFiles:title="Insert Files into Project...";info.addDefaultKeypress('i',juce::ModifierKeys::ctrlModifier);break;
-            case importMidiFile:title="Import MIDI File...";info.addDefaultKeypress('i',juce::ModifierKeys::commandModifier);break;
+            case openFile:title="Open...";addShortcut('o',shortcuts::command);break;
+            case insertProjectFiles:title="Insert Files into Project...";addShortcut('i',shortcuts::control);break;
+            case importMidiFile:title="Import MIDI File...";addShortcut('i',shortcuts::command);break;
             case importWaveFile:title="Import Wave File...";break;
-            case exportMidiFile:title="Export MIDI File...";info.addDefaultKeypress('e',juce::ModifierKeys::commandModifier|juce::ModifierKeys::shiftModifier);break;
-            case exportAudioFile:title="Export Audio...";info.addDefaultKeypress('e',juce::ModifierKeys::commandModifier|juce::ModifierKeys::altModifier);break;
-            case saveFile:title="Save File";info.addDefaultKeypress('s',juce::ModifierKeys::commandModifier);break;
-            case saveAs:title="Save As...";info.addDefaultKeypress('s',juce::ModifierKeys::commandModifier|juce::ModifierKeys::altModifier);break;
+            case exportMidiFile:title="Export MIDI File...";addShortcut('e',shortcuts::command|shortcuts::shift);break;
+            case exportAudioFile:title="Export Audio...";addShortcut('e',shortcuts::command|shortcuts::option);break;
+            case saveFile:title="Save File";addShortcut('s',shortcuts::command);break;
+            case saveAs:title="Save As...";addShortcut('s',shortcuts::command|shortcuts::option);break;
             case runtimeSaveAs:title="Runtime Save As...";break;
             case undo:
                 title=historyDocument&&!historyDocument->undoLabel().empty()
                     ?ui("Undo %s",juce::String(std::string(historyDocument->undoLabel()))):ui("Undo");
-                info.addDefaultKeypress('z',juce::ModifierKeys::commandModifier);
-                info.addDefaultKeypress('z',juce::ModifierKeys::ctrlModifier);
+                addShortcut('z',shortcuts::command);
+                addShortcut('z',shortcuts::control);
                 break;
             case redo:
                 title=historyDocument&&!historyDocument->redoLabel().empty()
                     ?ui("Redo %s",juce::String(std::string(historyDocument->redoLabel()))):ui("Redo");
-                info.addDefaultKeypress('z',juce::ModifierKeys::commandModifier|juce::ModifierKeys::shiftModifier);
-                info.addDefaultKeypress('y',juce::ModifierKeys::ctrlModifier);
+                addShortcut('z',shortcuts::command|shortcuts::shift);
+                addShortcut('y',shortcuts::control);
                 break;
-            case play:title="Play / Stop";info.addDefaultKeypress(juce::KeyPress::spaceKey,0);break;
+            case play:title="Play / Stop";addShortcut(shortcuts::space,0);break;
             case fromStart:title="Play From Start";break;
             case stop:title="Stop Immediately";break;
             case stopBoundary:title="Stop at Boundary";break;
@@ -3645,46 +4233,36 @@ public:
             case midiOptions:title="MIDI/Performance Options...";break;
             case openSettings:
                 title="Settings...";
-                info.addDefaultKeypress(',',juce::ModifierKeys::commandModifier);
+                addShortcut(',',shortcuts::command);
                 break;
-            case recordMidi:title="Record MIDI";info.addDefaultKeypress('r',juce::ModifierKeys::ctrlModifier);break;
-            case panic:title="Panic (All Notes Off)";info.addDefaultKeypress(juce::KeyPress::escapeKey,0);break;
+            case recordMidi:title="Record MIDI";addShortcut('r',shortcuts::control);break;
+            case panic:title="Panic (All Notes Off)";addShortcut(shortcuts::escape,0);break;
             case zoomIn:title="Zoom In";break;
             case zoomOut:title="Zoom Out";break;
-#if JUCE_MAC
             case toggleMainFullScreen: {
-                const auto window = desktop::appKitWindowStatus(*this);
+                const auto window = desktop::NativeAppKitWindow::status(mainContentView());
                 title = window && window->fullScreen ? "Exit Full Screen" : "Enter Full Screen";
-                info.addDefaultKeypress('f', juce::ModifierKeys::ctrlModifier | juce::ModifierKeys::commandModifier);
+                addShortcut('f', shortcuts::control | shortcuts::command);
                 const auto label = ui(title);
                 info.setInfo(label, label, "Producer", 0);
-                info.setActive(window && !window->minimised && getCurrentlyModalComponent() == nullptr);
+                info.setActive(window && !window->minimised && !desktop::NativeAppKitWindow::viewBlockedByModal(mainContentView()));
                 return;
             }
-#endif
-            case closeDocument:title="Close";info.addDefaultKeypress('w',juce::ModifierKeys::commandModifier);break;
-            case quit:title="Quit";info.addDefaultKeypress('q',juce::ModifierKeys::commandModifier);break;
+            case closeDocument:title="Close";addShortcut('w',shortcuts::command);break;
+            case quit:title="Quit";addShortcut('q',shortcuts::command);break;
             case helpContents:title="Contents";break;
-            case helpContext:title="Context Help";info.addDefaultKeypress(juce::KeyPress::F1Key,0);break;
+            case helpContext:title="Context Help";addShortcut(shortcuts::f1,0);break;
             case about:title="About DirectMusic Producer...";break;
             default:break;
         }
-        const auto* graphHistory=(id==undo||id==redo)?dynamic_cast<ToolGraphEditor*>(workspace.getActiveDocument()):nullptr;
-        // Flashing the Edit menu would take keyboard focus from the PChannel Group list.
-        const auto flags=graphHistory&&graphHistory->hasPChannelGroupFocus()
-            ?juce::ApplicationCommandInfo::dontTriggerVisualFeedback:0;
+        int flags = 0;
         const auto label=ui(title);
         info.setInfo(label,label,"Producer",flags);
         if(id==saveProject||id==closeProject||id==insertProjectFiles)info.setActive(projectOpen);
         if(id==saveFile||id==saveAs) info.setActive(saveTarget()!=nullptr);
         if(id==closeDocument)info.setActive(workspace.getActiveDocument()!=nullptr||propertiesHasFocus()||messagesHaveFocus()||helpHasFocus());
         if(id==minimiseChild||id==resizeChild||id==closeChild||id==nextChild)info.setActive(workspace.getActiveDocument()!=nullptr);
-        if(id==zoomIn||id==zoomOut){
-            const auto* dls=dynamic_cast<DlsEditor*>(workspace.getActiveDocument());
-            const auto* wave=dynamic_cast<WaveEditor*>(workspace.getActiveDocument());
-            info.setActive((dls&&dls->canZoomWave(id==zoomIn))||(wave&&wave->canZoom(id==zoomIn))||
-                (currentView()&&currentView()->document->kind()==dm::Kind::segment));
-        }
+        if(id==zoomIn||id==zoomOut)info.setActive(canZoomActiveDocument(id==zoomIn));
         if(id==editAddTracks)info.setActive(!text&&currentView()&&currentView()->document->kind()==dm::Kind::segment);
         if(id==editAddSequencePart||id==editInsertNote){
             if(const auto* pattern=dynamic_cast<PatternEditor*>(workspace.getActiveDocument());pattern&&id==editInsertNote)
@@ -3719,7 +4297,8 @@ public:
         if(id==fromStart&&recordTake)info.setActive(false);
         if(id==cascade||id==tile||id==tileVertically||id==closeAll)info.setActive(workspace.getNumDocuments()>0);
     }
-    bool perform(const InvocationInfo& invocation) override {
+    bool perform(const InvocationInfo& invocation)
+    {
         if(invocation.commandID==openSettings){
             showApplicationSettings();
             return true;
@@ -3760,9 +4339,9 @@ public:
                 else if(treeEdit&&id==editDelete)return false;
                 else {
                     if(id==editCut||id==editCopy){
-                        juce::ApplicationCommandInfo info(id);
+                        CommandDescription info(id);
                         getCommandInfo(id,info);
-                        if((info.flags&juce::ApplicationCommandInfo::isDisabled)==0)treeClipboard.reset();
+                        if((info.flags&CommandDescription::isDisabled)==0)treeClipboard.reset();
                     }
                     if(auto* wave=dynamic_cast<WaveEditor*>(activeEditor))wave->performPcmCommand(id,clipboard);
                     else if(auto* dls=dynamic_cast<DlsEditor*>(activeEditor))dls->performPcmCommand(id,clipboard);
@@ -3782,9 +4361,8 @@ public:
             case tileVertically:arrangeChildWindows(desktop::Workspace::Arrangement::vertical);break;
             case minimiseChild:workspace.minimiseActive();break;
             case resizeChild:workspace.toggleActiveSize();break;
-#if JUCE_MAC
-            case toggleMainFullScreen:return desktop::toggleAppKitWindowFullScreen(*this);
-#endif
+            case toggleMainFullScreen:
+                return desktop::NativeAppKitWindow::toggleFullScreen(mainContentView());
             case closeChild:closeActiveEditor();break;
             case nextChild:activateNextChild();break;
             case closeAll:
@@ -3796,7 +4374,7 @@ public:
                 if(auto* view=currentView())try{
                     const auto wave=view->selectedWavePart();
                     if(invocation.commandID==editAddSequencePart&&wave
-                        &&invocation.invocationMethod==juce::ApplicationCommandTarget::InvocationInfo::fromKeyPress)
+                        &&invocation.invocationMethod==InvocationInfo::fromKeyPress)
                         showAddWavePart(view->document,wave->track);
                     else view->perform(invocation.commandID,clipboard);
                 }catch(const std::exception& e){error(e.what());}
@@ -3820,7 +4398,7 @@ public:
             case assignAudioPath:showAudioPathAssignment(target());break;
             case defaultAudioPath:
                 setViewVisible(transportOptions,true);
-                transportTools.audioPath.showPopup();
+                transportTools.showAudioPaths();
                 break;
             case saveFile:save(false);break;
             case saveAs:save(true);break;
@@ -3829,11 +4407,10 @@ public:
                 if(projectPropertiesSelected){if(projectSession->undoProjectEdit()){restoreProjectInstruments();refresh();}break;}
                 const auto document=target();
                 const auto label=document?std::string_view(document->undoLabel()):std::string_view{};
-                const auto* focused=juce::Component::getCurrentlyFocusedComponent();
                 // A playback control keeps the cut pending until focus returns to editing.
-                if(label==Timeline::cutSegmentTriggerLabel&&invocation.invocationMethod==InvocationInfo::fromKeyPress&&
-                    (focused==&fromStartButton||focused==&playButton||focused==&stopButton||
-                     focused==&stopBeatButton||focused==&stopMeasureButton||focused==&transportTransition))
+                const bool playbackControlFocus =
+                    workspaceTools.hasPlaybackControlFocus()||transportControls.hasPlaybackControlFocus();
+                if(label==Timeline::cutSegmentTriggerLabel&&invocation.invocationMethod==InvocationInfo::fromKeyPress&&playbackControlFocus)
                     break;
                 const bool showAudioPath=label=="Move Parameter Curve"||
                     (label==Timeline::flipParameterCurvesVerticallyLabel&&viewVisible(showPropertySheet))||
@@ -3910,23 +4487,24 @@ public:
                 else if(propertiesHasFocus())setViewVisible(showPropertySheet,false);
                 else closeActiveEditor();
                 break;
-            case quit:juce::JUCEApplication::getInstance()->systemRequestedQuit();break;
-            case about:juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,"DirectMusic Producer","macOS reconstruction\nC++20 / JUCE 9\nOriginal-style authoring, under development.");break;
+            case quit:requestApplicationQuit();break;
+            case about:showNotice(desktop::MessageBoxIcon::information,"DirectMusic Producer","macOS reconstruction\nC++20 / JUCE 9\nOriginal-style authoring, under development.");break;
             default:return false;
         }
         commands.commandStatusChanged(); return true;
     }
-    bool keyPressed(const juce::KeyPress& key) override {
-#if JUCE_MAC
-        if(key==juce::KeyPress('E',juce::ModifierKeys::commandModifier,0)&&getCurrentlyModalComponent()==nullptr&&
-            dynamic_cast<juce::TextEditor*>(getCurrentlyFocusedComponent())==nullptr){
-            menu.showMenu(inWindowMenuModel.getMenuBarNames().indexOf(ui("Edit")));
-            return true;
+    bool mainWindowKey(desktop::NativeAppKitWindow::KeyAction key) {
+        using Key = desktop::NativeAppKitWindow::KeyAction;
+        switch (key) {
+            case Key::contextHelp:
+                return perform(InvocationInfo(helpContext));
+            case Key::editMenu:
+                menu.showMenu(inWindowMenuNames().indexOf(ui("Edit")));
+                return true;
+            case Key::nextDocument:
+                return activateNextChild();
         }
-#endif
-        if(!key.isKeyCode(juce::KeyPress::tabKey)||
-            key.getModifiers()!=juce::ModifierKeys::ctrlModifier||getCurrentlyModalComponent()!=nullptr)return false;
-        return activateNextChild();
+        return false;
     }
     bool activateNextChild() {
         auto* active=workspace.getActiveDocument();
@@ -3943,27 +4521,24 @@ public:
         }
         return true;
     }
-    juce::PopupMenu createChildWindowMenu() {
-        juce::PopupMenu popup;
+    desktop::MenuModel createChildWindowMenu() {
+        desktop::MenuModel popup;
         if (!workspace.isMaximised() || workspace.getActiveDocument() == nullptr) return popup;
-        using Item = juce::PopupMenu::Item;
-        using Window = juce::DocumentWindow;
-        popup.setLookAndFeel(&childWindowMenuLook);
+        using Item = desktop::MenuModel::Item;
         const auto addCommand = [this, &popup](Item item) {
-            item.commandManager = &commands;
+            desktop::bindMenuCommand(item, commands);
             popup.addItem(std::move(item));
         };
-        addCommand(Item{ui("Restore")}.setID(resizeChild)
-            .setImage(ProducerLook::createWindowControlIcon(Window::maximiseButton, true)));
+        auto restore = Item{ui("Restore")}.setID(resizeChild);
+        auto minimise = Item{ui("Minimise")}.setID(minimiseChild);
+        auto maximise = Item{ui("Maximise")}.setID(unavailableMaximiseChild).setEnabled(false);
+        auto close = Item{ui("Close")}.setID(closeChild);
+        addCommand(std::move(restore));
         popup.addItem(1,ui("Move"),false);
         popup.addItem(2,ui("Size"),false);
-        addCommand(Item{ui("Minimise")}.setID(minimiseChild)
-            .setImage(ProducerLook::createWindowControlIcon(Window::minimiseButton)));
-        popup.addItem(Item{ui("Maximise")}.setID(3).setEnabled(false)
-            .setImage(ProducerLook::createWindowControlIcon(Window::maximiseButton, false, false)));
+        addCommand(std::move(minimise));
+        popup.addItem(std::move(maximise));
         popup.addSeparator();
-        auto close = Item{ui("Close")}.setID(closeChild)
-            .setImage(ProducerLook::createWindowControlIcon(Window::closeButton));
         close.shortcutKeyDescription = "Ctrl+F4";
         addCommand(std::move(close));
         popup.addSeparator();
@@ -3988,103 +4563,33 @@ public:
         return Glyph::document;
     }
     void updateChildWindowMenuGlyph() {
-        if (workspace.isMaximised() && look.setChildWindowGlyph(activeChildGlyph()))
-            menu.repaint(0, 0, childWindowMenuWidth, menu.getHeight());
+        if (workspace.isMaximised()) menu.setChildWindowGlyph(activeChildGlyph());
     }
-    void paint(juce::Graphics& output) override {
-        desktop::paintClassicControl(output, getLocalBounds(), "Main workspace background", [](juce::Graphics& g) {
-            g.fillAll(juce::Colour(0xffeeeeee));
-        });
-        for(const auto& row:toolbarRows){
-            desktop::paintClassicControl(output, row, "Toolbar row bevels", [&](juce::Graphics& g) {
-                const auto right=static_cast<float>(row.getRight());
-                g.setColour(juce::Colour(0xfffafafa));
-                g.drawHorizontalLine(row.getY(),0,right);
-                g.setColour(juce::Colour(0xffadadad));
-                g.drawHorizontalLine(row.getBottom()-1,0,right);
-                g.drawVerticalLine(row.getRight()-1,static_cast<float>(row.getY()),static_cast<float>(row.getBottom()));
-            });
-        }
-        if(status.isVisible()){
-            const juce::Rectangle<int> edge{0,statusBarEdge(),getWidth(),1};
-            desktop::paintClassicControl(output, edge, "Status bar edge", [&](juce::Graphics& g) {
-                g.setColour(juce::Colour(0xff808080));
-                g.fillRect(edge);
-            });
-            for(const auto* field:{&noteStatus,&elapsedStatus,&offsetStatus,&bandMixStatus}){
-                if(!field->isVisible()||field->getBounds().isEmpty())continue;
-                const auto bounds=field->getBounds();
-                drawProducerInsetTextFrame(output,bounds,true);
-                const auto highlight = bounds.withLeft(bounds.getRight()-1).withTrimmedTop(1);
-                desktop::paintClassicControl(output, highlight, "Status bar field edge", [&](juce::Graphics& g) {
-                    g.setColour(juce::Colours::white);
-                    g.fillRect(highlight);
-                });
-            }
-        }
-    }
-    void paintOverChildren(juce::Graphics& output) override {
-        const auto guide = treeDivider.previewBounds();
-        if (guide.isEmpty() && toolbarDockPreview.isEmpty() && projectTreeDockPreview.isEmpty()) return;
-        const juce::Graphics::ScopedSaveState saved(output);
-        // The native workspace owns the portion over its child document views.
-        if (workspace.usesNativeDocumentViews()) output.excludeClipRegion(workspace.getBounds());
-        for (const auto preview : {toolbarDockPreview, projectTreeDockPreview}) {
-            if (preview.isEmpty()) continue;
-            const auto border = dockGuideBounds(preview);
-            desktop::paintClassicControl(output, border, "Dock target guide", [&](juce::Graphics& g) {
-                drawDockTarget(g, border);
-            });
-        }
-        const auto clip = guide.getIntersection(output.getClipBounds());
-        if (clip.isEmpty()) return;
-        desktop::paintClassicControl(output, clip, "Project Tree divider guide", [&](juce::Graphics& g) {
-            drawTreeDividerGuide(g, guide);
-        });
-    }
-    void resized() override {
+    void resized()
+    {
         const bool hasMaximisedChild=workspace.isMaximised();
-        menu.setBounds(0,0,getWidth(),20);
-        for(std::size_t i=0;i<childControls.size();++i){
-            childControls[i]->setVisible(hasMaximisedChild);
-            childControls[i]->setBounds(getWidth()-62+static_cast<int>(i)*20,(menu.getHeight()-16)/2,18,16);
-        }
+        menu.place(mainContentView(),{0,0,getWidth(),20},true);
+        menu.setChildControlsVisible(hasMaximisedChild);
         int y=menu.getBottom();
-        toolbarRows.clear();
-        constexpr int iconWidth=20;
-        const bool verticalEnabled=applicationSettings.verticalEnabled;
-        standardDock.layoutControls({{newButton,iconWidth},{openButton,iconWidth},{insertFilesButton,iconWidth},
-            {saveAsButton,iconWidth,6,true},{saveButton,iconWidth},{treeButton,iconWidth,6,true},
-            {tileWindows,iconWidth,6,true},{tileVerticalWindows,iconWidth},
-            {verticalSegmentButton,verticalEnabled?62:0,6,true},
-            {verticalPlayback,verticalEnabled?108:0,2,false,ProducerToolbarComboBox::height},
-            {settingsButton,iconWidth,6,true}});
-        const int boundaryStopWidth=projectOpen?38:0;
-        workspaceDock.layoutControls({{propertiesButton,iconWidth},{cascadeWindows,iconWidth,6,true},
-            {zoomInButton,iconWidth},{zoomOutButton,iconWidth},
-            {stopBeatButton,boundaryStopWidth,6,true},{stopMeasureButton,boundaryStopWidth},{panicButton,projectOpen?39:0},
-            {stopButton,showAuxiliaryStop?iconWidth:0,projectOpen?0:6,!projectOpen}});
-        transportDock.layoutControls({{primary,153,0,false,ProducerToolbarComboBox::height},
-            {fromStartButton,iconWidth,6,true},{playButton,iconWidth},{recordButton,iconWidth},
-            {transportTransition,iconWidth,6,true},{currentTempoBox,64,6,true},{tempoModifierButton,61}});
-        bookmarksDock.layoutControls({{bookmarkList,145,0,false,ProducerToolbarComboBox::height},
-            {bookmarkAdd,iconWidth,6,true},
-            {bookmarkDelete,iconWidth},{bookmarkDeleteAll,iconWidth}});
-        exportDock.layoutControls({{waveCaptureName,102},{waveCaptureBrowse,28,2,true},
-            {waveCaptureButton,iconWidth},{midiCaptureName,102,6,true},{midiCaptureBrowse,28,2,true},
-            {midiCaptureButton,iconWidth},{midiCaptureCancel,midiCapture?132:0}});
+        updateVerticalSegmentToolbar();
+        updateWorkspaceToolbar(audio.primaryClockRunning());
+        transportDock.setContentWidth(desktop::NativeTransportToolbar::contentWidth);
+        bookmarksDock.setContentWidth(desktop::NativeBookmarksToolbar::contentWidth);
+        exportTools.setDiscardVisible(midiCapture!=nullptr);
+        exportDock.setContentWidth(exportTools.contentWidth());
         transportOptionsDock.setContentWidth(TransportOptionsToolbar::contentWidth);
         outputDock.setContentWidth(outputTools.dockedWidth());
         secondaryDock.setContentWidth(secondaryTools.dockedWidth());
-        synthDock.setContentWidth(SynthStatusToolbar::contentWidth);
+        synthDock.setContentWidth(desktop::NativeSynthStatus::contentWidth);
         dlsConditionsDock.setContentWidth(276);
         sequenceDock.setContentWidth(Timeline::sequenceToolbarWidth);
         const auto bars=dockBars();
+        auto* windowLayoutAnchor = mainWindow_ ? mainWindow_->layoutAnchor() : nullptr;
         for(std::size_t i=0;i<bars.size();++i){
             const bool visible=toolbarVisible(i);
-            bars[i]->setVisible(visible);
+            bars[i]->setHost(toolbarWindows[i] ? nullptr : windowLayoutAnchor, visible);
             if(auto* window=toolbarWindows[i].get()){
-                window->setVisible(visible);
+                window->showPalette(visible);
                 if(i!=secondaryDockIndex&&!window->isTitleDragging())window->fitToolbar(bars[i]->naturalWidth());
             }
         }
@@ -4098,12 +4603,8 @@ public:
         }
         upperDockEnd=applyDockLayout(false,y);
         y=upperDockEnd;
-        auto tempoBounds=currentTempoBox.getLocalBounds();
-        auto tempoButtons=tempoBounds.removeFromRight(16).reduced(0,1);
-        currentTempo.setBounds(tempoBounds);
-        currentTempoUp.setBounds(tempoButtons.removeFromTop(tempoButtons.getHeight()/2));
-        currentTempoDown.setBounds(tempoButtons);
-        placeToolbar(y,exportJob!=nullptr,{{exportProgress,224},{cancelExport,106}});
+        if (exportJob) y += rangeExportToolbar.place(mainWindow_ ? mainWindow_->contentView() : nullptr, y, getWidth());
+        else rangeExportToolbar.detach();
         const bool treeVisible=viewVisible(treeToggle),statusVisible=viewVisible(statusBar);
         const bool treeDocked = treeVisible && !projectTreeWindow;
         const int paneWidth = treeDocked ? preferredTreeDockWidth() : 0;
@@ -4111,92 +4612,144 @@ public:
         const auto bottom=statusBarEdge();
         lowerDockStart=applyDockLayout(true,bottom);
         const int height=std::max(0,lowerDockStart-y);
-        tree.setVisible(treeVisible);
-        if (projectTreeWindow) projectTreeWindow->setVisible(treeVisible);
-        treeDivider.setVisible(treeDocked);
-        treeDockHandle.setVisible(treeDocked);
-        treeFrame.setVisible(treeDocked);
+        if (projectTreeWindow) projectTreeWindow->showPalette(treeVisible);
+        IntRect dividerBounds, gripBounds;
+        if (!treeDocked) treeFrame.clear();
         if (treeDocked) {
             constexpr int bevel = ProjectTreeDockHandle::thickness;
             const int paneLeft = projectTreeOnRight ? getWidth() - paneWidth : 0;
-            juce::Rectangle<int> panel(paneLeft, y + bevel, paneWidth, std::max(0, height - 2 * bevel));
+            IntRect panel(paneLeft, y + bevel, paneWidth, std::max(0, height - 2 * bevel));
             treeDivider.setPaneWidth(paneWidth, maximumTreeWidth(), projectTreeOnRight);
             if (projectTreeOnRight) {
-                treeDivider.setBounds(panel.removeFromLeft(ProjectTreeDivider::thickness));
+                dividerBounds = panel.removeFromLeft(ProjectTreeDivider::thickness);
                 // Leave the native window resize edge outside the Tree grip.
                 panel.removeFromRight(ProjectTreeDockHandle::resizeInset);
-                treeDockHandle.setBounds(panel.removeFromRight(bevel));
+                gripBounds = panel.removeFromRight(bevel);
             } else {
-                treeDivider.setBounds(panel.removeFromRight(ProjectTreeDivider::thickness));
+                dividerBounds = panel.removeFromRight(ProjectTreeDivider::thickness);
                 panel.removeFromLeft(bevel);
-                treeDockHandle.setBounds(panel.withY(y).withHeight(bevel));
+                gripBounds = panel.withY(y).withHeight(bevel);
             }
-            tree.setBounds(panel);
-            treeFrame.setBounds(panel.isEmpty() ? juce::Rectangle<int>{} : panel.expanded(1));
+            tree.placeInDockedWindow(windowLayoutAnchor, panel);
+            treeFrame.place(windowLayoutAnchor, panel);
         }
+        if (!treeDocked) tree.placeInDockedWindow(nullptr, {});
+        treeDivider.place(windowLayoutAnchor, dividerBounds);
+        treeDockHandle.place(windowLayoutAnchor, gripBounds);
         const auto workspaceWidth=std::max(0,getWidth()-paneWidth);
         const auto stripHeight=std::min(height,workspace.minimisedBarHeight(workspaceWidth));
-        workspace.setBounds(left,y,workspaceWidth,height-stripHeight);
+        workspace.placeInWindow(windowLayoutAnchor, mainWindow_ ? mainWindow_->layoutUnderlay() : nullptr,
+                                nativeWindowBounds({left, y, workspaceWidth, height - stripHeight}));
         updateWorkspaceDragOverlay();
-        workspace.layoutMinimisedBar({left,y+height-stripHeight,workspaceWidth,stripHeight});
-        auto statusArea=getLocalBounds().removeFromBottom(statusBarHeight).reduced(4,2);
+        workspace.layoutMinimisedBar(nativeWindowBounds({left,y+height-stripHeight,workspaceWidth,stripHeight}));
+        const auto statusStrip=getLocalBounds().removeFromBottom(statusBarHeight);
+        auto statusArea=statusStrip.reduced(4,2);
+        desktop::NativeMainStatus::Layout statusFields{};
+        const auto saveField=[&](StatusField field,IntRect bounds){
+            statusFields[static_cast<std::size_t>(field)]=(bounds - statusStrip.getPosition()).toFloat();
+        };
         const auto* dls=dynamic_cast<DlsEditor*>(workspace.getActiveDocument());
         const auto* wave=dynamic_cast<WaveEditor*>(workspace.getActiveDocument());
         const bool waveView=(dls&&dls->openedPoolWave())||wave;
         const bool showDocumentStatus=statusVisible&&!projectWasClosed&&!workspaceIsIdle();
         if(!projectWasClosed){
-            const int positionWidth=japaneseUI?std::max(166,juce::GlyphArrangement::getStringWidthInt(
-                offsetStatus.getFont(),ui("Offset %s","-00:00:00.000"))+10):166;
+            int positionWidth = 166;
+            if (japaneseUI) {
+                const auto offsetCaption = ui("Offset %s", "-00:00:00.000");
+                const int offsetWidth = static_cast<int>(std::ceil(desktop::sequence::measureText(offsetCaption.toRawUTF8(),
+                    desktop::sequence::Font::caption, desktop::NativeMainStatus::fontHeight)));
+                positionWidth = std::max(positionWidth, offsetWidth + 10);
+            }
             constexpr int preferredNoteWidth=118;
             constexpr int minimumStatusWidth=120;
             constexpr int fieldGap=2;
             const auto availableFieldWidth=[&]{
                 return std::max(0,statusArea.getWidth()-minimumStatusWidth-fieldGap);
             };
-            const auto placeField=[&](juce::Label& field,int width){
-                field.setBounds(statusArea.removeFromRight(width));
+            const auto takeField=[&](int width){
+                const auto bounds=statusArea.removeFromRight(width);
                 if(width>0)statusArea.removeFromRight(fieldGap);
+                return bounds;
             };
             const int preferredOffsetWidth=wave&&wave->showsSelectionStatus()?510:waveView?226:positionWidth;
-            placeField(offsetStatus,std::min(preferredOffsetWidth,availableFieldWidth()));
-            bandMixStatus.setBounds(offsetStatus.getBounds());
+            const auto offsetBounds=takeField(std::min(preferredOffsetWidth,availableFieldWidth()));
             const int preferredElapsedWidth=waveView?88:positionWidth;
-            placeField(elapsedStatus,availableFieldWidth()>=preferredElapsedWidth?preferredElapsedWidth:0);
-            placeField(noteStatus,availableFieldWidth()>=preferredNoteWidth?preferredNoteWidth:0);
+            const auto elapsedBounds=takeField(availableFieldWidth()>=preferredElapsedWidth?preferredElapsedWidth:0);
+            const auto noteBounds=takeField(availableFieldWidth()>=preferredNoteWidth?preferredNoteWidth:0);
+            saveField(StatusField::offset,offsetBounds);
+            saveField(StatusField::mix,offsetBounds);
+            saveField(StatusField::elapsed,elapsedBounds);
+            saveField(StatusField::note,noteBounds);
         }
-        offsetStatus.setVisible(showDocumentStatus&&!offsetStatus.getBounds().isEmpty());
-        elapsedStatus.setVisible(showDocumentStatus&&!elapsedStatus.getBounds().isEmpty());
-        noteStatus.setVisible(showDocumentStatus&&!noteStatus.getBounds().isEmpty()&&noteStatus.getText().isNotEmpty());
-        status.setVisible(statusVisible);status.setBounds(statusArea);repaint();
+        saveField(StatusField::message,statusArea);
+        const bool band=dynamic_cast<const BandEditor*>(workspace.getActiveDocument())!=nullptr;
+        mainStatus.setVisible(StatusField::elapsed,showDocumentStatus&&!band);
+        mainStatus.setVisible(StatusField::offset,showDocumentStatus&&!band);
+        mainStatus.setVisible(StatusField::note,showDocumentStatus&&!band&&!mainStatus.caption(StatusField::note).empty());
+        mainStatus.setVisible(StatusField::mix,showDocumentStatus&&band&&!mainStatus.caption(StatusField::mix).empty());
+        mainStatus.attach(mainWindow_ && statusVisible ? mainWindow_->contentView() : nullptr,
+            statusStrip.toFloat(), statusFields);
     }
 private:
+    static std::string_view childWindowMenuIcon(int command) {
+        switch (command) {
+            case resizeChild: return "window-menu-restore";
+            case minimiseChild: return "window-menu-minimise";
+            case unavailableMaximiseChild: return "window-menu-maximise";
+            case closeChild: return "window-menu-close";
+            default: return {};
+        }
+    }
+
+    MainMenuBar::PopupStyle inWindowMenuStyle(const juce::String& name) const {
+        if (name == childWindowMenuTitle)
+            return {195, "PRODUCER_CHILD_WINDOW_MENU_SURFACE_FAILURE", "Child window menu", childWindowMenuIcon};
+        static constexpr std::pair<const char*, MainMenuBar::PopupStyle> menus[]{
+            {"File", {271, "PRODUCER_FILE_MENU_SURFACE_FAILURE", "File menu"}},
+            {"Edit", {267, "PRODUCER_EDIT_MENU_SURFACE_FAILURE", "Edit menu"}},
+            {"View", {294, "PRODUCER_VIEW_MENU_SURFACE_FAILURE", "View menu"}},
+            {"Chordmap", {211, "PRODUCER_CHORDMAP_MENU_SURFACE_FAILURE", "Chordmap menu"}},
+            {"Window", {211, "PRODUCER_WINDOW_MENU_SURFACE_FAILURE", "Window menu"}},
+            {"Add-Ins", {211, "PRODUCER_ADD_INS_MENU_SURFACE_FAILURE", "Add-Ins menu"}},
+            {"Help", {256, "PRODUCER_HELP_MENU_SURFACE_FAILURE", "Help menu"}}
+        };
+        for (const auto& [label, style] : menus)
+            if (name == ui(label)) return style;
+        return {211, nullptr, "Main menu"};
+    }
+
+    const std::function<void()> quitApplication_;
+    int getWidth() const noexcept { return contentSize_.x; }
+    int getHeight() const noexcept { return contentSize_.y; }
+    IntRect getLocalBounds() const noexcept { return {getWidth(), getHeight()}; }
+    IntPoint contentSize_{1280, 800};
+    std::optional<desktop::NativeAppKitWindow> mainWindow_;
     std::unique_ptr<juce::PropertiesFile> viewSettings;
     desktop::ApplicationSettings applicationSettings;
     const bool japaneseUI;
     std::unique_ptr<desktop::ApplicationSettingsWindow> settingsWindow;
-    juce::Component::SafePointer<juce::Component> settingsReturnFocus;
-    juce::RecentlyOpenedFilesList recentProjects;
+    WindowFocus settingsReturnFocus;
+    static constexpr int maximumRecentProjects=4;
+    juce::StringArray recentProjects;
 
     juce::String ui(juce::StringRef english) const { return desktop::applicationText(japaneseUI,english); }
     juce::String ui(juce::StringRef english,const juce::String& value) const {
         return ui(english).replaceFirstOccurrenceOf("%s",value);
     }
     void rememberSettingsWindowState() {
-        viewSettings->setValue("application-settings-window",settingsWindow->getWindowStateAsString());
+        viewSettings->setValue("application-settings-window",settingsWindow->windowState());
     }
     void showApplicationSettings() {
         if(!settingsWindow){
             settingsWindow=std::make_unique<desktop::ApplicationSettingsWindow>(
-                *this,commands,midiOptions,applicationSettings,japaneseUI);
-            if(const auto state=viewSettings->getValue("application-settings-window");state.isNotEmpty()){
-                // Restore placement while allowing for the title bar used by this build.
-                const auto size=settingsWindow->getLocalBounds();
-                settingsWindow->restoreWindowStateFromString(state);
-                settingsWindow->setSize(size.getWidth(),size.getHeight());
-            }
+                mainContentView(),commands,
+                [this](void* ownerView) { if (!recordTake) showMidiOptions(ownerView); },
+                applicationSettings,japaneseUI);
+            if(const auto state=viewSettings->getValue("application-settings-window");state.isNotEmpty())
+                settingsWindow->restorePlacement(state);
             settingsWindow->onClose=[this]{
                 rememberSettingsWindowState();
-                restoreMenuFocus(std::exchange(settingsReturnFocus,nullptr));
+                restoreWindowFocus(settingsReturnFocus);
             };
             settingsWindow->onChange=[this](const auto& next){
                 const bool verticalChanged=applicationSettings.verticalEnabled!=next.verticalEnabled;
@@ -4212,8 +4765,7 @@ private:
                     updateVerticalSegmentToolbar();
                 }
                 commands.commandStatusChanged();
-                menuItemsChanged();
-                inWindowMenuModel.menuItemsChanged();
+                refreshApplicationMenus();
                 resized();
             };
         }
@@ -4233,13 +4785,29 @@ private:
     static constexpr int projectTreeTitleGripY = 13;
     static constexpr int projectTreeFloatingContentHeight = 279;
 
-    int projectTreeDockGripX(juce::Point<int> start, int width) const {
-        const int paneLeft = projectTreeOnRight ? getWidth() - width : 0;
-        return getLocalPoint(nullptr, start).x - paneLeft;
+    IntPoint mainPointFromScreen(IntPoint screen) const {
+        if (!mainWindow_) return {};
+        const auto point = desktop::NativeAppKitWindow::viewPointFromScreen(mainWindow_->layoutAnchor(),
+            {static_cast<float>(screen.x), static_cast<float>(screen.y)});
+        return roundedPoint(point);
     }
 
-    std::optional<bool> projectTreeDockSide(juce::Point<int> screen, int gripX, int width) const {
-        const auto position = getLocalPoint(nullptr, screen);
+    IntRect mainScreenBounds() const {
+        return mainWindow_ ? windowBounds(mainWindow_->contentBounds()) : IntRect{};
+    }
+
+    static IntRect windowWorkArea(void* view) {
+        const auto area = desktop::NativeAppKitWindow::visibleScreenBounds(view);
+        return containedIntegerBounds(area);
+    }
+
+    int projectTreeDockGripX(IntPoint start, int width) const {
+        const int paneLeft = projectTreeOnRight ? getWidth() - width : 0;
+        return mainPointFromScreen(start).x - paneLeft;
+    }
+
+    std::optional<bool> projectTreeDockSide(IntPoint screen, int gripX, int width) const {
+        const auto position = mainPointFromScreen(screen);
         const int paneLeft = position.x - gripX;
         constexpr int edgeTolerance = 4;
         if (position.x >= 0 && position.x < getWidth()
@@ -4250,8 +4818,8 @@ private:
         return std::nullopt;
     }
 
-    void showProjectTreeDockPreview(juce::Point<int> screen, int gripX, int width) {
-        juce::Rectangle<int> area;
+    void showProjectTreeDockPreview(IntPoint screen, int gripX, int width) {
+        IntRect area;
         if (const auto right = projectTreeDockSide(screen, gripX, width)) {
             const int dockWidth = preferredTreeDockWidth();
             area = { *right ? getWidth() - dockWidth : 0, workspace.getY(),
@@ -4260,24 +4828,27 @@ private:
         setDockPreview(projectTreeDockPreview, area);
     }
 
+    bool projectTreeWindowHasFocus() const {
+        if (!projectTreeWindow) return false;
+        return projectTreeWindow->isActiveWindow();
+    }
+
     void dockProjectTree(bool right) {
         if (!projectTreeWindow && projectTreeOnRight == right) return;
-        const auto focus = juce::Component::SafePointer<juce::Component>(getCurrentlyFocusedComponent());
-        const bool treeHadFocus = tree.hasKeyboardFocus(true);
-        const bool windowHadFocus = projectTreeWindow && projectTreeWindow->hasKeyboardFocus(true);
+        const bool treeHadFocus = tree.treeHasFocus();
+        const bool windowHadFocus = projectTreeWindowHasFocus();
         if (projectTreeWindow) {
             projectTreeWindow.reset();
-            addChildComponent(tree);
+            tree.leaveFloatingWindow();
         }
         projectTreeOnRight = right;
         viewSettings->setValue("project-tree-dock-right", right);
         resized();
-        if (treeHadFocus) tree.grabKeyboardFocus();
-        else if (focus && focus->isShowing()) focus->grabKeyboardFocus();
+        if (treeHadFocus) tree.focusTree();
         else if (windowHadFocus) restoreEditorFocus(false);
     }
 
-    void moveProjectTree(juce::Point<int> screen, int gripX, int width) {
+    void moveProjectTree(IntPoint screen, int gripX, int width) {
         if (const auto right = projectTreeDockSide(screen, gripX, width)) {
             dockProjectTree(*right);
             return;
@@ -4286,46 +4857,43 @@ private:
             projectTreeWindow->constrainToDisplay();
             return;
         }
-        const auto focus = juce::Component::SafePointer<juce::Component>(getCurrentlyFocusedComponent());
-        const bool treeHadFocus = tree.hasKeyboardFocus(true);
-        const auto contentOrigin = desktop::FloatingStatusWindow::contentOrigin();
-        projectTreeWindow = std::make_unique<FloatingProjectTreeWindow>(*this, "Project Tree", tree,
+        const bool treeHadFocus = tree.treeHasFocus();
+        const auto contentOrigin = paletteScreenPoint(desktop::FloatingStatusWindow::contentOrigin());
+        projectTreeWindow = std::make_unique<FloatingProjectTreeWindow>(mainContentView(), "Project Tree", tree,
             screen, width - 2 * contentOrigin.x, [](int) { return projectTreeFloatingContentHeight; },
-            juce::Point<int>{gripX, projectTreeTitleGripY});
+            IntPoint{gripX, projectTreeTitleGripY});
         auto& window = *projectTreeWindow;
-        window.preserveFocusOnTitleDrag();
-        window.addKeyListener(commands.getKeyMappings());
         window.titleDragged = [this, &window, contentOrigin](auto position, int gripXInContent, int) {
-            showProjectTreeDockPreview(position, gripXInContent + contentOrigin.x, window.getWidth());
+            showProjectTreeDockPreview(paletteScreenPoint(position), gripXInContent + contentOrigin.x,
+                                       paletteScreenBounds(window).getWidth());
         };
         window.titleDragEnded = [this] { setDockPreview(projectTreeDockPreview, {}); };
-        const auto safe = juce::Component::SafePointer<Main>(this);
-        const auto floating = juce::Component::SafePointer<desktop::FloatingStatusWindow>(&window);
+        const auto safe = Reference(this);
+        const auto floating = desktop::FloatingStatusWindow::Reference(&window);
         window.titleDrop = [safe, floating, contentOrigin](auto release, int gripXInContent, int) {
             juce::MessageManager::callAsync([safe, floating, release, gripXInContent, contentOrigin] {
                 if (safe && floating)
-                    safe->moveProjectTree(release, gripXInContent + contentOrigin.x, floating->getWidth());
+                    safe->moveProjectTree(paletteScreenPoint(release), gripXInContent + contentOrigin.x,
+                                          paletteScreenBounds(*floating).getWidth());
             });
         };
         window.hide = [this] { setViewVisible(treeToggle, false); };
         resized();
-        window.toFront(treeHadFocus);
-        if (treeHadFocus) tree.grabKeyboardFocus();
-        else if (focus && focus->isShowing() && !focus->hasKeyboardFocus(false)) focus->grabKeyboardFocus();
+        window.bringPaletteToFront(treeHadFocus);
+        if (treeHadFocus) tree.focusTree();
     }
 
     void closeActiveEditor() {
         if(auto* editor=workspace.getActiveDocument())workspace.closeDocumentAsync(editor,true,{});
     }
     void updateWindowTitle() {
-        auto* owner=getTopLevelComponent();
-        if(owner==this)return;
+        if (!mainWindow_) return;
         juce::String title="DirectMusic Producer";
         if(auto* editor=dynamic_cast<DocumentEditor*>(workspace.getActiveDocument())){
             if(workspace.isMaximised())title+=" - ["+juce::String(editor->title())+"]";
             else title+=" - "+documentFileName(*editor->document);
         }
-        owner->setName(title);
+        mainWindow_->setTitle(title.toRawUTF8());
     }
     bool viewFeatureEnabled(Command id) const {
         switch(id){
@@ -4341,9 +4909,11 @@ private:
     bool viewVisible(Command id) const {return viewVisible(*findViewCommand(id));}
     void setViewVisible(Command id,bool visible,bool activate=true) {
         const bool hidingFocusedTree = id == treeToggle && !visible
-            && (tree.hasKeyboardFocus(true) || treeDivider.hasKeyboardFocus(false)
-                || (projectTreeWindow && (projectTreeWindow->isActiveWindow() || projectTreeWindow->hasKeyboardFocus(true))));
-        if(id==synthStatus&&visible&&!viewVisible(synthStatus))synthTools.cpu.setText({},juce::dontSendNotification);
+            && (tree.treeHasFocus() || treeDivider.hasKeyboardFocus(false)
+                || projectTreeWindowHasFocus());
+        if(id==synthStatus&&visible&&!viewVisible(synthStatus)){
+            synthTools.clearCpu();
+        }
         viewSettings->setValue(findViewCommand(id)->preference,visible);
         if(id!=showPropertySheet){
             resized();
@@ -4352,14 +4922,19 @@ private:
             refreshProperties();
             if(activate&&propertiesWindow&&propertiesWindow->isVisible()){
                 propertiesWindow->activate();
-                if(containerReferenceProperties.content&&
-                   propertiesWindow->getContentComponent()==containerReferenceProperties.content.get())
-                    containerReferenceProperties.content->grabKeyboardFocus();
-                else if(scriptRoutineProperties.view)scriptRoutineProperties.content->grabKeyboardFocus();
-                else if(propertiesWindow->layout!=PropertiesWindow::Layout::chordConnection&&
-                   propertiesWindow->layout!=PropertiesWindow::Layout::chordMap&&
-                   !propertySheet.segmentTriggerView())
-                    propertySheet.focusInitialProperty();
+                if(nativeEchoCurveProperties&&propertiesWindow->shows(*nativeEchoCurveProperties))
+                    nativeEchoCurveProperties->focusFirst();
+                if(nativeSegmentLoopProperties&&propertiesWindow->shows(*nativeSegmentLoopProperties))
+                    nativeSegmentLoopProperties->focusFirst();
+                if(propertySheet.focusNativeDocumentInfo)propertySheet.focusNativeDocumentInfo();
+                if(propertySheet.focusNativeSegmentBoundary)propertySheet.focusNativeSegmentBoundary();
+                if(propertySheet.focusNativeMotif)propertySheet.focusNativeMotif();
+                if(const auto page=propertySheet.nativeRowsPage();page==ProducerProperties::NativeRowsPage::namedObject){
+                    const auto& pane=nativePropertyRows[static_cast<std::size_t>(*page)];
+                    if(pane&&propertiesWindow->shows(*pane))pane->focusFilesOnActivation();
+                }
+                if(propertySheet.showsParameterTrackProperties()&&propertySheet.focusNativeTrackGroup)
+                    propertySheet.focusNativeTrackGroup();
             }
         } else {
             const bool waveWasVisible=waveItemWindow&&waveItemWindow->isVisible();
@@ -4370,9 +4945,9 @@ private:
                 scriptRoutineProperties.view=nullptr;
                 propertiesWindow->setShown(false);
                 triggerProperties.view=nullptr;
-                if(std::exchange(restoreMotifTreeFocus,false)&&tree.isShowing()&&tree.getSelectedItem(0)){
-                    if(auto* owner=dynamic_cast<juce::TopLevelWindow*>(getTopLevelComponent()))owner->toFront(true);
-                    tree.grabKeyboardFocus();
+                if(std::exchange(restoreMotifTreeFocus,false)&&tree.presentationVisible()&&tree.getSelectedItem(0)){
+                    focusMainWindow();
+                    tree.focusTree();
                 }else restoreEditorFocus();
             }else if(waveWasVisible)restoreEditorFocus();
         }
@@ -4383,7 +4958,7 @@ private:
     }
     bool propertiesHasFocus() const {
         return propertiesWindow&&propertiesWindow->isVisible()
-            &&(propertiesWindow->isActiveWindow()||propertiesWindow->hasKeyboardFocus(true));
+            &&propertiesWindow->isActiveWindow();
     }
     const char* propertiesBoundsPreference() const {
         switch(propertiesWindow->layout){
@@ -4401,15 +4976,18 @@ private:
             case PropertiesWindow::Layout::chordMap:return "chordmap-properties-window";
             case PropertiesWindow::Layout::styleTrack:return "style-track-properties-window";
             case PropertiesWindow::Layout::styleReference:return "style-reference-properties-window";
-            case PropertiesWindow::Layout::signpostGroup:return "signpost-group-properties-window";
+            case PropertiesWindow::Layout::signpostGroup:
+            case PropertiesWindow::Layout::signpostTrack:return "signpost-group-properties-window";
             case PropertiesWindow::Layout::segmentLoop:return "segment-loop-properties-window";
             case PropertiesWindow::Layout::groove:return "groove-level-properties-window";
             case PropertiesWindow::Layout::marker:return "marker-properties-window";
+            case PropertiesWindow::Layout::markerTrack:return "properties-window";
             case PropertiesWindow::Layout::lyric:return "lyric-properties-window";
             case PropertiesWindow::Layout::parameterTrack:return "parameter-track-properties-window";
             case PropertiesWindow::Layout::parameterCurve:return "parameter-curve-properties-window";
             case PropertiesWindow::Layout::embeddedAudioPath:return "embedded-audio-path-properties-window";
             case PropertiesWindow::Layout::segmentTrigger:return "segment-trigger-properties-window";
+            case PropertiesWindow::Layout::segmentTriggerTrack:return "segment-trigger-track-properties-window";
             case PropertiesWindow::Layout::scriptRoutine:return "script-routine-properties-window";
             case PropertiesWindow::Layout::scriptTrack:return "script-track-properties-window";
             default:return "properties-window";
@@ -4418,69 +4996,73 @@ private:
     void rememberPropertiesBounds() {
         viewSettings->setValue(propertiesBoundsPreference(),propertiesWindow->geometryState());
     }
-    juce::Component& bindSegmentTriggerProperties(Timeline& view) {
+    desktop::NativeSegmentTriggerProperties& bindSegmentTriggerProperties(Timeline& view) {
         const auto address=view.selectedSegmentRefAddress();
         const auto revision=view.document->revision();
         auto& binding=triggerProperties;
-        if(binding.content&&binding.view.getComponent()==&view&&binding.address==address&&
+        if(binding.content&&static_cast<Timeline*>(binding.view)==&view&&binding.address==address&&
             ((binding.revision==revision&&binding.choicesRevision==triggerChoicesRevision)||binding.committing))return *binding.content;
         const bool replacingVisibleForm=binding.content&&propertiesWindow->isVisible()&&
-            propertiesWindow->getContentComponent()==binding.content.get();
-        auto safe=juce::Component::SafePointer<Timeline>(&view);
+            propertiesWindow->shows(*binding.content);
+        auto safe=Timeline::Reference(&view);
         const auto meter=dm::trackMeter(view.document->segment(),view.selectedSegmentRefTrack()->index);
-        std::unique_ptr<juce::TabbedComponent> content;
+        std::vector<desktop::TriggerSource> segments,styles;
+        std::optional<dm::SegmentTrigger> selected;
         if(address){
-            auto [segments,styles]=segmentTriggerSources(*view.document,true);
-            auto selected=*view.selectedSegmentRef();
-            if(selected.reference&&view.document->projectFileId()&&selected.reference->projectFileId()&&
-               !(selected.itemFlags&dm::triggerMotif)){
-                if(const auto target=projectSession->segmentTriggerTarget(*view.document,selected))
-                    selected.reference=projectSession->segmentTriggerReferenceFor(*view.document,*target,*selected.reference);
-                else selected.reference.reset();
+            std::tie(segments,styles)=segmentTriggerSources(*view.document,true);
+            selected=*view.selectedSegmentRef();
+            if(selected->reference&&view.document->projectFileId()&&selected->reference->projectFileId()&&
+               !(selected->itemFlags&dm::triggerMotif)){
+                if(const auto target=projectSession->segmentTriggerTarget(*view.document,*selected))
+                    selected->reference=projectSession->segmentTriggerReferenceFor(*view.document,*target,*selected->reference);
+                else selected->reference.reset();
             }
-            content=desktop::SegmentTriggerDialog::modelessEditor(std::move(selected),
-                meter,std::move(segments),std::move(styles),[this,safe,address](const auto& event){
-                    auto& binding=triggerProperties;
-                    if(!safe||binding.view!=safe||safe->selectedSegmentRefAddress()!=address||
-                        safe->document->revision()!=binding.revision||binding.committing)return;
-                    const juce::ScopedValueSetter guard(binding.committing,true);
-                    auto edit=event;
-                    const auto& prior=safe->selectedSegmentRef()->reference;
-                    if(prior&&prior->projectFileId()&&edit.reference&&edit.reference->projectFileId()&&
-                       (safe->selectedSegmentRef()->itemFlags&dm::triggerMotif)==(edit.itemFlags&dm::triggerMotif)){
-                        const auto id=*edit.reference->projectFileId();
-                        edit.reference->projectAssociation=prior->projectAssociation;
-                        producer::formats::putGuid(edit.reference->projectAssociation,0,id);
-                    }
-                    const bool resumed=edit.reference&&projectSession->resumeSegmentLink(*safe->document,*edit.reference);
-                    safe->editSegmentRef(edit);
-                    if(resumed)refresh();
-                    if(safe){
-                        binding.revision=safe->document->revision();
-                        binding.choicesRevision=triggerChoicesRevision;
-                    }
-                },[this](const auto& message){error(message.toStdString());});
-        }else content=desktop::SegmentTriggerDialog::modelessEmpty(meter);
-        if(replacingVisibleForm)content->setCurrentTabIndex(binding.content->getCurrentTabIndex(),false);
+        }
+        const auto change=[this,safe,address](const auto& event){
+            auto& binding=triggerProperties;
+            if(!safe||!address||binding.view!=safe||safe->selectedSegmentRefAddress()!=address||
+                safe->document->revision()!=binding.revision||binding.committing)return false;
+            const juce::ScopedValueSetter guard(binding.committing,true);
+            auto edit=event;
+            const auto& prior=safe->selectedSegmentRef()->reference;
+            if(prior&&prior->projectFileId()&&edit.reference&&edit.reference->projectFileId()&&
+               (safe->selectedSegmentRef()->itemFlags&dm::triggerMotif)==(edit.itemFlags&dm::triggerMotif)){
+                const auto id=*edit.reference->projectFileId();
+                edit.reference->projectAssociation=prior->projectAssociation;
+                producer::formats::putGuid(edit.reference->projectAssociation,0,id);
+            }
+            const bool resumed=edit.reference&&projectSession->resumeSegmentLink(*safe->document,*edit.reference);
+            safe->editSegmentRef(edit);
+            if(resumed)refresh();
+            if(safe){
+                binding.revision=safe->document->revision();
+                binding.choicesRevision=triggerChoicesRevision;
+            }
+            return bool(safe);
+        };
+        const auto page=replacingVisibleForm?binding.content->selectedPage():0;
+        auto content=desktop::SegmentTriggerDialog::modelessEditor(selected?&*selected:nullptr,meter,
+            std::move(segments),std::move(styles),page,change,[this](const auto& message){error(message);});
+        content->commandKey=[this](auto key){return propertiesCommandKey(key);};
         binding.view=safe;
         binding.address=address;
         binding.revision=revision;
         binding.choicesRevision=triggerChoicesRevision;
         const juce::ScopedValueSetter guard(binding.committing,true);
-        propertiesWindow->display(*content,false);
+        propertiesWindow->display(*content);
         binding.content=std::move(content);
         return *binding.content;
     }
-    juce::Component& bindScriptRoutineProperties(Timeline& view) {
+    desktop::NativeScriptRoutineProperties& bindScriptRoutineProperties(Timeline& view) {
         auto& binding=scriptRoutineProperties;
         const auto track=view.selectedScriptTrack()->index;
         const auto address=view.selectedScriptCallAddress();
         const bool multiple=view.multipleScriptRoutinesSelected();
         const auto revision=view.document->revision();
-        if(binding.content&&binding.view.getComponent()==&view&&binding.track==track&&
+        if(binding.content&&static_cast<Timeline*>(binding.view)==&view&&binding.track==track&&
             binding.multiple==multiple&&(binding.committing||(binding.address==address&&binding.revision==revision)))
             return *binding.content;
-        const auto safe=juce::Component::SafePointer<Timeline>(&view);
+        const auto safe=Timeline::Reference(&view);
         const auto meter=dm::trackMeter(view.document->segment(),track);
         binding.view=nullptr;
         auto content=desktop::ScriptRoutineDialog::modelessEditor(view.selectedScriptCall(),multiple,meter,
@@ -4488,7 +5070,7 @@ private:
             address?scriptRoutineSources(*view.document,true):std::vector<desktop::ScriptSource>{},
             [this,safe](const auto& event){
                 auto& binding=scriptRoutineProperties;
-                if(!safe||!binding.address||binding.view!=safe||currentView()!=safe.getComponent()||
+                if(!safe||!binding.address||binding.view!=safe||currentView()!=static_cast<Timeline*>(safe)||
                     safe->selectedScriptCallAddress()!=binding.address||safe->document->revision()!=binding.revision||
                     binding.committing||!propertiesWindow||!propertiesWindow->isVisible())return false;
                 const juce::ScopedValueSetter guard(binding.committing,true);
@@ -4498,8 +5080,9 @@ private:
                     binding.revision=safe->document->revision();
                 }
                 return bool(safe);
-            },[this](const auto& message){error(message,propertiesWindow.get());});
-        propertiesWindow->display(*content,false);
+            },[this](const auto& message){error(message);});
+        content->commandKey=[this](auto key){return propertiesCommandKey(key);};
+        propertiesWindow->display(*content);
         binding.content=std::move(content);
         binding.view=safe;
         binding.track=track;
@@ -4508,14 +5091,18 @@ private:
         binding.revision=revision;
         return *binding.content;
     }
-    juce::TabbedComponent& bindContainerReference(const std::shared_ptr<ProducerDocument>& owner,
+    desktop::NativeFileProperties& bindContainerReference(const std::shared_ptr<ProducerDocument>& owner,
                                                   std::size_t index,const dm::ContainedObject& item) {
         auto& binding=containerReferenceProperties;
         const auto revision=owner->revision();
-        if(binding.content&&binding.owner.lock()==owner&&binding.index==index&&binding.revision==revision)
+        const bool openCache=std::exchange(openContainerReferenceCache,false);
+        if(binding.content&&binding.owner.lock()==owner&&binding.index==index&&binding.revision==revision){
+            if(openCache)binding.content->selectPage(2);
             return *binding.content;
-        const auto tab=std::exchange(openContainerReferenceCache,false)?2:
-            binding.content&&binding.owner.lock()==owner?binding.content->getCurrentTabIndex():0;
+        }
+        const auto tab=openCache?2:binding.content&&binding.owner.lock()==owner?
+            binding.content->selectedPage()
+            :0;
         juce::File designFile;
         if(item.reference){
             try{
@@ -4528,7 +5115,7 @@ private:
             }
         }
         auto pages=ObjectGraphEditor::modelessReferenceProperties(*owner,item,designFile,tab,
-            [safe=juce::Component::SafePointer<Main>(this),owner=std::weak_ptr(owner),index,revision](bool keep){
+            [safe=Reference(this),owner=std::weak_ptr(owner),index,revision](bool keep){
                 juce::MessageManager::callAsync([safe,owner,index,revision,keep]{
                     const auto document=owner.lock();
                     if(!safe||!document||std::ranges::find(safe->documents,document)==safe->documents.end())return;
@@ -4539,29 +5126,1119 @@ private:
                         if(document->apply("Container Reference Cache",[&](auto& root){
                             dm::setContainedProperties(root,index,item.alias,keep,item.referenceAtRuntime);
                         }))safe->refresh();
-                    }catch(const std::exception& e){safe->error(e.what(),safe->propertiesWindow.get());}
+                    }catch(const std::exception& e){safe->error(e.what());}
                 });
             });
-        pages->setWantsKeyboardFocus(true);
-        propertiesWindow->display(*pages,false);
+        pages->commandKey=[this](auto event){return propertiesCommandKey(event);};
+        propertiesWindow->display(*pages);
         binding.owner=owner;
         binding.index=index;
         binding.revision=revision;
         binding.content=std::move(pages);
         return *binding.content;
     }
+    bool propertiesCommandKey(desktop::NativeAppKitWindow::KeyStroke key) {
+        return commands.keyPressed(key);
+    }
+
+    void showTimedTrackProperties(desktop::NativeTimedTrackProperties::State state) {
+        const auto kind=propertySheet.showsScriptTrackProperties()?PropertiesWindow::Layout::scriptTrack:
+            propertySheet.showsSignpostTrackProperties()?PropertiesWindow::Layout::signpostTrack:
+            propertySheet.showsMarkerTrackProperties()?PropertiesWindow::Layout::markerTrack:
+            propertySheet.showsPatternTrackProperties()?PropertiesWindow::Layout::patternTrack:PropertiesWindow::Layout::segmentTriggerTrack;
+        auto labels=propertySheet.timedTrackPropertiesLabels();
+        if(!nativeTimedTrackProperties||!propertiesWindow->shows(*nativeTimedTrackProperties)||nativeTimedTrackKind!=kind
+            ||nativeTimedTrackExternalTabs!=labels.externalTabs){
+            nativeTimedTrackExternalTabs=labels.externalTabs;
+            auto content=std::make_unique<desktop::NativeTimedTrackProperties>(std::move(labels),
+                desktop::NativeTimedTrackProperties::Actions{
+                    .changeGroups=[this](auto groups){propertySheet.changeTimedTrackGroups(groups);},
+                    .changeFlag=[this](auto flag,bool enabled){propertySheet.changeTimedTrackFlag(flag,enabled);},
+                    .changeActivity=[this](auto activity){propertySheet.changeTimedTrackActivity(activity);},
+                    .pageSelected=[this](auto index){propertySheet.rememberNativeSignpostTrackPage(index);},
+                    .externalTabSelected=[this](auto index,bool keepTabFocus){propertySheet.openNativeTrackTab(index,keepTabFocus);}});
+            content->commandKey=[this](auto key){return propertiesCommandKey(key);};
+            content->update(std::move(state));
+            if(kind==PropertiesWindow::Layout::signpostTrack)content->restorePage(propertySheet.nativeSignpostTrackPage());
+            propertiesWindow->display(*content);
+            nativeTimedTrackProperties=std::move(content);
+            nativeTimedTrackKind=kind;
+        }else nativeTimedTrackProperties->update(std::move(state));
+        propertiesWindow->setName(propertySheet.windowTitle());
+    }
+
+    void showNativeBandInstrumentProperties(const ProducerProperties::NativeBandInstrumentTarget& target) {
+        const auto labels=propertySheet.nativeBandInstrumentLabels();
+        if(!nativeBandInstrumentProperties||nativeBandInstrumentLabels!=labels){
+            const auto synchronize=[this]{
+                if(nativeBandInstrumentProperties&&propertiesWindow&&propertiesWindow->shows(*nativeBandInstrumentProperties)
+                    &&propertySheet.nativeBandInstrumentTarget())
+                    nativeBandInstrumentProperties->update(propertySheet.nativeBandInstrumentState(),false);
+            };
+            auto pane=std::make_unique<desktop::NativeBandInstrumentProperties>(labels,desktop::NativeBandInstrumentProperties::Actions{
+                .editField=[this,synchronize](std::size_t field,const auto& value,int delta){
+                    propertySheet.changeNativeBandInstrumentField(field,value,delta);
+                    synchronize();
+                },
+                .toggle=[this,synchronize](std::size_t field,bool enabled){
+                    propertySheet.changeNativeBandInstrumentFlag(field,enabled);
+                    synchronize();
+                },
+                .chooseInstrument=[this](void* owner,desktop::sequence::Rect anchor){propertySheet.chooseNativeBandPatch(owner,anchor);},
+                .instrumentMenuVisible=[this]{return propertySheet.nativeBandPatchMenuVisible();},
+                .dismissInstrumentMenu=[this]{propertySheet.closeNativeBandPatchMenu();},
+                .openTab=[this](std::size_t index,bool keepTabFocus){propertySheet.openNativeBandInstrumentTab(index,keepTabFocus);}});
+            pane->commandKey=[this](auto key){return propertiesCommandKey(key);};
+            pane->update(propertySheet.nativeBandInstrumentState(),true);
+            propertiesWindow->display(*pane);
+            nativeBandInstrumentProperties=std::move(pane);
+            nativeBandInstrumentLabels=labels;
+        }else{
+            const bool reset=!propertiesWindow->shows(*nativeBandInstrumentProperties)||nativeBandInstrumentDocument.lock()!=target.document
+                ||nativeBandInstrumentAddress!=target.address||nativeBandInstrumentIndex!=target.instrument;
+            nativeBandInstrumentProperties->update(propertySheet.nativeBandInstrumentState(),reset);
+            propertiesWindow->display(*nativeBandInstrumentProperties);
+        }
+        nativeBandInstrumentDocument=target.document;
+        nativeBandInstrumentAddress=target.address;
+        nativeBandInstrumentIndex=target.instrument;
+        propertiesWindow->setName(propertySheet.windowTitle());
+    }
+
+    void showNativeBandEventProperties(const ProducerProperties::NativeBandEventTarget& target) {
+        if(!nativeBandEventProperties){
+            const auto synchronize=[this]{
+                if(nativeBandEventProperties&&propertiesWindow&&propertiesWindow->shows(*nativeBandEventProperties)
+                    &&propertySheet.nativeBandEventTarget())
+                    nativeBandEventProperties->update(propertySheet.nativeBandEventState(),false);
+            };
+            nativeBandEventProperties=std::make_unique<desktop::NativeBandEventProperties>(propertySheet.nativeBandEventLabels(),
+                desktop::NativeBandEventProperties::Actions{
+                    .rename=[this,synchronize](const auto& name){propertySheet.renameNativeBandEvent(name);synchronize();},
+                    .editPosition=[this,synchronize](std::size_t field,const auto& value,int delta){
+                        propertySheet.changeNativeBandEventPosition(field,value,delta);
+                        synchronize();
+                    }});
+            nativeBandEventProperties->commandKey=[this](auto key){return propertiesCommandKey(key);};
+        }
+        const bool reset=!propertiesWindow->shows(*nativeBandEventProperties)||nativeBandEventDocument.lock()!=target.first
+            ||nativeBandEventAddress!=target.second;
+        nativeBandEventDocument=target.first;
+        nativeBandEventAddress=target.second;
+        nativeBandEventProperties->update(propertySheet.nativeBandEventState(),reset);
+        propertiesWindow->display(*nativeBandEventProperties);
+        propertiesWindow->setName(propertySheet.windowTitle());
+    }
+
+    void showNativeLyricProperties(Timeline& view) {
+        if(!nativeLyricProperties){
+            nativeLyricProperties=std::make_unique<desktop::NativeLyricProperties>(propertySheet.nativeLyricLabels(),
+                desktop::NativeLyricProperties::Actions{
+                    .changeText=[this](const auto& text){propertySheet.changeNativeLyricText(text);},
+                    .changeTiming=[this](auto timing){propertySheet.changeNativeLyricTiming(timing);},
+                    .changePosition=[this](auto field,const auto& text,int delta){propertySheet.changeNativeLyricPosition(field,text,delta);}});
+            nativeLyricProperties->commandKey=[this](auto key){return propertiesCommandKey(key);};
+        }
+        const auto address=view.selectedLyricAddress();
+        const auto reset=!propertiesWindow->shows(*nativeLyricProperties)||static_cast<Timeline*>(nativeLyricView)!=&view||nativeLyricAddress!=address;
+        nativeLyricView=&view;
+        nativeLyricAddress=address;
+        nativeLyricProperties->update(propertySheet.nativeLyricState(),reset);
+        propertiesWindow->display(*nativeLyricProperties);
+        propertiesWindow->setName(propertySheet.windowTitle());
+    }
+
+    void showNativeMarkerProperties(Timeline& view) {
+        if(!nativeMarkerProperties){
+            nativeMarkerProperties=std::make_unique<desktop::NativeMarkerProperties>(propertySheet.nativeMarkerLabels(),
+                [this](auto field,const auto& value){propertySheet.changeNativeMarkerPosition(field,value);});
+            nativeMarkerProperties->commandKey=[this](auto key){return propertiesCommandKey(key);};
+        }
+        const auto address=view.selectedMarkerAddress();
+        const auto reset=!propertiesWindow->shows(*nativeMarkerProperties)||static_cast<Timeline*>(nativeMarkerView)!=&view||nativeMarkerAddress!=address;
+        nativeMarkerView=&view;
+        nativeMarkerAddress=address;
+        nativeMarkerProperties->update(propertySheet.nativeMarkerState(),reset);
+        propertiesWindow->display(*nativeMarkerProperties);
+        propertiesWindow->setName(propertySheet.windowTitle());
+    }
+
+    void showNativeSignpostProperties(desktop::NativeSignpostProperties::State state) {
+        if(!nativeSignpostProperties){
+            const auto update=[this]{
+                if(const auto state=propertySheet.nativeSignpostState())nativeSignpostProperties->update(*state);
+            };
+            nativeSignpostProperties=std::make_unique<desktop::NativeSignpostProperties>(propertySheet.nativeSignpostSettings(),
+                [this,update](auto group){propertySheet.changeSignpostGroup(group);update();},
+                [this,update](auto cadence){propertySheet.changeSignpostCadence(cadence);update();});
+            nativeSignpostProperties->commandKey=[this](auto key){return propertiesCommandKey(key);};
+        }
+        nativeSignpostProperties->update(state);
+        propertiesWindow->display(*nativeSignpostProperties);
+        propertiesWindow->setName(propertySheet.windowTitle());
+    }
+
+    void showNativeDlsPlaybackProperties(const ProducerProperties::NativeDlsPropertyTarget& target) {
+        const auto labels=propertySheet.nativeDlsPlaybackLabels();
+        if(!nativeDlsPlaybackProperties||nativeDlsPlaybackLabels!=labels){
+            const auto sync=[this]{
+                if(nativeDlsPlaybackProperties&&propertiesWindow&&propertiesWindow->shows(*nativeDlsPlaybackProperties)
+                    &&propertySheet.nativeDlsPlaybackTarget())
+                    nativeDlsPlaybackProperties->update(propertySheet.nativeDlsPlaybackState(),false);
+            };
+            auto pane=std::make_unique<desktop::NativeDlsPlaybackProperties>(labels,desktop::NativeDlsPlaybackProperties::Actions{
+                .toggle=[this,sync](auto check,bool enabled){propertySheet.changeNativeDlsPlaybackCheck(check,enabled);sync();},
+                .selectPlayback=[this,sync](auto mode){propertySheet.changeNativeDlsPlaybackMode(mode);sync();},
+                .edit=[this,sync](auto field,const auto& value,int delta){
+                    propertySheet.changeNativeDlsPlaybackNumber(field,value,delta);sync();
+                },
+                .openTab=[this](auto tab,bool keepTabFocus){propertySheet.openNativeDlsPlaybackTab(tab,keepTabFocus);}});
+            pane->commandKey=[this](auto key){return propertiesCommandKey(key);};
+            pane->update(propertySheet.nativeDlsPlaybackState(),true);
+            propertiesWindow->display(*pane);
+            nativeDlsPlaybackProperties=std::move(pane);
+            nativeDlsPlaybackLabels=labels;
+        }else{
+            const bool reset=!propertiesWindow->shows(*nativeDlsPlaybackProperties)||nativeDlsPlaybackDocument.lock()!=target.first
+                ||nativeDlsPlaybackAddress!=target.second;
+            nativeDlsPlaybackProperties->update(propertySheet.nativeDlsPlaybackState(),reset);
+            propertiesWindow->display(*nativeDlsPlaybackProperties);
+        }
+        nativeDlsPlaybackDocument=target.first;
+        nativeDlsPlaybackAddress=target.second;
+        propertiesWindow->setName(propertySheet.windowTitle());
+    }
+
+    void showNativeDlsRegionProperties(const ProducerProperties::NativeDlsPropertyTarget& target) {
+        const auto labels=propertySheet.nativeDlsRegionLabels();
+        if(!nativeDlsRegionProperties||nativeDlsRegionLabels!=labels){
+            const auto sync=[this]{
+                if(nativeDlsRegionProperties&&propertiesWindow&&propertiesWindow->shows(*nativeDlsRegionProperties)
+                    &&propertySheet.nativeDlsRegionTarget())
+                    nativeDlsRegionProperties->update(propertySheet.nativeDlsRegionState(),false);
+            };
+            auto pane=std::make_unique<desktop::NativeDlsRegionProperties>(labels,desktop::NativeDlsRegionProperties::Actions{
+                .toggle=[this,sync](auto check,bool enabled){propertySheet.changeNativeDlsRegionCheck(check,enabled);sync();},
+                .edit=[this,sync](auto field,const auto& value,int delta){
+                    propertySheet.changeNativeDlsRegionField(field,value,delta);sync();
+                },
+                .slide=[this,sync](auto field,double value){propertySheet.changeNativeDlsRegionLevel(field,value);sync();},
+                .chooseChannel=[this,sync](auto channel){propertySheet.changeNativeDlsRegionChannel(channel);sync();},
+                .openTab=[this](auto tab,bool keepTabFocus){propertySheet.openNativeDlsRegionTab(tab,keepTabFocus);}});
+            pane->commandKey=[this](auto key){return propertiesCommandKey(key);};
+            pane->update(propertySheet.nativeDlsRegionState(),true);
+            propertiesWindow->display(*pane);
+            nativeDlsRegionProperties=std::move(pane);
+            nativeDlsRegionLabels=labels;
+        }else{
+            const bool reset=!propertiesWindow->shows(*nativeDlsRegionProperties)||nativeDlsRegionDocument.lock()!=target.first
+                ||nativeDlsRegionAddress!=target.second;
+            nativeDlsRegionProperties->update(propertySheet.nativeDlsRegionState(),reset);
+            propertiesWindow->display(*nativeDlsRegionProperties);
+        }
+        nativeDlsRegionDocument=target.first;
+        nativeDlsRegionAddress=target.second;
+        propertiesWindow->setName(propertySheet.windowTitle());
+    }
+
+    desktop::NativeMotifProperties* shownNativeMotif() const {
+        if(propertiesWindow)for(const auto& pane:nativeMotifProperties)
+            if(pane&&propertiesWindow->shows(*pane))return pane.get();
+        return nullptr;
+    }
+
+    void showNativeMotifProperties(const ProducerProperties::NativeMotifTarget& target) {
+        const auto labels=propertySheet.nativeMotifLabels();
+        const auto index=labels.tabs.selected;
+        auto& pane=nativeMotifProperties.at(index);
+        if(!pane||nativeMotifLabels[index]!=labels){
+            const auto sync=[this]{
+                if(auto* current=shownNativeMotif();current&&propertySheet.nativeMotifTarget())
+                    current->update(propertySheet.nativeMotifState(),false);
+            };
+            auto replacement=std::make_unique<desktop::NativeMotifProperties>(labels,desktop::NativeMotifProperties::Actions{
+                .rename=[this,sync](const auto& name){propertySheet.changeNativeMotifName(name);sync();},
+                .openLength=[this](void* owner){
+                    propertySheet.openNativeMotifLength(owner,[safe=Reference(this)]{
+                        if(safe)if(auto* current=safe->shownNativeMotif())current->focusLength();
+                    });
+                },
+                .setResetOrder=[this,sync](bool reset){propertySheet.changeNativeMotifResetOrder(reset);sync();},
+                .setInfinite=[this,sync](bool infinite){propertySheet.changeNativeMotifInfinite(infinite);sync();},
+                .resetLoop=[this,sync]{propertySheet.resetNativeMotifLoop();sync();},
+                .editRepeats=[this,sync](const auto& text,int delta){propertySheet.changeNativeMotifRepeats(text,delta);sync();},
+                .editTime=[this,sync](auto row,auto column,const auto& values,int delta){
+                    propertySheet.changeNativeMotifTime(row,column,values,delta);sync();
+                },
+                .openTab=[this](auto tab,bool keepTabFocus){propertySheet.openNativeMotifTab(tab,keepTabFocus);}});
+            replacement->commandKey=[this](auto key){return propertiesCommandKey(key);};
+            replacement->update(propertySheet.nativeMotifState(),true);
+            propertiesWindow->display(*replacement);
+            pane=std::move(replacement);
+            nativeMotifLabels[index]=labels;
+        }else{
+            const bool reset=!propertiesWindow->shows(*pane)||nativeMotifDocument.lock()!=target.first
+                ||nativeMotifIndex!=target.second;
+            pane->update(propertySheet.nativeMotifState(),reset);
+            propertiesWindow->display(*pane);
+        }
+        nativeMotifDocument=target.first;
+        nativeMotifIndex=target.second;
+        propertiesWindow->setName(propertySheet.windowTitle());
+    }
+
+    void showNativeMotifBoundary(const ProducerProperties::NativeMotifTarget& target) {
+        const auto labels=propertySheet.nativeMotifBoundaryLabels();
+        if(!nativeMotifBoundary||nativeMotifBoundaryLabels!=labels){
+            auto replacement=std::make_unique<desktop::NativeSegmentBoundaryProperties>(labels,
+                desktop::NativeSegmentBoundaryProperties::Actions{
+                    .edit=[this](auto field,int value){
+                        propertySheet.changeNativeMotifBoundary(field,value);
+                        if(nativeMotifBoundary&&propertiesWindow&&propertiesWindow->shows(*nativeMotifBoundary)
+                            &&propertySheet.nativeMotifBoundaryTarget())
+                            nativeMotifBoundary->update(propertySheet.nativeMotifBoundaryState(),false);
+                    },
+                    .openTab=[this](auto tab,bool keepTabFocus){propertySheet.openNativeMotifTab(tab,keepTabFocus);}});
+            replacement->commandKey=[this](auto key){return propertiesCommandKey(key);};
+            replacement->update(propertySheet.nativeMotifBoundaryState(),true);
+            propertiesWindow->display(*replacement);
+            nativeMotifBoundary=std::move(replacement);
+            nativeMotifBoundaryLabels=labels;
+        }else{
+            const bool reset=!propertiesWindow->shows(*nativeMotifBoundary)||nativeMotifBoundaryDocument.lock()!=target.first
+                ||nativeMotifBoundaryIndex!=target.second;
+            nativeMotifBoundary->update(propertySheet.nativeMotifBoundaryState(),reset);
+            propertiesWindow->display(*nativeMotifBoundary);
+        }
+        nativeMotifBoundaryDocument=target.first;
+        nativeMotifBoundaryIndex=target.second;
+        propertiesWindow->setName(propertySheet.windowTitle());
+    }
+
+    void showNativePatternTrackPattern(const ProducerProperties::NativePatternTrackTarget& target) {
+        const auto labels=propertySheet.nativePatternTrackPatternLabels();
+        if(!nativePatternTrackPattern||nativePatternTrackPatternLabels!=labels){
+            const auto sync=[this]{
+                if(nativePatternTrackPattern&&propertiesWindow&&propertiesWindow->shows(*nativePatternTrackPattern)
+                    &&propertySheet.nativePatternTrackPatternTarget())
+                    nativePatternTrackPattern->update(propertySheet.nativePatternTrackPatternState(),false);
+            };
+            auto pane=std::make_unique<desktop::NativePatternTrackPatternProperties>(labels,
+                desktop::NativePatternTrackPatternProperties::Actions{
+                    .rename=[this,sync](const auto& name){propertySheet.changeNativePatternTrackName(name);sync();},
+                    .setResetOrder=[this,sync](bool reset){propertySheet.changeNativePatternTrackResetOrder(reset);sync();},
+                    .openLayout=[this](bool length,void* owner){
+                        propertySheet.openNativePatternTrackLayout(length,owner,[safe=Reference(this),length]{
+                            if(safe&&safe->nativePatternTrackPattern&&safe->propertiesWindow
+                                &&safe->propertiesWindow->shows(*safe->nativePatternTrackPattern))
+                                safe->nativePatternTrackPattern->focusLayout(length);
+                        });
+                    },
+                    .openTab=[this](auto tab,bool keepTabFocus){propertySheet.openNativePatternTrackTab(tab,keepTabFocus);}});
+            pane->commandKey=[this](auto key){return propertiesCommandKey(key);};
+            pane->update(propertySheet.nativePatternTrackPatternState(),true);
+            propertiesWindow->display(*pane);
+            nativePatternTrackPattern=std::move(pane);
+            nativePatternTrackPatternLabels=labels;
+        }else{
+            const bool reset=!propertiesWindow->shows(*nativePatternTrackPattern)||nativePatternTrackDocument.lock()!=target.first
+                ||nativePatternTrackIndex!=target.second;
+            nativePatternTrackPattern->update(propertySheet.nativePatternTrackPatternState(),reset);
+            propertiesWindow->display(*nativePatternTrackPattern);
+        }
+        nativePatternTrackDocument=target.first;
+        nativePatternTrackIndex=target.second;
+        propertiesWindow->setName(propertySheet.windowTitle());
+    }
+
+    void showNativePatternTrackPart(const ProducerProperties::NativePatternTrackPartTarget& target) {
+        const auto labels=propertySheet.nativePatternTrackPartLabels();
+        if(!nativePatternTrackPart||nativePatternTrackPartLabels!=labels){
+            const auto sync=[this]{
+                if(nativePatternTrackPart&&propertiesWindow&&propertiesWindow->shows(*nativePatternTrackPart)
+                    &&propertySheet.nativePatternTrackPartTarget())
+                    nativePatternTrackPart->update(propertySheet.nativePatternTrackPartState(),false);
+            };
+            auto pane=std::make_unique<desktop::NativePatternTrackPartProperties>(labels,
+                desktop::NativePatternTrackPartProperties::Actions{
+                    .editNumber=[this,sync](auto field,const auto& text,int delta){propertySheet.changeNativePatternTrackPartNumber(field,text,delta);sync();},
+                    .editText=[this,sync](auto field,const auto& text){propertySheet.changeNativePatternTrackPartText(field,text);sync();},
+                    .choose=[this,sync](auto field,int value){propertySheet.changeNativePatternTrackPartChoice(field,value);sync();},
+                    .open=[this](auto button,void* owner){
+                        propertySheet.openNativePatternTrackPartAction(button,owner,[safe=Reference(this),button]{
+                            if(safe&&safe->nativePatternTrackPart&&safe->propertiesWindow
+                                &&safe->propertiesWindow->shows(*safe->nativePatternTrackPart))
+                                safe->nativePatternTrackPart->focusButton(button);
+                        });
+                    },
+                    .setAutomatic=[this,sync](bool enabled){propertySheet.changeNativePatternTrackPartAutomatic(enabled);sync();},
+                    .openTab=[this](auto tab,bool keepTabFocus){propertySheet.openNativePatternTrackTab(tab,keepTabFocus);}});
+            pane->commandKey=[this](auto key){return propertiesCommandKey(key);};
+            pane->update(propertySheet.nativePatternTrackPartState(),true);
+            propertiesWindow->display(*pane);
+            nativePatternTrackPart=std::move(pane);
+            nativePatternTrackPartLabels=labels;
+        }else{
+            const bool reset=!propertiesWindow->shows(*nativePatternTrackPart)||nativePatternTrackPartDocument.lock()!=target.first
+                ||nativePatternTrackPartAddress!=target.second;
+            nativePatternTrackPart->update(propertySheet.nativePatternTrackPartState(),reset);
+            propertiesWindow->display(*nativePatternTrackPart);
+        }
+        nativePatternTrackPartDocument=target.first;
+        nativePatternTrackPartAddress=target.second;
+        propertiesWindow->setName(propertySheet.windowTitle());
+    }
+
+    void synchronizeNativeWaveSample(const dm::Region* preview=nullptr) {
+        if(nativeWaveSampleProperties&&propertiesWindow&&propertiesWindow->shows(*nativeWaveSampleProperties)
+            &&propertySheet.nativeWaveSampleTarget())
+            nativeWaveSampleProperties->update(propertySheet.nativeWaveSampleState(preview),false);
+    }
+
+    void showNativeWaveSampleProperties(const ProducerProperties::NativeWaveTarget& target) {
+        const auto labels=propertySheet.nativeWaveSampleLabels();
+        if(!nativeWaveSampleProperties||nativeWaveSampleLabels!=labels){
+            auto pane=std::make_unique<desktop::NativeWaveSampleProperties>(labels,desktop::NativeWaveSampleProperties::Actions{
+                .edit=[this](auto field,const auto& value,int delta){
+                    propertySheet.changeNativeWaveSampleNumber(field,value,delta);synchronizeNativeWaveSample();
+                },
+                .toggle=[this](auto check,bool enabled){
+                    propertySheet.changeNativeWaveSampleCheck(check,enabled);synchronizeNativeWaveSample();
+                },
+                .slide=[this](auto field,double value){
+                    propertySheet.changeNativeWaveSampleLevel(field,value);synchronizeNativeWaveSample();
+                },
+                .selectPlayback=[this](unsigned mode){propertySheet.changeNativeWaveSamplePlayback(mode);synchronizeNativeWaveSample();},
+                .openTab=[this](auto tab,bool keepTabFocus){propertySheet.openNativeWaveSampleTab(tab,keepTabFocus);}});
+            pane->commandKey=[this](auto key){return propertiesCommandKey(key);};
+            pane->update(propertySheet.nativeWaveSampleState(),true);
+            propertiesWindow->display(*pane);
+            nativeWaveSampleProperties=std::move(pane);
+            nativeWaveSampleLabels=labels;
+        }else{
+            const auto reset=!propertiesWindow->shows(*nativeWaveSampleProperties)
+                ||nativeWaveSampleDocument.lock()!=target.document||nativeWaveSampleIndex!=target.wave;
+            nativeWaveSampleProperties->update(propertySheet.nativeWaveSampleState(),reset);
+            propertiesWindow->display(*nativeWaveSampleProperties);
+        }
+        nativeWaveSampleDocument=target.document;
+        nativeWaveSampleIndex=target.wave;
+        propertiesWindow->setName(propertySheet.windowTitle());
+    }
+
+    void showNativeWaveCompressionProperties(const ProducerProperties::NativeWaveTarget& target) {
+        const auto labels=propertySheet.nativeWaveCompressionLabels();
+        if(!nativeWaveCompressionProperties||nativeWaveCompressionLabels!=labels){
+            const auto sync=[this]{
+                if(nativeWaveCompressionProperties&&propertiesWindow&&propertiesWindow->shows(*nativeWaveCompressionProperties)
+                    &&propertySheet.nativeWaveCompressionTarget())
+                    nativeWaveCompressionProperties->update(propertySheet.nativeWaveCompressionState(),false);
+            };
+            auto pane=std::make_unique<desktop::NativeWaveCompressionProperties>(labels,desktop::NativeWaveCompressionProperties::Actions{
+                .stream=[this,sync](bool enabled){propertySheet.changeNativeWaveStreaming(false,enabled);sync();},
+                .noPreroll=[this,sync](bool enabled){propertySheet.changeNativeWaveStreaming(true,enabled);sync();},
+                .readAhead=[this,sync](const auto& value,int delta){propertySheet.changeNativeWaveReadAhead(value,delta);sync();},
+                .openTab=[this](auto tab,bool keepTabFocus){propertySheet.openNativeWaveCompressionTab(tab,keepTabFocus);}});
+            pane->commandKey=[this](auto key){return propertiesCommandKey(key);};
+            pane->update(propertySheet.nativeWaveCompressionState(),true);
+            propertiesWindow->display(*pane);
+            nativeWaveCompressionProperties=std::move(pane);
+            nativeWaveCompressionLabels=labels;
+        }else{
+            const auto reset=!propertiesWindow->shows(*nativeWaveCompressionProperties)
+                ||nativeWaveCompressionDocument.lock()!=target.document||nativeWaveCompressionIndex!=target.wave;
+            nativeWaveCompressionProperties->update(propertySheet.nativeWaveCompressionState(),reset);
+            propertiesWindow->display(*nativeWaveCompressionProperties);
+        }
+        nativeWaveCompressionDocument=target.document;
+        nativeWaveCompressionIndex=target.wave;
+        propertiesWindow->setName(propertySheet.windowTitle());
+    }
+
+    void showNativeWaveInfoProperties(const ProducerProperties::NativeWaveTarget& target) {
+        const auto labels=propertySheet.nativeWaveInfoLabels();
+        if(!nativeWaveInfoProperties||nativeWaveInfoLabels!=labels){
+            auto pane=std::make_unique<desktop::NativeWaveInfoProperties>(labels,desktop::NativeWaveInfoProperties::Actions{
+                .edit=[this](auto index,const auto& text){
+                    propertySheet.changeNativeWaveInfo(index,text);
+                    if(nativeWaveInfoProperties&&propertiesWindow&&propertiesWindow->shows(*nativeWaveInfoProperties)
+                        &&propertySheet.nativeWaveInfoTarget())
+                        nativeWaveInfoProperties->update(propertySheet.nativeWaveInfoState(),false);
+                },
+                .editGuid=[this]{
+                    if(!propertiesWindow)return;
+                    propertySheet.openNativeWaveInfoGuid(propertiesWindow->contentView(),
+                        [safe=Reference(this)]{
+                            if(safe&&safe->nativeWaveInfoProperties&&safe->propertiesWindow
+                                &&safe->propertiesWindow->shows(*safe->nativeWaveInfoProperties))
+                                safe->nativeWaveInfoProperties->focusGuid();
+                        });
+                },
+                .openTab=[this](auto tab,bool keepTabFocus){propertySheet.openNativeWaveInfoTab(tab,keepTabFocus);}});
+            pane->commandKey=[this](auto key){return propertiesCommandKey(key);};
+            pane->update(propertySheet.nativeWaveInfoState(),true);
+            propertiesWindow->display(*pane);
+            nativeWaveInfoProperties=std::move(pane);
+            nativeWaveInfoLabels=labels;
+        }else{
+            const auto reset=!propertiesWindow->shows(*nativeWaveInfoProperties)||nativeWaveInfoDocument.lock()!=target.document
+                ||nativeWaveInfoIndex!=target.wave;
+            nativeWaveInfoProperties->update(propertySheet.nativeWaveInfoState(),reset);
+            propertiesWindow->display(*nativeWaveInfoProperties);
+        }
+        nativeWaveInfoDocument=target.document;
+        nativeWaveInfoIndex=target.wave;
+        propertiesWindow->setName(propertySheet.windowTitle());
+    }
+
+    void showNativeDocumentInfoProperties(const std::shared_ptr<ProducerDocument>& document) {
+        const auto labels=propertySheet.nativeDocumentInfoLabels();
+        if(!nativeDocumentInfoProperties||nativeDocumentInfoLabels!=labels){
+            auto properties=std::make_unique<desktop::NativeDocumentInfoProperties>(labels,
+                desktop::NativeDocumentInfoProperties::Actions{
+                    .edit=[this](auto field,const auto& value){
+                        propertySheet.changeNativeDocumentInfo(field,value);
+                        if(nativeDocumentInfoProperties&&propertiesWindow&&propertiesWindow->shows(*nativeDocumentInfoProperties)
+                            &&propertySheet.nativeDocumentInfoDocument())nativeDocumentInfoProperties->update(propertySheet.nativeDocumentInfoState(),false);
+                    },
+                    .editGuid=[this]{
+                        if(!propertiesWindow)return;
+                        propertySheet.openNativeDocumentInfoGuid(propertiesWindow->contentView(),
+                            [safe=Reference(this)]{
+                                if(safe&&safe->nativeDocumentInfoProperties&&safe->propertiesWindow
+                                    &&safe->propertiesWindow->shows(*safe->nativeDocumentInfoProperties))
+                                    safe->nativeDocumentInfoProperties->focusGuid();
+                            });
+                    },
+                    .openTab=[this](auto tab,bool keepTabFocus){propertySheet.openNativeDocumentInfoTab(tab,keepTabFocus);}});
+            properties->commandKey=[this](auto key){return propertiesCommandKey(key);};
+            properties->update(propertySheet.nativeDocumentInfoState(),true);
+            propertiesWindow->display(*properties);
+            nativeDocumentInfoProperties=std::move(properties);
+            nativeDocumentInfoLabels=labels;
+        }else{
+            const bool reset=!propertiesWindow->shows(*nativeDocumentInfoProperties)||nativeDocumentInfoDocument.lock()!=document;
+            nativeDocumentInfoProperties->update(propertySheet.nativeDocumentInfoState(),reset);
+            propertiesWindow->display(*nativeDocumentInfoProperties);
+        }
+        nativeDocumentInfoDocument=document;
+        propertiesWindow->setName(propertySheet.windowTitle());
+    }
+
+    void showNativeSegmentLoopProperties(const std::shared_ptr<ProducerDocument>& document) {
+        const auto labels=propertySheet.nativeSegmentLoopLabels();
+        if(!nativeSegmentLoopProperties||nativeSegmentLoopLabels!=labels){
+            const auto sync=[this]{
+                if(propertiesWindow&&nativeSegmentLoopProperties&&propertiesWindow->shows(*nativeSegmentLoopProperties)
+                    &&propertySheet.nativeSegmentLoopDocument())nativeSegmentLoopProperties->update(propertySheet.nativeSegmentLoopState(),false);
+            };
+            auto properties=std::make_unique<desktop::NativeSegmentLoopProperties>(labels,
+                desktop::NativeSegmentLoopProperties::Actions{
+                    .edit=[this,sync](auto field,const auto& text,int delta){propertySheet.changeNativeSegmentLoop(field,text,delta);sync();},
+                    .cancel=[this,sync]{propertySheet.cancelNativeSegmentLoop();sync();},
+                    .setInfinite=[this,sync](bool set){propertySheet.setNativeSegmentLoopInfinite(set);sync();},
+                    .setClock=[this,sync](bool set){propertySheet.setNativeSegmentLoopClock(set);sync();},
+                    .resetLoop=[this,sync]{propertySheet.resetNativeSegmentLoop();sync();},
+                    .openTab=[this](auto tab,bool keepTabFocus){propertySheet.openNativeSegmentLoopTab(tab,keepTabFocus);},
+                    .warningPlacement=[this]{
+                        const auto b=IntRect{221,122}.withCentre(mainScreenBounds().getCentre())
+                            .constrainedWithin(windowWorkArea(mainContentView()).reduced(12));
+                        return desktop::sequence::Rect{static_cast<float>(b.getX()),static_cast<float>(b.getY()),221,122};
+                    }});
+            properties->commandKey=[this](auto key){return propertiesCommandKey(key);};
+            properties->update(propertySheet.nativeSegmentLoopState(),true);
+            propertiesWindow->display(*properties);
+            nativeSegmentLoopProperties=std::move(properties);
+            nativeSegmentLoopLabels=labels;
+        }else{
+            const bool reset=!propertiesWindow->shows(*nativeSegmentLoopProperties)||nativeSegmentLoopDocument.lock()!=document;
+            nativeSegmentLoopProperties->update(propertySheet.nativeSegmentLoopState(),reset);
+            propertiesWindow->display(*nativeSegmentLoopProperties);
+        }
+        nativeSegmentLoopDocument=document;
+        propertiesWindow->setName(propertySheet.windowTitle());
+    }
+
+    void showNativeSegmentBoundaryProperties(const std::shared_ptr<ProducerDocument>& document) {
+        const auto labels=propertySheet.nativeSegmentBoundaryLabels();
+        if(!nativeSegmentBoundaryProperties||nativeSegmentBoundaryLabels!=labels){
+            auto properties=std::make_unique<desktop::NativeSegmentBoundaryProperties>(labels,
+                desktop::NativeSegmentBoundaryProperties::Actions{
+                    .edit=[this](auto field,int value){
+                        propertySheet.changeNativeSegmentBoundary(field,value);
+                        if(nativeSegmentBoundaryProperties&&propertiesWindow&&propertiesWindow->shows(*nativeSegmentBoundaryProperties)
+                            &&propertySheet.nativeSegmentBoundaryDocument())
+                            nativeSegmentBoundaryProperties->update(propertySheet.nativeSegmentBoundaryState(),false);
+                    },
+                    .openTab=[this](auto tab,bool keepTabFocus){propertySheet.openNativeSegmentBoundaryTab(tab,keepTabFocus);}});
+            properties->commandKey=[this](auto key){return propertiesCommandKey(key);};
+            properties->update(propertySheet.nativeSegmentBoundaryState(),true);
+            propertiesWindow->display(*properties);
+            nativeSegmentBoundaryProperties=std::move(properties);
+            nativeSegmentBoundaryLabels=labels;
+        }else{
+            const bool reset=!propertiesWindow->shows(*nativeSegmentBoundaryProperties)||nativeSegmentBoundaryDocument.lock()!=document;
+            nativeSegmentBoundaryProperties->update(propertySheet.nativeSegmentBoundaryState(),reset);
+            propertiesWindow->display(*nativeSegmentBoundaryProperties);
+        }
+        nativeSegmentBoundaryDocument=document;
+        propertiesWindow->setName(propertySheet.windowTitle());
+    }
+
+    void showNativeSegmentOverviewProperties(const std::shared_ptr<ProducerDocument>& document) {
+        const auto labels=propertySheet.nativeSegmentOverviewLabels();
+        if(!nativeSegmentOverviewProperties||nativeSegmentOverviewLabels!=labels){
+            const auto sync=[this]{
+                if(nativeSegmentOverviewProperties&&propertiesWindow&&propertiesWindow->shows(*nativeSegmentOverviewProperties)
+                    &&propertySheet.nativeSegmentOverviewDocument())
+                    nativeSegmentOverviewProperties->update(propertySheet.nativeSegmentOverviewState(),false);
+            };
+            auto properties=std::make_unique<desktop::NativeSegmentOverviewProperties>(labels,
+                desktop::NativeSegmentOverviewProperties::Actions{
+                    .rename=[this,sync](const auto& text){propertySheet.changeNativeSegmentOverviewText(true,text);sync();},
+                    .changeTempo=[this,sync](const auto& text){propertySheet.changeNativeSegmentOverviewText(false,text);sync();},
+                    .changeNumber=[this,sync](auto field,const auto& text,int delta){propertySheet.changeNativeSegmentOverviewNumber(field,text,delta);sync();},
+                    .cancel=[this,sync]{propertySheet.cancelNativeSegmentOverview();sync();},
+                    .setExtend=[this,sync](bool enabled){propertySheet.setNativeSegmentOverviewExtend(enabled);sync();},
+                    .setEmbeddedAudioPath=[this,sync](bool enabled){propertySheet.setNativeSegmentOverviewAudioPath(enabled);sync();},
+                    .openLength=[this](void* owner){
+                        propertySheet.openNativeSegmentOverviewLength(owner,[safe=Reference(this)]{
+                            if(safe&&safe->nativeSegmentOverviewProperties&&safe->propertiesWindow
+                                &&safe->propertiesWindow->shows(*safe->nativeSegmentOverviewProperties))
+                                safe->nativeSegmentOverviewProperties->focusLength();
+                        });
+                    },
+                    .openTab=[this](auto tab,bool keepTabFocus){propertySheet.openNativeSegmentOverviewTab(tab,keepTabFocus);}});
+            properties->commandKey=[this](auto key){return propertiesCommandKey(key);};
+            properties->update(propertySheet.nativeSegmentOverviewState(),true);
+            propertiesWindow->display(*properties);
+            nativeSegmentOverviewProperties=std::move(properties);
+            nativeSegmentOverviewLabels=labels;
+        }else{
+            const bool reset=!propertiesWindow->shows(*nativeSegmentOverviewProperties)||nativeSegmentOverviewDocument.lock()!=document;
+            nativeSegmentOverviewProperties->update(propertySheet.nativeSegmentOverviewState(),reset);
+            propertiesWindow->display(*nativeSegmentOverviewProperties);
+        }
+        nativeSegmentOverviewDocument=document;
+        propertiesWindow->setName(propertySheet.windowTitle());
+    }
+
+    void showNativePropertyRows(ProducerProperties::NativeRowsPage page) {
+        const auto index=static_cast<std::size_t>(page);
+        const auto document=propertySheet.nativeRowsDocument();
+        const auto labels=propertySheet.nativeRowsLabels(page==ProducerProperties::NativeRowsPage::fallback);
+        const auto bandAddress=propertySheet.nativeBandDetailsAddress();
+        auto& pane=nativePropertyRows[index];
+        if(!pane||nativePropertyRowsLabels[index]!=labels){
+            auto properties=std::make_unique<desktop::NativePropertyRows>(labels,desktop::NativePropertyRows::Actions{
+                .edit=[this,page,index](const auto& key,const auto& value){
+                    propertySheet.changeNativeRow(page,key,value);
+                    if(nativePropertyRows[index]&&propertiesWindow&&propertiesWindow->shows(*nativePropertyRows[index])
+                        &&(propertySheet.nativeRowsPage()==page||
+                            (page==ProducerProperties::NativeRowsPage::fallback&&propertySheet.nativeFallbackRowsAvailable())))
+                        nativePropertyRows[index]->update(propertySheet.nativeRowsState(page),false);
+                },
+                .openTab=[this](auto tab,bool keepTabFocus){propertySheet.openNativeRowsTab(tab,keepTabFocus);},
+                .openExtraBars=[this,index](void* owner){
+                    propertySheet.showSequenceExtraBarsDialog(owner,[safe=Reference(this),index]{
+                        if(safe&&safe->propertiesWindow&&safe->nativePropertyRows[index]
+                            &&safe->propertiesWindow->shows(*safe->nativePropertyRows[index]))
+                            safe->nativePropertyRows[index]->focusFirst();
+                    });
+                },
+                .openFiles=[this,page] {
+                    if(propertySheet.nativeRowsPage()==page&&propertySheet.containerFiles)
+                        if(const auto document=propertySheet.nativeRowsDocument())propertySheet.containerFiles(document);
+                }});
+            properties->commandKey=[this](auto key){return propertiesCommandKey(key);};
+            properties->update(propertySheet.nativeRowsState(page),true);
+            propertiesWindow->display(*properties);
+            pane=std::move(properties);
+            nativePropertyRowsLabels[index]=labels;
+        }else{
+            const bool reset=!propertiesWindow->shows(*pane)||nativePropertyRowsDocuments[index].lock()!=document
+                ||(bandAddress&&nativeRowsBandAddress!=bandAddress);
+            pane->update(propertySheet.nativeRowsState(page),reset);
+            propertiesWindow->display(*pane);
+        }
+        nativePropertyRowsDocuments[index]=document;
+        if(bandAddress)nativeRowsBandAddress=bandAddress;
+        propertiesWindow->setName(propertySheet.windowTitle());
+    }
+
+    void showNativeStyleSeedProperties() {
+        const auto labels=propertySheet.nativeStyleSeedLabels();
+        if(!nativeStyleSeedProperties||nativeStyleSeedPropertiesLabels!=labels){
+            auto pane=std::make_unique<desktop::NativeStyleSeedProperties>(labels,desktop::NativeStyleSeedProperties::Actions{
+                .toggle=[this](bool enabled){propertySheet.changeNativeStyleSeedEnabled(enabled);},
+                .generate=[this]{propertySheet.generateNativeStyleSeed();},
+                .edit=[this](void* owner){
+                    propertySheet.showStyleSeedDialog(owner,[safe=Reference(this)]{
+                        if(safe&&safe->propertiesWindow&&safe->nativeStyleSeedProperties
+                            &&safe->propertiesWindow->shows(*safe->nativeStyleSeedProperties))
+                            safe->nativeStyleSeedProperties->focusEdit();
+                    });
+                },
+                .openTab=[this](std::size_t index,bool keepTabFocus){propertySheet.openNativeStyleSeedTab(index,keepTabFocus);}});
+            pane->commandKey=[this](auto key){return propertiesCommandKey(key);};
+            pane->update(propertySheet.nativeStyleSeedState());
+            propertiesWindow->display(*pane);
+            nativeStyleSeedProperties=std::move(pane);
+            nativeStyleSeedPropertiesLabels=labels;
+        }else{
+            nativeStyleSeedProperties->update(propertySheet.nativeStyleSeedState());
+            propertiesWindow->display(*nativeStyleSeedProperties);
+        }
+        propertiesWindow->setName(propertySheet.windowTitle());
+    }
+
+    void showNativeChordTrackKeyProperties(const ProducerProperties::ChordTrackKeyTarget& target) {
+        const auto labels=propertySheet.nativeChordTrackKeyLabels();
+        if(!nativeChordTrackKeyProperties||nativeChordTrackKeyLabels!=labels){
+            const auto update=[this]{
+                if(nativeChordTrackKeyProperties&&propertiesWindow&&propertiesWindow->shows(*nativeChordTrackKeyProperties)
+                    &&propertySheet.nativeChordTrackKeyTarget())
+                    nativeChordTrackKeyProperties->update(propertySheet.nativeChordTrackKeyState(),false);
+            };
+            auto pane=std::make_unique<desktop::NativeChordTrackKeyProperties>(labels,desktop::NativeChordTrackKeyProperties::Actions{
+                .edit=[this,update](std::size_t field,const std::string& value,int delta){
+                    propertySheet.editNativeChordTrackKey(field,value,delta);
+                    update();
+                },
+                .changeSpelling=[this,update](bool flats){propertySheet.changeNativeChordTrackKeySpelling(flats);update();},
+                .toggleTone=[this,update](unsigned note){propertySheet.toggleNativeChordTrackKeyTone(note);update();},
+                .openTab=[this](std::size_t tab,bool keepFocus){propertySheet.openNativeChordTrackKeyTab(tab,keepFocus);}});
+            pane->commandKey=[this](auto key){return propertiesCommandKey(key);};
+            pane->update(propertySheet.nativeChordTrackKeyState(),true);
+            propertiesWindow->display(*pane);
+            nativeChordTrackKeyProperties=std::move(pane);
+            nativeChordTrackKeyLabels=labels;
+        }else{
+            const bool reset=!propertiesWindow->shows(*nativeChordTrackKeyProperties)
+                ||nativeChordTrackKeyDocument.lock()!=target.first||nativeChordTrackKeyTrack!=target.second;
+            nativeChordTrackKeyProperties->update(propertySheet.nativeChordTrackKeyState(),reset);
+            propertiesWindow->display(*nativeChordTrackKeyProperties);
+        }
+        nativeChordTrackKeyDocument=target.first;
+        nativeChordTrackKeyTrack=target.second;
+        propertiesWindow->setName(propertySheet.windowTitle());
+    }
+
+    void showNativeChordScaleProperties(const std::shared_ptr<ProducerDocument>& document) {
+        const auto labels=propertySheet.nativeChordScaleLabels();
+        if(!nativeChordScaleProperties||nativeChordScaleLabels!=labels){
+            const auto synchronize=[this]{
+                if(nativeChordScaleProperties&&propertiesWindow&&propertiesWindow->shows(*nativeChordScaleProperties)
+                    &&propertySheet.nativeChordScaleDocument()){
+                    nativeChordScaleProperties->update(propertySheet.nativeChordScaleState(),false);
+                    return true;
+                }
+                return false;
+            };
+            auto pane=std::make_unique<desktop::NativeChordScaleProperties>(labels,desktop::NativeChordScaleProperties::Actions{
+                .transpose=[this,synchronize](int delta){
+                    propertySheet.transposeNativeChord(delta);
+                    if(synchronize())nativeChordScaleProperties->focusSignpostRoot();
+                },
+                .spellWithFlats=[this,synchronize](bool flats){propertySheet.setNativeChordSpelling(flats);synchronize();},
+                .toggle=[this,synchronize](unsigned level,unsigned note,bool scale){
+                    propertySheet.toggleNativeChordScaleTone(level,note,scale);
+                    synchronize();
+                },
+                .play=[this]{propertySheet.playNativeMapChord();},
+                .rows={
+                    .edit=[this,synchronize](const auto& key,const auto& value){
+                        propertySheet.changeNativeChordScaleField(key,value);
+                        synchronize();
+                    },
+                    .openTab=[this](std::size_t tab,bool keepTabFocus){propertySheet.openNativeChordScaleTab(tab,keepTabFocus);}}});
+            pane->commandKey=[this](auto key){return propertiesCommandKey(key);};
+            pane->update(propertySheet.nativeChordScaleState(),true);
+            propertiesWindow->display(*pane);
+            nativeChordScaleProperties=std::move(pane);
+            nativeChordScaleLabels=labels;
+        }else{
+            const bool reset=!propertiesWindow->shows(*nativeChordScaleProperties)||nativeChordScaleDocument.lock()!=document;
+            nativeChordScaleProperties->update(propertySheet.nativeChordScaleState(),reset);
+            propertiesWindow->display(*nativeChordScaleProperties);
+        }
+        nativeChordScaleDocument=document;
+        propertiesWindow->setName(propertySheet.windowTitle());
+    }
+
+    void showNativeChordInversionProperties(const std::shared_ptr<ProducerDocument>& document) {
+        const auto labels=propertySheet.nativeChordInversionLabels();
+        if(!nativeChordInversionProperties||nativeChordInversionLabels!=labels){
+            auto pane=std::make_unique<desktop::NativeChordInversionProperties>(labels,desktop::NativeChordInversionProperties::Actions{
+                .changeLegal=[this](unsigned level,std::uint32_t allowed){
+                    propertySheet.changeChordInversion(level,allowed);
+                    if(nativeChordInversionProperties&&propertiesWindow&&propertiesWindow->shows(*nativeChordInversionProperties)
+                        &&propertySheet.nativeChordInversionDocument())
+                        nativeChordInversionProperties->update(propertySheet.nativeChordInversionState(),false);
+                },
+                .audition=[this](std::uint64_t tones){propertySheet.auditionChordInversion(tones);},
+                .openTab=[this](auto tab,bool keepTabFocus){propertySheet.openNativeChordInversionTab(tab,keepTabFocus);}});
+            pane->commandKey=[this](auto key){return propertiesCommandKey(key);};
+            pane->update(propertySheet.nativeChordInversionState(),true);
+            propertiesWindow->display(*pane);
+            nativeChordInversionProperties=std::move(pane);
+            nativeChordInversionLabels=labels;
+        }else{
+            const bool reset=!propertiesWindow->shows(*nativeChordInversionProperties)||nativeChordInversionDocument.lock()!=document;
+            nativeChordInversionProperties->update(propertySheet.nativeChordInversionState(),reset);
+            propertiesWindow->display(*nativeChordInversionProperties);
+        }
+        nativeChordInversionDocument=document;
+        propertiesWindow->setName(propertySheet.windowTitle());
+    }
+
+    void showNativeTimingProperties(const ProducerProperties::TimingTarget& target) {
+        const auto kind=target.second;
+        const auto index=static_cast<std::size_t>(kind);
+        const auto labels=propertySheet.nativeTimingLabels(kind);
+        auto& properties=nativeTimingProperties[index];
+        if(!properties||nativeTimingPropertiesLabels[index]!=labels){
+            auto pane=std::make_unique<desktop::NativeTimingProperties>(labels,desktop::NativeTimingProperties::Actions{
+                .edit=[this,kind,index](std::size_t field,const auto& text,int delta){
+                    propertySheet.changeNativeTiming(kind,field,text,delta);
+                    const auto current=propertySheet.nativeTimingTarget();
+                    if(current&&current->second==kind&&nativeTimingProperties[index]&&propertiesWindow
+                        &&propertiesWindow->shows(*nativeTimingProperties[index]))
+                        nativeTimingProperties[index]->update(propertySheet.nativeTimingState(kind),false);
+                },
+                .openMeter=[this,index](void* owner){
+                    propertySheet.openNativeTimingMeter(owner,[safe=Reference(this),index]{
+                        if(safe&&safe->nativeTimingProperties[index]&&safe->propertiesWindow
+                            &&safe->propertiesWindow->shows(*safe->nativeTimingProperties[index]))
+                            safe->nativeTimingProperties[index]->focusMeter();
+                    });
+                }});
+            pane->commandKey=[this](auto key){return propertiesCommandKey(key);};
+            pane->update(propertySheet.nativeTimingState(kind),true);
+            propertiesWindow->display(*pane);
+            properties=std::move(pane);
+            nativeTimingPropertiesLabels[index]=labels;
+        }else{
+            const bool reset=!propertiesWindow->shows(*properties)||nativeTimingDocument.lock()!=target.first;
+            properties->update(propertySheet.nativeTimingState(kind),reset);
+            propertiesWindow->display(*properties);
+        }
+        nativeTimingDocument=target.first;
+        propertiesWindow->setName(propertySheet.windowTitle());
+    }
+
+    void showNativeSwitchPointProperties(Timeline& timeline) {
+        const auto labels=propertySheet.nativeSwitchPointLabels();
+        if(!nativeSwitchPointProperties||nativeSwitchPointLabels!=labels){
+            auto pane=std::make_unique<desktop::NativeSwitchPointProperties>(labels,[this](std::size_t index,bool enabled){
+                propertySheet.changeNativeSwitchPoint(index,enabled);
+                if(nativeSwitchPointProperties&&propertiesWindow&&propertiesWindow->shows(*nativeSwitchPointProperties))
+                    nativeSwitchPointProperties->update(propertySheet.nativeSwitchPointState(),false);
+            });
+            pane->commandKey=[this](auto key){return propertiesCommandKey(key);};
+            pane->update(propertySheet.nativeSwitchPointState(),true);
+            propertiesWindow->display(*pane);
+            nativeSwitchPointProperties=std::move(pane);
+            nativeSwitchPointLabels=labels;
+        }else{
+            const bool reset=!propertiesWindow->shows(*nativeSwitchPointProperties)||nativeSwitchPointTimeline!=&timeline;
+            nativeSwitchPointProperties->update(propertySheet.nativeSwitchPointState(),reset);
+            propertiesWindow->display(*nativeSwitchPointProperties);
+        }
+        nativeSwitchPointTimeline=&timeline;
+        propertiesWindow->setName(propertySheet.windowTitle());
+    }
+
+    void showNativePatternVariationProperties(const ProducerProperties::PatternVariationTarget& target) {
+        const auto kind=target.second;
+        const auto index=static_cast<std::size_t>(kind);
+        const auto labels=propertySheet.nativeRowsLabels();
+        auto& pane=nativePatternVariationProperties[index];
+        if(!pane||nativePatternVariationLabels[index]!=labels){
+            auto properties=std::make_unique<desktop::NativePatternVariationProperties>(labels,
+                desktop::NativePatternVariationProperties::Actions{
+                    .edit=[this,index,kind](std::uint32_t mask){
+                        propertySheet.changeNativePatternVariations(kind,mask);
+                        auto& current=nativePatternVariationProperties[index];
+                        const auto currentTarget=propertySheet.nativePatternVariationTarget();
+                        if(current&&currentTarget&&currentTarget->second==kind&&propertiesWindow&&propertiesWindow->shows(*current))
+                            current->update(propertySheet.nativePatternVariationState(kind),false);
+                    },
+                    .openTab=[this](std::size_t tab,bool keepTabFocus){propertySheet.openNativePatternVariationTab(tab,keepTabFocus);}});
+            properties->commandKey=[this](auto key){return propertiesCommandKey(key);};
+            properties->update(propertySheet.nativePatternVariationState(kind),true);
+            propertiesWindow->display(*properties);
+            pane=std::move(properties);
+            nativePatternVariationLabels[index]=labels;
+        }else{
+            const bool reset=!propertiesWindow->shows(*pane)||nativePatternVariationDocument.lock()!=target.first;
+            pane->update(propertySheet.nativePatternVariationState(kind),reset);
+            propertiesWindow->display(*pane);
+        }
+        nativePatternVariationDocument=target.first;
+        propertiesWindow->setName(propertySheet.windowTitle());
+    }
+
+    void showNativeNoteProperties(const ProducerProperties::NativeNoteTarget& target) {
+        const auto kind=target.second;
+        const auto index=static_cast<std::size_t>(kind);
+        const auto labels=propertySheet.nativeNoteLabels(kind);
+        auto& pane=nativeNoteProperties[index];
+        if(!pane||nativeNoteLabels[index]!=labels){
+            const auto sync=[this,index,kind]{
+                auto& current=nativeNoteProperties[index];
+                const auto active=propertySheet.nativeNoteTarget();
+                if(current&&active&&active->second==kind&&propertiesWindow&&propertiesWindow->shows(*current))
+                    current->update(propertySheet.nativeNoteState(kind),false);
+            };
+            auto properties=std::make_unique<desktop::NativeNoteProperties>(labels,desktop::NativeNoteProperties::Actions{
+                .edit=[this,sync,kind](std::size_t field,const auto& text,int delta){
+                    propertySheet.changeNativeNoteField(kind,field,text,delta);
+                    sync();
+                },
+                .editExtra=[this,sync](std::size_t field,const auto& text){
+                    propertySheet.changeNativeNoteExtra(field,text);
+                    sync();
+                },
+                .openTab=[this](std::size_t tab,bool keepTabFocus){propertySheet.openNativeNoteTab(tab,keepTabFocus);}});
+            properties->commandKey=[this](auto key){return propertiesCommandKey(key);};
+            properties->update(propertySheet.nativeNoteState(kind),true);
+            propertiesWindow->display(*properties);
+            pane=std::move(properties);
+            nativeNoteLabels[index]=labels;
+        }else{
+            const bool reset=!propertiesWindow->shows(*pane)||nativeNoteDocument.lock()!=target.first;
+            pane->update(propertySheet.nativeNoteState(kind),reset);
+            propertiesWindow->display(*pane);
+        }
+        nativeNoteDocument=target.first;
+        propertiesWindow->setName(propertySheet.windowTitle());
+    }
+
+    void showNativeCurveResetProperties(const std::shared_ptr<ProducerDocument>& document) {
+        const auto labels=propertySheet.nativeCurveResetLabels();
+        if(!nativeCurveResetProperties||nativeCurveResetLabels!=labels){
+            const auto sync=[this]{
+                if(nativeCurveResetProperties&&propertiesWindow&&propertiesWindow->shows(*nativeCurveResetProperties)
+                    &&propertySheet.nativeCurveResetDocument())
+                    nativeCurveResetProperties->update(propertySheet.nativeCurveResetState(),false);
+            };
+            auto pane=std::make_unique<desktop::NativeCurveResetProperties>(labels,desktop::NativeCurveResetProperties::Actions{
+                .enable=[this,sync](bool enabled){propertySheet.changeNativeCurveResetEnabled(enabled);sync();},
+                .edit=[this,sync](std::size_t field,const auto& value,int delta){
+                    propertySheet.changeNativeCurveResetField(field,value,delta);
+                    sync();
+                },
+                .openTab=[this](std::size_t tab,bool keepTabFocus){propertySheet.openNativeCurveResetTab(tab,keepTabFocus);}});
+            pane->commandKey=[this](auto key){return propertiesCommandKey(key);};
+            pane->update(propertySheet.nativeCurveResetState(),true);
+            propertiesWindow->display(*pane);
+            nativeCurveResetProperties=std::move(pane);
+            nativeCurveResetLabels=labels;
+        }else{
+            const bool reset=!propertiesWindow->shows(*nativeCurveResetProperties)||nativeCurveResetDocument.lock()!=document;
+            nativeCurveResetProperties->update(propertySheet.nativeCurveResetState(),reset);
+            propertiesWindow->display(*nativeCurveResetProperties);
+        }
+        nativeCurveResetDocument=document;
+        propertiesWindow->setName(propertySheet.windowTitle());
+    }
+
+    void showNativeCurveProperties(const std::shared_ptr<ProducerDocument>& document) {
+        const auto labels=propertySheet.nativeCurveLabels();
+        if(!nativeCurveProperties||nativeCurveLabels!=labels){
+            const auto sync=[this]{
+                if(nativeCurveProperties&&propertiesWindow&&propertiesWindow->shows(*nativeCurveProperties)
+                    &&propertySheet.nativeCurveDocument())
+                    nativeCurveProperties->update(propertySheet.nativeCurveState(),false);
+            };
+            auto pane=std::make_unique<desktop::NativeCurveProperties>(labels,desktop::NativeCurveProperties::Actions{
+                .edit=[this,sync](std::size_t field,const auto& value,int delta,bool live){
+                    propertySheet.changeNativeCurveField(field,value,delta,live);
+                    sync();
+                },
+                .editController=[this,sync](const auto& key,const auto& value){
+                    propertySheet.changeNativeCurveController(key,value);
+                    sync();
+                },
+                .changeShape=[this,sync](std::size_t index){propertySheet.changeNativeCurveShape(index);sync();},
+                .flip=[this,sync](bool vertical){propertySheet.flipNativeCurve(vertical);sync();},
+                .openTab=[this](auto tab,bool keepTabFocus){propertySheet.openNativeCurveTab(tab,keepTabFocus);}});
+            pane->commandKey=[this](auto key){return propertiesCommandKey(key);};
+            pane->update(propertySheet.nativeCurveState(),true);
+            propertiesWindow->display(*pane);
+            nativeCurveProperties=std::move(pane);
+            nativeCurveLabels=labels;
+        }else{
+            const bool reset=!propertiesWindow->shows(*nativeCurveProperties)||nativeCurveDocument.lock()!=document;
+            nativeCurveProperties->update(propertySheet.nativeCurveState(),reset);
+            propertiesWindow->display(*nativeCurveProperties);
+        }
+        nativeCurveDocument=document;
+        propertiesWindow->setName(propertySheet.windowTitle());
+    }
+
+    void showNativeEchoCurveProperties(Timeline& view) {
+        if(!nativeEchoCurveProperties){
+            const auto update=[this]{
+                if(propertiesWindow&&propertiesWindow->shows(*nativeEchoCurveProperties)&&propertySheet.nativeEchoCurveView())
+                    nativeEchoCurveProperties->update(propertySheet.nativeEchoCurveState(),false);
+            };
+            nativeEchoCurveProperties=std::make_unique<desktop::NativeEchoCurveProperties>(
+                propertySheet.nativeEchoCurveLabels(),desktop::NativeEchoCurveProperties::Actions{
+                    .edit=[this,update](auto field,const auto& value,int delta){propertySheet.changeNativeEchoCurve(field,value,delta);update();},
+                    .cancel=[this,update]{propertySheet.cancelNativeEchoCurve();update();},
+                    .chooseShape=[this,update](int selected){propertySheet.chooseNativeEchoShape(selected);update();},
+                    .changeMode=[this,update](auto index,bool enabled){propertySheet.changeNativeEchoMode(index,enabled);update();},
+                    .flip=[this,update](bool horizontal){propertySheet.flipNativeEchoCurve(horizontal);update();}});
+            nativeEchoCurveProperties->commandKey=[this](auto key){return propertiesCommandKey(key);};
+        }
+        const auto address=view.selectedParamCurveAddress();
+        const bool reset=!propertiesWindow->shows(*nativeEchoCurveProperties)
+            ||static_cast<Timeline*>(nativeEchoCurveView)!=&view||nativeEchoCurveAddress!=address;
+        nativeEchoCurveView=&view;
+        nativeEchoCurveAddress=address;
+        nativeEchoCurveProperties->update(propertySheet.nativeEchoCurveState(),reset);
+        propertiesWindow->display(*nativeEchoCurveProperties);
+        propertiesWindow->setName(propertySheet.windowTitle());
+    }
+
+    void showNativeParameterCurveProperties(Timeline& view) {
+        if(!nativeParameterCurveProperties){
+            nativeParameterCurveProperties=std::make_unique<desktop::NativeParameterCurveProperties>(
+                propertySheet.nativeParameterCurveLabels(),desktop::NativeParameterCurveProperties::Actions{
+                    .edit=[this](auto field,const auto& value){propertySheet.changeNativeParameterCurve(field,value);},
+                    .choose=[this](auto group,int choice){propertySheet.chooseNativeParameterCurve(group,choice);},
+                    .flip=[this](bool horizontal){propertySheet.flipNativeParameterCurve(horizontal);},
+                    .openTab=[this](auto tab){propertySheet.openNativeParameterCurveTab(tab);}});
+            nativeParameterCurveProperties->commandKey=[this](auto key){return propertiesCommandKey(key);};
+        }
+        const auto address=view.selectedParamCurveAddress();
+        const bool reset=!propertiesWindow->shows(*nativeParameterCurveProperties)
+            ||static_cast<Timeline*>(nativeParameterCurveView)!=&view||nativeParameterCurveAddress!=address;
+        nativeParameterCurveView=&view;
+        nativeParameterCurveAddress=address;
+        nativeParameterCurveProperties->update(propertySheet.nativeParameterCurveState(),reset);
+        propertiesWindow->display(*nativeParameterCurveProperties);
+        propertiesWindow->setName(propertySheet.windowTitle());
+    }
+
+    void showNativeStyleReferenceProperties(Timeline& view) {
+        if(!nativeStyleReferenceProperties){
+            nativeStyleReferenceProperties=std::make_unique<desktop::NativeStyleReferenceProperties>(
+                propertySheet.nativeStyleReferenceLabels(),desktop::NativeStyleReferenceProperties::Actions{
+                    .chooseSource=[this](std::size_t index){propertySheet.chooseNativeStyleReference(index);},
+                    .editMeasure=[this](const auto& value){propertySheet.changeNativeStyleReferenceMeasure(value);},
+                    .stepMeasure=[this](int delta){propertySheet.stepNativeStyleReferenceMeasure(delta);}});
+            nativeStyleReferenceProperties->commandKey=[this](auto key){return propertiesCommandKey(key);};
+        }
+        const auto* reference=view.selectedStyleRef();
+        const auto address=std::pair{reference->track,reference->index};
+        const bool reset=!propertiesWindow->shows(*nativeStyleReferenceProperties)
+            ||static_cast<Timeline*>(nativeStyleReferenceView)!=&view||nativeStyleReferenceAddress!=address;
+        nativeStyleReferenceView=&view;
+        nativeStyleReferenceAddress=address;
+        nativeStyleReferenceProperties->update(propertySheet.nativeStyleReferenceState(),reset);
+        propertiesWindow->display(*nativeStyleReferenceProperties);
+        propertiesWindow->setName(propertySheet.windowTitle());
+    }
+
+    void showNativeScriptProperties(const std::shared_ptr<ProducerDocument>& document) {
+        if(!nativeScriptProperties){
+            nativeScriptProperties=std::make_unique<desktop::NativeScriptProperties>(
+                propertySheet.nativeScriptLabels(),desktop::NativeScriptProperties::Actions{
+                    .rename=[this](const auto& value){propertySheet.changeNativeScript("script.name",value);},
+                    .changeLanguage=[this](const auto& value){propertySheet.changeNativeScript("script.language",value);},
+                    .changeFlag=[this](std::size_t index,bool enabled){
+                        propertySheet.changeNativeScript(index==0?"script.load":"script.download",enabled?"1":"0");}});
+            nativeScriptProperties->commandKey=[this](auto key){return propertiesCommandKey(key);};
+        }
+        const auto reset=!propertiesWindow->shows(*nativeScriptProperties)||nativeScriptDocument.lock()!=document;
+        nativeScriptDocument=document;
+        nativeScriptProperties->update(propertySheet.nativeScriptState(),reset);
+        propertiesWindow->display(*nativeScriptProperties);
+        propertiesWindow->setName(propertySheet.windowTitle());
+    }
+
+    void showNativeEmbeddedAudioPathProperties(const producer::formats::Chunk& path,bool openOnFirstTab) {
+        if(!nativeEmbeddedAudioPathProperties){
+            nativeEmbeddedAudioPathProperties=std::make_unique<desktop::NativeEmbeddedAudioPathProperties>(
+                propertySheet.nativeEmbeddedAudioPathLabels());
+            nativeEmbeddedAudioPathProperties->commandKey=[this](auto key){return propertiesCommandKey(key);};
+        }
+        auto values=propertySheet.nativeEmbeddedAudioPathValues(path);
+        propertiesWindow->setName(ui("%s Audiopath Properties",juce::String(values.front())));
+        nativeEmbeddedAudioPathProperties->update(std::move(values),openOnFirstTab);
+        propertiesWindow->display(*nativeEmbeddedAudioPathProperties);
+    }
+
+    void showNativeChordMapProperties(const std::shared_ptr<ProducerDocument>& document) {
+        if(!nativeChordMapProperties){
+            nativeChordMapProperties=std::make_unique<desktop::NativeChordMapProperties>(
+                propertySheet.nativeChordMapLabels(),desktop::NativeChordMapProperties::Actions{
+                    .rename=[this](const auto& name){
+                        if(const auto map=nativeChordMapDocument.lock())propertySheet.renameChordMap(*map,juce::String(name));
+                    },
+                    .changeMode=[this](bool variable){
+                        if(const auto map=nativeChordMapDocument.lock())propertySheet.changeChordMapMode(*map,variable);
+                    }});
+            nativeChordMapProperties->commandKey=[this](auto key){return propertiesCommandKey(key);};
+        }
+        const auto reset=!propertiesWindow->shows(*nativeChordMapProperties)||nativeChordMapDocument.lock()!=document;
+        nativeChordMapDocument=document;
+        nativeChordMapProperties->update(propertySheet.nativeChordMapState(*document),reset);
+        propertiesWindow->display(*nativeChordMapProperties);
+        propertiesWindow->setName(ui("%s Chordmap Properties",juce::String(document->name())));
+    }
+
+    void showNativeChordConnectionProperties(ChordMapEditor& editor) {
+        if(!nativeChordConnectionProperties){
+            nativeChordConnectionProperties=std::make_unique<desktop::NativeChordConnectionProperties>(
+                propertySheet.nativeChordConnectionLabels(),[this](auto field,const auto& value,int delta){
+                    auto* map=nativeChordConnectionEditor.get();
+                    if(!map||!nativeChordConnectionAddress)return;
+                    propertySheet.editNativeChordConnection(*map,*nativeChordConnectionAddress,field,value,delta);
+                });
+            nativeChordConnectionProperties->commandKey=[this](auto key){return propertiesCommandKey(key);};
+        }
+        const auto selected=editor.selectedPathConnection();
+        const auto address=selected?std::optional{selected->address}:std::nullopt;
+        const auto reset=!propertiesWindow->shows(*nativeChordConnectionProperties)||
+            nativeChordConnectionEditor.get()!=&editor||nativeChordConnectionAddress!=address;
+        nativeChordConnectionEditor=&editor;
+        nativeChordConnectionAddress=address;
+        nativeChordConnectionProperties->update(propertySheet.nativeChordConnectionState(editor),reset);
+        propertiesWindow->display(*nativeChordConnectionProperties);
+        propertiesWindow->setName(TRANS("Connection Properties"));
+    }
+
+    void showNativeGrooveProperties(Timeline& view) {
+        if(!nativeGrooveProperties){
+            nativeGrooveProperties=std::make_unique<desktop::NativeGrooveProperties>(propertySheet.nativeGrooveLabels(),
+                [this](auto field,const auto& value){propertySheet.changeNativeGroove(field,value);});
+            nativeGrooveProperties->commandKey=[this](auto key){return propertiesCommandKey(key);};
+        }
+        const auto event=std::pair{view.selectedCommandTrack()->index,view.selectedCommand()->time};
+        const auto reset=!propertiesWindow->shows(*nativeGrooveProperties)||static_cast<Timeline*>(nativeGrooveView)!=&view||nativeGrooveAddress!=event;
+        nativeGrooveView=&view;
+        nativeGrooveAddress=event;
+        nativeGrooveProperties->update(propertySheet.nativeGrooveState(),reset);
+        propertiesWindow->display(*nativeGrooveProperties);
+        propertiesWindow->setName(propertySheet.windowTitle());
+    }
     void showPropertiesWindow(bool noProperties=false,ChordMapEditor* connectionEditor=nullptr,
                               const std::shared_ptr<ProducerDocument>& chordMap={},
                               const producer::formats::Chunk* embeddedAudioPath=nullptr,
                               const dm::ContainedObject* containerReference=nullptr,
                               bool keepTabPosition=false) {
-        if(!viewVisible(showPropertySheet)||!isShowing())return;
+        if (!viewVisible(showPropertySheet)) return;
+        if (!desktop::NativeAppKitWindow::viewIsShowing(mainContentView())) return;
         const bool newWindow=!propertiesWindow;
         if(newWindow){
-            propertiesWindow=std::make_unique<PropertiesWindow>(*this,propertySheet);
+            propertiesWindow=std::make_unique<PropertiesWindow>(mainContentView(),mainScreenBounds());
             propertiesWindow->geometryChanged=[this]{rememberPropertiesBounds();};
             propertiesWindow->closeRequested=[this]{setViewVisible(showPropertySheet,false);};
-            propertiesWindow->addKeyListener(commands.getKeyMappings());
+            propertiesWindow->installNativeEmptyKeys([this](auto event){return propertiesCommandKey(event);});
         }
         auto* triggerView=noProperties||containerReference?nullptr:propertySheet.segmentTriggerView();
         auto* scriptView=noProperties||connectionEditor||chordMap||embeddedAudioPath||containerReference?
@@ -4569,12 +6246,19 @@ private:
         if(!scriptView)scriptRoutineProperties.view=nullptr;
         const auto* timeline=currentView();
         const bool emptyTriggerProperties=noProperties&&timeline&&timeline->showsEmptyPropertiesAfterSegmentTriggerUndo();
+        const auto timedTrack=!noProperties&&!connectionEditor&&!chordMap&&!embeddedAudioPath&&!containerReference?
+            propertySheet.timedTrackPropertiesState():std::nullopt;
+        const auto signpost=!noProperties&&!connectionEditor&&!chordMap&&!embeddedAudioPath&&!containerReference?
+            propertySheet.nativeSignpostState():std::nullopt;
         const auto layout=containerReference?PropertiesWindow::Layout::normal
             :connectionEditor?PropertiesWindow::Layout::chordConnection
             :chordMap?PropertiesWindow::Layout::chordMap
             :embeddedAudioPath?PropertiesWindow::Layout::embeddedAudioPath
             :scriptView?PropertiesWindow::Layout::scriptRoutine
             :propertySheet.showsScriptTrackProperties()?PropertiesWindow::Layout::scriptTrack
+            :timedTrack&&propertySheet.showsSegmentTriggerTrackProperties()?PropertiesWindow::Layout::segmentTriggerTrack
+            :timedTrack&&propertySheet.showsSignpostTrackProperties()?PropertiesWindow::Layout::signpostTrack
+            :timedTrack&&propertySheet.showsMarkerTrackProperties()?PropertiesWindow::Layout::markerTrack
             :triggerView||emptyTriggerProperties||(!noProperties&&(propertySheet.showsSegmentTriggerTrackProperties()||
                 propertySheet.showsSequencePropertiesAfterTriggerDrag()))?PropertiesWindow::Layout::segmentTrigger
             :propertySheet.showsStandaloneWaveProperties()?PropertiesWindow::Layout::standaloneWave
@@ -4604,25 +6288,111 @@ private:
                 (scriptView&&propertiesWindow->layout==PropertiesWindow::Layout::normal));
             if(!newWindow&&propertiesWindow->isVisible())rememberPropertiesBounds();
             propertiesWindow->layout=layout;
-            propertiesWindow->placeFor(getScreenBounds(),layout,viewSettings->getValue(
+            propertiesWindow->placeFor(mainScreenBounds(),layout,viewSettings->getValue(
                 keepCurveBounds?"parameter-curve-properties-window":propertiesBoundsPreference()),keepPosition);
         }
-        auto& content=containerReference?static_cast<juce::Component&>(bindContainerReference(
-                target(),propertyContainerMember->first,*containerReference))
-            :connectionEditor?propertySheet.bindChordConnection(*connectionEditor)
-            :chordMap?propertySheet.bindChordMap(chordMap)
-            :embeddedAudioPath?propertySheet.bindEmbeddedAudioPath(*embeddedAudioPath,changedLayout)
-            :scriptView?bindScriptRoutineProperties(*scriptView)
-            :triggerView?bindSegmentTriggerProperties(*triggerView)
-            :static_cast<juce::Component&>(propertySheet);
-        propertiesWindow->display(content,noProperties);
+        if(containerReference){
+            auto& panel=bindContainerReference(target(),propertyContainerMember->first,*containerReference);
+            propertiesWindow->display(panel);
+            propertiesWindow->setName(juce::String(panel.title()));
+        }else if(connectionEditor){
+            showNativeChordConnectionProperties(*connectionEditor);
+        }else if(chordMap){
+            showNativeChordMapProperties(chordMap);
+        }else if(embeddedAudioPath){
+            showNativeEmbeddedAudioPathProperties(*embeddedAudioPath,changedLayout);
+        }else if(!noProperties&&!fileProperties.expired()&&nativeFileProperties){
+            propertiesWindow->display(*nativeFileProperties);
+            propertiesWindow->setName(juce::String(nativeFileProperties->title()));
+        }else if(!noProperties&&projectPropertiesSelected&&nativeProjectProperties){
+            propertiesWindow->display(*nativeProjectProperties);
+            propertiesWindow->setName(ui("%s Project Properties",juce::String(projectSession->name())));
+        }else if(scriptView){
+            propertiesWindow->display(bindScriptRoutineProperties(*scriptView));
+            propertiesWindow->setName(TRANS("Script Routine Properties"));
+        }else if(auto script=!noProperties?propertySheet.nativeScriptDocument():nullptr;script){
+            showNativeScriptProperties(script);
+        }else if(triggerView){
+            propertiesWindow->display(bindSegmentTriggerProperties(*triggerView));
+            propertiesWindow->setName(propertySheet.windowTitle());
+        }else if(timedTrack){
+            showTimedTrackProperties(*timedTrack);
+        }else if(auto trackKey=!noProperties?propertySheet.nativeChordTrackKeyTarget():std::nullopt;trackKey){
+            showNativeChordTrackKeyProperties(*trackKey);
+        }else if(auto chord=!noProperties?propertySheet.nativeChordInversionDocument():nullptr;chord){
+            showNativeChordInversionProperties(chord);
+        }else if(auto chord=!noProperties?propertySheet.nativeChordScaleDocument():nullptr;chord){
+            showNativeChordScaleProperties(chord);
+        }else if(auto timing=!noProperties?propertySheet.nativeTimingTarget():std::nullopt;timing){
+            showNativeTimingProperties(*timing);
+        }else if(auto* point=!noProperties?propertySheet.nativeSwitchPointView():nullptr;point){
+            showNativeSwitchPointProperties(*point);
+        }else if(auto variation=!noProperties?propertySheet.nativePatternVariationTarget():std::nullopt;variation){
+            showNativePatternVariationProperties(*variation);
+        }else if(auto note=!noProperties?propertySheet.nativeNoteTarget():std::nullopt;note){
+            showNativeNoteProperties(*note);
+        }else if(auto reset=!noProperties?propertySheet.nativeCurveResetDocument():nullptr;reset){
+            showNativeCurveResetProperties(reset);
+        }else if(auto curve=!noProperties?propertySheet.nativeCurveDocument():nullptr;curve){
+            showNativeCurveProperties(curve);
+        }else if(signpost){
+            showNativeSignpostProperties(*signpost);
+        }else if(auto* style=!noProperties?propertySheet.nativeStyleReferenceView():nullptr;style){
+            showNativeStyleReferenceProperties(*style);
+        }else if(!noProperties&&propertySheet.showsNativeStyleSeed()){
+            showNativeStyleSeedProperties();
+        }else if(auto* parameter=!noProperties?propertySheet.nativeParameterCurveView():nullptr;parameter){
+            showNativeParameterCurveProperties(*parameter);
+        }else if(auto* echo=!noProperties?propertySheet.nativeEchoCurveView():nullptr;echo){
+            showNativeEchoCurveProperties(*echo);
+        }else if(auto loop=!noProperties?propertySheet.nativeSegmentLoopDocument():nullptr;loop){
+            showNativeSegmentLoopProperties(loop);
+        }else if(auto playback=!noProperties?propertySheet.nativeDlsPlaybackTarget():std::nullopt;playback){
+            showNativeDlsPlaybackProperties(*playback);
+        }else if(auto region=!noProperties?propertySheet.nativeDlsRegionTarget():std::nullopt;region){
+            showNativeDlsRegionProperties(*region);
+        }else if(auto motif=!noProperties?propertySheet.nativeMotifTarget():std::nullopt;motif){
+            showNativeMotifProperties(*motif);
+        }else if(auto motif=!noProperties?propertySheet.nativeMotifBoundaryTarget():std::nullopt;motif){
+            showNativeMotifBoundary(*motif);
+        }else if(auto pattern=!noProperties?propertySheet.nativePatternTrackPatternTarget():std::nullopt;pattern){
+            showNativePatternTrackPattern(*pattern);
+        }else if(auto part=!noProperties?propertySheet.nativePatternTrackPartTarget():std::nullopt;part){
+            showNativePatternTrackPart(*part);
+        }else if(auto wave=!noProperties?propertySheet.nativeWaveInfoTarget():std::nullopt;wave){
+            showNativeWaveInfoProperties(*wave);
+        }else if(auto wave=!noProperties?propertySheet.nativeWaveCompressionTarget():std::nullopt;wave){
+            showNativeWaveCompressionProperties(*wave);
+        }else if(auto wave=!noProperties?propertySheet.nativeWaveSampleTarget():std::nullopt;wave){
+            showNativeWaveSampleProperties(*wave);
+        }else if(auto info=!noProperties?propertySheet.nativeDocumentInfoDocument():nullptr;info){
+            showNativeDocumentInfoProperties(info);
+        }else if(auto boundary=!noProperties?propertySheet.nativeSegmentBoundaryDocument():nullptr;boundary){
+            showNativeSegmentBoundaryProperties(boundary);
+        }else if(auto overview=!noProperties?propertySheet.nativeSegmentOverviewDocument():nullptr;overview){
+            showNativeSegmentOverviewProperties(overview);
+        }else if(auto instrument=!noProperties?propertySheet.nativeBandInstrumentTarget():std::nullopt;instrument){
+            showNativeBandInstrumentProperties(*instrument);
+        }else if(auto rows=!noProperties?propertySheet.nativeRowsPage():std::nullopt;rows){
+            showNativePropertyRows(*rows);
+        }else if(auto band=!noProperties?propertySheet.nativeBandEventTarget():std::nullopt;band){
+            showNativeBandEventProperties(*band);
+        }else if(auto* lyric=!noProperties&&!connectionEditor&&!chordMap&&!embeddedAudioPath?
+            propertySheet.nativeLyricView():nullptr;lyric){
+            showNativeLyricProperties(*lyric);
+        }else if(auto* marker=!noProperties&&!connectionEditor&&!chordMap&&!embeddedAudioPath?
+            propertySheet.nativeMarkerView():nullptr;marker){
+            showNativeMarkerProperties(*marker);
+        }else if(auto* groove=!noProperties&&!connectionEditor&&!chordMap&&!embeddedAudioPath?
+            propertySheet.nativeGrooveView():nullptr;groove){
+            showNativeGrooveProperties(*groove);
+        }else if(!noProperties&&propertySheet.nativeFallbackRowsAvailable()){
+            showNativePropertyRows(ProducerProperties::NativeRowsPage::fallback);
+        }else{
+            propertiesWindow->displayEmpty();
+            propertiesWindow->setName(noProperties?TRANS("Properties"):propertySheet.windowTitle());
+        }
         if(!triggerView)triggerProperties.view=nullptr;
-        propertiesWindow->setName(containerReference?content.getName()
-            :connectionEditor?TRANS("Connection Properties")
-            :chordMap?ui("%s Chordmap Properties",juce::String(chordMap->name()))
-            :embeddedAudioPath?ui("%s Audiopath Properties",juce::String(dm::documentName(*embeddedAudioPath)))
-            :scriptView?TRANS("Script Routine Properties")
-            :noProperties?TRANS("Properties"):propertySheet.windowTitle());
         if(!propertiesWindow->isVisible()){
             propertiesWindow->setShown(true);
             commands.commandStatusChanged();
@@ -4632,17 +6402,18 @@ private:
         workspace.arrange(arrangement);
         restoreEditorFocus(false);
     }
+    void focusMainWindow() {
+        if (mainWindow_) mainWindow_->focus();
+    }
     void restoreEditorFocus(bool selectEditorProperties=true) {
-        if(auto* owner=dynamic_cast<juce::TopLevelWindow*>(getTopLevelComponent()))owner->toFront(true);
-        if(auto* editor=workspace.getActiveDocument()){
+        focusMainWindow();
+        if (auto* editor = workspace.getActiveDocument(); editor) {
             if(selectEditorProperties)useEditorProperties();
-            if(auto* timeline=dynamic_cast<Timeline*>(editor))timeline->focusEditor();
-            else if(auto* pattern=dynamic_cast<PatternEditor*>(editor))pattern->focusEditor();
-            else editor->grabKeyboardFocus();
-        } else if(tree.isShowing())tree.grabKeyboardFocus();
+            workspace.focusActiveDocument();
+        } else if(tree.presentationVisible())tree.focusTree();
         refreshProperties();
     }
-    void activateWindowMenuEditor(juce::Component& target) {
+    void activateWindowMenuEditor(desktop::Workspace::Document& target) {
         const bool alreadyActive = workspace.getActiveDocument() == &target;
         if (auto* editor = dynamic_cast<DocumentEditor*>(&target))
             selectTreeDocument(editor->document);
@@ -4653,38 +6424,55 @@ private:
             restoreEditorFocus();
         }
     }
-    void restoreWindowFocus(juce::Component::SafePointer<juce::Component>& previous) {
-        auto* focus=previous.getComponent();
-        previous=nullptr;
-        const auto* editor=workspace.getActiveDocument();
-        if(focus&&focus->isShowing()&&(!workspace.containsFocus(focus)||editor==focus||(editor&&editor->isParentOf(focus)))){
-            if(auto* owner=dynamic_cast<juce::TopLevelWindow*>(focus->getTopLevelComponent()))owner->toFront(false);
-            focus->grabKeyboardFocus();
-        }else restoreEditorFocus();
+    void restoreWindowFocus(WindowFocus& previous) {
+        auto restore = std::exchange(previous, {});
+        if (!restore || !restore(FocusActivation::activateWindow)) restoreEditorFocus();
         commands.commandStatusChanged();
+    }
+    struct ScriptFocusTarget {
+        juce::WeakReference<ScriptEditor> editor;
+        ScriptEditor::NativeFocus focus;
+    };
+    std::optional<ScriptFocusTarget> focusedNativeScript() const {
+        if(auto* script=dynamic_cast<ScriptEditor*>(workspace.getActiveDocument()))
+            if(auto focus=script->nativeEditorFocus())return ScriptFocusTarget{script,*focus};
+        return std::nullopt;
+    }
+    bool restoreNativeScript(std::optional<ScriptFocusTarget>& previous) {
+        const auto target=std::exchange(previous,std::nullopt);
+        if(!target||!target->editor||workspace.getActiveDocument()!=target->editor.get())return false;
+        focusMainWindow();
+        if(!target->editor->restoreNativeEditorFocus(target->focus))return false;
+        commands.commandStatusChanged();
+        return true;
     }
     ScriptMessageWindow& scriptMessages() {
         if(!messageWindow){
-            messageWindow=std::make_unique<ScriptMessageWindow>(*this);
-            messageWindow->addKeyListener(commands.getKeyMappings());
-            messageWindow->closed=[this]{restoreWindowFocus(messageFocus);};
+            messageWindow=std::make_unique<ScriptMessageWindow>(mainContentView());
+            messageWindow->closed=[this]{
+                if(restoreNativeScript(messageScriptFocus)){
+                    messageFocus=nullptr;
+                    return;
+                }
+                restoreWindowFocus(messageFocus);
+            };
         }
         return *messageWindow;
     }
     bool messagesHaveFocus() const {
-        return messageWindow&&messageWindow->isVisible()
-            &&(messageWindow->isActiveWindow()||messageWindow->hasKeyboardFocus(true));
+        return messageWindow && messageWindow->isVisible() && messageWindow->isActiveWindow();
     }
     void openScriptMessages() {
         auto& window=scriptMessages();
-        auto* focus=juce::Component::getCurrentlyFocusedComponent();
-        if(focus&&(isParentOf(focus)||workspace.containsFocus(focus)))messageFocus=focus;
+        if (!messagesHaveFocus()) {
+            messageScriptFocus = focusedNativeScript();
+            messageFocus = focusBeforeMenu();
+        }
         window.show();
         commands.commandStatusChanged();
     }
     bool helpHasFocus() const {
-        return helpWindow&&helpWindow->isVisible()
-            &&(helpWindow->isActiveWindow()||helpWindow->hasKeyboardFocus(true));
+        return helpWindow && helpWindow->isVisible() && helpWindow->isActiveWindow();
     }
     juce::String helpTopicForFocus() const {
         if(propertiesHasFocus()&&propertySheet.showsPatternTrackProperties())
@@ -4765,46 +6553,37 @@ private:
     void openHelp(bool contextual) {
         const auto topic=contextual&&!helpHasFocus()?helpTopicForFocus():juce::String{};
         if(!helpWindow){
-            try{helpWindow=std::make_unique<desktop::HelpWindow>(*this,japaneseUI);}
+            try {
+                const auto screen = windowWorkArea(mainContentView());
+                const auto frame = IntRect{740, 480}.withCentre(mainScreenBounds().getCentre())
+                    .constrainedWithin(screen.reduced(12)).toFloat();
+                helpWindow = std::make_unique<desktop::HelpWindow>(mainContentView(),
+                    frame, japaneseUI);
+            }
             catch(const std::exception& e){error(e.what());return;}
             helpWindow->closed=[this]{restoreHelpFocus();};
         }
         if(!helpHasFocus()){
             finishHelpFocusTransfer();
-            helpFocus=juce::Component::getCurrentlyFocusedComponent();
-            if(auto* editor=dynamic_cast<juce::TextEditor*>(helpFocus.getComponent())){
-                helpTextFocus=editor;
-                helpText=editor->getText();
-                helpSelection=editor->getHighlightedRegion();
-                editor->getProperties().set(desktop::helpFocusTransfer,true);
-                if(editor->onFocusLost){
-                    // JUCE posts the editor's focus-loss callback asynchronously.
-                    // Suppress that notification once while Help takes focus.
-                    const juce::Component::SafePointer<juce::TextEditor> safe(editor);
-                    editor->onFocusLost=[safe,callback=std::move(editor->onFocusLost)]() mutable {
-                        auto original=std::move(callback);
-                        if(auto* field=safe.getComponent()){
-                            const bool intoHelp=field->getProperties()[desktop::helpFocusTransfer];
-                            field->onFocusLost=original;
-                            if(!intoHelp)original();
-                        }
-                    };
-                }
-            }
+            helpScriptControlFocus = focusedNativeScript();
+            helpFocus = focusBeforeMenu();
+            if (auto* script = dynamic_cast<ScriptEditor*>(workspace.getActiveDocument());
+                script && script->beginNativeSourceHelpTransfer())
+                helpScriptFocus = script;
         }
         helpWindow->show(topic);
     }
     void finishHelpFocusTransfer() {
-        if(helpTextFocus)helpTextFocus->getProperties().remove(desktop::helpFocusTransfer);
-        helpTextFocus=nullptr;
+        if(helpScriptFocus)helpScriptFocus->endNativeSourceHelpTransfer(false);
+        helpScriptFocus=nullptr;
     }
     void restoreHelpFocus() {
-        const auto editor=helpTextFocus;
+        const auto script=helpScriptFocus;
+        helpScriptFocus=nullptr;
         finishHelpFocusTransfer();
-        restoreWindowFocus(helpFocus);
-        if(editor&&editor->hasKeyboardFocus(false)&&editor->getText()==helpText)
-            editor->setHighlightedRegion(helpSelection);
-        helpText.clear();
+        if (restoreNativeScript(helpScriptControlFocus)) helpFocus = {};
+        else restoreWindowFocus(helpFocus);
+        if(script)script->endNativeSourceHelpTransfer(true);
     }
     void rememberProjectPath() {
         const auto& path=projectSession->project().path();
@@ -4817,15 +6596,17 @@ private:
         addRecentProject(juce::File(fullPath));
     }
     void addRecentProject(const juce::File& file) {
-        recentProjects.addFile(file);
+        const auto path=file.getFullPathName();
+        recentProjects.removeString(path);
+        recentProjects.insert(0,path);
+        recentProjects.removeRange(maximumRecentProjects,recentProjects.size());
         saveRecentProjects();
     }
     void saveRecentProjects() {
-        const auto history=recentProjects.toString();
+        const auto history=recentProjects.joinIntoString("\n");
         if(history!=viewSettings->getValue("recent-projects")){
             viewSettings->setValue("recent-projects",history);
-            menuItemsChanged();
-            inWindowMenuModel.menuItemsChanged();
+            refreshApplicationMenus();
         }
     }
     juce::String transportAudioPathKey() const {
@@ -4874,9 +6655,8 @@ private:
         transportAudioPathPreset=preset;
     }
     void refreshTransportAudioPathChoices(){
-        auto& audioPathOptions = transportTools.audioPath;
-        audioPathOptions.dismissList();
-        audioPathOptions.clear(juce::dontSendNotification);
+        std::vector<desktop::NativeToolbarChoice::Item> items;
+        const auto addOption=[&](const juce::String& caption,int id){items.push_back({id,caption.toStdString()});};
         transportAudioPathChoices.clear();
         auto selected=transportAudioPathPreset;
         const auto current=transportAudioPathDocument.lock();
@@ -4885,13 +6665,13 @@ private:
             transportAudioPathChoices.push_back(document);
             const auto filename=juce::File(juce::String(document->path().string())).getFileName();
             const auto name=juce::String(document->name());
-            audioPathOptions.addItem(filename.isEmpty()?name:filename+": "+name,id);
+            addOption(filename.isEmpty()?name:filename+": "+name,id);
             if(document==current)selected=id;
         }
         if(selected<firstProjectAudioPath)transportAudioPathDocument.reset();
         for(std::size_t i=0;i<transportAudioPathNames.size();++i)
-            audioPathOptions.addItem(transportAudioPathNames[i],1+static_cast<int>(i));
-        audioPathOptions.setSelectedId(selected,juce::dontSendNotification);
+            addOption(transportAudioPathNames[i],1+static_cast<int>(i));
+        transportTools.setAudioPaths(std::move(items),selected);
     }
     void chooseTransportAudioPath(int id){
         if(id==0)return;
@@ -4931,7 +6711,7 @@ private:
         const auto key=documentViewKey(*editor.document,"tool-graph.");
         return key.isEmpty()?key:key+"."+juce::String(static_cast<int>(editor.location));
     }
-    void rememberEditorView(juce::Component* editor) {
+    void rememberEditorView(desktop::Workspace::Document* editor) {
         if(const auto* graph=dynamic_cast<ToolGraphEditor*>(editor)){
             const auto widths=graph->paneWidths();
             const auto key=toolGraphViewKey(*graph);
@@ -5030,7 +6810,7 @@ private:
     void rememberEditorViews() {
         for(int i=0;i<workspace.getNumDocuments();++i)rememberEditorView(workspace.getDocument(i));
     }
-    void rememberClosedEditorView(juce::Component* editor) {
+    void rememberClosedEditorView(desktop::Workspace::Document* editor) {
         rememberEditorView(editor);
         const auto* timeline=dynamic_cast<Timeline*>(editor);
         if(!timeline||timeline->document->path().empty())return;
@@ -5153,17 +6933,17 @@ private:
         secondaryToolbar,synthStatus,exportToolbar,dlsConditions,workspaceToolbar,sequenceToolbar
     };
     using ToolbarPositions=std::array<ToolbarDockPosition,toolbarCount>;
-    using ToolbarBounds=std::array<juce::Rectangle<int>,toolbarCount>;
+    using ToolbarBounds=std::array<IntRect,toolbarCount>;
     DockableToolbar standardDock{"Standard Toolbar"},bookmarksDock{"Bookmarks",true},
         transportDock{"Transport Controls"},transportOptionsDock{"Transport Options"},
         outputDock{"Output Status"},secondaryDock{"Secondary Segment Toolbar"},synthDock{"Synth Status"},
         exportDock{"Wave/MIDI Export Toolbar",true},dlsConditionsDock{"DLS Conditions (Audition)"},
         workspaceDock{"Workspace Toolbar"},sequenceDock{"Sequence Toolbar"};
+    Timeline::Reference sequenceToolbarView;
     std::array<std::unique_ptr<desktop::FloatingStatusWindow>,toolbarCount> toolbarWindows;
-    ToolbarTooltip toolbarTooltip;
     ToolbarPositions toolbarDockPositions;
     std::unique_ptr<DockDragPreview> toolbarDragPreview;
-    juce::Rectangle<int> toolbarDockPreview;
+    IntRect toolbarDockPreview;
     bool toolbarLayoutReady=false;
     int upperDockEnd=0,lowerDockStart=0;
 
@@ -5179,16 +6959,44 @@ private:
         return juce::String(findViewCommand(dockedToolbarCommands[index])->preference)+"-dock-";
     }
     void initialiseToolbarDocks() {
-        transportOptionsDock.setContent(&transportTools);
-        outputDock.setContent(&outputTools,[this](int width){return outputTools.dockedHeight(width);});
-        secondaryDock.setContent(&secondaryTools,[this](int width){return secondaryTools.dockedHeight(width);});
-        synthDock.setContent(&synthTools);
-        dlsConditionsDock.setContent(&dlsConditionTools);
-        sequenceDock.setContent(nullptr,Timeline::sequenceToolbarHeightForWidth);
+        standardDock.bindNativeContent([this](void* host,auto frame,auto clip){
+            standardTools.attach(host,frame,clip,false);
+        });
+        bookmarksDock.bindNativeContent([this](void* host,auto frame,auto clip){
+            bookmarkTools.attach(host,frame,clip,false);
+        },desktop::NativeBookmarksToolbar::heightForWidth);
+        workspaceDock.bindNativeContent([this](void* host,auto frame,auto clip){
+            workspaceTools.attach(host,frame,clip,false);
+        });
+        transportDock.bindNativeContent([this](void* host,auto frame,auto clip){
+            transportControls.attach(host,frame,clip,false);
+        });
+        exportDock.bindNativeContent([this](void* host,auto frame,auto clip){
+            exportTools.attach(host,frame,clip,false);
+        },[this](int width){return exportTools.heightForWidth(width);});
+        transportOptionsDock.bindNativeContent([this](void* host,auto frame,auto clip){
+            transportTools.attach(host,frame,clip,false);
+        });
+        outputDock.bindNativeContent([this](void* host,auto frame,auto clip){
+            outputTools.attachNative(host,frame,clip,false);
+        },[this](int width){return outputTools.dockedHeight(width);});
+        secondaryDock.bindNativeContent([this](void* host,auto frame,auto clip){
+            secondaryTools.attachNative(host,frame,clip,false);
+        },[this](int width){return secondaryTools.dockedHeight(width);});
+        synthDock.bindNativeContent([this](void* host,auto frame,auto clip){
+            if(host)synthTools.attach(host,frame,clip);
+            else synthTools.detach();
+        });
+        dlsConditionsDock.bindNativeContent([this](void* host,auto frame,auto clip){
+            dlsConditionTools.attachNative(host,frame,clip,false);
+        });
+        sequenceDock.bindNativeContent([this](void* host,auto frame,auto clip){
+            if(sequenceToolbarView&&!toolbarWindows[sequenceDockIndex])
+                sequenceToolbarView->attachSequenceToolbar(host,frame,clip,false);
+        },Timeline::sequenceToolbarHeightForWidth);
         const auto bars=dockBars();
         const bool legacyRows=!viewSettings->getBoolValue("toolbar-dock-rows");
         for(std::size_t i=0;i<bars.size();++i){
-            addChildComponent(*bars[i]);
             const auto key=toolbarDockKey(i);
             auto& position=toolbarDockPositions[i];
             position.bottom=viewSettings->getBoolValue(key+"bottom");
@@ -5198,15 +7006,16 @@ private:
             position.x=std::clamp(viewSettings->getIntValue(key+"x"),0,3200);
             bars[i]->onDrag=[this,i](auto screen,auto grip){
                 auto& bar=*dockBars()[i];
-                if(!toolbarDragPreview)toolbarDragPreview=std::make_unique<DockDragPreview>(bar,bar.getLocalBounds());
-                toolbarDragPreview->setTopLeftPosition(screen-grip);
-                showToolbarDockPreview(i,getLocalPoint(nullptr,screen),grip.x);
+                if(!toolbarDragPreview&&mainWindow_)
+                    toolbarDragPreview=std::make_unique<DockDragPreview>(mainWindow_->layoutAnchor(),bar.getBounds());
+                if(toolbarDragPreview)toolbarDragPreview->setTopLeftPosition(screen-grip);
+                showToolbarDockPreview(i,mainPointFromScreen(screen),grip.x);
             };
             bars[i]->onDragEnded=[this]{clearToolbarDrag();};
             bars[i]->onDrop=[this,i](auto screen,auto grip){
-                if(dropToolbar(i,getLocalPoint(nullptr,screen),grip.x))return;
+                if(dropToolbar(i,mainPointFromScreen(screen),grip.x))return;
                 if(auto* window=toolbarWindows[i].get()){
-                    window->setTopLeftPosition(screen-grip-dockBars()[i]->getPosition());
+                    window->placeAt(palettePoint(screen-grip-dockBars()[i]->getPosition()));
                     window->constrainToDisplay();
                 }else floatToolbar(i,screen,grip,true);
             };
@@ -5228,32 +7037,62 @@ private:
     }
     void returnToolbarToDock(std::size_t index) {
         toolbarWindows[index].reset();
-        addChildComponent(*dockBars()[index]);
-        if(index==secondaryDockIndex)secondaryTools.setFloating(false);
         resized();
         restoreEditorFocus();
     }
-    void floatToolbar(std::size_t index,juce::Point<int> screen,juce::Point<int> grip,bool activate) {
+    void floatToolbar(std::size_t index,IntPoint screen,IntPoint grip,bool activate) {
         auto& bar=*dockBars()[index];
         auto& window=toolbarWindows[index];
         const bool isSecondary=index==secondaryDockIndex;
-        if(isSecondary)secondaryTools.setFloating(true);
-        const auto floatingGrip=activate?grip+desktop::FloatingStatusWindow::contentOrigin()
-                                        :juce::Point<int>{};
+        const auto floatingGrip=activate?grip+paletteScreenPoint(desktop::FloatingStatusWindow::contentOrigin())
+                                        :IntPoint{};
         const int width=isSecondary?279:bar.naturalWidth();
-        window=std::make_unique<desktop::FloatingStatusWindow>(*this,bar.getName(),bar,screen,width,
-            [&bar,isSecondary,this](int available){
-                return isSecondary?std::clamp((secondaryTools.rowCount()+1)*DockableToolbar::rowHeight,85,410)
-                                  :bar.heightForWidth(available);
-            },floatingGrip);
-        if(isSecondary){
-            window->setResizable(true,false);
-            window->setResizeLimits(230,100,780,900);
-        }
-        window->dragFrame=!isSecondary;
-        window->addKeyListener(commands.getKeyMappings());
-        const auto safe=juce::Component::SafePointer<Main>(this);
-        const auto floating=juce::Component::SafePointer<desktop::FloatingStatusWindow>(window.get());
+        const auto resize = isSecondary ? std::optional{desktop::FloatingStatusWindow::ResizeLimits{{230, 100}, {780, 900}}}
+                                        : std::nullopt;
+        desktop::FloatingStatusWindow::NativeContent nativeContent;
+        if(index==standardDockIndex)nativeContent=[this](void* host,const auto& frame){
+            standardTools.attach(host,frame,frame,true);
+        };
+        if(index==bookmarksDockIndex)nativeContent=[this](void* host,const auto& frame){
+            bookmarkTools.attach(host,frame,frame,true);
+        };
+        if(index==workspaceDockIndex)nativeContent=[this](void* host,const auto& frame){
+            workspaceTools.attach(host,frame,frame,true);
+        };
+        if(index==transportDockIndex)nativeContent=[this](void* host,const auto& frame){
+            transportControls.attach(host,frame,frame,true);
+        };
+        if(index==exportDockIndex)nativeContent=[this](void* host,const auto& frame){
+            exportTools.attach(host,frame,frame,true);
+        };
+        if(index==optionsDockIndex)nativeContent=[this](void* host,const auto& frame){
+            transportTools.attach(host,frame,frame,true);
+        };
+        if(index==outputDockIndex)nativeContent=[this](void* host,const auto& frame){
+            outputTools.attachNative(host,frame,frame,true);
+        };
+        if(index==synthDockIndex)nativeContent=[this](void* host,const auto& frame){
+            if(host)synthTools.attach(host,frame,frame,true);
+            else synthTools.detach();
+        };
+        if(index==conditionsDockIndex)nativeContent=[this](void* host,const auto& frame){
+            dlsConditionTools.attachNative(host,frame,frame,true);
+        };
+        if(index==sequenceDockIndex)nativeContent=[this](void* host,const auto& frame){
+            if(sequenceToolbarView)sequenceToolbarView->attachSequenceToolbar(host,frame,frame,true);
+        };
+        if(index==secondaryDockIndex)nativeContent=[this](void* host,const auto& frame){
+            secondaryTools.attachNative(host,frame,frame,true);
+        };
+        const auto height=[&bar,isSecondary,this](int available){
+            return isSecondary?std::clamp((secondaryTools.rowCount()+1)*DockableToolbar::rowHeight,85,410)
+                              :bar.heightForWidth(available);
+        };
+        bar.setHost(nullptr, bar.isVisible());
+        window=std::make_unique<desktop::FloatingStatusWindow>(mainContentView(),bar.getName(),palettePoint(screen),width,
+            height,palettePoint(floatingGrip),resize,std::move(nativeContent));
+        const auto safe=Reference(this);
+        const auto floating=desktop::FloatingStatusWindow::Reference(window.get());
         window->dock=[safe,floating,index]{
             juce::MessageManager::callAsync([safe,floating,index]{
                 if(safe&&floating)safe->returnToolbarToDock(index);
@@ -5264,22 +7103,22 @@ private:
             restoreEditorFocus();
         }};
         window->titleDragged=[this,index](auto screen,int x,int centreOffset){
-            showToolbarDockPreview(index,floatingToolbarDropPoint(screen,centreOffset),x);
+            showToolbarDockPreview(index,floatingToolbarDropPoint(paletteScreenPoint(screen),centreOffset),x);
         };
         window->titleDragEnded=[this]{clearToolbarDrag();};
         window->titleDrop=[safe,floating,index](auto position,int x,int centreOffset){
             juce::MessageManager::callAsync([safe,floating,index,position,x,centreOffset]{
                 if(!safe||!floating)return;
-                if(!safe->dropToolbar(index,safe->floatingToolbarDropPoint(position,centreOffset),x))
+                if(!safe->dropToolbar(index,safe->floatingToolbarDropPoint(paletteScreenPoint(position),centreOffset),x))
                     floating->constrainToDisplay();
             });
         };
         resized();
-        if(activate)window->toFront(true);
+        if(activate)window->bringPaletteToFront(true);
     }
     int statusBarEdge() const {return getHeight()-(viewVisible(statusBar)?statusBarHeight:0);}
-    juce::Point<int> floatingToolbarDropPoint(juce::Point<int> screen,int centreOffset) const {
-        auto point=getLocalPoint(nullptr,screen);
+    IntPoint floatingToolbarDropPoint(IntPoint screen,int centreOffset) const {
+        auto point=mainPointFromScreen(screen);
         // The toolbar itself can reach the lower dock while the title is above it.
         if(point.y>=getHeight()/2&&point.y+centreOffset<statusBarEdge())point.y+=centreOffset;
         return point;
@@ -5295,7 +7134,7 @@ private:
         }
     }
     bool toolbarVisible(std::size_t index) const {
-        return viewVisible(dockedToolbarCommands[index])&&(index!=sequenceDockIndex||sequenceDock.content()!=nullptr);
+        return viewVisible(dockedToolbarCommands[index])&&(index!=sequenceDockIndex||sequenceToolbarView!=nullptr);
     }
     bool dockedToolbarVisible(std::size_t index) const {
         return !toolbarWindows[index]&&toolbarVisible(index);
@@ -5375,7 +7214,7 @@ private:
         for(const auto index:toolbarDockOrder(toolbarDockPositions,bottom))bars[index]->setBounds(bounds[index]);
         return end;
     }
-    std::optional<ToolbarPositions> planToolbarDrop(std::size_t index,juce::Point<int> point,int gripX) const {
+    std::optional<ToolbarPositions> planToolbarDrop(std::size_t index,IntPoint point,int gripX) const {
         if(point.x<0||point.x>=getWidth())return {};
         constexpr int rowEdge=5;
         const int upper=menu.getBottom(),lower=statusBarEdge(),rowHeight=DockableToolbar::rowHeight;
@@ -5389,7 +7228,7 @@ private:
         auto& moved=positions[index];
         moved={bottom,0,std::clamp(point.x-gripX,0,lastDockX(index))};
         // Each row may contain bars of different heights, such as Output Status and Transport.
-        std::map<int,juce::Rectangle<int>> rows;
+        std::map<int,IntRect> rows;
         for(const auto other:order)
             rows[positions[other].row]=rows[positions[other].row].getUnion(bars[other]->getBounds());
         bool shareRow=false;
@@ -5437,27 +7276,30 @@ private:
         return positions;
     }
     void updateWorkspaceDragOverlay() {
-        if (!workspace.usesNativeDocumentViews()) return;
         const auto toolbar = dockGuideBounds(toolbarDockPreview);
         const auto treeDock = dockGuideBounds(projectTreeDockPreview);
         const auto divider = treeDivider.previewBounds();
-        const auto workspaceBounds = workspace.getBounds();
+        const auto nativeWorkspace = workspace.usesNativeDocumentViews();
+        const auto workspaceBounds = windowBounds(workspace.getBounds());
+        dockGuides.show(mainWindow_ ? mainWindow_->contentView() : nullptr, getLocalBounds(),
+            toolbar, treeDock, divider, nativeWorkspace ? workspaceBounds : IntRect{});
+        if (!nativeWorkspace) return;
         const auto visible = toolbar.getUnion(treeDock).getUnion(divider).getIntersection(workspaceBounds);
-        workspace.setNativeDragOverlay(visible - workspaceBounds.getPosition(), [=](juce::Graphics& g) {
-            g.setOrigin(-visible.getPosition());
-            drawDockTarget(g, toolbar);
-            drawDockTarget(g, treeDock);
-            drawTreeDividerGuide(g, divider);
-        });
+        const auto origin = visible.getPosition();
+        const auto local = [origin](IntRect bounds) {
+            return (bounds - origin).toFloat();
+        };
+        workspace.setNativeDragOverlay(nativeWindowBounds(visible - workspaceBounds.getPosition()),
+            [toolbar = local(toolbar), treeDock = local(treeDock), divider = local(divider)](auto& painter) {
+                drawDockGuides(painter, toolbar, treeDock, divider);
+            });
     }
-    void setDockPreview(juce::Rectangle<int>& current, juce::Rectangle<int> area) {
+    void setDockPreview(IntRect& current, IntRect area) {
         if(area==current)return;
-        const auto dirty = current.getUnion(area).expanded(2);
         current=area;
         updateWorkspaceDragOverlay();
-        repaint(dirty);
     }
-    void showToolbarDockPreview(std::size_t index,juce::Point<int> point,int gripX) {
+    void showToolbarDockPreview(std::size_t index,IntPoint point,int gripX) {
         if(const auto positions=planToolbarDrop(index,point,gripX)){
             const bool bottom=(*positions)[index].bottom;
             const auto [bounds,end]=calculateDockLayout(*positions,bottom,bottom?statusBarEdge():menu.getBottom(),index);
@@ -5468,7 +7310,7 @@ private:
         toolbarDragPreview.reset();
         setDockPreview(toolbarDockPreview,{});
     }
-    bool dropToolbar(std::size_t index,juce::Point<int> point,int gripX) {
+    bool dropToolbar(std::size_t index,IntPoint point,int gripX) {
         const auto positions=planToolbarDrop(index,point,gripX);
         if(!positions)return false;
         toolbarDockPositions=*positions;
@@ -5477,30 +7319,11 @@ private:
         else resized();
         return true;
     }
-    void finishToolbarRow(int& y,int width,int height=30) {
-        toolbarRows.emplace_back(0,y,std::min(getWidth(),width),height);
-        y+=height;
-    }
-    void placeToolbar(int& y,bool visible,std::initializer_list<std::pair<juce::Component&,int>> controls) {
-        int x=4;
-        for(const auto& [control,width] : controls) {
-            control.setVisible(visible&&width>0);
-            if(!visible||width<=0)continue;
-            if(x>4&&x+width>getWidth()-4){finishToolbarRow(y,x+2);x=4;}
-            control.setBounds(x,y+3,std::min(width,std::max(0,getWidth()-8)),24);
-            x+=width+2;
-        }
-        if(visible)finishToolbarRow(y,x+2);
-    }
-    MainLook look;
-    ProducerMenuLook fileMenuLook{271}, editMenuLook{267}, viewMenuLook{294}, chordMapMenuLook{211}, windowMenuLook{211};
-    ProducerMenuLook addInsMenuLook{211}, helpMenuLook{256};
-    ProducerMenuLook childWindowMenuLook{195};
-    juce::ApplicationCommandManager commands;
-    InWindowMenuModel inWindowMenuModel{*this};
-    juce::MenuBarComponent menu;
-    juce::Component::SafePointer<juce::Component> menuReturnFocus;
-    std::vector<juce::Rectangle<int>> toolbarRows;
+    desktop::NativeApplicationCommands commands;
+    std::unique_ptr<desktop::AppKitMainMenu> systemMenu;
+    MainMenuBar menu;
+    WindowFocus menuReturnFocus;
+    desktop::NativeMainStatus mainStatus;
     std::unique_ptr<ProjectItem> projectTreeRoot;
     ProjectItem* rootItem=nullptr;
     std::map<const ProducerDocument*,ProjectItem*> treeDocuments;
@@ -5518,14 +7341,14 @@ private:
     ProjectTreeDivider treeDivider;
     ProjectTreeDockHandle treeDockHandle;
     ProjectTreeFrame treeFrame;
-    std::unique_ptr<DockDragPreview> projectTreeDragPreview;
-    juce::Rectangle<int> projectTreeDockPreview;
+    DockGuides dockGuides;
+    std::unique_ptr<ProjectTreeDockPreview> projectTreeDragPreview;
+    IntRect projectTreeDockPreview;
     std::unique_ptr<desktop::FloatingStatusWindow> projectTreeWindow;
     bool projectTreeOnRight = false;
     desktop::Workspace workspace;
-    std::array<std::unique_ptr<juce::Button>,3> childControls;
-    using ToolbarIcon=ProducerToolbarButton::Icon;
-    ProducerToolbarComboBox primary;
+    using TransportControl=desktop::NativeTransportToolbar::Control;
+    desktop::NativeTransportToolbar transportControls;
     struct PrimaryStyle {
         std::shared_ptr<ProducerDocument> owner;
         std::size_t pattern;
@@ -5553,14 +7376,10 @@ private:
         double sampleRate,sourceOffset;
     };
     std::optional<WaveAudition> waveAudition;
-    OptionsButton tempoModifierButton{"x100%"};
     static constexpr int minimumTempoPercent=static_cast<int>(engine::PlaybackSettings::minimumSpeed*100),
         maximumTempoPercent=static_cast<int>(engine::PlaybackSettings::maximumSpeed*100);
     desktop::TempoModifierOptions tempoModifier;
-    BookmarkList bookmarkList;
-    ProducerToolbarButton bookmarkAdd{"Add Bookmark...",ToolbarIcon::addBookmark},
-        bookmarkDelete{"Remove Bookmark",ToolbarIcon::deleteBookmark},
-        bookmarkDeleteAll{"Remove All Bookmarks...",ToolbarIcon::deleteAllBookmarks};
+    desktop::NativeBookmarksToolbar bookmarkTools;
     std::vector<dm::PlaybackBookmark> playbackBookmarks;
     std::optional<dm::BookmarkTarget> unresolvedBookmarkPrimary;
     juce::String bookmarkProblem;
@@ -5590,45 +7409,24 @@ private:
     std::vector<std::string> sequenceAuditionNotices;
     desktop::SecondaryToolbar secondaryTools;
     std::unique_ptr<ScriptMessageWindow> messageWindow;
-    juce::Component::SafePointer<juce::Component> messageFocus;
+    WindowFocus messageFocus;
+    std::optional<ScriptFocusTarget> messageScriptFocus;
+    std::optional<ScriptFocusTarget> helpScriptControlFocus;
     std::unique_ptr<desktop::HelpWindow> helpWindow;
-    juce::Component::SafePointer<juce::Component> helpFocus;
-    juce::Component::SafePointer<juce::TextEditor> helpTextFocus;
-    juce::String helpText;
-    juce::Range<int> helpSelection;
-    OptionsButton transportTransition{"Transition",ToolbarIcon::transition};
+    WindowFocus helpFocus;
+    juce::WeakReference<ScriptEditor> helpScriptFocus;
     desktop::TransitionOptions transitionOptions;
     std::weak_ptr<ProducerDocument> transitionBridge;
-    std::unique_ptr<juce::DialogWindow> transitionOptionsWindow;
-    ProducerToolbarButton newButton{"New Files",ToolbarIcon::newFile},openButton{"Open",ToolbarIcon::openFile},
-        insertFilesButton{"Insert Files",ToolbarIcon::insertFiles},saveAsButton{"Save As...",ToolbarIcon::saveAs},
-        saveButton{"Save File",ToolbarIcon::save};
-    ProducerToolbarButton cascadeWindows{"Cascade",ToolbarIcon::cascade},tileWindows{"Tile Horizontally",ToolbarIcon::tileHorizontal},
-        tileVerticalWindows{"Tile Vertically",ToolbarIcon::tileVertical};
-    ProducerToolbarButton verticalSegmentButton{"Vertical"};
-    ProducerToolbarComboBox verticalPlayback;
-    ProducerToolbarButton fromStartButton{"Play From Start",ToolbarIcon::fromStart},playButton{"Play",ToolbarIcon::play},
-        stopButton{"Stop Immediately",ToolbarIcon::stop},recordButton{"Record MIDI",ToolbarIcon::record};
-    ProducerToolbarButton propertiesButton{"Properties",ToolbarIcon::properties},zoomInButton{"Zoom In",ToolbarIcon::zoomIn},
-        zoomOutButton{"Zoom Out",ToolbarIcon::zoomOut},treeButton{"Project Tree",ToolbarIcon::projectTree};
-    ProducerToolbarButton settingsButton{"Settings",ToolbarIcon::settings};
-    ProducerToolbarButton stopBeatButton{juce::String::fromUTF8("Beat ■")},
-        stopMeasureButton{juce::String::fromUTF8("Bar ■")},panicButton{"Panic"};
+    std::unique_ptr<desktop::TransitionOptionsDialog> transitionOptionsWindow;
+    desktop::NativeStandardToolbar standardTools;
+    desktop::NativeWorkspaceToolbar workspaceTools;
     static constexpr int noAudioPath=1,dry3dAudioPath=2,monoAudioPath=3,stereoReverbAudioPath=5,firstProjectAudioPath=6;
     static constexpr std::array transportAudioPathNames{"No Default Audiopath","Standard 3D (Dry)","Standard Mono",
         "Standard Stereo","Standard Stereo & Reverb"};
     TransportOptionsToolbar transportTools;
-    SynthStatusToolbar synthTools;
-    ToolbarReadout waveCaptureName{"WAV capture destination"};
-    ProducerToolbarButton waveCaptureBrowse{"...",ToolbarIcon::browse};
-    OptionsButton waveCaptureButton{"Start WAV Capture",ToolbarIcon::waveCapture};
-    ToolbarReadout midiCaptureName{"MIDI capture destination"};
-    OptionsButton midiCaptureBrowse{"...",ToolbarIcon::browse};
-    juce::TextButton midiCaptureCancel{"Discard MIDI Take"};
-    OptionsButton midiCaptureButton{"Arm MIDI Capture",ToolbarIcon::midiCapture};
-    juce::Component currentTempoBox;
-    ProducerInsetTextEditor currentTempo;
-    ProducerSpinButton currentTempoUp{true,true}, currentTempoDown{false,true};
+    desktop::NativeSynthStatus synthTools{[this]{audio.resetSynthPeaks();}};
+    using ExportControl=desktop::NativeExportToolbar::Control;
+    desktop::NativeExportToolbar exportTools;
     struct TempoEditTarget {
         std::shared_ptr<ProducerDocument> owner;
         std::uint64_t revision;
@@ -5721,7 +7519,7 @@ private:
     std::map<ProducerDocument*,producer::music::Tick> cursors;
     std::map<const ProducerDocument*,double> segmentElapsed;
     struct ClosedTimeline {
-        std::optional<juce::Rectangle<int>> bounds;
+        std::optional<desktop::Workspace::Bounds> bounds;
         std::optional<std::pair<std::size_t,std::size_t>> scriptCall;
         std::uint64_t revision;
     };
@@ -5740,19 +7538,18 @@ private:
     std::uint64_t nextTake=1,recordDropStart=0,seenDisconnects=0;
     unsigned midiPollTicks=0;
     std::function<void(bool)> afterTake;
-    StatusBarLabel status,noteStatus,elapsedStatus,offsetStatus,bandMixStatus;
     ProducerProperties propertySheet;
     struct {
-        std::unique_ptr<juce::TabbedComponent> content;
-        juce::Component::SafePointer<Timeline> view;
+        std::unique_ptr<desktop::NativeSegmentTriggerProperties> content;
+        Timeline::Reference view;
         std::optional<std::pair<std::size_t,std::size_t>> address;
         std::uint64_t revision=0,choicesRevision=0;
         bool committing=false;
     } triggerProperties;
     std::uint64_t triggerChoicesRevision=0;
     struct {
-        std::unique_ptr<juce::Component> content;
-        juce::Component::SafePointer<Timeline> view;
+        std::unique_ptr<desktop::NativeScriptRoutineProperties> content;
+        Timeline::Reference view;
         std::size_t track=SIZE_MAX;
         std::optional<std::pair<std::size_t,std::size_t>> address;
         std::uint64_t revision=0;
@@ -5760,11 +7557,134 @@ private:
         bool multiple=false;
     } scriptRoutineProperties;
     struct {
-        std::unique_ptr<juce::TabbedComponent> content;
+        std::unique_ptr<desktop::NativeFileProperties> content;
         std::weak_ptr<ProducerDocument> owner;
         std::size_t index=0;
         std::uint64_t revision=0;
     } containerReferenceProperties;
+    std::unique_ptr<desktop::NativeFileProperties> nativeFileProperties;
+    std::unique_ptr<desktop::NativeProjectProperties> nativeProjectProperties;
+    std::unique_ptr<desktop::NativeTimedTrackProperties> nativeTimedTrackProperties;
+    PropertiesWindow::Layout nativeTimedTrackKind=PropertiesWindow::Layout::normal;
+    std::optional<desktop::NativeTimedTrackProperties::TrackTabs> nativeTimedTrackExternalTabs;
+    std::unique_ptr<desktop::NativeLyricProperties> nativeLyricProperties;
+    std::unique_ptr<desktop::NativeBandEventProperties> nativeBandEventProperties;
+    std::weak_ptr<ProducerDocument> nativeBandEventDocument;
+    std::optional<dm::BandAddress> nativeBandEventAddress;
+    std::unique_ptr<desktop::NativeBandInstrumentProperties> nativeBandInstrumentProperties;
+    std::optional<desktop::NativeBandInstrumentProperties::Labels> nativeBandInstrumentLabels;
+    std::weak_ptr<ProducerDocument> nativeBandInstrumentDocument;
+    std::optional<dm::BandAddress> nativeBandInstrumentAddress;
+    std::size_t nativeBandInstrumentIndex=SIZE_MAX;
+    Timeline::Reference nativeLyricView;
+    std::optional<std::pair<std::size_t,std::size_t>> nativeLyricAddress;
+    std::unique_ptr<desktop::NativeMarkerProperties> nativeMarkerProperties;
+    std::unique_ptr<desktop::NativeSignpostProperties> nativeSignpostProperties;
+    std::unique_ptr<desktop::NativeChordMapProperties> nativeChordMapProperties;
+    std::unique_ptr<desktop::NativeEmbeddedAudioPathProperties> nativeEmbeddedAudioPathProperties;
+    std::weak_ptr<ProducerDocument> nativeChordMapDocument;
+    std::unique_ptr<desktop::NativeChordConnectionProperties> nativeChordConnectionProperties;
+    ChordMapEditor::Reference nativeChordConnectionEditor;
+    std::optional<ChordMapEditor::ConnectionAddress> nativeChordConnectionAddress;
+    std::unique_ptr<desktop::NativeGrooveProperties> nativeGrooveProperties;
+    std::unique_ptr<desktop::NativeScriptProperties> nativeScriptProperties;
+    std::unique_ptr<desktop::NativeStyleReferenceProperties> nativeStyleReferenceProperties;
+    std::unique_ptr<desktop::NativeStyleSeedProperties> nativeStyleSeedProperties;
+    std::optional<desktop::NativeStyleSeedProperties::Labels> nativeStyleSeedPropertiesLabels;
+    std::unique_ptr<desktop::NativeChordTrackKeyProperties> nativeChordTrackKeyProperties;
+    std::optional<desktop::NativeChordTrackKeyProperties::Labels> nativeChordTrackKeyLabels;
+    std::weak_ptr<ProducerDocument> nativeChordTrackKeyDocument;
+    std::size_t nativeChordTrackKeyTrack=SIZE_MAX;
+    std::array<std::unique_ptr<desktop::NativeTimingProperties>,2> nativeTimingProperties;
+    std::array<std::optional<desktop::NativeTimingProperties::Labels>,2> nativeTimingPropertiesLabels;
+    std::weak_ptr<ProducerDocument> nativeTimingDocument;
+    std::unique_ptr<desktop::NativeSwitchPointProperties> nativeSwitchPointProperties;
+    std::optional<desktop::NativeSwitchPointProperties::Labels> nativeSwitchPointLabels;
+    Timeline::Reference nativeSwitchPointTimeline;
+    std::array<std::unique_ptr<desktop::NativePatternVariationProperties>,2> nativePatternVariationProperties;
+    std::array<std::optional<desktop::NativePatternVariationProperties::Labels>,2> nativePatternVariationLabels;
+    std::weak_ptr<ProducerDocument> nativePatternVariationDocument;
+    std::array<std::unique_ptr<desktop::NativeNoteProperties>,2> nativeNoteProperties;
+    std::array<std::optional<desktop::NativeNoteProperties::Labels>,2> nativeNoteLabels;
+    std::weak_ptr<ProducerDocument> nativeNoteDocument;
+    std::unique_ptr<desktop::NativeCurveResetProperties> nativeCurveResetProperties;
+    std::optional<desktop::NativeCurveResetProperties::Labels> nativeCurveResetLabels;
+    std::weak_ptr<ProducerDocument> nativeCurveResetDocument;
+    std::unique_ptr<desktop::NativeCurveProperties> nativeCurveProperties;
+    std::optional<desktop::NativeCurveProperties::Labels> nativeCurveLabels;
+    std::weak_ptr<ProducerDocument> nativeCurveDocument;
+    std::unique_ptr<desktop::NativeChordInversionProperties> nativeChordInversionProperties;
+    std::optional<desktop::NativeChordInversionProperties::Labels> nativeChordInversionLabels;
+    std::weak_ptr<ProducerDocument> nativeChordInversionDocument;
+    std::unique_ptr<desktop::NativeChordScaleProperties> nativeChordScaleProperties;
+    std::optional<desktop::NativeChordScaleProperties::Labels> nativeChordScaleLabels;
+    std::weak_ptr<ProducerDocument> nativeChordScaleDocument;
+    Timeline::Reference nativeStyleReferenceView;
+    std::pair<std::size_t,std::size_t> nativeStyleReferenceAddress{};
+    std::unique_ptr<desktop::NativeParameterCurveProperties> nativeParameterCurveProperties;
+    Timeline::Reference nativeParameterCurveView;
+    std::optional<std::array<std::size_t,4>> nativeParameterCurveAddress;
+    std::unique_ptr<desktop::NativeEchoCurveProperties> nativeEchoCurveProperties;
+    std::unique_ptr<desktop::NativeSegmentLoopProperties> nativeSegmentLoopProperties;
+    std::optional<desktop::NativeSegmentLoopProperties::Labels> nativeSegmentLoopLabels;
+    std::weak_ptr<ProducerDocument> nativeSegmentLoopDocument;
+    std::unique_ptr<desktop::NativeDocumentInfoProperties> nativeDocumentInfoProperties;
+    std::optional<desktop::NativeDocumentInfoProperties::Labels> nativeDocumentInfoLabels;
+    std::weak_ptr<ProducerDocument> nativeDocumentInfoDocument;
+    std::unique_ptr<desktop::NativeWaveInfoProperties> nativeWaveInfoProperties;
+    std::optional<desktop::NativeWaveInfoProperties::Labels> nativeWaveInfoLabels;
+    std::weak_ptr<ProducerDocument> nativeWaveInfoDocument;
+    std::size_t nativeWaveInfoIndex=0;
+    std::unique_ptr<desktop::NativeWaveCompressionProperties> nativeWaveCompressionProperties;
+    std::optional<desktop::NativeWaveCompressionProperties::Labels> nativeWaveCompressionLabels;
+    std::weak_ptr<ProducerDocument> nativeWaveCompressionDocument;
+    std::size_t nativeWaveCompressionIndex=0;
+    std::unique_ptr<desktop::NativeWaveSampleProperties> nativeWaveSampleProperties;
+    std::optional<desktop::NativeWaveSampleProperties::Labels> nativeWaveSampleLabels;
+    std::weak_ptr<ProducerDocument> nativeWaveSampleDocument;
+    std::size_t nativeWaveSampleIndex=0;
+    std::unique_ptr<desktop::NativeDlsPlaybackProperties> nativeDlsPlaybackProperties;
+    std::optional<desktop::NativeDlsPlaybackProperties::Labels> nativeDlsPlaybackLabels;
+    std::weak_ptr<ProducerDocument> nativeDlsPlaybackDocument;
+    std::pair<std::size_t,std::size_t> nativeDlsPlaybackAddress;
+    std::unique_ptr<desktop::NativeDlsRegionProperties> nativeDlsRegionProperties;
+    std::optional<desktop::NativeDlsRegionProperties::Labels> nativeDlsRegionLabels;
+    std::weak_ptr<ProducerDocument> nativeDlsRegionDocument;
+    std::pair<std::size_t,std::size_t> nativeDlsRegionAddress;
+    std::array<std::unique_ptr<desktop::NativeMotifProperties>,2> nativeMotifProperties;
+    std::array<std::optional<desktop::NativeMotifProperties::Labels>,2> nativeMotifLabels;
+    std::weak_ptr<ProducerDocument> nativeMotifDocument;
+    std::size_t nativeMotifIndex=0;
+    std::unique_ptr<desktop::NativeSegmentBoundaryProperties> nativeMotifBoundary;
+    std::optional<desktop::NativeSegmentBoundaryProperties::Labels> nativeMotifBoundaryLabels;
+    std::weak_ptr<ProducerDocument> nativeMotifBoundaryDocument;
+    std::size_t nativeMotifBoundaryIndex=0;
+    std::unique_ptr<desktop::NativePatternTrackPatternProperties> nativePatternTrackPattern;
+    std::optional<desktop::NativePatternTrackPatternProperties::Labels> nativePatternTrackPatternLabels;
+    std::weak_ptr<ProducerDocument> nativePatternTrackDocument;
+    std::size_t nativePatternTrackIndex=0;
+    std::unique_ptr<desktop::NativePatternTrackPartProperties> nativePatternTrackPart;
+    std::optional<desktop::NativePatternTrackPartProperties::Labels> nativePatternTrackPartLabels;
+    std::weak_ptr<ProducerDocument> nativePatternTrackPartDocument;
+    std::pair<std::size_t,std::size_t> nativePatternTrackPartAddress;
+    std::unique_ptr<desktop::NativeSegmentBoundaryProperties> nativeSegmentBoundaryProperties;
+    std::optional<desktop::NativeSegmentBoundaryProperties::Labels> nativeSegmentBoundaryLabels;
+    std::weak_ptr<ProducerDocument> nativeSegmentBoundaryDocument;
+    std::unique_ptr<desktop::NativeSegmentOverviewProperties> nativeSegmentOverviewProperties;
+    std::optional<desktop::NativeSegmentOverviewProperties::Labels> nativeSegmentOverviewLabels;
+    std::weak_ptr<ProducerDocument> nativeSegmentOverviewDocument;
+    static constexpr auto nativePropertyRowsCount=static_cast<std::size_t>(ProducerProperties::NativeRowsPage::count);
+    std::array<std::unique_ptr<desktop::NativePropertyRows>,nativePropertyRowsCount> nativePropertyRows;
+    std::array<std::optional<desktop::NativePropertyRows::Labels>,nativePropertyRowsCount> nativePropertyRowsLabels;
+    std::array<std::weak_ptr<ProducerDocument>,nativePropertyRowsCount> nativePropertyRowsDocuments;
+    std::optional<dm::BandAddress> nativeRowsBandAddress;
+    Timeline::Reference nativeEchoCurveView;
+    std::optional<std::array<std::size_t,4>> nativeEchoCurveAddress;
+    std::weak_ptr<ProducerDocument> nativeScriptDocument;
+    Timeline::Reference nativeGrooveView;
+    std::optional<std::pair<std::size_t,producer::music::Tick>> nativeGrooveAddress;
+    Timeline::Reference nativeMarkerView;
+    std::optional<std::pair<std::size_t,std::size_t>> nativeMarkerAddress;
     std::unique_ptr<PropertiesWindow> propertiesWindow;
     bool openContainerReferenceCache=false;
     std::unique_ptr<WaveTrackEditor> waveItemSheet;
@@ -5775,19 +7695,26 @@ private:
     std::unique_ptr<WaveItemPropertiesWindow> waveItemWindow;
     using WaveLoopItem = std::tuple<std::size_t,std::size_t,std::size_t,std::optional<producer::formats::Guid>,std::string>;
     std::map<const ProducerDocument*,std::map<WaveLoopItem,dm::WaveLoopRange>> sessionLoopRanges;
-    std::unique_ptr<AddWavePartDialog> addWavePartDialog;
+    std::unique_ptr<desktop::AddWavePartWindow> addWavePartDialog;
     EditorClipboard clipboard;
     bool restoreMotifTreeFocus=false;
     bool defaultWaveSnapToZero=true;
-    std::unique_ptr<juce::AlertWindow> entryDialog;
-    std::unique_ptr<AddParameterDialog> addParameterDialog;
-    std::unique_ptr<DlsInstrumentDialog> dlsInstrumentDialog;
-    std::unique_ptr<juce::DialogWindow> metronomeOptionsWindow;
-    std::unique_ptr<juce::DialogWindow> alternateTempoWindow;
-    std::unique_ptr<juce::DialogWindow> performanceOptionsWindow;
-    std::unique_ptr<juce::DialogWindow> newFileWindow;
-    std::unique_ptr<juce::DialogWindow> newSegmentLengthDialog;
-    std::unique_ptr<juce::DialogWindow> addTracksDialog;
+    std::shared_ptr<desktop::ContainerFilesSession> containerFilesDialog_;
+    std::unique_ptr<desktop::ScriptRoutineWindow> scriptRoutineWindow;
+    std::unique_ptr<desktop::SegmentTriggerWindow> segmentTriggerWindow;
+    std::shared_ptr<desktop::StylePlayerDialog> stylePlayerDialog_;
+    desktop::AppKitTextEntrySheet textEntrySheet_;
+    desktop::AppKitTextChoiceSheet projectChoiceSheet_;
+    desktop::AppKitContentSheet<desktop::ExportRangeContent, desktop::ExportRangeContent::Range> exportRangeSheet_;
+    std::unique_ptr<desktop::AddParameterWindow> addParameterDialog;
+    std::unique_ptr<desktop::DlsInstrumentWindow> dlsInstrumentDialog;
+    std::unique_ptr<desktop::ApplicationWarningWindow> applicationWarning;
+    std::unique_ptr<desktop::AlternateTempoWindow> alternateTempoWindow;
+    std::unique_ptr<desktop::MetronomeOptionsDialog> metronomeOptionsWindow;
+    std::unique_ptr<desktop::PerformanceOptionsDialog> performanceOptionsWindow;
+    std::unique_ptr<desktop::NewFileDialog> newFileWindow;
+    std::unique_ptr<desktop::SegmentLengthDialogWindow> newSegmentLengthDialog;
+    std::unique_ptr<desktop::SegmentTracksWindow> addTracksDialog;
     std::vector<std::shared_ptr<ProducerDocument>> documents;
     std::vector<const ProducerDocument*> importedToolGraphsAwaitingGroup;
     std::weak_ptr<ProducerDocument> propertyTarget;
@@ -5807,23 +7734,20 @@ private:
     std::vector<std::shared_ptr<ProducerDocument>> transportAudioPathChoices;
     std::optional<producer::formats::Chunk> standardTransportAudioPath;
     std::optional<producer::formats::Chunk> activeTransportAudioPath;
-    MidiCaptureFileType midiCaptureFileType;
-    std::unique_ptr<juce::FileChooser> chooser;
-    std::unique_ptr<juce::FileChooser> scriptPasteChooser;
-    double exportFraction=-1.0;
-    juce::ProgressBar exportProgress{exportFraction};
-    juce::TextButton cancelExport{"Cancel Export"};
+    std::unique_ptr<desktop::AppKitFilePanel> filePanel, scriptPasteChooser;
+    desktop::NativeRangeExportToolbar rangeExportToolbar{[this] { if (exportJob) exportJob->cancel(); }};
     juce::String exportName, exportResult;
     juce::File waveCaptureFile, rangeExportFile;
+    std::unique_ptr<desktop::ClassicContextMenu> waveCaptureMenu_;
     enum class WaveCaptureSource {automatic=1,mix,fileOutput};
     WaveCaptureSource waveCaptureSource=WaveCaptureSource::automatic;
     juce::String waveCaptureResult;
     bool fileOutputStartFailed=false;
-    std::unique_ptr<FileOutputWarning> fileOutputWarning;
+    std::unique_ptr<desktop::FileOutputWarningWindow> fileOutputWarning;
     double waveCaptureRate=0;
     juce::File midiCaptureFile;
     juce::String midiCaptureResult;
-    std::unique_ptr<juce::DialogWindow> midiExportStartWindow;
+    std::unique_ptr<desktop::MidiExportStartWindow> midiExportStartWindow;
     std::uint64_t midiCaptureInitialRun=0;
     bool midiCaptureLeadIn=false;
     bool midiCaptureManualFinish=false;
@@ -5831,8 +7755,8 @@ private:
     std::unique_ptr<desktop::AudioExportJob> exportJob;
     std::unique_ptr<desktop::WaveCapture> waveCapture;
     std::unique_ptr<desktop::MidiPerformanceCapture> midiCapture;
-    juce::ScopedMessageBox confirmation;
-    std::unique_ptr<DocumentSaveConfirmation> documentSaveConfirmation;
+    std::function<void()> dismissConfirmation_;
+    std::unique_ptr<desktop::SaveConfirmationWindow> documentSaveConfirmation;
     using Completion=std::function<void(bool)>;
     bool confirmationPending=false;
     bool updating=false,logicalProperties=false,projectPropertiesSelected=false,embeddedAudioPathProperties=false;
@@ -5902,11 +7826,20 @@ private:
         }
         return scoreTempoMap;
     }
+    void selectPrimaryFromToolbar(int id) {
+        if(updating)return;
+        waveTransport={};
+        const auto index=id-2;
+        setPrimary(juce::isPositiveAndBelow(index,static_cast<int>(documents.size()))?documents[static_cast<std::size_t>(index)]:nullptr);
+    }
+    void setPrimaryToolbarTooltip(const juce::String& tooltip) {
+        transportControls.setPrimaryTooltip(tooltip.toStdString());
+    }
     void setPrimary(std::shared_ptr<ProducerDocument> document) {
         primaryStyle.reset();
         chordMapTransport.reset();
         unresolvedBookmarkPrimary.reset();
-        primary.setTooltip("Select Transport");
+        setPrimaryToolbarTooltip("Select Transport");
         primaryDocument=std::move(document);
         if(!audio.playing()&&transitionRequests.empty())updateAudio(true);
         updatePrimaryCaption();
@@ -5920,22 +7853,24 @@ private:
     }
     void updatePrimaryCaption(){
         const bool blankSelection = projectWasClosed || workspaceIsIdle();
-        primary.setTextWhenNothingSelected(unresolvedBookmarkPrimary ? missingBookmarkLabel(*unresolvedBookmarkPrimary)
-            : blankSelection ? juce::String{} : ui("No primary"));
+        const auto placeholder=unresolvedBookmarkPrimary ? missingBookmarkLabel(*unresolvedBookmarkPrimary)
+            : blankSelection ? juce::String{} : ui("No primary");
+        const auto showUnlisted=[this](const juce::String& caption){
+            transportControls.setPrimarySelection(0,caption.toStdString());
+        };
         if(primaryStyle){
-            primary.setText(documentFileName(*primaryStyle->owner)+": "+primaryStyle->name,juce::dontSendNotification);
+            showUnlisted(documentFileName(*primaryStyle->owner)+": "+primaryStyle->name);
             return;
         }
         if(const auto wave=waveTransport.document.lock()){
             if(!waveTransport.poolWave){
-                primary.setText(juce::String(wave->name()),juce::dontSendNotification);
+                showUnlisted(juce::String(wave->name()));
                 return;
             }
             try{
                 const auto index=*waveTransport.poolWave;
                 const auto name=dm::sampleName(dm::dlsWaveAt(wave->root(),index));
-                primary.setText(name.empty()?"Wave "+juce::String(static_cast<juce::int64>(index)+1):juce::String(name),
-                    juce::dontSendNotification);
+                showUnlisted(name.empty()?"Wave "+juce::String(static_cast<juce::int64>(index)+1):juce::String(name));
                 return;
             }catch(const std::runtime_error&){
                 // Undo or discard can remove the selected Wave from the collection.
@@ -5944,17 +7879,25 @@ private:
             }
         }
         if(const auto chordMap=chordMapTransport.lock()){
-            primary.setText(documentFileName(*chordMap)+": "+chordMap->name(),juce::dontSendNotification);
+            showUnlisted(documentFileName(*chordMap)+": "+chordMap->name());
             return;
         }
         const auto selected=std::find(documents.begin(),documents.end(),primaryDocument);
-        primary.setSelectedId(selected==documents.end()?(blankSelection||unresolvedBookmarkPrimary?0:1):
-            static_cast<int>(selected-documents.begin())+2,juce::dontSendNotification);
+        const auto id=selected==documents.end()?(blankSelection||unresolvedBookmarkPrimary?0:1):
+            static_cast<int>(selected-documents.begin())+2;
+        transportControls.setPrimarySelection(id,placeholder.toStdString());
     }
     void stopMusic(bool panic=false,bool followers=true) {
         waveAudition.reset();
         pollTransition();
         audio.stop(panic,followers);
+    }
+    void activateTransportToolbarCommand(Command id,bool ctrl) {
+        if(audio.primaryClockRunning()){
+            if(id==fromStart){stopMusic(false,!ctrl);return;}
+            if(id==play){audio.stopAt(engine::StopMode::configured,!ctrl);return;}
+        }
+        perform(InvocationInfo(id));
     }
     bool applyTempoModifier(double factor,bool enabled) {
         const auto oldSpeed=playback.speed;
@@ -5975,17 +7918,22 @@ private:
         return applied;
     }
     void updateTempoModifierButton() {
-        tempoModifierButton.setToggleState(tempoModifier.enabled,juce::dontSendNotification);
         const auto caption="x"+juce::String(tempoModifier.factor*100,2).trimCharactersAtEnd("0").trimCharactersAtEnd(".")+"%";
-        tempoModifierButton.setButtonText(caption);
-        tempoModifierButton.setDescription(caption);
+        transportControls.setControl(TransportControl::modifier,{ui("Tempo Modifier").toStdString(),caption.toStdString(),
+            ui("Tempo Modifier. Right-click to change.").toStdString(),nullptr,transitionRequests.empty(),true,tempoModifier.enabled});
     }
     void showAlternateTempo() {
-        if(!tempoModifierButton.isEnabled()||(alternateTempoWindow&&alternateTempoWindow->isVisible()))return;
-        alternateTempoWindow=desktop::alternateTempoDialog(*this,tempoModifier.factor*100,minimumTempoPercent,maximumTempoPercent,
-            [safe=juce::Component::SafePointer<Main>(this)](double percent){
-                return safe&&safe->applyTempoModifier(percent/100,safe->tempoModifier.enabled);
-            });
+        if(!transitionRequests.empty())return;
+        auto safe=Reference(this);
+        auto apply=[safe](double percent){
+            return safe&&safe->applyTempoModifier(percent/100,safe->tempoModifier.enabled);
+        };
+        if(alternateTempoWindow&&alternateTempoWindow->active())return;
+        alternateTempoWindow=std::make_unique<desktop::AlternateTempoWindow>(
+            tempoModifier.factor*100,minimumTempoPercent,maximumTempoPercent,std::move(apply));
+        if(!alternateTempoWindow->show(mainContentView(),[safe]{
+            if(safe)safe->transportControls.focus(TransportControl::modifier);
+        })) alternateTempoWindow.reset();
     }
     std::optional<TempoEditTarget> currentTempoTarget() const {
         if(!projectOpen||audio.primaryClockRunning()||!transitionRequests.empty())return {};
@@ -6000,10 +7948,13 @@ private:
                 std::pair(marker->track,marker->index),marker->tempo.time};
         return {};
     }
+    juce::String currentTempoText() const {
+        return juce::String::fromUTF8(transportControls.tempoText().c_str());
+    }
     void commitCurrentTempo(int step=0) {
         const auto target=currentTempoTarget();
         if(!target||target!=tempoEditTarget)return;
-        const auto text=currentTempo.getText();
+        const auto text=currentTempoText();
         const bool valid=text.containsOnly("0123456789.")&&text.containsAnyOf("0123456789")&&
             text.indexOfChar('.')==text.lastIndexOfChar('.');
         if(step==0&&text==juce::String(target->bpm,2))return;
@@ -6032,10 +7983,8 @@ private:
         const auto target=currentTempoTarget();
         const bool targetChanged=tempoEditTarget!=target;
         tempoEditTarget=target;
-        currentTempoBox.setEnabled(target.has_value());
-        const auto colour=(hasPrimary||projectWasClosed)?juce::Colours::black:juce::Colour(0xff707070);
-        if(currentTempo.findColour(juce::TextEditor::textColourId)!=colour)
-            currentTempo.applyColourToAllText(colour,true);
+        const std::uint32_t colour=(hasPrimary||projectWasClosed)?0xff000000u:0xff707070u;
+        transportControls.setTempoAppearance(target.has_value(),colour);
         if(force||targetChanged||!target){
             juce::String value;
             const bool hasScoreTempo=source&&!source->segment().tempos.empty();
@@ -6047,11 +7996,25 @@ private:
             else if(hasScoreTempo&&(hasPrimary||!chordMapTransport.expired()))
                 value=juce::String(scoreTempo(source).bpmAt(cursorFor(source)),2);
             else if(!source)value=juce::String(producer::music::Tempo{}.bpm,0);
-            if(currentTempo.getText()!=value)currentTempo.setText(value,juce::dontSendNotification);
+            if(currentTempoText()!=value){
+                transportControls.setTempoText(value.toStdString());
+            }
         }
     }
-    void error(const std::string& message,juce::Component* associated=nullptr) {
-        juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"DirectMusic Producer",juce::String(message),{},associated);
+    using NoticeAnchor = void*;
+    void showNotice(desktop::MessageBoxIcon icon,const juce::String& title,const juce::String& message,
+                    NoticeAnchor anchor=nullptr) {
+        desktop::showProducerNotice(icon,title,message,anchor);
+    }
+    void showMainNotice(desktop::MessageBoxIcon icon, const juce::String& title, const juce::String& message) {
+        showNotice(icon,title,message,mainContentView());
+    }
+    void error(const std::string& message,NoticeAnchor anchor=nullptr) {
+        showNotice(desktop::MessageBoxIcon::warning,"DirectMusic Producer",juce::String(message),anchor);
+    }
+    void propertyError(const std::string& message) {
+        desktop::showProducerNotice(desktop::MessageBoxIcon::warning,"DirectMusic Producer",juce::String(message),
+            propertiesWindow?propertiesWindow->contentView():nullptr);
     }
     static auto styleOwnership(const ProducerDocument& document){
         const auto& root=document.root();
@@ -6075,26 +8038,51 @@ private:
             if(auto* view=dynamic_cast<ScriptEditor*>(workspace.getDocument(i));view&&!view->flushSource())return false;
         return true;
     }
+    bool showMainMessage(desktop::ClassicMessageOptions options, std::function<void(int)> choose,
+                         std::function<void()>* dismiss = nullptr) {
+        if(options.preferred>=options.buttons.size())return false;
+        const auto preferred=options.buttons.begin()+static_cast<std::ptrdiff_t>(options.preferred);
+        std::rotate(options.buttons.begin(),preferred,preferred+1);
+        options.preferred=0;
+        return desktop::showMessageWindow(mainContentView(),std::move(options),std::move(choose),dismiss);
+    }
+    void showConfirmation(desktop::ClassicMessageOptions options,std::function<void(int)> choose) {
+        if (auto dismiss = std::exchange(dismissConfirmation_, {})) dismiss();
+        if (!showMainMessage(std::move(options), choose, &dismissConfirmation_)) choose(0);
+    }
+    void showProjectActionConfirmation(const juce::String& title, const juce::String& message,
+                                       std::vector<desktop::ClassicMessageOptions::Button> buttons,
+                                       std::size_t preferred, std::function<void(int)> choose) {
+        if(confirmationPending)return;
+        confirmationPending=true;
+        auto complete=[safe=Reference(this),choose=std::move(choose)](int result){
+            if(!safe)return;
+            safe->confirmationPending=false;
+            choose(result);
+        };
+        if (auto dismiss = std::exchange(dismissConfirmation_, {})) dismiss();
+        desktop::ClassicMessageOptions options{.title=title.toStdString(),.message=message.toStdString(),
+            .icon=desktop::MessageBoxIcon::warning,.buttons=std::move(buttons),.preferred=preferred,
+            .cancelled=0,.compactButtons=true};
+        if (!desktop::showMessageWindow(mainContentView(),std::move(options),complete,&dismissConfirmation_)) complete(0);
+    }
     void askToSave(const juce::String& message,std::function<void(CloseChoice)> choose) {
         confirmationPending=true;
-        confirmation=juce::AlertWindow::showScopedAsync(juce::MessageBoxOptions().withIconType(juce::MessageBoxIconType::WarningIcon)
-            .withTitle("Unsaved changes").withMessage(message)
-            .withButton(juce::MessageBoxButtonOptions("Save",static_cast<int>(CloseChoice::save)))
-            .withButton(juce::MessageBoxButtonOptions("Discard",static_cast<int>(CloseChoice::discard)).withRole(juce::MessageBoxButtonRole::destroy))
-            .withButton(juce::MessageBoxButtonOptions("Cancel",static_cast<int>(CloseChoice::cancel)).withRole(juce::MessageBoxButtonRole::cancel).withPreferredAction())
-            .withAssociatedComponent(this),[choose=std::move(choose)](int result){choose(static_cast<CloseChoice>(result));});
+        const auto cancel=static_cast<int>(CloseChoice::cancel);
+        showConfirmation({"Unsaved changes",message.toStdString(),desktop::MessageBoxIcon::warning,
+            {{"Save",static_cast<int>(CloseChoice::save)},{"Discard",static_cast<int>(CloseChoice::discard),true},{"Cancel",cancel}},2,cancel},
+            [choose=std::move(choose)](int result){choose(static_cast<CloseChoice>(result));});
     }
     void askToSaveChanges(const juce::String& message,bool batch,std::function<void(DocumentCloseChoice)> choose) {
         confirmationPending=true;
-        documentSaveConfirmation=std::make_unique<DocumentSaveConfirmation>(*this,message,batch);
-        auto* dialog=documentSaveConfirmation.get();
-        dialog->enterModalState(true,juce::ModalCallbackFunction::create(
-            [window=juce::Component::SafePointer(dialog),choose=std::move(choose)](int result){
-                if(!window)return;
-                window->setVisible(false);
-                choose(static_cast<DocumentCloseChoice>(result));
-            }),false);
-        dialog->focusYes();
+        documentSaveConfirmation=std::make_unique<desktop::SaveConfirmationWindow>(message.toStdString(),batch);
+        auto complete=[safe=Reference(this),choose=std::move(choose)](DocumentCloseChoice choice) {
+            if(safe)choose(choice);
+        };
+        if(!documentSaveConfirmation->show(mainContentView(),complete)) {
+            documentSaveConfirmation.reset();
+            complete(DocumentCloseChoice::cancel);
+        }
     }
     std::vector<const ProducerDocument*> documentsToConfirmForProjectSave() const {
         if(!projectSession->canSaveSelectedDocuments())return {};
@@ -6141,7 +8129,7 @@ private:
         const auto message=ui("The %s '%s' has been modified. Save changes?",ui(juce::String(kind)))
             .replaceFirstOccurrenceOf("%s",documentFileName(document));
         askToSaveChanges(message,true,
-            [safe=juce::Component::SafePointer<Main>(this),decisions](DocumentCloseChoice choice){
+            [safe=Reference(this),decisions](DocumentCloseChoice choice){
                 if(!safe)return;
                 if(choice==DocumentCloseChoice::cancel){safe->confirmationPending=false;return;}
                 const auto first=decisions->pending.begin()+decisions->next;
@@ -6166,7 +8154,7 @@ private:
     }
     void confirmProjectClose(std::function<void()> action,ProjectAction reason=ProjectAction::replace) {
         if(confirmationPending||afterTake||!flushScripts())return;
-        const auto safe=juce::Component::SafePointer<Main>(this);
+        const auto safe=Reference(this);
         if(recordTake){
             afterTake=[safe,action=std::move(action),reason](bool ok){if(safe&&ok)safe->confirmProjectClose(action,reason);};
             stopMusic();return;
@@ -6205,9 +8193,9 @@ private:
                 choice==DocumentCloseChoice::discard?CloseChoice::discard:CloseChoice::cancel);
         });
     }
-    void confirmEditorClose(juce::Component* component,Completion done) {
-        const auto safe=juce::Component::SafePointer<Main>(this);
-        const auto view=juce::Component::SafePointer<juce::Component>(component);
+    void confirmEditorClose(desktop::Workspace::Document* component,Completion done) {
+        const auto safe=Reference(this);
+        const auto view=desktop::Workspace::DocumentReference(component);
         if(confirmationPending||afterTake){done(false);return;}
         if(auto* script=dynamic_cast<ScriptEditor*>(component);script&&!script->flushSource()){done(false);return;}
         auto* editor=dynamic_cast<DocumentEditor*>(component);
@@ -6294,7 +8282,7 @@ private:
         showClosedProjectStop=!next&&projectOpen&&audio.primaryClockRunning();
         if (!next && projectOpen) {
             updateTransportDisplay(true);
-            closedProjectTempo = currentTempo.getText();
+            closedProjectTempo = currentTempoText();
             if(viewVisible(showPropertySheet))setViewVisible(showPropertySheet,false);
         }
         projectTreeFocusPending=false;
@@ -6321,7 +8309,7 @@ private:
         secondaryTools.setRowCount(viewSettings->getIntValue("secondary-rows",4));
         audio.stop(true);primaryDocument.reset();secondaryTargets={};secondarySlots={};selectedSecondaryRow=0;transitionRequests.clear();scriptPrimary.reset();pendingScriptPrimary.reset();audioDocument.reset();audioRevision=UINT64_MAX;cursors.clear();segmentElapsed.clear();wasPlaying=false;workspace.activeChanged={};
         if(projectSession->referenceProjects().empty())workspace.closeProjectDocuments();
-        else workspace.closeProjectDocuments([&](const juce::Component& component){
+        else workspace.closeProjectDocuments([&](const desktop::Workspace::Document& component){
             const auto* preview=dynamic_cast<const ReferenceSegmentPreview*>(&component);
             const auto& references=replacement->referenceProjects();
             return preview&&std::ranges::find(references,preview->project)!=references.end();
@@ -6368,8 +8356,8 @@ private:
         if(openEditor&&!documents.empty())openDocument(documents.front());
         else if(rootItem){
             rootItem->setOpen(false);
-            rootItem->setSelected(true,true,juce::dontSendNotification);
-            projectTreeFocusPending=!openEditor&&tree.isShowing();
+            tree.selectItem(*rootItem);
+            projectTreeFocusPending=!openEditor&&tree.presentationVisible();
         }
         activeChanged();
         focusOpenedProjectTree();
@@ -6424,12 +8412,12 @@ private:
         if(document->kind()==dm::Kind::audioPath){openAudioPath(document,false);return;}
         if(document->kind()==dm::Kind::script){
             auto* view=new ScriptEditor(document,[this,document](const auto& line,bool selectMessage){
-                scriptMessages().append("Script Designer / "+juce::String(document->name())+" — "+
-                    juce::String(line),selectMessage);
+                scriptMessages().append(("Script Designer / "+juce::String(document->name())+" — "+
+                    juce::String(line)).toStdString(),selectMessage);
             },[this](const juce::StringArray& lines){
                 auto& window=scriptMessages();
                 for(int row=0;row<lines.size();++row)
-                    window.append(lines[row],row==lines.size()-1);
+                    window.append(lines[row].toStdString(),row==lines.size()-1);
             });
             view->changed=[this]{refresh();};
             view->changeSourceHistory=[this](bool forward){commands.invokeDirectly(forward?redo:undo,false);};
@@ -6449,8 +8437,8 @@ private:
                 for(std::size_t i=0;i<items.size();++i)try{
                     (void)resolver.entry(snapshot,i);
                 }catch(const std::exception& e){
-                    scriptMessages().append("Script Designer / "+juce::String(document->name())+
-                        " / Refresh / "+juce::String(items[i].alias)+" — "+juce::String(e.what()));
+                    scriptMessages().append(("Script Designer / "+juce::String(document->name())+
+                        " / Refresh / "+juce::String(items[i].alias)+" — "+juce::String(e.what())).toStdString());
                 }
                 const auto recovered=projectSession->recoverReferences(resolver.externalFiles());
                 if(!recovered.empty()){
@@ -6463,7 +8451,7 @@ private:
                 return performScriptActions(document,document->snapshot(),catalog,actions);
             };
             view->isPlaying=[this,document](auto instance){return scriptIsPlaying(document,instance);};
-            workspace.addDocument(view,juce::Colour(0xffc0c0c0),true);
+            workspace.addDocument(view,editorWindowColour,true);
             if(const auto found=treeDocuments.find(document.get());found!=treeDocuments.end())found->second->setOpen(true);
             workspace.fitWindows();workspace.setActiveDocument(view);activeChanged();return;
         }
@@ -6478,6 +8466,7 @@ private:
         if(document->kind()==dm::Kind::chordMap){
             auto* view=new ChordMapEditor(document);
             view->changed=[this]{refresh();};view->failure=[this](const auto& message){error(message);};
+            view->nativeInputFocusChanged=[this]{commands.commandStatusChanged();};
             view->propertySelectionChanged=[this,document](bool open){
                 setPropertyDocument(document);
                 if(open)setViewVisible(showPropertySheet,true);
@@ -6488,11 +8477,17 @@ private:
                 setPropertyDocument(document,true);
                 setViewVisible(showPropertySheet,true);
             };
-            workspace.addDocument(view,juce::Colour(0xffc0c0c0),true);workspace.fitWindows();workspace.setActiveDocument(view);activeChanged();return;
+            workspace.addDocument(view,editorWindowColour,true);
+            workspace.fitWindows();workspace.setActiveDocument(view);activeChanged();return;
         }
         document->normalizeScriptTrackGroupsForEditing();
         const auto at=cursorFor(document);auto* view=new Timeline(document);view->cursor=at;
-        view->sequenceToolbarAvailabilityChanged=[safe=juce::Component::SafePointer<Main>(this)]{
+        view->nativeEditorCommand=[this](desktop::NativeAppKitWindow::KeyStroke key){
+            if (const auto action = desktop::NativeAppKitWindow::actionForKey(key); action && mainWindowKey(*action))
+                return true;
+            return commands.keyPressed(key, true);
+        };
+        view->sequenceToolbarAvailabilityChanged=[safe=Reference(this)]{
             juce::MessageManager::callAsync([safe]{if(safe)safe->bindSequenceToolbar();});
         };
         view->setNoteBatchSettings(*viewSettings);
@@ -6504,7 +8499,7 @@ private:
         view->refreshPChannelNames();
         view->changed=[this]{refresh();};view->selectionChanged=[this,document,view]{
             if(cancelledCountInSource.lock()==document)cancelledCountInSource.reset();
-            if(!transportTools.playCursor.getToggleState()){
+            if(!followsTransportCursor()){
                 const auto timing=audio.transportPosition();
                 if(timing.active()&&transportDocument()==document)displayedElapsed=timing.elapsed;
             }
@@ -6557,7 +8552,7 @@ private:
         };
         view->addWavePart=[this,document](std::size_t track){showAddWavePart(document,track);};
         view->waveThumbnail=[this](const auto& reference){return waveThumbnail(reference);};
-        view->assignSegmentRef=[this,document,safe=juce::Component::SafePointer<Timeline>(view)](std::size_t track,std::optional<std::size_t> index){
+        view->assignSegmentRef=[this,document,safe=Timeline::Reference(view)](std::size_t track,std::optional<std::size_t> index){
             if(safe)showSegmentRef(document,safe,track,index);
         };
         view->segmentRefName=[this,document](const auto& event){
@@ -6566,10 +8561,10 @@ private:
             if(document->projectFileId()&&ref.projectFileId())return juce::String("Empty");
             return juce::String(ref.name.empty()?ref.filename:ref.name);
         };
-        view->addParameter=[this,document,safe=juce::Component::SafePointer<Timeline>(view)](std::size_t track){
+        view->addParameter=[this,document,safe=Timeline::Reference(view)](std::size_t track){
             if(safe)showAddParameter(document,safe,track);
         };
-        view->assignScriptCall=[this,document,safe=juce::Component::SafePointer<Timeline>(view)](std::size_t track,std::optional<std::size_t> index){
+        view->assignScriptCall=[this,document,safe=Timeline::Reference(view)](std::size_t track,std::optional<std::size_t> index){
             if(safe)showScriptCall(document,safe,track,index);
         };
         view->callScriptRoutine=[this,document](const auto& event){
@@ -6600,9 +8595,9 @@ private:
         };
         view->invokeCommand=[this](int id){commands.invokeDirectly(id,true);};
         view->clipboard=[this]() -> const EditorClipboard& {return clipboard;};
-        view->validateWaveEdit=[this,document](const auto& root){validateWaveEdit(root,document->path());};view->setSize(760,560);
+        view->validateWaveEdit=[this,document](const auto& root){validateWaveEdit(root,document->path());};
         view->refreshDocument();
-        workspace.addDocument(view,juce::Colour(0xffc0c0c0),true);
+        workspace.addDocument(view,editorWindowColour,true);
         const auto closed=closedTimelines.extract(document.get());
         if(!closed.empty()&&closed.mapped().bounds)
             workspace.setFloatingDocumentBounds(view,*closed.mapped().bounds);
@@ -6628,7 +8623,7 @@ private:
             break;
         }
     }
-    juce::Component* rootEditor(const std::shared_ptr<ProducerDocument>& document) const {
+    desktop::Workspace::Document* rootEditor(const std::shared_ptr<ProducerDocument>& document) const {
         for(int i=0;i<workspace.getNumDocuments();++i){
             auto* component=workspace.getDocument(i);
             if(auto* editor=dynamic_cast<DocumentEditor*>(component);editor&&editor->document==document&&editor->isRootEditor())return component;
@@ -6636,10 +8631,12 @@ private:
         return nullptr;
     }
     ObjectGraphEditor* openObjectGraph(const std::shared_ptr<ProducerDocument>& owner,ObjectGraphEditor::Location location){
-        for(int i=0;i<workspace.getNumDocuments();++i)
-            if(auto* view=dynamic_cast<ObjectGraphEditor*>(workspace.getDocument(i));view&&view->document==owner&&view->location==location){
-                workspace.setActiveDocument(view);activeChanged();return view;
+        for(int i=0;i<workspace.getNumDocuments();++i) {
+            auto* component = workspace.getDocument(i);
+            if(auto* view=dynamic_cast<ObjectGraphEditor*>(component);view&&view->document==owner&&view->location==location){
+                workspace.setActiveDocument(component);activeChanged();return view;
             }
+        }
         auto* view=new ObjectGraphEditor(owner,location);
         view->changed=[this]{refresh();};
         view->failure=[this](const auto& message){error(message);};
@@ -6665,7 +8662,7 @@ private:
             };
         }
         view->refreshDocument();
-        workspace.addDocument(view,juce::Colour(0xffc0c0c0),true);
+        workspace.addDocument(view,editorWindowColour,true);
         workspace.fitWindows();workspace.setActiveDocument(view);activeChanged();
         return view;
     }
@@ -6689,7 +8686,7 @@ private:
             view->assignToAudioPath=[this,owner]{showGraphAudioPathAssignment(owner);};
         }
         view->refreshDocument();
-        workspace.addDocument(view,juce::Colour(0xffc0c0c0),true);
+        workspace.addDocument(view,editorWindowColour,true);
         workspace.fitWindows();workspace.setActiveDocument(view);activeChanged();
         const auto key=toolGraphViewKey(*view);
         if(key.isNotEmpty())if(const auto xml=viewSettings->getXmlValue(key);xml&&xml->hasTagName("ToolGraph")){
@@ -6715,7 +8712,7 @@ private:
         }catch(const std::exception& e){error(e.what());}
     }
     auto projectMenuAction(auto action) {
-        return [safe=juce::Component::SafePointer<Main>(this),session=std::weak_ptr(projectSession),action]{
+        return [safe=Reference(this),session=std::weak_ptr(projectSession),action]{
             if(safe&&session.lock()==safe->projectSession)action(*safe);
         };
     }
@@ -6805,14 +8802,10 @@ private:
         const auto message="Would you like to change the runtime default destination of '"+documentFileName(*owner)+
             "'?\n\nFrom: "+initial.getFullPathName()+"\n\nTo: "+selected.getFullPathName();
         confirmationPending=true;
-        confirmation=juce::AlertWindow::showScopedAsync(juce::MessageBoxOptions().withIconType(juce::MessageBoxIconType::NoIcon)
-            .withTitle("Confirm Runtime Default Destination").withMessage(message)
-            .withButton(juce::MessageBoxButtonOptions("Yes",static_cast<int>(Choice::change)).withPreferredAction())
-            .withButton(juce::MessageBoxButtonOptions("No",static_cast<int>(Choice::keep)))
-            .withButton(juce::MessageBoxButtonOptions("Cancel",static_cast<int>(Choice::cancel))
-                .withRole(juce::MessageBoxButtonRole::cancel))
-            .withAssociatedComponent(this),
-            [safe=juce::Component::SafePointer<Main>(this),session=projectSession,owner,selected](int result){
+        const auto cancel=static_cast<int>(Choice::cancel);
+        showConfirmation({"Confirm Runtime Default Destination",message.toStdString(),desktop::MessageBoxIcon::none,
+            {{"Yes",static_cast<int>(Choice::change)},{"No",static_cast<int>(Choice::keep)},{"Cancel",cancel}},0,cancel},
+            [safe=Reference(this),session=projectSession,owner,selected](int result){
                 if(!safe)return;
                 safe->confirmationPending=false;
                 const auto choice=static_cast<Choice>(result);
@@ -6858,12 +8851,9 @@ private:
         const auto extension=juce::String(dm::runtimeExtension(kind));
         const auto runtimeName=projectSession->runtimeName(*owner);
         const auto initial=runtimeDestination(*owner,runtimeName);
-        chooser=std::make_unique<juce::FileChooser>("Runtime Save As",initial,"*"+extension);
-        chooser->launchAsync(juce::FileBrowserComponent::saveMode|juce::FileBrowserComponent::canSelectFiles|
-            juce::FileBrowserComponent::warnAboutOverwriting,
-            [safe=juce::Component::SafePointer<Main>(this),session=projectSession,owner,extension,
-             initial,confirmDefault=runtimeName.has_value()](const auto& selected){
-                const auto file=selected.getResult();
+        chooseSaveFile("Runtime Save As",initial,"*"+extension,true,
+            [safe=Reference(this),session=projectSession,owner,extension,
+             initial,confirmDefault=runtimeName.has_value()](const juce::File& file){
                 if(!safe||safe->projectSession!=session||file==juce::File{})return;
                 try{
                     if(!file.hasFileExtension(extension))throw std::runtime_error("Choose a "+extension.toStdString()+" file for Runtime export");
@@ -6876,8 +8866,7 @@ private:
     }
     void addContainerTreeItems(ProjectItem& parent,const std::shared_ptr<ProducerDocument>& owner,
             ObjectGraphEditor::Location location){
-        using Safe=juce::Component::SafePointer<Main>;
-        const Safe safe(this);
+        const Reference safe(this);
         const auto open=[safe,owner,location]{
             if(!safe||std::ranges::find(safe->documents,owner)==safe->documents.end())return static_cast<ObjectGraphEditor*>(nullptr);
             return safe->openObjectGraph(owner,location);
@@ -6894,7 +8883,7 @@ private:
             main.refreshProperties();
         });
         parent.showProperties=properties;
-        parent.populateMenu=[addFiles,safe=Safe(this),owner,rename=parent.rename](auto& menu){
+        parent.populateMenu=[addFiles,safe,owner,rename=parent.rename](auto& menu){
             menu.addItem(TRANS("Add/Remove Files..."),addFiles);
             if(owner->kind()==dm::Kind::container)menu.addItem(TRANS("Export Runtime..."),[safe,owner]{
                 if(safe)safe->exportRuntimeContainer(owner);
@@ -7030,7 +9019,7 @@ private:
         for(int i=0;i<folder->getNumSubItems();++i){
             auto* entry=folder->getSubItem(i);
             if(entry->getUniqueName()!=key)continue;
-            entry->setSelected(true,true,juce::dontSendNotification);
+            tree.selectItem(*entry);
             tree.scrollToKeepItemVisible(entry);
             break;
         }
@@ -7041,7 +9030,7 @@ private:
             setViewVisible(showPropertySheet,true);
         }else{
             refreshProperties();
-            if(!openCache&&tree.isShowing())tree.grabKeyboardFocus();
+            if(!openCache&&tree.presentationVisible())tree.focusTree();
             commands.commandStatusChanged();
         }
     }
@@ -7054,20 +9043,13 @@ private:
         const auto primary=primaryDocument;
         if(primary&&dm::embeddedAudioPath(primary->root()))names.add(primary->name()+" / AudioPath");
         if(names.isEmpty()){error("Create an AudioPath or assign one to the Primary Segment.");return;}
-        entryDialog=std::make_unique<AppOwnedAlertWindow>("Assign ToolGraph to AudioPath","Select the AudioPath that will own the embedded copy.",
-            juce::MessageBoxIconType::NoIcon,this);
-        entryDialog->setLookAndFeel(&look);
-        entryDialog->addComboBox("path",names,"AudioPath");
-        entryDialog->getComboBoxComponent("path")->setSelectedId(1,juce::dontSendNotification);
-        entryDialog->addButton("Assign",1,juce::KeyPress(juce::KeyPress::returnKey));
-        entryDialog->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey));
-        entryDialog->enterModalState(true,juce::ModalCallbackFunction::create(
-            [safe=juce::Component::SafePointer<Main>(this),dialog=juce::Component::SafePointer<juce::AlertWindow>(entryDialog.get()),
-                graph,paths=std::move(paths),primary](int result){
-                if(dialog)dialog->setVisible(false);
-                if(!safe||!dialog||result!=1)return;
+        showProjectChoice({"Assign ToolGraph to AudioPath", "Select the AudioPath that will own the embedded copy.",
+                "AudioPath", "Assign", 62, "ToolGraph assignment display unavailable",
+                "PRODUCER_TOOLGRAPH_AUDIOPATH_ASSIGNMENT_SURFACE_FAILURE", false, 379}, names,
+            [safe=Reference(this),graph,paths=std::move(paths),primary](int id){
+                if(!safe)return;
                 try{
-                    const auto index=static_cast<std::size_t>(dialog->getComboBoxComponent("path")->getSelectedId()-1);
+                    const auto index=static_cast<std::size_t>(id-1);
                     if(index<paths.size())
                         paths[index]->apply("Assign ToolGraph",[&](auto& root){dm::setEmbeddedToolGraph(root,graph->root());});
                     else if(primary&&index==paths.size()){
@@ -7079,7 +9061,7 @@ private:
                     }else return;
                     safe->refresh();
                 }catch(const std::exception& e){safe->error(e.what());}
-            }),false);
+            });
     }
     void openAudioPath(const std::shared_ptr<ProducerDocument>& owner,bool embedded){
         for(int i=0;i<workspace.getNumDocuments();++i)
@@ -7096,7 +9078,7 @@ private:
             }catch(const std::exception& e){error(e.what());}
         };
         view->refreshDocument();
-        workspace.addDocument(view,juce::Colour(0xffc0c0c0),true);
+        workspace.addDocument(view,editorWindowColour,true);
         workspace.fitWindows();workspace.setActiveDocument(view);activeChanged();
     }
     void showAudioPathAssignment(const std::shared_ptr<ProducerDocument>& segment){
@@ -7111,24 +9093,17 @@ private:
                 const auto* guid=document->root().find("guid");const auto* old=current?current->find("guid"):nullptr;
                 if(guid&&old&&guid->data==old->data)selected=names.size();
             }
-            entryDialog=std::make_unique<AppOwnedAlertWindow>("Assign AudioPath",
-                "Copy a Project AudioPath into this Segment, or use the Transport default.",
-                juce::MessageBoxIconType::NoIcon,this);
-            auto* dialog=entryDialog.get();dialog->setLookAndFeel(&look);
-            dialog->addComboBox("path",names,"AudioPath");dialog->getComboBoxComponent("path")->setSelectedId(selected);
-            dialog->addButton("Apply",1,juce::KeyPress(juce::KeyPress::returnKey));
-            dialog->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey));
-            dialog->enterModalState(true,juce::ModalCallbackFunction::create([safe=juce::Component::SafePointer<Main>(this),
-                window=juce::Component::SafePointer<juce::AlertWindow>(dialog),segment,choices=std::move(choices)](int result){
-                if(window)window->setVisible(false);
-                if(!safe||!window||result!=1)return;
-                try{
-                    const auto id=window->getComboBoxComponent("path")->getSelectedId();
-                    const auto* path=id>1?&choices.at(static_cast<std::size_t>(id-2))->root():nullptr;
-                    segment->apply("Assign AudioPath",[&](auto& root){dm::setEmbeddedAudioPath(root,path);});
-                    safe->refresh();
-                }catch(const std::exception& e){safe->error(e.what());}
-            }),false);
+            showProjectChoice({"Assign AudioPath", "Copy a Project AudioPath into this Segment, or use the Transport default.",
+                    "AudioPath", "Apply", 57, "AudioPath assignment display unavailable",
+                    "PRODUCER_SEGMENT_AUDIOPATH_ASSIGNMENT_SURFACE_FAILURE", false, 494}, names,
+                [safe=Reference(this),segment,choices=std::move(choices)](int id){
+                    if(!safe)return;
+                    try{
+                        const auto* path=id>1?&choices.at(static_cast<std::size_t>(id-2))->root():nullptr;
+                        segment->apply("Assign AudioPath",[&](auto& root){dm::setEmbeddedAudioPath(root,path);});
+                        safe->refresh();
+                    }catch(const std::exception& e){safe->error(e.what());}
+                }, selected);
         }catch(const std::exception& e){error(e.what());}
     }
     void closeStyleChildren(const std::shared_ptr<ProducerDocument>& owner,bool includePatterns=true){
@@ -7159,7 +9134,7 @@ private:
         if(auto* view=dynamic_cast<StyleEditor*>(rootEditor(owner)))view->selectPattern(index);
         setStylePatternProperties(owner,index);
         refreshProperties();
-        tree.grabKeyboardFocus();
+        tree.focusTree();
         commands.commandStatusChanged();
     }
     void editTreeMotif(int command,std::shared_ptr<ProducerDocument> owner,std::optional<std::size_t> index){
@@ -7197,7 +9172,7 @@ private:
                 folder->setSelected(true,true);
                 tree.scrollToKeepItemVisible(folder);
             }
-            tree.grabKeyboardFocus();
+            tree.focusTree();
         }
         if(copied){
             treeClipboard.reset();
@@ -7208,26 +9183,20 @@ private:
     void renameTreeMotif(const std::shared_ptr<ProducerDocument>& owner,std::size_t index){
         const auto pattern=dm::inspectStyle(owner->root()).patterns.at(index);
         const auto revision=owner->revision();
-        entryDialog=std::make_unique<AppOwnedAlertWindow>("Rename Motif",juce::String{},juce::MessageBoxIconType::NoIcon,this);
-        entryDialog->setLookAndFeel(&look);
-        entryDialog->addTextEditor("name",juce::String(pattern.name),"Name");
-        entryDialog->addButton("OK",1,juce::KeyPress(juce::KeyPress::returnKey));
-        entryDialog->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey));
-        entryDialog->enterModalState(true,juce::ModalCallbackFunction::create(
-            [safe=juce::Component::SafePointer<Main>(this),dialog=juce::Component::SafePointer(entryDialog.get()),
-             owner,revision,index,settings=pattern.settings](int result){
-                if(dialog)dialog->setVisible(false);
-                if(!safe||!dialog||owner->revision()!=revision||std::ranges::find(safe->documents,owner)==safe->documents.end())return;
+        showTextEntry(renameMotifName, juce::String(pattern.name),
+            [safe=Reference(this), owner, revision, index, settings=pattern.settings]
+            (std::optional<juce::String> entered){
+                if(!safe||owner->revision()!=revision||std::ranges::find(safe->documents,owner)==safe->documents.end())return;
                 try{
-                    if(result==1&&owner->apply("Rename Motif",[&](auto& root){
-                        dm::changeStylePattern(root,index,dialog->getTextEditorContents("name").trim().toStdString(),settings);
+                    if(entered&&owner->apply("Rename Motif",[&](auto& root){
+                        dm::changeStylePattern(root,index,entered->trim().toStdString(),settings);
                     }))safe->refresh();
                     safe->focusTreeMotif(owner,index);
                 }catch(const std::exception& e){safe->error(e.what());}
-            }),false);
+            });
     }
-    void populateMotifMenu(juce::PopupMenu& menu,const std::shared_ptr<ProducerDocument>& owner,std::size_t index,bool hasBand){
-        const auto safe=juce::Component::SafePointer<Main>(this);
+    void populateMotifMenu(desktop::MenuModel& menu,const std::shared_ptr<ProducerDocument>& owner,std::size_t index,bool hasBand){
+        const auto safe=Reference(this);
         const auto revision=owner->revision();
         const auto current=[safe,owner,revision]{
             return safe&&owner->revision()==revision&&std::ranges::find(safe->documents,owner)!=safe->documents.end();
@@ -7285,6 +9254,7 @@ private:
     void openStyle(const std::shared_ptr<ProducerDocument>& owner){
         auto* view=new StyleEditor(owner,[this,owner]{return styleDisplayName(*owner);});
         view->changed=[this]{refresh();};view->failure=[this](const auto& message){error(message);};
+        view->nativeInputFocusChanged=[this]{commands.commandStatusChanged();};
         view->openPattern=[this,owner](std::size_t pattern){openPattern(owner,pattern);};
         view->locatePattern=[this,owner](std::size_t pattern){
             selectStylePatternTree(owner,pattern);
@@ -7296,7 +9266,7 @@ private:
             found->second->setOpen(true);
             tree.scrollToKeepItemVisible(found->second->getSubItem(2));
         }
-        workspace.addDocument(view,juce::Colour(0xffc0c0c0),true);workspace.fitWindows();workspace.setActiveDocument(view);activeChanged();
+        workspace.addDocument(view,editorWindowColour,true);workspace.fitWindows();workspace.setActiveDocument(view);activeChanged();
     }
     PatternEditor* openPattern(const std::shared_ptr<ProducerDocument>& owner,std::size_t index,std::optional<std::size_t> track={},
                                bool choicesWindow=false){
@@ -7310,9 +9280,10 @@ private:
         }
         auto* view=new PatternEditor(owner,index,track,choicesWindow,[this](auto channel){return projectChannelName(channel);});
         view->changed=[this]{refresh();};view->failure=[this](const auto& message){error(message);};
+        view->nativeInputFocusChanged=[this]{commands.commandStatusChanged();};
         view->selectionChanged=[this,view,owner,index]{
             if(!updating&&!view->embeddedTrack&&workspace.getActiveDocument()==view){
-                if(view->hasKeyboardFocus(true)&&view->selectedPatternNote())setStylePatternProperties(owner,index);
+                if(view->hasPatternKeyboardFocus()&&view->selectedPatternNote())setStylePatternProperties(owner,index);
                 if(viewVisible(showPropertySheet))refreshProperties();
             }
             commands.commandStatusChanged();
@@ -7342,12 +9313,13 @@ private:
             };
             view->setAuditionActive(slotFor(owner,index).has_value());
         }
-        workspace.addDocument(view,juce::Colour(0xffc0c0c0),true);workspace.fitWindows();workspace.setActiveDocument(view);activeChanged();
+        workspace.addDocument(view,editorWindowColour,true);workspace.fitWindows();workspace.setActiveDocument(view);activeChanged();
         return view;
     }
     void showAddParameter(const std::shared_ptr<ProducerDocument>& owner,Timeline* view,std::size_t track){
         try{
-            using Stage=AddParameterDialog::Stage;
+            if(addParameterDialog&&addParameterDialog->active())return;
+            using Stage=ParameterDialogStage;
             std::array stages{Stage{"from toolgraph in this segment",dm::paramSegmentTool,{},{}},
                 Stage{"from the Segment's audiopath",dm::paramAudioPathTool,{},{}},
                 Stage{"from the Performance's active audiopath",dm::paramAudioPathTool,{},{}}};
@@ -7418,34 +9390,48 @@ private:
             }else if(externalPath)loadTools(stages[2],externalPath->root());
             if(const auto* activePath=playbackDefaultAudioPath())loadEffects(stages[2],*activePath,false);
             const bool startWithTools=addParameterDialog&&addParameterDialog->usesTools();
-            addParameterDialog=std::make_unique<AddParameterDialog>(*this,std::move(stages),startWithTools);
-            auto* dialog=addParameterDialog.get();
-            dialog->enterModalState(true,juce::ModalCallbackFunction::create(
-                [safe=juce::Component::SafePointer<Main>(this),window=juce::Component::SafePointer<AddParameterDialog>(dialog),
-                    timeline=juce::Component::SafePointer<Timeline>(view),owner,track,revision=owner->revision()](int result){
-                    if(window)window->setVisible(false);
-                    if(!safe||!window||!timeline)return;
-                    if(timeline->isShowing())timeline->focusEditor();
-                    if(result!=1||owner->revision()!=revision)return;
-                    try{
-                        const auto choice=window->selection();
-                        if(!choice)return;
-                        const auto& object=choice->object;
-                        const bool segmentEcho=object.effect&&object.effect->objectClass==dm::echoEffectClass;
-                        dm::ParamAddress selected{track};
-                        const auto* fallback=safe->transportAudioPath();
-                        const bool edited=owner->apply("Add Parameter",[&](auto& root){
-                            if(object.effect&&object.effect->objectClass==dm::wavesReverbClass)
-                                selected=dm::addPerformanceWavesInGain(root,track,*object.effect,safe->playbackDefaultAudioPath());
-                            else if(object.effect)selected=dm::addEchoParameter(root,track,*object.effect,choice->parameter);
-                            else selected=dm::addVelocityParameter(root,track,window->stage(),object.tool,object.channel,fallback);
-                        });
-                        if(edited)safe->refresh();
-                        timeline->selectParamLane(selected,!segmentEcho);
-                        if(segmentEcho&&timeline->isShowing())timeline->focusEditor();
-                    }catch(const std::exception& e){safe->error(e.what());}
-                }),false);
-            dialog->focusInitial();
+            auto apply=[safe=Reference(this),timeline=Timeline::Reference(view),
+                owner,track,revision=owner->revision()](std::uint32_t stage,const ParameterDialogObject* object,std::uint32_t parameter){
+                if(!safe||!timeline)return;
+                if(timeline->isShowing())timeline->focusEditor();
+                if(!object||owner->revision()!=revision)return;
+                try{
+                    const bool segmentEcho=object->effect&&object->effect->objectClass==dm::echoEffectClass;
+                    dm::ParamAddress selected{track};
+                    const auto* fallback=safe->transportAudioPath();
+                    const bool edited=owner->apply("Add Parameter",[&](auto& root){
+                        if(object->effect&&object->effect->objectClass==dm::wavesReverbClass)
+                            selected=dm::addPerformanceWavesInGain(root,track,*object->effect,safe->playbackDefaultAudioPath());
+                        else if(object->effect)selected=dm::addEchoParameter(root,track,*object->effect,parameter);
+                        else selected=dm::addVelocityParameter(root,track,stage,object->tool,object->channel,fallback);
+                    });
+                    if(edited)safe->refresh();
+                    timeline->selectParamLane(selected,!segmentEcho);
+                    if(segmentEcho&&timeline->isShowing())timeline->focusEditor();
+                }catch(const std::exception& e){safe->error(e.what());}
+            };
+            const auto presentation=[](const auto& entries){
+                std::vector<desktop::AddParameterWindow::Object> objects;
+                objects.reserve(entries.size());
+                for(const auto& entry:entries){
+                    desktop::AddParameterWindow::Object object{entry.name.toStdString(),entry.channels.toStdString(),{},entry.canAdd};
+                    for(const auto& parameter:entry.parameters)object.parameters.push_back(parameter.toStdString());
+                    objects.push_back(std::move(object));
+                }
+                return objects;
+            };
+            std::array<desktop::AddParameterWindow::Stage,3> form;
+            for(std::size_t index=0;index<stages.size();++index){
+                const auto& stage=stages[index];
+                form[index]={stage.name.toStdString(),presentation(stage.tools),presentation(stage.effects)};
+            }
+            addParameterDialog=std::make_unique<desktop::AddParameterWindow>(std::move(form),startWithTools);
+            if(!addParameterDialog->show(mainContentView(),[apply=std::move(apply),stages=std::move(stages)](auto choice){
+                if(!choice){apply(0,nullptr,0);return;}
+                const auto& stage=stages[choice->stage];
+                const auto& objects=choice->tools?stage.tools:stage.effects;
+                apply(stage.id,&objects[choice->object],static_cast<std::uint32_t>(choice->parameter));
+            }))addParameterDialog.reset();
         }catch(const std::exception& e){error(e.what());}
     }
     std::pair<std::vector<desktop::TriggerSource>,std::vector<desktop::TriggerSource>>
@@ -7503,18 +9489,18 @@ private:
         std::size_t track,std::size_t index,dm::SegmentTriggerReference reference) {
         const auto revision=owner->revision();
         const auto title="Open '"+juce::String(reference.name.empty()?reference.filename:reference.name)+"' Segment";
-        chooser=std::make_unique<juce::FileChooser>(title,
-            juce::File(projectSession->project().path().parent_path().string()),"*.sgp;*.sgt");
-        chooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles,
-            [safe=juce::Component::SafePointer<Main>(this),session=std::weak_ptr(projectSession),
-                timeline=juce::Component::SafePointer<Timeline>(view),owner,track,index,revision,
-                reference=std::move(reference)](const auto& selected) {
+        chooseOpenFiles(title,juce::File(projectSession->project().path().parent_path().string()),
+            "*.sgp;*.sgt",OpenSelection::one,
+            [safe=Reference(this),session=std::weak_ptr(projectSession),
+                timeline=Timeline::Reference(view),owner,track,index,revision,
+                reference=std::move(reference)](const auto& files) {
                 if(!safe||!timeline||session.lock()!=safe->projectSession||revision!=owner->revision())return;
                 try{
-                    if(selected.getResult()==juce::File{})safe->projectSession->declineSegmentReference(*owner,reference);
+                    const auto selected=files.getFirst();
+                    if(selected==juce::File{})safe->projectSession->declineSegmentReference(*owner,reference);
                     else{
                         safe->documents.reserve(safe->documents.size()+1);
-                        const auto target=safe->projectSession->recoverSegmentFile(selected.getResult().getFullPathName().toStdString());
+                        const auto target=safe->projectSession->recoverSegmentFile(selected.getFullPathName().toStdString());
                         if(std::ranges::find(safe->documents,target)==safe->documents.end())safe->documents.push_back(target);
                         const auto replacement=safe->projectSession->segmentTriggerReferenceFor(*owner,*target,reference);
                         std::size_t updated=index;
@@ -7552,24 +9538,20 @@ private:
             original=strip->events[*index];
         }
         auto [segments,styles]=segmentTriggerSources(*owner,false);
-        auto window=std::make_unique<desktop::SegmentTriggerDialog>(*this,original,
-            meter,std::move(segments),std::move(styles),std::move(title));
-        auto* dialog=window.get();
-        entryDialog=std::move(window);
-        dialog->enterModalState(true,juce::ModalCallbackFunction::create(
-            [safe=juce::Component::SafePointer<Main>(this),window=juce::Component::SafePointer<desktop::SegmentTriggerDialog>(dialog),
-                timeline=juce::Component::SafePointer<Timeline>(view),owner,track,index](int result){
-                if(window)window->setVisible(false);
-                if(!safe||!window||!timeline||result!=1)return;
-                try{
-                    const auto event=window->value();
-                    std::size_t selected=0;
-                    if(owner->apply(index?"Segment Trigger Properties":"Insert Segment Trigger",[&](auto& root){
-                        selected=dm::setSegmentTrigger(root,track,index,event);
-                    }))safe->refresh();
-                    timeline->selectSegmentRef(track,selected);
-                }catch(const std::exception& e){safe->error(e.what());}
-            }),false);
+        const auto apply=[safe=Reference(this),timeline=Timeline::Reference(view),
+            owner,track,index](const dm::SegmentTrigger& event){
+            if(!safe||!timeline)return;
+            std::size_t selected=0;
+            if(owner->apply(index?"Segment Trigger Properties":"Insert Segment Trigger",[&](auto& root){
+                selected=dm::setSegmentTrigger(root,track,index,event);
+            }))safe->refresh();
+            timeline->selectSegmentRef(track,selected);
+        };
+        const auto failure=[safe=Reference(this)](const std::string& message){
+            if(safe)safe->error(message);
+        };
+        segmentTriggerWindow=desktop::showSegmentTriggerWindow(mainContentView(),std::move(original),meter,std::move(segments),
+            std::move(styles),std::move(title),apply,failure);
     }
     dm::ObjectDescriptor scriptReferenceFor(const ProducerDocument& owner,const ProducerDocument& script) const {
         dm::ObjectDescriptor reference{dm::objectIdentity(script.root()),{},script.name()};
@@ -7651,38 +9633,40 @@ private:
             const auto name=ref.name.empty()?juce::File::createFileWithoutCheckingPath(ref.filename).getFileNameWithoutExtension()
                                             :juce::String(ref.name);
             const auto directory=juce::File(projectSession->project().path().parent_path().string());
-            scriptPasteChooser=std::make_unique<juce::FileChooser>("Open '"+name+"' Script",directory,"*.spt;*.spp");
-            scriptPasteChooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles,
-                [safe=juce::Component::SafePointer<Main>(this),paste](const auto& chosen){
-                    const auto file=chosen.getResult();
-                    juce::MessageManager::callAsync([safe,paste,file]{
-                        if(!safe)return;
-                        safe->scriptPasteChooser.reset();
-                        const auto* view=safe->currentView();
-                        if(paste->session.lock()!=safe->projectSession||!view||view->document!=paste->owner)return;
-                        try {
-                            std::optional<dm::ObjectDescriptor> reference;
-                            paste->showTrackProperties=true;
-                            if(file!=juce::File{}){
-                                safe->documents.reserve(safe->documents.size()+1);
-                                const auto& source=paste->references[paste->next].source;
-                                const std::filesystem::path selected=file.getFullPathName().toStdString();
-                                auto copiedIdentity=source.identity;
-                                if(copiedIdentity&&!paste->copy.owner.empty()){
-                                    const auto original=project::resolveReference(paste->copy.owner,source.filename);
-                                    // A separately supplied Script keeps its GUID when available in the receiving Project.
-                                    if(original.path&&!sameOutputPath(*original.path,selected))copiedIdentity.reset();
-                                }
-                                paste->imported=safe->projectSession->importScript(selected,copiedIdentity);
-                                if(std::ranges::find(safe->documents,paste->imported)==safe->documents.end())
-                                    safe->documents.push_back(paste->imported);
-                                reference=safe->scriptReferenceFor(*paste->owner,*paste->imported);
+            const auto title="Open '"+name+"' Script";
+            const auto chosen=[safe=Reference(this),paste](const juce::File& file){
+                juce::MessageManager::callAsync([safe,paste,file]{
+                    if(!safe)return;
+                    safe->scriptPasteChooser.reset();
+                    const auto* view=safe->currentView();
+                    if(paste->session.lock()!=safe->projectSession||!view||view->document!=paste->owner)return;
+                    try {
+                        std::optional<dm::ObjectDescriptor> reference;
+                        paste->showTrackProperties=true;
+                        if(file!=juce::File{}){
+                            safe->documents.reserve(safe->documents.size()+1);
+                            const auto& source=paste->references[paste->next].source;
+                            const std::filesystem::path selected=file.getFullPathName().toStdString();
+                            auto copiedIdentity=source.identity;
+                            if(copiedIdentity&&!paste->copy.owner.empty()){
+                                const auto original=project::resolveReference(paste->copy.owner,source.filename);
+                                // A separately supplied Script keeps its GUID when available in the receiving Project.
+                                if(original.path&&!sameOutputPath(*original.path,selected))copiedIdentity.reset();
                             }
-                            paste->assign(reference);
-                            safe->continueScriptPaste(paste);
-                        }catch(const std::exception& e){safe->refreshTree();safe->error(e.what());}
-                    });
+                            paste->imported=safe->projectSession->importScript(selected,copiedIdentity);
+                            if(std::ranges::find(safe->documents,paste->imported)==safe->documents.end())
+                                safe->documents.push_back(paste->imported);
+                            reference=safe->scriptReferenceFor(*paste->owner,*paste->imported);
+                        }
+                        paste->assign(reference);
+                        safe->continueScriptPaste(paste);
+                    }catch(const std::exception& e){safe->refreshTree();safe->error(e.what());}
                 });
+            };
+            const desktop::AppKitFilePanel::Options options{title.toStdString(),directory.getFullPathName().toStdString(),
+                {"spt","spp"},ui("Choose a file with an allowed extension.").toStdString()};
+            scriptPasteChooser=std::make_unique<desktop::AppKitFilePanel>(desktop::AppKitFilePanel::Mode::open,options,
+                [chosen](const auto& paths){chosen(paths.empty()?juce::File{}:juce::File(paths.front().string()));});
             return;
         }
         paste->complete(std::move(paste->copy),paste->showTrackProperties);
@@ -7704,24 +9688,20 @@ private:
             if(!selected)return;
             original=*selected;
         }
-        auto window=std::make_unique<desktop::ScriptRoutineDialog>(*this,original,
-            meter,owner->segment().length,scriptRoutineSources(*owner,false));
-        auto* dialog=window.get();
-        entryDialog=std::move(window);
-        dialog->enterModalState(true,juce::ModalCallbackFunction::create(
-            [safe=juce::Component::SafePointer<Main>(this),window=juce::Component::SafePointer<desktop::ScriptRoutineDialog>(dialog),
-                timeline=juce::Component::SafePointer<Timeline>(view),owner,track,index,meter](int result){
-                if(window)window->setVisible(false);
-                if(!safe||!window||!timeline||result!=1)return;
-                try{
-                    const auto event=window->value();
-                    std::size_t selected=0;
-                    if(owner->apply("Script Routine Properties",[&](auto& root){
-                        selected=dm::setScriptTrackEvent(root,track,index,event,&meter);
-                    }))safe->refresh();
-                    timeline->selectScriptCall(track,selected,!index);
-                }catch(const std::exception& e){safe->error(e.what());}
-            }),false);
+        const auto apply=[safe=Reference(this),timeline=Timeline::Reference(view),
+            owner,track,index,meter](const dm::ScriptTrackEvent& event){
+            if(!safe||!timeline)return;
+            std::size_t selected=0;
+            if(owner->apply("Script Routine Properties",[&](auto& root){
+                selected=dm::setScriptTrackEvent(root,track,index,event,&meter);
+            }))safe->refresh();
+            timeline->selectScriptCall(track,selected,!index);
+        };
+        const auto failure=[safe=Reference(this)](const std::string& message){
+            if(safe)safe->error(message);
+        };
+        scriptRoutineWindow=desktop::showScriptRoutineWindow(mainContentView(),std::move(original),meter,owner->segment().length,
+            scriptRoutineSources(*owner,false),apply,failure);
     }
     static dm::StylePlayerSource authoringSource(const ProducerDocument& owner,const ProducerDocument& target){
         auto source=dm::stylePlayerSource(target.root(),target.path().filename().string());
@@ -7770,21 +9750,19 @@ private:
             names.add(band.name);addresses.push_back(band.address);
         }
         if(names.isEmpty()){error("Add a Band to this Style first.");return;}
-        entryDialog=std::make_unique<AppOwnedAlertWindow>("Motif Band","Copy a Band from this Style into the Motif.",juce::MessageBoxIconType::NoIcon,this);
-        entryDialog->setLookAndFeel(&look);entryDialog->addComboBox("band",names,"Band");
-        entryDialog->getComboBoxComponent("band")->setSelectedId(1,juce::dontSendNotification);
-        entryDialog->addButton("Copy",1,juce::KeyPress(juce::KeyPress::returnKey));entryDialog->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey));
-        entryDialog->enterModalState(true,juce::ModalCallbackFunction::create([safe=juce::Component::SafePointer<Main>(this),dialog=juce::Component::SafePointer<juce::AlertWindow>(entryDialog.get()),owner,pattern,addresses](int result){
-            if(dialog)dialog->setVisible(false);if(!safe||!dialog||result!=1)return;
+        showProjectChoice({"Motif Band", "Copy a Band from this Style into the Motif.", "Band", "Copy", 54,
+                "Motif Band display unavailable", "PRODUCER_MOTIF_BAND_SURFACE_FAILURE"}, names,
+            [safe=Reference(this),owner,pattern,addresses=std::move(addresses)](int selected){
+            if(!safe)return;
             try{
-                const auto source=addresses.at(static_cast<std::size_t>(dialog->getComboBoxComponent("band")->getSelectedId()-1));
+                const auto source=addresses.at(static_cast<std::size_t>(selected-1));
                 dm::BandAddress address;
                 owner->apply("Copy Motif Band",[&](auto& root){address=dm::setStyleMotifBand(root,pattern,dm::bandAt(root,source));});
                 safe->closeStyleChildren(owner,false);safe->refresh();safe->openBand(owner,address);
             }catch(const std::exception& e){safe->error(e.what());}
-        }),false);
+        });
     }
-    void openBand(const std::shared_ptr<ProducerDocument>& document,dm::BandAddress address,juce::Component* source=nullptr,
+    void openBand(const std::shared_ptr<ProducerDocument>& document,dm::BandAddress address,desktop::Workspace::Document* source=nullptr,
         std::optional<std::uint32_t> channel={}) {
         try{
             for(int i=0;i<workspace.getNumDocuments();++i)if(auto* view=dynamic_cast<BandEditor*>(workspace.getDocument(i));view&&view->document==document&&view->address==address&&view->available()){
@@ -7799,15 +9777,15 @@ private:
             view->returnTo=source;
             if(channel)view->selectPChannel(*channel);
             view->changed=[this]{refresh();};view->failure=[this](const auto& message){error(message);};
-            view->selectionChanged=[this,document,safe=juce::Component::SafePointer<BandEditor>(view)]{if(!safe)return;setPropertyDocument(document);propertyBand=safe->address;propertyInstrument=safe->selectedInstrument();refreshProperties();commands.commandStatusChanged();};
-            view->assignDls=[this,document,safe=juce::Component::SafePointer<BandEditor>(view)]{if(safe)showAssignDls(document,safe->address,safe->selectedInstrument());};
+            view->selectionChanged=[this,document,safe=BandEditor::Reference(view)]{if(!safe)return;setPropertyDocument(document);propertyBand=safe->address;propertyInstrument=safe->selectedInstrument();refreshProperties();commands.commandStatusChanged();};
+            view->assignDls=[this,document,safe=BandEditor::Reference(view)]{if(safe)showAssignDls(document,safe->address,safe->selectedInstrument());};
             view->requestProperties=[this,view]{
                 if(view->selectionChanged)view->selectionChanged();
                 propertySheet.showPChannelPage();
                 setViewVisible(showPropertySheet,true);
             };
             view->insertInPrimary=[this](const auto& band){if(!primaryDocument){error("Choose a Primary Segment first.");return;}const auto at=std::clamp<producer::music::Tick>(cursorFor(primaryDocument),0,INT32_MAX);primaryDocument->apply("Insert Band",[&](auto& root){const auto s=dm::inspectSegment(root);std::size_t track=SIZE_MAX;for(const auto& t:s.tracks)if(t.classId==0xd2ac2894){track=t.index;break;}if(track==SIZE_MAX)track=dm::addTrack(root,dm::TrackType::bands);auto copy=band;const auto id=dm::newGuid();if(auto* guid=copy.find("guid"))guid->data.assign(id.begin(),id.end());else copy.children.push_back(producer::formats::leaf("guid",producer::formats::Bytes(id.begin(),id.end())));dm::setBandEvent(root,track,{},at,at,copy);});refresh();};
-            workspace.addDocument(view,juce::Colour(0xffc0c0c0),true);workspace.fitWindows();workspace.setActiveDocument(view);activeChanged();
+            workspace.addDocument(view,editorWindowColour,true);workspace.fitWindows();workspace.setActiveDocument(view);activeChanged();
         }catch(const std::exception& e){error(e.what());}
     }
     desktop::BandDlsPatchDisplay bandDlsPatchDisplay(const ProducerDocument& owner,const dm::BandInstrument& instrument) const {
@@ -7903,20 +9881,19 @@ private:
         view->auditionQueries=[this]{return dlsAuditionQueries();};
         view->refreshAuditionNotice();
         view->bindPcmCommands(commands);
-        view->chooseWaveFile=[this,safe=juce::Component::SafePointer<DlsEditor>(view)]{
+        view->chooseWaveFile=[this,safe=DlsEditor::Reference(view)]{
             chooseDlsWaveFile([safe](const auto& root,const auto& name){if(safe)safe->addWave(root,name);});
         };
         view->chooseProjectWave=[this,view]{showProjectWaveImport(*view);};
         view->createWaveDocument=[this](auto wave){addDocument(std::make_shared<ProducerDocument>(std::move(wave),true));};
         view->audition=[this](std::vector<producer::engine::Sample> samples,int key){try{audio.audition({{0,768,0,static_cast<std::uint8_t>(key),96}},std::move(samples),1536,{},playback.voiceLimit);}catch(const std::exception& e){error(e.what());}};
-        view->stopAudition=[this]{audio.stopAudition();};workspace.addDocument(view,juce::Colour(0xffc0c0c0),true);workspace.fitWindows();workspace.setActiveDocument(view);activeChanged();
+        view->stopAudition=[this]{audio.stopAudition();};workspace.addDocument(view,editorWindowColour,true);workspace.fitWindows();workspace.setActiveDocument(view);activeChanged();
         return view;
     }
     void chooseDlsWaveFile(std::function<void(const producer::formats::Chunk&,const std::string&)> imported){
-        chooser=std::make_unique<juce::FileChooser>("Insert Wave",juce::File{},"*.wav;*.wvp");
-        chooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles,
-            [safe=juce::Component::SafePointer<Main>(this),imported=std::move(imported)](const auto& choice){
-                const auto path=choice.getResult();
+        chooseOpenFiles("Insert Wave",{},"*.wav;*.wvp",OpenSelection::one,
+            [safe=Reference(this),imported=std::move(imported)](const auto& files){
+                const auto path=files.getFirst();
                 if(!safe||path==juce::File{})return;
                 try{
                     const auto wave=producer::formats::Chunk::parse(producer::formats::readFile(path.getFullPathName().toStdString()));
@@ -7924,20 +9901,15 @@ private:
                 }catch(const std::exception& e){safe->error(e.what());}
             });
     }
-    void revealTreeItemHorizontally(const juce::TreeViewItem& item){
+    void revealTreeItemHorizontally(const ProjectTreeItem& item){
         if(item.getItemWidth()<=0)return;
         // Opening or restoring folders queues a layout before the scrollbar can reach the row.
         const auto key=item.getItemIdentifierString();
-        juce::MessageManager::callAsync([tree=juce::Component::SafePointer(&tree),key]{
+        juce::MessageManager::callAsync([tree=ProjectTree::Reference(&tree),key]{
             auto* selected=tree?tree->getSelectedItem(0):nullptr;
             if(!selected||selected->getItemIdentifierString()!=key)return;
             tree->scrollToKeepItemVisible(selected);
-            auto* viewport=tree->getViewport();
-            const auto row=selected->getItemPosition(false);
-            const auto left=std::max(0,row.getRight()-viewport->getMaximumVisibleWidth());
-            const auto right=std::max(left,row.getX()-tree->getIndentSize());
-            const auto x=std::clamp(viewport->getViewPositionX(),left,right);
-            viewport->setViewPosition(x,viewport->getViewPositionY());
+            tree->revealHorizontally(*static_cast<ProjectItem*>(selected));
         });
     }
     void selectDlsTreeItem(const std::shared_ptr<ProducerDocument>& document,int folder,std::size_t index){
@@ -7950,7 +9922,7 @@ private:
         if(!parent||index>=static_cast<std::size_t>(parent->getNumSubItems()))return;
         parent->setOpen(true);
         auto* child=parent->getSubItem(static_cast<int>(index));
-        child->setSelected(true,true,juce::dontSendNotification);
+        tree.selectItem(*child);
         tree.scrollToKeepItemVisible(child);
         revealTreeItemHorizontally(*child);
     }
@@ -7968,11 +9940,8 @@ private:
         try{
             const auto wave=dm::extractDlsWave(document->root(),index);
             const auto initial=projectDirectory().getChildFile(juce::File::createLegalFileName(name)+".wvp");
-            chooser=std::make_unique<juce::FileChooser>("Save Wave As",initial,"*.wvp;*.wav");
-            chooser->launchAsync(juce::FileBrowserComponent::saveMode|juce::FileBrowserComponent::canSelectFiles|
-                juce::FileBrowserComponent::warnAboutOverwriting,
-                [safe=juce::Component::SafePointer<Main>(this),wave](const auto& choice){
-                    const auto file=choice.getResult();
+            chooseSaveFile("Save Wave As",initial,"*.wvp;*.wav",true,
+                [safe=Reference(this),wave](const juce::File& file){
                     if(!safe||file==juce::File{})return;
                     try{
                         const auto path=file.getFullPathName().toStdString();
@@ -8000,21 +9969,19 @@ private:
             menu.addItem(TRANS("Import Configurations"),false,false,{});
             menu.addSeparator();
         };
-        const juce::Component::SafePointer<Main> safe(this);
+        const Reference safe(this);
         instruments->populateMenu=[safe,document](auto& menu){
             menu.addItem(TRANS("Insert Instrument"),[safe,document]{
                 if(!safe||std::ranges::find(safe->documents,document)==safe->documents.end())return;
                 try{
                     if(dm::inspectDlsCatalog(document->root()).waves.empty()){
-                        auto* dialog=new ProducerWarningDialog(*safe,"DLS Designer",
+                        safe->showApplicationWarning("DLS Designer",
                             "Cannot create an instrument without any waves in the collection.\n"
                             "You can insert a wave into the collection by right clicking on the Waves folder\n"
                             "in the project tree or by dragging a wave into the Waves folder.",
-                            {410,140,{62,14,336,70},{23,25}});
-                        dialog->enterModalState(true,juce::ModalCallbackFunction::create([safe](int){
-                            if(safe&&safe->tree.isShowing())safe->tree.grabKeyboardFocus();
-                        }),true);
-                        dialog->focusOK();
+                            {410,140,{62,14,336,70},{23,25}},[safe]{
+                                if(safe&&safe->tree.presentationVisible())safe->tree.focusTree();
+                            });
                         return;
                     }
                     std::size_t index=0;
@@ -8022,9 +9989,9 @@ private:
                         index=dm::appendDefaultDlsInstrument(root,0,dm::DlsInstrumentDefaults::projectTree);
                     });
                     safe->refresh();safe->selectDlsTreeItem(document,0,index);
-                    if(safe->tree.isShowing())safe->tree.grabKeyboardFocus();
+                    if(safe->tree.presentationVisible())safe->tree.focusTree();
                 }catch(const std::exception& e){
-                    juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"DLS Designer",e.what(),{},safe.getComponent());
+                    safe->showMainNotice(desktop::MessageBoxIcon::warning,"DLS Designer",e.what());
                 }
             });
             menu.addSeparator();
@@ -8038,7 +10005,7 @@ private:
                 safe->refresh();
                 safe->selectDlsTreeItem(document,1,index);
                 safe->selectDlsWaveTransport(document,index);
-                if(safe->tree.isShowing())safe->tree.grabKeyboardFocus();
+                if(safe->tree.presentationVisible())safe->tree.focusTree();
             }catch(const std::exception& e){safe->error(e.what());}
         };
         waves->populateMenu=[safe,insertWave](auto& menu){
@@ -8061,7 +10028,7 @@ private:
                 auto* instrumentItem=new ProjectItem(label,[this,document,index]{
                     openDls(document)->openInstrument(index);
                     activeChanged();
-                    if(tree.isShowing())tree.grabKeyboardFocus();
+                    if(tree.presentationVisible())tree.focusTree();
                 },[this,document]{
                     if(updating)return;
                     setPropertyDocument(document,true);
@@ -8158,7 +10125,7 @@ private:
                 const auto label=entries.waves[index].empty()?"Wave "+std::to_string(index+1):entries.waves[index];
                 auto* wave=new ProjectItem(label,[this,document,index]{
                     openDls(document)->openPoolWave(index);
-                    if(tree.isShowing())tree.grabKeyboardFocus();
+                    if(tree.presentationVisible())tree.focusTree();
                 },
                     [this,document,index]{if(!updating)selectDlsWaveTransport(document,index);},
                     "wave-"+juce::String(index));
@@ -8195,21 +10162,13 @@ private:
             names.add(document->path().empty()?name:name+" ("+juce::String(document->path().filename().string())+")");
         }
         if(sources.empty()){error("Open or create a Wave document in this Project first.");return;}
-        entryDialog=std::make_unique<AppOwnedAlertWindow>("Add Project Wave","Choose a Wave to copy into the DLS collection.",
-            juce::MessageBoxIconType::NoIcon,this);
-        entryDialog->setLookAndFeel(&look);
-        entryDialog->addComboBox("wave",names,"Wave:");
-        entryDialog->getComboBoxComponent("wave")->setSelectedId(1,juce::dontSendNotification);
-        entryDialog->addButton("Add",1,juce::KeyPress(juce::KeyPress::returnKey));
-        entryDialog->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey));
-        entryDialog->enterModalState(true,juce::ModalCallbackFunction::create(
-            [view=juce::Component::SafePointer<DlsEditor>(&editor),dialog=juce::Component::SafePointer<juce::AlertWindow>(entryDialog.get()),sources=std::move(sources)](int result){
-                if(!dialog)return;
-                dialog->setVisible(false);
-                if(!view||result!=1)return;
-                const int at=dialog->getComboBoxComponent("wave")->getSelectedId()-1;
+        showProjectChoice({"Add Project Wave", "Choose a Wave to copy into the DLS collection.", "Wave", "Add", 48,
+                "Add Project Wave display unavailable", "PRODUCER_PROJECT_WAVE_SURFACE_FAILURE", true}, names,
+            [view=DlsEditor::Reference(&editor),sources=std::move(sources)](int selected){
+                if(!view)return;
+                const int at=selected-1;
                 if(at>=0&&static_cast<std::size_t>(at)<sources.size())view->addWave(sources[static_cast<std::size_t>(at)]->root());
-            }),false);
+            });
     }
     void openWave(const std::shared_ptr<ProducerDocument>& document){
         auto* view=new WaveEditor(document,defaultWaveSnapToZero);view->changed=[this]{refresh();};view->failure=[this](const auto& message){error(message);};
@@ -8228,7 +10187,8 @@ private:
         view->audition=[this,document](engine::WaveClip clip){auditionWaveClip(document,std::move(clip));};
         view->validateEdit=[this,document](const auto& root){std::vector<dm::WaveItem> referring;const auto* id=root.find("guid");for(const auto& owner:documents)if(owner->kind()==dm::Kind::segment)for(const auto& item:dm::inspectWaveItems(owner->root())){bool matches=item.reference.identity&&id&&id->data.size()==16&&*item.reference.identity==producer::formats::readGuid(id->data,0);if(!item.reference.identity&&!item.reference.filename.empty()&&!owner->path().empty()&&!document->path().empty()){const auto resolved=producer::project::resolveReference(owner->path(),item.reference.filename);matches=resolved.path&&*resolved.path==document->path();}if(matches)referring.push_back(item);}desktop::validateWavePlacements(root,referring);};
         view->stopAudition=[this]{stopWaveAudition();};view->insertInPrimary=[this,document](std::size_t begin,std::size_t end){if(!primaryDocument){error("Choose a Primary Segment first.");return;}auto* view=viewFor(primaryDocument);insertWave(primaryDocument,document,view?view->selectedWavePart():std::nullopt,begin,end);};
-        workspace.addDocument(view,juce::Colour(0xffc0c0c0),true);workspace.fitWindows();workspace.setActiveDocument(view);activeChanged();
+        workspace.addDocument(view,editorWindowColour,true);
+        workspace.fitWindows();workspace.setActiveDocument(view);activeChanged();
     }
     bool auditionWaveClip(const std::shared_ptr<ProducerDocument>& document,engine::WaveClip clip,
             std::optional<std::size_t> poolWave={}){
@@ -8396,15 +10356,15 @@ private:
         wavePropertiesEvent.reset();
         wavePropertiesPart.reset();
     }
-    void attachWaveProperties(juce::Component& content,const juce::String& caption,bool focus){
+    template <typename Content>
+    void attachWaveProperties(Content& content,const juce::String& caption,bool focus){
         if(propertiesWindow&&propertiesWindow->isVisible())setViewVisible(showPropertySheet,false);
         const bool initial=!waveItemWindow;
         if(initial){
-            waveItemWindow=std::make_unique<WaveItemPropertiesWindow>(*this);
+            waveItemWindow=std::make_unique<WaveItemPropertiesWindow>(mainContentView());
             waveItemWindow->closeRequested=[this]{setViewVisible(showPropertySheet,false);};
-            waveItemWindow->addKeyListener(commands.getKeyMappings());
         }
-        waveItemWindow->display(content,ui(caption),getScreenBounds(),focus);
+        waveItemWindow->display(content,ui(caption),mainScreenBounds(),focus);
         commands.commandStatusChanged();
     }
     void showWaveItemProperties(const std::shared_ptr<ProducerDocument>& document,dm::WavePartAddress part,
@@ -8461,8 +10421,11 @@ private:
         if(projectOpen)waveTrackSheet->renamePChannel=[this](auto channel,const auto& name){
             if(projectSession->setPChannelName(channel,name.toStdString()))refresh();
         };
-        waveTrackSheet->failure=[this](const auto& message){error(message,waveItemWindow.get());};
         waveTrackSheet->changed=[this]{refresh();};
+        waveTrackSheet->failure=[this](const auto& message){error(message);};
+        waveTrackSheet->nativeInputFocusChanged=[this]{commands.commandStatusChanged();};
+        waveTrackSheet->closeRequested=[this]{setViewVisible(showPropertySheet,false);};
+        waveTrackSheet->commandKey=[this](auto key){return propertiesCommandKey(key);};
         waveTrackSheet->refreshDocument();
         attachWaveProperties(*waveTrackSheet,"Wave Track Properties",focus);
     }
@@ -8471,10 +10434,15 @@ private:
         auto* view=new WaveTrackEditor(document,track);
         configureWaveTrack(*view,document);
         view->refreshDocument();
-        if(selected)view->selectEvent(*selected);workspace.addDocument(view,juce::Colour(0xffc0c0c0),true);workspace.fitWindows();workspace.setActiveDocument(view);activeChanged();
+        if(selected)view->selectEvent(*selected);workspace.addDocument(view,editorWindowColour,true);workspace.fitWindows();workspace.setActiveDocument(view);activeChanged();
     }
     void configureWaveTrack(WaveTrackEditor& editor,const std::shared_ptr<ProducerDocument>& document){
         auto* view=&editor;
+        view->nativeInputFocusChanged=[this]{commands.commandStatusChanged();};
+        view->propertiesCommandKey=[this](auto key){
+            if(key.character==0x1b){setViewVisible(showPropertySheet,false);return true;}
+            return propertiesCommandKey(key);
+        };
         view->catalog=[this]{return documents;};view->changed=[this]{refresh();};view->failure=[this](const auto& message){error(message);};
         view->projectName=[this]{return projectOpen?juce::String(projectSession->name()):juce::String{};};
         view->openSource=[this,document](const auto& item){openWaveSource(document,item);};
@@ -8525,27 +10493,23 @@ private:
         showWaveItemProperties(owner,part,address);
     }
     void showAddWavePart(const std::shared_ptr<ProducerDocument>& owner,std::size_t track){
-        if(addWavePartDialog&&addWavePartDialog->isCurrentlyModal())return;
+        if(addWavePartDialog&&addWavePartDialog->active())return;
         std::set<std::uint32_t> occupied;
         for(const auto& part:dm::inspectWaveParts(owner->root()))if(part.address.track==track)occupied.insert(part.settings.pchannel);
-        addWavePartDialog=std::make_unique<AddWavePartDialog>(*this,std::move(occupied),
-            [this](auto channel){return projectChannelName(channel);},
-            [this,owner,track](auto channel){
-                dm::WavePartAddress inserted;
-                owner->apply("Add Wave Part",[&](auto& root){
-                    inserted=dm::addWavePart(root,track,{channel});
-                });
-                refresh();
-                if(auto* view=viewFor(owner))view->revealWavePart(inserted);
+        auto create=[this,owner,track](auto channel){
+            dm::WavePartAddress inserted;
+            owner->apply("Add Wave Part",[&](auto& root){
+                inserted=dm::addWavePart(root,track,{channel});
             });
-        auto* dialog=addWavePartDialog.get();
-        dialog->enterModalState(true,juce::ModalCallbackFunction::create(
-            [safe=juce::Component::SafePointer<Main>(this),dialog=juce::Component::SafePointer<AddWavePartDialog>(dialog),owner](int){
-                if(!dialog)return;
-                dialog->setVisible(false);
-                if(safe)if(auto* view=safe->viewFor(owner))view->focusEditor();
-            }),false);
-        dialog->focusChannel();
+            refresh();
+            if(auto* view=viewFor(owner))view->revealWavePart(inserted);
+        };
+        auto focusEditor=[safe=Reference(this),owner]{
+            if(safe)if(auto* view=safe->viewFor(owner))view->focusEditor();
+        };
+        addWavePartDialog=std::make_unique<desktop::AddWavePartWindow>(std::move(occupied),
+            [this](auto channel){return projectChannelName(channel).toStdString();},std::move(create));
+        if(!addWavePartDialog->show(mainContentView(),std::move(focusEditor)))addWavePartDialog.reset();
     }
     void insertWave(const std::shared_ptr<ProducerDocument>& owner,const std::shared_ptr<ProducerDocument>& wave,std::optional<dm::WavePartAddress> target,
         std::size_t begin,std::size_t end,std::uint32_t layer=0,std::optional<std::uint32_t> selectedMask={},
@@ -8633,43 +10597,38 @@ private:
         }catch(const std::exception& e){error(e.what());}
     }
     void chooseDlsInstrument(std::uint32_t patch,Timeline::DlsInstrumentSelected selected){
-        if(dlsInstrumentDialog&&dlsInstrumentDialog->isCurrentlyModal())return;
+        if(dlsInstrumentDialog&&dlsInstrumentDialog->active())return;
         std::vector<std::shared_ptr<ProducerDocument>> collections;
-        juce::StringArray names;
+        std::vector<std::string> names;
         for(const auto& document:documents)if(document->kind()==dm::Kind::dls){
             collections.push_back(document);
-            names.add(juce::String(document->name()));
+            names.push_back(document->name());
         }
-        auto* parent=propertiesHasFocus()?static_cast<juce::Component*>(propertiesWindow.get()):this;
-        juce::Component::SafePointer focus(juce::Component::getCurrentlyFocusedComponent());
-        dlsInstrumentDialog=std::make_unique<DlsInstrumentDialog>(*parent,names,patch);
-        auto* dialog=dlsInstrumentDialog.get();
-        dialog->collectionChanged=[this,dialog,collections](int index){
-            try {
-                auto choices=index>=0?dm::inspectDls(collections.at(static_cast<std::size_t>(index))->root()).instruments
-                    :std::vector<dm::DlsInstrument>{};
-                dialog->setInstruments(std::move(choices));
-            }catch(const std::exception& e){
-                dialog->setInstruments({});
-                error(e.what());
+        const bool ownProperties=propertiesHasFocus();
+        auto* owner=ownProperties?propertiesWindow->contentView():mainContentView();
+        const auto parentBounds=ownProperties?propertiesWindow->screenContentBounds():mainScreenBounds();
+        const auto monitor = windowWorkArea(owner);
+        const auto bounds=IntRect{desktop::DlsInstrumentWindow::width,desktop::DlsInstrumentWindow::height}
+            .withCentre(parentBounds.getCentre()).constrainedWithin(monitor.reduced(12));
+        const desktop::sequence::Rect placement{static_cast<float>(bounds.getX()),static_cast<float>(bounds.getY()),
+            static_cast<float>(bounds.getWidth()),static_cast<float>(bounds.getHeight())};
+        dlsInstrumentDialog=std::make_unique<desktop::DlsInstrumentWindow>(std::move(names),patch,[collections](std::size_t index){
+            std::vector<desktop::DlsInstrumentWindow::Instrument> choices;
+            for(auto& instrument:dm::inspectDls(collections.at(index)->root()).instruments){
+                const auto height=producerJapaneseTextHeight(juce::String(instrument.name),11,13);
+                choices.push_back({instrument.index,instrument.bank,instrument.program,std::move(instrument.name),height});
             }
-        };
-        dialog->collectionChanged(dialog->collectionIndex());
-        dialog->enterModalState(true,juce::ModalCallbackFunction::create(
-            [safe=juce::Component::SafePointer<Main>(this),dialog=juce::Component::SafePointer<DlsInstrumentDialog>(dialog),
-             focus,selected=std::move(selected),collections=std::move(collections)](int result){
-                if(!dialog)return;
-                dialog->setVisible(false);
-                if(focus&&focus->isShowing())focus->grabKeyboardFocus();
-                if(!safe||result!=1)return;
-                const auto collection=dialog->collectionIndex();
-                const auto instrument=dialog->selectedInstrument();
-                if(collection<0||!instrument)return;
-                try {
-                    selected(collections.at(static_cast<std::size_t>(collection))->root(),*instrument);
-                }catch(const std::exception& e){safe->error(e.what());}
-            }),false);
-        dialog->focusInitial();
+            return choices;
+        });
+        if(!dlsInstrumentDialog->show(owner,placement,
+            [safe=Reference(this),selected=std::move(selected),collections=std::move(collections)]
+            (std::optional<desktop::DlsInstrumentWindow::Selection> choice){
+                if(!safe||!choice)return;
+                try{selected(collections.at(choice->collection)->root(),choice->instrument);}
+                catch(const std::exception& e){safe->error(e.what());}
+            })){
+            dlsInstrumentDialog.reset();
+        }
     }
     void beginTreeRename(const std::shared_ptr<ProducerDocument>& document,bool physical){
         const auto found=treeDocuments.find(document.get());
@@ -8678,7 +10637,7 @@ private:
         tree.scrollToKeepItemVisible(row);
         const auto session=std::weak_ptr(projectSession);
         tree.beginRename(row->renameBounds(),physical?documentFileName(*document):juce::String(document->name()),
-            [safe=juce::Component::SafePointer<Main>(this),session,document,physical](const juce::String& name){
+            [safe=Reference(this),session,document,physical](const juce::String& name){
                 if(!safe||safe->projectSession!=session.lock()||
                     std::ranges::find(safe->documents,document)==safe->documents.end())return;
                 try{
@@ -8723,30 +10682,17 @@ private:
     }
     void showTreeElementRename(const std::shared_ptr<ProducerDocument>& document,const juce::String& name,
             std::function<void(producer::formats::Chunk&,const std::string&)> edit) {
-        entryDialog=std::make_unique<AppOwnedAlertWindow>("Rename","Enter a name for the selected item.",
-            juce::MessageBoxIconType::NoIcon,this);
-        auto* dialog=entryDialog.get();
-        dialog->setLookAndFeel(&look);
-        dialog->addTextEditor("name",name,"Name:");
-        dialog->addButton("OK",1,juce::KeyPress(juce::KeyPress::returnKey));
-        dialog->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey));
-        const auto apply=documentMenuAction(document,[document,dialog,edit=std::move(edit)](Main& main){
-            const auto value=dialog->getTextEditorContents("name").trim();
-            if(value.isEmpty()){main.error("Enter a name");return;}
-            try{
-                if(document->apply("Rename Tree Item",[&](auto& root){edit(root,value.toStdString());}))main.refresh();
-            }catch(const std::exception& e){main.error(e.what());}
-        },document->revision());
-        dialog->enterModalState(true,juce::ModalCallbackFunction::create(
-            [window=juce::Component::SafePointer(dialog),apply](int result){
-                if(!window)return;
-                window->setVisible(false);
-                if(result==1)apply();
-            }),false);
-        if(auto* field=dialog->getTextEditor("name")){
-            field->grabKeyboardFocus();
-            field->selectAll();
-        }
+        showTextEntry(renameTreeItemName,name,
+            [safe=Reference(this),session=std::weak_ptr(projectSession),
+                document,revision=document->revision(),edit=std::move(edit)](std::optional<juce::String> entered){
+                if(!entered||!safe||session.lock()!=safe->projectSession||document->revision()!=revision||
+                   std::ranges::find(safe->documents,document)==safe->documents.end())return;
+                const auto value=entered->trim();
+                if(value.isEmpty()){safe->error("Enter a name");return;}
+                try{
+                    if(document->apply("Rename Tree Item",[&](auto& root){edit(root,value.toStdString());}))safe->refresh();
+                }catch(const std::exception& e){safe->error(e.what());}
+            });
     }
     void addTreeOpenAndRename(ProjectItem& item,const std::shared_ptr<ProducerDocument>& document,
             const juce::String& name,std::function<void(producer::formats::Chunk&,const std::string&)> edit,
@@ -8775,7 +10721,7 @@ private:
             main.refreshProperties();
         },document->revision());
     }
-    void populateTreeFileMenu(juce::PopupMenu& menu,const std::shared_ptr<ProducerDocument>& document,
+    void populateTreeFileMenu(desktop::MenuModel& menu,const std::shared_ptr<ProducerDocument>& document,
             bool copyPending,bool canRename) {
         const bool loaded=copyPending||document->dirty()||rootEditor(document)||
             (document->kind()==dm::Kind::segment&&referencedByFrontSegment(document));
@@ -8808,21 +10754,21 @@ private:
             documentMenuAction(document,[document](Main& main){main.beginTreeRename(document,true);}));
         menu.addSeparator();
     }
-    void addProjectCreationItems(juce::PopupMenu& menu,const juce::File& folder) {
+    void addProjectCreationItems(desktop::MenuModel& menu,const juce::File& folder) {
         menu.addItem(TRANS("New..."),projectMenuAction([folder](Main& main){main.showNewFiles(folder);}));
         menu.addItem(TRANS("Insert Files..."),projectMenuAction([folder](Main& main){main.chooseInsertProjectFiles(folder);}));
         menu.addSeparator();
         menu.addItem(TRANS("New Folder"),projectMenuAction([folder](Main& main){main.createProjectFolder(folder);}));
         menu.addSeparator();
-        juce::PopupMenu imports;
+        desktop::MenuModel imports;
         imports.addItem(TRANS("MIDI File(s) as Segment(s)..."),projectMenuAction([folder](Main& main){main.chooseProjectImport(ProjectImport::midi,folder);}));
         imports.addItem(TRANS("Wave File(s) as Segment(s)..."),projectMenuAction([folder](Main& main){main.chooseProjectImport(ProjectImport::wave,folder);}));
         imports.addItem(TRANS("Wave File(s) as Segment Variation(s)..."),projectMenuAction([folder](Main& main){main.chooseProjectImport(ProjectImport::variations,folder);}));
         imports.addItem(TRANS("IMA Section File as Segment..."),false,false,{});
         menu.addSubMenu(TRANS("Import"),imports);
     }
-    void addProjectSortAndProperties(juce::PopupMenu& menu) {
-        juce::PopupMenu sort;
+    void addProjectSortAndProperties(desktop::MenuModel& menu) {
+        desktop::MenuModel sort;
         const auto addSort=[&,current=projectTreeSort()](const char* label,ProjectTreeSort order,const char* key){
             sort.addItem(TRANS(label),true,current==order,projectMenuAction([key](Main& main){
                 main.viewSettings->setValue("project-tree-sort",key);
@@ -8839,7 +10785,7 @@ private:
             main.setViewVisible(showPropertySheet,true);
         }));
     }
-    void populateProjectMenu(juce::PopupMenu& menu) {
+    void populateProjectMenu(desktop::MenuModel& menu) {
         const auto name=juce::String(projectSession->name());
         addProjectCreationItems(menu,{});
         menu.addSeparator();
@@ -8854,7 +10800,7 @@ private:
         menu.addSeparator();
         addProjectSortAndProperties(menu);
     }
-    void populateFolderMenu(juce::PopupMenu& menu,const juce::File& folder) {
+    void populateFolderMenu(desktop::MenuModel& menu,const juce::File& folder) {
         addProjectCreationItems(menu,folder);
         menu.addSeparator();
         const auto source=juce::var(new ProjectFolderDrag(folder));
@@ -8924,7 +10870,7 @@ private:
                     [this,reference=entry.reference,detail]{
                         if(!reference){error(detail);return;}
                         // Retry after the item callback unwinds because recovery can rebuild the Tree.
-                        juce::MessageManager::callAsync([safe=juce::Component::SafePointer<Main>(this),
+                        juce::MessageManager::callAsync([safe=Reference(this),
                             session=std::weak_ptr(projectSession),reference=*reference]{
                             if(safe&&session.lock()==safe->projectSession)safe->openProjectReference(reference);
                         });
@@ -8986,7 +10932,7 @@ private:
                     if(isDls){openDls(document)->openCollection();activeChanged();}
                     else {
                         openTreeDocument(document);
-                        if(isChordMap&&tree.isShowing())tree.grabKeyboardFocus();
+                        if(isChordMap&&tree.presentationVisible())tree.focusTree();
                     }
                 },[this,document]{
                     if(updating)return;
@@ -9015,7 +10961,7 @@ private:
                     }
                     refreshProperties();commands.commandStatusChanged();
                 },"document");
-            item->showProperties=[safe=juce::Component::SafePointer<Main>(this)]{
+            item->showProperties=[safe=Reference(this)]{
                 if(safe){safe->setViewVisible(showPropertySheet,true);safe->refreshProperties();}
             };
             const auto glyph=ProjectItem::glyphFor(document->kind());
@@ -9109,13 +11055,13 @@ private:
                     },false);
                     child->showProperties=documentMenuAction(document,[document,target](Main& main){
                         if(const auto* embedded=target(document->root()))
-                            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::NoIcon,
-                                "ToolGraph Properties",dm::documentName(*embedded),"OK",&main);
+                            main.showMainNotice(desktop::MessageBoxIcon::none,
+                                "ToolGraph Properties",dm::documentName(*embedded));
                     },document->revision());
                     parent->addSubItem(child);
                 }
             };
-            const auto newToolItem=[safe=juce::Component::SafePointer<Main>(this),document](auto& menu,GraphLocation place,juce::String label="New ToolGraph",bool enabled=true){
+            const auto newToolItem=[safe=Reference(this),document](auto& menu,GraphLocation place,juce::String label="New ToolGraph",bool enabled=true){
                 menu.addItem(label,enabled,false,[safe,document,place]{
                     if(safe&&std::ranges::find(safe->documents,document)!=safe->documents.end())safe->newToolGraph(document,place);
                 });
@@ -9146,12 +11092,12 @@ private:
                     addContainerTreeItems(*child,document,ContainerLocation::segmentContainer);
                 }
                 item->producerPopupWidth=156;
-                item->populateMenu=[safe=juce::Component::SafePointer<Main>(this),document,
+                item->populateMenu=[safe=Reference(this),document,
                         hasContainer,hasGraph,hasAudioPath,newToolItem](auto& menu){
                     const auto available=[safe,document]{
                         return safe&&std::ranges::find(safe->documents,document)!=safe->documents.end();
                     };
-                    juce::PopupMenu create;
+                    desktop::MenuModel create;
                     create.addItem("AudioPath",!hasAudioPath,false,[safe,document,available]{
                         if(!available())return;
                         try{
@@ -9282,7 +11228,7 @@ private:
                 };
                 const auto renameStyle=item->rename;
                 item->populateMenu=[newBand,motif=newPattern(true),pattern=newPattern(false),renameStyle](auto& menu){
-                    juce::PopupMenu create;
+                    desktop::MenuModel create;
                     create.addItem("Band",newBand);
                     create.addItem("Motif...",motif);
                     create.addItem("Pattern...",pattern);
@@ -9318,7 +11264,7 @@ private:
                         child->producerPopupWidth=152;
                         child->motifOwner=document;
                         child->motifIndex=i;
-                        child->showProperties=[safe=juce::Component::SafePointer<Main>(this),document,i]{
+                        child->showProperties=[safe=Reference(this),document,i]{
                             if(!safe)return;
                             safe->restoreMotifTreeFocus=true;
                             safe->setStylePatternProperties(document,i);safe->setViewVisible(showPropertySheet,true);
@@ -9361,11 +11307,11 @@ private:
                 auto* branch=new ProjectItem(juce::String(reference->name()),{},{},key);
                 branch->setGlyph(ProjectItem::Glyph::project);
                 branch->tooltip="Reference Project "+key;
-                branch->populateMenu=[safe=juce::Component::SafePointer<Main>(this),reference](auto& menu){
+                branch->populateMenu=[safe=Reference(this),reference](auto& menu){
                     menu.addItem(TRANS("Close Reference Project"),[safe,reference]{if(safe)safe->confirmReferenceProjectClose(reference);});
                 };
                 for(const auto& entry:reference->entries())if(entry.document&&entry.document->kind()==dm::Kind::segment){
-                    auto open=[safe=juce::Component::SafePointer<Main>(this),reference,document=entry.document]{
+                    auto open=[safe=Reference(this),reference,document=entry.document]{
                         if(safe)safe->previewReferenceSegment(reference,*document);
                     };
                     auto* file=new ProjectItem(documentFileName(*entry.document),open);
@@ -9400,17 +11346,16 @@ private:
                     auto* child=selected->second->getSubItem(i);
                     if(child->getUniqueName()!="audio-path")continue;
                     selected->second->setOpen(true);
-                    child->setSelected(true,true,juce::dontSendNotification);
+                    tree.selectItem(*child);
                     tree.scrollToKeepItemVisible(child);
                     break;
                 }
-        primary.dismissList();
-        primary.clear(juce::dontSendNotification);
-        if(!projectWasClosed)primary.addItem(TRANS("No primary"),1);
-        primary.setTooltip(unresolvedBookmarkPrimary?missingBookmarkLabel(*unresolvedBookmarkPrimary):juce::String("Select Transport"));
-        for(std::size_t i=0;i<documents.size();++i)if(documents[i]->kind()==dm::Kind::segment){
-            primary.addItem(segmentChoiceName(*documents[i]),static_cast<int>(i)+2);
-        }
+        setPrimaryToolbarTooltip(unresolvedBookmarkPrimary?missingBookmarkLabel(*unresolvedBookmarkPrimary):juce::String("Select Transport"));
+        std::vector<desktop::NativeToolbarChoice::Item> choices;
+        if(!projectWasClosed)choices.push_back({1,TRANS("No primary").toStdString()});
+        for(std::size_t i=0;i<documents.size();++i)if(documents[i]->kind()==dm::Kind::segment)
+            choices.push_back({static_cast<int>(i)+2,segmentChoiceName(*documents[i]).toStdString()});
+        transportControls.setPrimaryChoices(std::move(choices));
         updatePrimaryCaption();
         updateSecondaryChoices();
         updating=wasUpdating;
@@ -9446,7 +11391,7 @@ private:
             rootItem->setOpen(true);
             for(auto* parent=item->getParentItem();parent;parent=parent->getParentItem())parent->setOpen(true);
             tree.scrollToKeepItemVisible(item);
-            item->setSelected(true,true,notification);
+            tree.selectItem(*item, notification);
         }
     }
     void selectStylePatternTree(const std::shared_ptr<ProducerDocument>& document,std::size_t index){
@@ -9454,7 +11399,7 @@ private:
         if(found==treeStylePatterns.end()||index>=found->second.size())return;
         auto* item=found->second[index];
         for(auto* parent=item->getParentItem();parent;parent=parent->getParentItem())parent->setOpen(true);
-        item->setSelected(true,true,juce::dontSendNotification);
+        tree.selectItem(*item);
         tree.scrollToKeepItemVisible(item);
         revealTreeItemHorizontally(*item);
     }
@@ -9464,7 +11409,7 @@ private:
     }
     void useEditorProperties() {
         if(auto document=active()){
-            if(propertyDlsRegion&&propertyTarget.lock()==document&&tree.hasKeyboardFocus(true))return;
+            if(propertyDlsRegion&&propertyTarget.lock()==document&&tree.treeHasFocus())return;
             setPropertyDocument(document);
         }
         else {useProjectProperties();return;}
@@ -9479,9 +11424,13 @@ private:
     }
     void bindSequenceToolbar(){
         auto* view=currentView();
-        auto* content=view?view->sequenceToolbar():nullptr;
-        if(sequenceDock.content()!=content)
-            sequenceDock.setContent(content,Timeline::sequenceToolbarHeightForWidth);
+        auto* next=view&&view->hasSequenceToolbar()?view:nullptr;
+        if(sequenceToolbarView!=next){
+            if(sequenceToolbarView)sequenceToolbarView->attachSequenceToolbar(nullptr,{},{},false);
+            sequenceToolbarView=next;
+            if(auto* window=toolbarWindows[sequenceDockIndex].get())window->refreshNativeContent();
+            else sequenceDock.refreshNativeContent();
+        }
         if(sequenceDock.isVisible()!=toolbarVisible(sequenceDockIndex))resized();
     }
     void toggleVerticalSegment(){
@@ -9497,12 +11446,23 @@ private:
     void updateVerticalSegmentToolbar(){
         const auto* view=currentView();
         const bool isSegment=applicationSettings.verticalEnabled&&view&&view->document->kind()==dm::Kind::segment;
-        verticalSegmentButton.setEnabled(isSegment);
-        verticalSegmentButton.setToggleState(isSegment&&view->isVertical(),juce::dontSendNotification);
-        verticalPlayback.setEnabled(isSegment&&view->isVertical());
-        verticalPlayback.setSelectedId(isSegment&&view->verticalPages()?2:1,juce::dontSendNotification);
+        standardTools.update({.projectOpen=projectOpen,.canSave=saveTarget()!=nullptr,
+            .hasChildren=workspace.getNumDocuments()>0,.treeVisible=viewVisible(treeToggle),
+            .verticalEnabled=applicationSettings.verticalEnabled,.segmentActive=isSegment,
+            .vertical=isSegment&&view->isVertical(),.pages=isSegment&&view->verticalPages()});
+        standardDock.setContentWidth(standardTools.contentWidth());
     }
     void activeChanged(){
+        const auto* activeEditor = workspace.getActiveDocument();
+        for (int index = 0; index < workspace.getNumDocuments(); ++index) {
+            auto* editor = workspace.getDocument(index);
+            if (auto* path = dynamic_cast<AudioPathEditor*>(editor))
+                path->setDocumentActive(path == activeEditor);
+            else if (auto* graph = dynamic_cast<ToolGraphEditor*>(editor))
+                graph->setDocumentActive(graph == activeEditor);
+            else if (auto* container = dynamic_cast<ObjectGraphEditor*>(editor))
+                container->setDocumentActive(editor == activeEditor);
+        }
         updateVerticalSegmentToolbar();
         bindSequenceToolbar();
         updateChildWindowMenuGlyph();
@@ -9524,7 +11484,7 @@ private:
             if(primaryDocument!=view->document)setPrimary(view->document);
             selectTreeDocument(view->document);
         }
-        updateWindowTitle();refreshProperties();menuItemsChanged();inWindowMenuModel.menuItemsChanged();commands.commandStatusChanged();
+        updateWindowTitle();refreshProperties();refreshApplicationMenus();commands.commandStatusChanged();
     }
     WaveStart prepareWaveStart(const ProducerDocument& source,int choice,const desktop::WaveVariationState* prior=nullptr,
             std::optional<desktop::WavePartAudition> audition={}) const {
@@ -9735,8 +11695,11 @@ private:
         return bookmark;
     }
     std::optional<std::size_t> selectedBookmark() const {
-        const auto index=bookmarkList.getSelectedId()-1;
+        const auto index=bookmarkTools.selected()-1;
         return index>=0&&static_cast<std::size_t>(index)<playbackBookmarks.size()?std::optional<std::size_t>(index):std::nullopt;
+    }
+    juce::String selectedBookmarkName() const {
+        return juce::String(bookmarkTools.caption());
     }
     bool canRecallBookmark() const {
         return !audio.primaryClockRunning()&&!hasSecondaries()&&!recordTake&&transitionRequests.empty();
@@ -9745,26 +11708,26 @@ private:
         const bool available=bookmarkProblem.isEmpty();
         const bool hasBookmarks=available&&!playbackBookmarks.empty();
         const bool canRecall=canRecallBookmark();
-        bookmarkList.setEnabled(hasBookmarks);
-        bookmarkList.setTooltip(!available?bookmarkProblem:canRecall?"Go To Bookmark"
-                                                                   :"Stop playback or recording to recall a bookmark");
-        bookmarkAdd.setEnabled(available&&projectOpen);
-        bookmarkDelete.setEnabled(selectedBookmark().has_value());
-        bookmarkDeleteAll.setEnabled(hasBookmarks);
+        const juce::String tip=!available?bookmarkProblem:canRecall?"Go To Bookmark"
+            :"Stop playback or recording to recall a bookmark";
+        const juce::String addTip=available?"Create Bookmark":bookmarkProblem;
+        bookmarkTools.setControlState(hasBookmarks,available&&projectOpen,selectedBookmark().has_value(),
+            tip.toStdString(),addTip.toStdString());
     }
     void refreshBookmarks(const juce::String& selected){
         bookmarkProblem.clear();
         try{playbackBookmarks=dm::inspectPlaybackBookmarks(projectSession->project().root());}
         catch(const std::exception& failure){playbackBookmarks.clear();bookmarkProblem=failure.what();}
-        bookmarkList.dismissList();
-        bookmarkList.clear(juce::dontSendNotification);
+        std::vector<desktop::NativeToolbarChoice::Item> items;
+        items.reserve(playbackBookmarks.size());
+        int selectedId=0;
         for(std::size_t i=0;i<playbackBookmarks.size();++i){
-            const auto name=juce::String(playbackBookmarks[i].name);
+            const auto& name=playbackBookmarks[i].name;
             const auto id=static_cast<int>(i+1);
-            bookmarkList.addItem(name,id);
-            if(name==selected)bookmarkList.setSelectedId(id,juce::dontSendNotification);
+            items.push_back({id,name});
+            if(juce::String(name)==selected)selectedId=id;
         }
-        bookmarkAdd.setTooltip(bookmarkProblem.isEmpty()?"Create Bookmark":bookmarkProblem);
+        bookmarkTools.setItems(std::move(items),selectedId);
         updateBookmarkControls();
     }
     void recallBookmark(int id){
@@ -9789,7 +11752,7 @@ private:
                 secondaryTools.setOptions(row.row,{row.boundary,static_cast<engine::ValidStart>(row.entry),row.marker,row.prepare,
                     row.controlling,row.cutOff});
             selectedSecondaryRow=0;
-            bookmarkList.setSelectedId(id,juce::dontSendNotification);
+            bookmarkTools.setSelected(id);
             updateBookmarkControls();
             refreshTree();resized();commands.commandStatusChanged();
         }catch(const std::exception& failure){error(failure.what());}
@@ -9801,54 +11764,38 @@ private:
     }
     void showBookmarkMenu(){
         const auto selection=selectedBookmark();
-        const auto name=bookmarkList.getText();
-        juce::PopupMenu menu;
-        menu.setLookAndFeel(&look);
-        menu.addItem(1,TRANS("Update Bookmark with Current Settings"),selection.has_value());
-        menu.showMenuAsync(juce::PopupMenu::Options{}.withTargetComponent(&bookmarkList),
-            [safe=juce::Component::SafePointer<Main>(this),session=projectSession,name](int result){
-                if(result==1&&safe&&safe->projectSession==session&&safe->bookmarkList.getText()==name)
-                    safe->changeSelectedBookmark(false);
-            });
+        const auto name=selectedBookmarkName();
+        const auto update=[safe=Reference(this),session=projectSession,name]{
+            if(safe&&safe->projectSession==session&&safe->selectedBookmarkName()==name)
+                safe->changeSelectedBookmark(false);
+        };
+        bookmarkTools.showUpdateAction(ui("Update Bookmark with Current Settings").toStdString(),selection.has_value(),update);
     }
     void confirmRemoveAllBookmarks(){
         if(playbackBookmarks.empty())return;
-        entryDialog=std::make_unique<ProducerAlertWindow>("Remove All Bookmarks","Remove all bookmarks in this Project?",
-            juce::MessageBoxIconType::WarningIcon,this);
-        entryDialog->setLookAndFeel(&look);
-        entryDialog->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey),juce::KeyPress(juce::KeyPress::returnKey));
-        entryDialog->addButton("Remove All",1);
-        entryDialog->enterModalState(true,juce::ModalCallbackFunction::create(
-            [safe=juce::Component::SafePointer<Main>(this),session=projectSession,
-             dialog=juce::Component::SafePointer<juce::AlertWindow>(entryDialog.get())](int result){
-                if(dialog)dialog->setVisible(false);
+        showProjectActionConfirmation("Remove All Bookmarks","Remove all bookmarks in this Project?",
+            {{"Cancel",0},{"Remove All",1}},0,
+            [safe=Reference(this),session=projectSession](int result){
                 if(result!=1||!safe||safe->projectSession!=session||safe->playbackBookmarks.empty())return;
                 try{safe->saveBookmarks({},{});}
                 catch(const std::exception& failure){safe->error(failure.what());}
-            }),false);
+            });
     }
     void showNewBookmark(){
         auto name=primaryDocument?juce::String(primaryDocument->name()):juce::String("Bookmark");
         const auto base=name;
         for(int suffix=2;std::any_of(playbackBookmarks.begin(),playbackBookmarks.end(),[&](const auto& item){return item.name==name.toStdString();});++suffix)
             name=base+" "+juce::String(suffix);
-        entryDialog=std::make_unique<ProducerAlertWindow>("Add Bookmark",juce::String{},juce::MessageBoxIconType::NoIcon,this);
-        entryDialog->setLookAndFeel(&look);
-        entryDialog->addTextEditor("name",name,"Name");
-        entryDialog->addButton("Add",1,juce::KeyPress(juce::KeyPress::returnKey));
-        entryDialog->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey));
-        entryDialog->enterModalState(true,juce::ModalCallbackFunction::create(
-            [safe=juce::Component::SafePointer<Main>(this),session=projectSession,
-             dialog=juce::Component::SafePointer<juce::AlertWindow>(entryDialog.get())](int result){
-                if(dialog)dialog->setVisible(false);
-                if(!safe||!dialog||result!=1||safe->projectSession!=session)return;
-                try{
-                    const auto chosen=dialog->getTextEditorContents("name").trim();
-                    auto next=safe->playbackBookmarks;
-                    next.push_back(safe->captureBookmark(chosen.toStdString()));
-                    safe->saveBookmarks(std::move(next),chosen);
-                }catch(const std::exception& failure){safe->error(failure.what());}
-            }),false);
+        const auto finish = [safe=Reference(this),session=projectSession](std::optional<juce::String> entered){
+            if(!safe||!entered||safe->projectSession!=session)return;
+            try{
+                const auto chosen=entered->trim();
+                auto next=safe->playbackBookmarks;
+                next.push_back(safe->captureBookmark(chosen.toStdString()));
+                safe->saveBookmarks(std::move(next),chosen);
+            }catch(const std::exception& failure){safe->error(failure.what());}
+        };
+        showTextEntry(newBookmarkName, name, finish);
     }
     void changeSelectedBookmark(bool remove){
         const auto index=selectedBookmark();
@@ -10087,14 +12034,14 @@ private:
                 [&](auto context,const auto& actions){return performScriptTrackActions(source,catalog,actions,context);},
                 [this](auto context,auto instance){return scriptIsPlaying({},instance,context);});
             auto& window=scriptMessages();
-            if(messages.empty())window.append(prefix+"Called",true);
+            if(messages.empty())window.append((prefix+"Called").toStdString(),true);
             else for(std::size_t index=0;index<messages.size();++index)
-                window.append(prefix+juce::String(messages[index]),index+1==messages.size());
+                window.append((prefix+juce::String(messages[index])).toStdString(),index+1==messages.size());
         }catch(const project::ScriptSyntaxError&){
             auto& window=scriptMessages();
             window.append("Script error in , line 0.");
             window.append("Error Code: 0x00000000",true);
-        }catch(const std::exception& e){scriptMessages().append(prefix+juce::String(e.what()),true);}
+        }catch(const std::exception& e){scriptMessages().append((prefix+juce::String(e.what())).toStdString(),true);}
     }
     void dispatchScriptTracks(){
         const auto pending=audio.takeScriptCalls();
@@ -10114,11 +12061,11 @@ private:
             prefix+=" / "+juce::String(report.routine)+" @ tick "+juce::String(static_cast<juce::int64>(report.time))+" — ";
             auto& window=scriptMessages();
             if(!report.error.empty()||report.messages.empty()){
-                window.append(prefix+juce::String(summary));
+                window.append((prefix+juce::String(summary)).toStdString());
             }else{
                 const bool selectTrace=window.isVisible();
                 for(std::size_t index=0;index<report.messages.size();++index)
-                    window.append(prefix+juce::String(report.messages[index]),
+                    window.append((prefix+juce::String(report.messages[index])).toStdString(),
                                   selectTrace&&index+1==report.messages.size());
             }
         }
@@ -10155,7 +12102,7 @@ private:
         waveTransport={};
         chordMapTransport.reset();
         unresolvedBookmarkPrimary.reset();
-        primary.setTooltip("Select Transport");
+        setPrimaryToolbarTooltip("Select Transport");
         const auto& pattern=style.patterns[index];
         primaryStyle=PrimaryStyle{owner,index,juce::String(pattern.name),style.settings.tempo,pattern.isMotif()};
         updatePrimaryCaption();
@@ -10325,8 +12272,9 @@ private:
             names.add(segmentChoiceName(*document));
             bridges.push_back(document);
         }
-        transitionOptionsWindow=desktop::transitionOptionsDialog(*this,transitionOptions,names,bridgeId,
-            [safe=juce::Component::SafePointer<Main>(this),bridges=std::move(bridges)](auto options,int id){
+        auto* owner = mainContentView();
+        transitionOptionsWindow=desktop::transitionOptionsDialog(owner,transitionOptions,names,bridgeId,
+            [safe=Reference(this),bridges=std::move(bridges)](auto options,int id){
                 if(!safe)return;
                 safe->transitionOptions=options;
                 safe->transitionBridge=id>1?bridges.at(static_cast<std::size_t>(id-2)):std::weak_ptr<ProducerDocument>{};
@@ -10379,41 +12327,59 @@ private:
             targets.push_back(document);targetNames.add(document->name());
             if(document!=source&&(targetId==0||document==primaryDocument))targetId=targetNames.size();
         }
-        entryDialog=std::make_unique<AppOwnedAlertWindow>(ui("Transition"),
-            ui("Switch at a musical boundary or append to the Primary Queue. An optional bridge Segment plays once before the destination."),
-            juce::MessageBoxIconType::NoIcon,this);
-        entryDialog->setLookAndFeel(&look);
-        entryDialog->addComboBox("target",targetNames,ui("Destination"));
-        entryDialog->getComboBoxComponent("target")->setSelectedId(std::max(1,targetId),juce::dontSendNotification);
-        juce::StringArray choices;
-        for(const auto& label:launchChoices)choices.add(ui(label));
-        entryDialog->addComboBox("boundary",choices,ui("Start"));
-        entryDialog->getComboBoxComponent("boundary")->setSelectedId(targetId&&transitionRequests.empty()?3:primaryQueueChoice,juce::dontSendNotification);
-        entryDialog->addComboBox("bridge",bridgeNames,ui("Bridge"));
-        entryDialog->getComboBoxComponent("bridge")->setSelectedId(1,juce::dontSendNotification);
-        choices.clear();
-        for(const auto& label:invalidationChoices)choices.add(ui(label));
-        entryDialog->addComboBox("invalidation",choices,ui("Invalidation"));
-        entryDialog->getComboBoxComponent("invalidation")->setSelectedId(1,juce::dontSendNotification);
-        entryDialog->addButton(ui("Queue"),1,juce::KeyPress(juce::KeyPress::returnKey));
-        entryDialog->addButton(ui("Cancel"),0,juce::KeyPress(juce::KeyPress::escapeKey));
-        entryDialog->enterModalState(true,juce::ModalCallbackFunction::create(
-            [safe=juce::Component::SafePointer<Main>(this),dialog=juce::Component::SafePointer<juce::AlertWindow>(entryDialog.get()),source,name,targets,bridges](int result){
-                if(dialog)dialog->setVisible(false);
-                if(!safe||!dialog||result!=1)return;
-                if(!safe->canTransition()||safe->transportDocument()!=source||safe->diagnosticPrimaryName()!=name){safe->error("The source Segment has stopped or changed.");return;}
-                try{
-                    const auto target=targets.at(static_cast<std::size_t>(dialog->getComboBoxComponent("target")->getSelectedId()-1));
-                    const auto boundaryId=dialog->getComboBoxComponent("boundary")->getSelectedId();
-                    const auto [choice,alignment]=segmentLaunchChoice(static_cast<std::size_t>(boundaryId-1),source->segment(),target->segment());
-                    const auto bridgeId=dialog->getComboBoxComponent("bridge")->getSelectedId()-2;
-                    const auto bridge=bridgeId>=0?bridges.at(static_cast<std::size_t>(bridgeId)):nullptr;
-                    const auto mode=dialog->getComboBoxComponent("invalidation")->getSelectedId();
-                    const auto flags=mode==1?target->segment().resolution:mode==2?dm::triggerNoInvalidate:
-                        mode==3?dm::triggerInvalidatePrimary:0;
-                    safe->queueTransition(target,choice,bridge,alignment,desktop::segmentLaunchInvalidation(flags));
-                }catch(const std::exception& e){safe->error(e.what());}
-            }),false);
+        juce::StringArray boundaryNames;
+        for(const auto& label:launchChoices)boundaryNames.add(ui(label));
+        juce::StringArray invalidationNames;
+        for(const auto& label:invalidationChoices)invalidationNames.add(ui(label));
+        const auto defaultBoundary=targetId&&transitionRequests.empty()?3:primaryQueueChoice;
+        const auto title = ui("Transition");
+        const auto description = ui("Switch at a musical boundary or append to the Primary Queue. An optional bridge Segment plays once before the destination.");
+        const auto queueLabel = ui("Queue");
+        const auto cancelLabel = ui("Cancel");
+        auto queue = [safe = Reference(this), source, name,
+            targets = std::move(targets), bridges = std::move(bridges)](int destination, int boundary, int bridge, int mode) {
+            if (!safe) return;
+            if (!safe->canTransition() || safe->transportDocument() != source || safe->diagnosticPrimaryName() != name) {
+                safe->error("The source Segment has stopped or changed.");
+                return;
+            }
+            try {
+                const auto target = targets.at(static_cast<std::size_t>(destination - 1));
+                const auto [choice, alignment] = segmentLaunchChoice(static_cast<std::size_t>(boundary - 1), source->segment(), target->segment());
+                const auto bridgeSegment = bridge > 1 ? bridges.at(static_cast<std::size_t>(bridge - 2)) : nullptr;
+                const auto flags = mode == 1 ? target->segment().resolution : mode == 2 ? dm::triggerNoInvalidate :
+                    mode == 3 ? dm::triggerInvalidatePrimary : 0;
+                safe->queueTransition(target, choice, bridgeSegment, alignment, desktop::segmentLaunchInvalidation(flags));
+            } catch (const std::exception& error) {
+                safe->error(error.what());
+            }
+        };
+        const auto japanese = queueLabel != "Queue";
+        using Content = desktop::TextChoiceContent;
+        Content::Form form{japanese ? 429 : 350, 364,
+            japanese ? desktop::sequence::Rect{147, 318, 46, 28} : desktop::sequence::Rect{106, 318, 60, 28},
+            japanese ? desktop::sequence::Rect{209, 318, 73, 28} : desktop::sequence::Rect{182, 318, 61, 28},
+            title.toStdString(), description.toStdString(), queueLabel.toStdString(), cancelLabel.toStdString(),
+            "Transition display unavailable", "PRODUCER_TRANSITION_FORM_SURFACE_FAILURE", "Transition", false, true};
+        if (japanese) {
+            const auto secondLine = description.indexOf(juce::String::fromUTF8("追加できます。"));
+            const auto thirdLine = description.indexOf(juce::String::fromUTF8("え先の前に"));
+            if (secondLine > 0 && thirdLine > secondLine) {
+                form.descriptionLines = {description.substring(0, secondLine).toStdString(),
+                    description.substring(secondLine, thirdLine).toStdString(), description.substring(thirdLine).toStdString()};
+            }
+        }
+        const auto left = japanese ? 43.0f : 35.0f;
+        const auto width = japanese ? 343.0f : 280.0f;
+        std::vector<Content::Field> fields{
+            {{left, 134, width, 22}, ui("Destination").toStdString(), projectChoices(targetNames, std::max(1, targetId), 12.9f, 12.9f)},
+            {{left, 184, width, 22}, ui("Start").toStdString(), projectChoices(boundaryNames, defaultBoundary, 12.9f, 12.9f)},
+            {{left, 234, width, 22}, ui("Bridge").toStdString(), projectChoices(bridgeNames, 1, 12.9f, 12.9f)},
+            {{left, 284, width, 22}, ui("Invalidation").toStdString(), projectChoices(invalidationNames, 1, 12.9f, 12.9f)}};
+        showNativeProjectChoice(std::move(form), std::move(fields),
+            [queue = std::move(queue)](const Content::Value& values) {
+                queue(std::get<int>(values[0]), std::get<int>(values[1]), std::get<int>(values[2]), std::get<int>(values[3]));
+            });
     }
     void inheritTransitionBand(engine::SegmentPlayback& target,const dm::SegmentView& destination){
         const auto source=audio.activePrimaryMaterial();
@@ -10504,7 +12470,7 @@ private:
             const auto state=request.cue?request.cue->status():direct;
             if(state.token!=request.token)break;
             if(state.phase==engine::LaunchPhase::cancelled)continue;
-            if(state.sourceTick&&transportTools.playCursor.getToggleState())if(auto source=request.visibleSource.lock())
+            if(state.sourceTick&&followsTransportCursor())if(auto source=request.visibleSource.lock())
                 transitionPosition=TransitionPosition{source,*state.sourceTick,cursorFor(source)};
             if(state.phase==engine::LaunchPhase::bridge||state.phase==engine::LaunchPhase::started)
                 activePatternAudition.reset();
@@ -10521,9 +12487,9 @@ private:
         transitionRequests.erase(transitionRequests.begin(),next);
     }
     void refresh(bool refreshPlayback=true){
-        refreshBookmarks(bookmarkList.getText());
+        refreshBookmarks(selectedBookmarkName());
         refreshTree();for(int i=0;i<workspace.getNumDocuments();++i)if(auto* view=dynamic_cast<DocumentEditor*>(workspace.getDocument(i))) {
-            view->refreshDocument();workspace.getDocument(i)->setName(view->title());
+            view->refreshDocument();workspace.setDocumentTitle(*workspace.getDocument(i), view->title());
         }
         if(selectedWaveVariation==autoWaveVariation&&audio.playing()&&activeWaveSelection&&activeWaveSelection->auditionedPart)
             if(auto* view=viewFor(audioDocument.lock()))
@@ -10556,6 +12522,34 @@ private:
                 refreshComposedPlayback(*source);
         }catch(const std::exception& e){error(e.what());}
     }
+    void bindProjectProperties() {
+        const auto name=projectSession->name();
+        const auto path=projectSession->project().path().string();
+        propertySheet.bind(nullptr,nullptr);
+        if(!nativeProjectProperties){
+            nativeProjectProperties=std::make_unique<desktop::NativeProjectProperties>(
+                std::array{TRANS("Name").toStdString(),TRANS("Project File").toStdString()});
+            nativeProjectProperties->commandKey=[this](auto key){return propertiesCommandKey(key);};
+        }
+        nativeProjectProperties->update({name,path.empty()?"Unsaved":path});
+    }
+    void bindFilePropertyDetails(const juce::String& title,const juce::File& design,const juce::String& runtimePath,
+                                 const juce::File& runtime){
+        propertySheet.bind(nullptr,nullptr);
+        desktop::NativeFileProperties::State state;
+        state.title=title.toStdString();
+        state.tabs={TRANS("Design").toStdString(),TRANS("Runtime").toStdString(),{}};
+        state.files={producer::desktop::nativeFilePropertyDetails(design.getFullPathName(),design),
+            producer::desktop::nativeFilePropertyDetails(runtimePath,runtime)};
+        if(nativeFileProperties&&nativeFileProperties->matches(state))return;
+        const auto sameFile=nativeFileProperties&&nativeFileProperties->title()==state.title;
+        auto panel=std::make_unique<desktop::NativeFileProperties>(std::move(state),
+            sameFile?nativeFileProperties->selectedPage():0);
+        panel->commandKey=[this](auto event){return propertiesCommandKey(event);};
+        if(nativeFileProperties&&propertiesWindow&&propertiesWindow->shows(*nativeFileProperties))
+            propertiesWindow->display(*panel);
+        nativeFileProperties=std::move(panel);
+    }
     void bindFileProperties(const ProducerDocument& document){
         const auto& project=projectSession->project();
         juce::File design,runtime;
@@ -10563,8 +12557,8 @@ private:
         if(!document.path().empty())design=juce::File(document.path().string());
         if(document.kind()==dm::Kind::container){
             runtime=runtimeDestination(document,projectSession->runtimeName(document));
-            propertySheet.bindFile(ui("%s Container File Properties",documentFileName(document)),design,
-                                   runtime.getFullPathName(),runtime);
+            bindFilePropertyDetails(ui("%s Container File Properties",documentFileName(document)),design,
+                                    runtime.getFullPathName(),runtime);
             return;
         }
         const auto& entries=projectSession->entries();
@@ -10593,7 +12587,7 @@ private:
         }
         const auto kind=ui(juce::String(dm::kindName(document.kind())));
         const auto label=documentFileName(document)+(japaneseUI?TRANS("(%s)").replaceFirstOccurrenceOf("%s",kind):" "+kind);
-        propertySheet.bindFile(ui("%s File Properties",label),design,runtimePath,runtime);
+        bindFilePropertyDetails(ui("%s File Properties",label),design,runtimePath,runtime);
     }
     void refreshProperties(){
         const auto document=target();
@@ -10617,7 +12611,7 @@ private:
             }
         }
         if(const auto file=fileProperties.lock())bindFileProperties(*file);
-        else if(projectPropertiesSelected)propertySheet.bindProject(projectSession->name(),projectSession->project().path().string());
+        else if(projectPropertiesSelected)bindProjectProperties();
         else if(embeddedPath){
             showPropertiesWindow(false,nullptr,{},embeddedPath);
             return;
@@ -10633,7 +12627,7 @@ private:
         else if(auto* dls=dynamic_cast<DlsEditor*>(workspace.getActiveDocument());dls&&dls->document==document&&dls->openedPoolWave())
             propertySheet.bindDlsWave(*dls,*dls->openedPoolWave());
         else if(auto* pattern=dynamic_cast<PatternEditor*>(workspace.getActiveDocument());
-                pattern&&pattern->document==document&&!logicalProperties&&!tree.hasKeyboardFocus(true)&&
+                pattern&&pattern->document==document&&!logicalProperties&&!tree.treeHasFocus()&&
                 !propertyBand&&pattern->selectedPatternNote())
             propertySheet.bind(document,nullptr,pattern);
         else if(auto* chordMap=dynamic_cast<ChordMapEditor*>(workspace.getActiveDocument());
@@ -10797,13 +12791,19 @@ private:
             playback.metronome=old.enabled;
             playback.metronomeSound=old.sound;
         }
-        transportTools.metronome.setToggleState(metronomeOptions.enabled,juce::dontSendNotification);
+        transportTools.setToggle(TransportOptionsToolbar::Control::metronome,metronomeOptions.enabled);
     }
     void showMetronomeOptions(){
-        auto* floating=toolbarWindows[optionsDockIndex].get();
-        auto& owner=floating?static_cast<juce::Component&>(*floating):static_cast<juce::Component&>(*this);
+        auto* owner=transportTools.ownerView();
+        if(!owner)owner=mainContentView();
         metronomeOptionsWindow=desktop::metronomeOptionsDialog(owner,metronomeOptions,
-            [safe=juce::Component::SafePointer<Main>(this)](const auto& next){if(safe)safe->applyMetronomeOptions(next);});
+            [safe=Reference(this)](const auto& next){if(safe)safe->applyMetronomeOptions(next);});
+    }
+    bool followsTransportCursor() const {
+        return transportTools.toggle(TransportOptionsToolbar::Control::playCursor);
+    }
+    juce::String transportOptionsHoverHelp() {
+        return juce::String(transportTools.hoverHelp());
     }
     void applyStandaloneAuditionSettings(engine::PlaybackSettings& settings) const {
         const bool standalone=!audio.primaryClockRunning()&&!hasSecondaries();
@@ -10885,7 +12885,8 @@ private:
     producer::formats::Bytes projectPluginState;
     bool preparingPluginExport=false;
     desktop::PluginInstruments& projectPluginInstruments(){
-        if(!pluginInstruments)pluginInstruments=std::make_unique<desktop::PluginInstruments>(*this,audio,
+        auto* owner = mainContentView();
+        if(!pluginInstruments)pluginInstruments=std::make_unique<desktop::PluginInstruments>(owner,audio,
             [this]{return canChangePerformanceAudio();},
             [this](auto state){
                 projectSession->setPluginInstrumentState(state);
@@ -10905,20 +12906,26 @@ private:
         try{if(pluginInstruments)pluginInstruments->store();return true;}
         catch(const std::exception& e){error(e.what());return false;}
     }
-    void showMidiOptions(){
+    void showMidiOptions(void* ownerView = nullptr){
+        if (performanceOptionsWindow && performanceOptionsWindow->active()) return;
+        auto* owner = ownerView ? ownerView : mainContentView();
         const auto source=transportDocument();
         const auto* path=source?dm::enabledEmbeddedAudioPath(source->root()):nullptr;
         if(!path)path=playbackDefaultAudioPath();
         const auto name=path?juce::String(dm::documentName(*path)):
             juce::String(noDefaultAudioPath()?transportAudioPathNames.front():"Standard Stereo");
-        performanceOptionsWindow=desktop::performanceOptionsDialog(*this,performanceOptions,audio.midi().inputs(),audio.midi().outputs(),
-            audio.audioOutputs(),audio.stats(),name,canChangePerformanceAudio(),[safe=juce::Component::SafePointer<Main>(this)](const auto& next){
+        performanceOptionsWindow=desktop::performanceOptionsDialog(owner,performanceOptions,audio.midi().inputs(),audio.midi().outputs(),
+            audio.audioOutputs(),audio.stats(),name,canChangePerformanceAudio(),[safe=Reference(this)](const auto& next){
                 if(safe)safe->applyPerformanceOptions(next);
+            },[safe=Reference(this)](const std::string& message){
+                if(safe)safe->error(message);
             });
     }
     void showAddTracks(const std::shared_ptr<ProducerDocument>& document,bool initial=false,std::function<void()> finished={}) {
-        addTracksDialog = desktop::segmentTracksDialog(*this, document->name(),
-            [safe = juce::Component::SafePointer<Main>(this), document, initial, finished=std::move(finished)](auto selected) {
+        if (addTracksDialog && addTracksDialog->active()) return;
+        auto owner = mainContentView();
+        addTracksDialog = desktop::segmentTracksDialog(owner, document->name(),
+            [safe = Reference(this), document, initial, finished=std::move(finished)](auto selected) {
                 if (!safe ||
                     std::find(safe->documents.begin(), safe->documents.end(), document) == safe->documents.end()) return;
                 try {
@@ -10937,8 +12944,9 @@ private:
         auto document = std::make_shared<ProducerDocument>(dm::newBlankSegment(name), true);
         addDocument(document,true,folder);
         if (primaryDocument != document) setPrimary(document);
-        newSegmentLengthDialog = desktop::segmentLengthDialog(*this,document->root(),
-            [safe = juce::Component::SafePointer<Main>(this), document, finished=std::move(finished)](const auto& length) {
+        auto* owner = mainContentView();
+        newSegmentLengthDialog = desktop::segmentLengthDialog(owner,document->root(),
+            [safe = Reference(this), document, finished=std::move(finished)](const auto& length) {
                 if (!safe || std::find(safe->documents.begin(), safe->documents.end(), document) == safe->documents.end()) return;
                 try {
                     if (length) {
@@ -10950,8 +12958,9 @@ private:
             });
     }
     void showNewFiles(const juce::File& folder={}) {
-        newFileWindow = desktop::newFileDialog(*this,
-            [safe = juce::Component::SafePointer<Main>(this),folder,session=std::weak_ptr(projectSession)](auto choices,bool useDefaultName) {
+        auto* owner = mainContentView();
+        newFileWindow = desktop::newFileDialog(owner,
+            [safe = Reference(this),folder,session=std::weak_ptr(projectSession)](auto choices,bool useDefaultName) {
                 if (safe&&session.lock()==safe->projectSession) safe->createNewFiles(std::move(choices),useDefaultName,folder);
             },folder==juce::File{});
     }
@@ -10961,7 +12970,7 @@ private:
         choices.erase(choices.begin());
         std::function<void()> remaining;
         if(!choices.empty())
-            remaining=[safe=juce::Component::SafePointer<Main>(this),choices=std::move(choices),useDefaultName,folder]() mutable {
+            remaining=[safe=Reference(this),choices=std::move(choices),useDefaultName,folder]() mutable {
                 if(safe)safe->createNewFiles(std::move(choices),useDefaultName,folder);
             };
         createNewFile(choice.kind,std::move(choice.name),useDefaultName,std::move(remaining),folder);
@@ -11022,7 +13031,7 @@ private:
                 collection->setOpen(true);
                 file->setSelected(true,true);
                 tree.scrollToKeepItemVisible(collection->getSubItem(1));
-                if(tree.isShowing())tree.grabKeyboardFocus();
+                if(tree.presentationVisible())tree.focusTree();
                 commands.commandStatusChanged();
             }
         } catch (const std::exception& e) {
@@ -11049,6 +13058,7 @@ private:
         return found;
     }
     void openStylePlayer() {
+        if (stylePlayerDialog_ && stylePlayerDialog_->isShowing()) return;
         try {
             const auto selected=active();
             const auto saved=selected&&selected->kind()==dm::Kind::segment?dm::stylePlayerRecipe(selected->root()):std::nullopt;
@@ -11096,7 +13106,7 @@ private:
                 if(!value)return 1;
                 return static_cast<int>(std::find(entries.begin(),entries.end(),value)-entries.begin())+(allowNone?2:1);
             };
-            auto window=std::make_unique<desktop::StylePlayerDialog>(*this,saved.has_value());
+            auto window=std::make_shared<desktop::StylePlayerDialog>(saved.has_value());
             auto* dialog=window.get();
             dialog->segmentName.setText(output?output->name():source->name()+" Arrangement",false);
             dialog->measures.setText(juce::String(settings.measures),false);
@@ -11105,7 +13115,7 @@ private:
             dialog->style.addItemList(menuNames(styles,false),1);
             dialog->chordMap.addItemList(menuNames(maps,true),1);
             dialog->harmony.addItemList(menuNames(templates,true),1);
-            const auto select=[](juce::ComboBox& box,int index){box.setSelectedId(index,juce::dontSendNotification);};
+            const auto select=[](auto& box,int index){box.setSelectedId(index,juce::dontSendNotification);};
             select(dialog->style,menuIndex(styles,source,false));
             select(dialog->chordMap,menuIndex(maps,chordMap,true));
             select(dialog->harmony,menuIndex(templates,harmony,true));
@@ -11141,7 +13151,7 @@ private:
                 for(const auto& [index,name]:motifPreviews)motifs.addItem(name,static_cast<int>(index)+2);
                 motifs.setEnabled(!motifPreviews.empty());
                 dialog->setMotifPreviews(motifPreviews);
-                const auto set=[](juce::ComboBox& box,const auto& selected){
+                const auto set=[](auto& box,const auto& selected){
                     const int id=selected?static_cast<int>(*selected)+2:1;
                     if(box.indexOfItemId(id)<0)throw std::runtime_error("A saved StylePlayer Band or Motif is missing");
                     box.setSelectedId(id,juce::dontSendNotification);
@@ -11162,9 +13172,9 @@ private:
                 if(parsed.ec!=std::errc{}||parsed.ptr!=input.data()+input.size()||value>limit)return {};
                 return value;
             };
-            const auto choice=[](const juce::ComboBox& field){return field.getSelectedId()-1;};
+            const auto choice=[](const auto& field){return field.getSelectedId()-1;};
             const auto readSettings=[dialog,parseNumber,choice]{
-                const auto number=[parseNumber](const juce::TextEditor& field,std::uint32_t limit){
+                const auto number=[parseNumber](const auto& field,std::uint32_t limit){
                     if(const auto value=parseNumber(field.getText(),limit))return *value;
                     throw std::runtime_error("Enter a valid number for the StylePlayer "+field.getTitle().toStdString());
                 };
@@ -11361,18 +13371,14 @@ private:
                 dialog->showLengthError();
                 return false;
             };
-            entryDialog=std::move(window);
-            dialog->enterModalState(true,juce::ModalCallbackFunction::create(
-                [safe=juce::Component::SafePointer<Main>(this),window=juce::Component::SafePointer<desktop::StylePlayerDialog>(dialog),
-                    readInputs,arrange,output](int result){
-                    if(window){
-                        window->stopLengthPreview();
-                        window->stopMotifPreview();
-                        window->setVisible(false);
-                    }
-                    if(!safe||!window||!result)return;
+            auto complete =
+                [safe=Reference(this),readInputs,arrange,output]
+                (desktop::StylePlayerDialog& state, int result){
+                    state.stopLengthPreview();
+                    state.stopMotifPreview();
+                    if(!safe||!result)return;
                     try{
-                        const auto name=window->segmentName.getText().trim().toStdString();
+                        const auto name=state.segmentName.getText().trim().toStdString();
                         if(name.empty())throw std::runtime_error("Enter a name for the generated Segment");
                         std::optional<producer::formats::Guid> id;
                         if(output)if(const auto* identity=output->root().find("guid"))id=producer::formats::readGuid(identity->data,0);
@@ -11389,20 +13395,40 @@ private:
                         if(!notices.empty()){
                             juce::String message;
                             for(const auto& line:notices)message+=juce::String(line)+"\n";
-                            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,"StylePlayer",message);
+                            safe->showNotice(desktop::MessageBoxIcon::information,"StylePlayer",message);
                         }
                     }catch(const std::exception& e){safe->error(e.what());}
-                }),false);
-        }catch(const std::exception& e){error(e.what(),this);}
+                };
+            const std::weak_ptr<desktop::StylePlayerDialog> weak(window);
+            if (dialog->show(mainContentView(), [weak,complete=std::move(complete)](int result) {
+                    if (const auto state = weak.lock()) complete(*state,result);
+                })) stylePlayerDialog_ = std::move(window);
+        }catch(const std::exception& e){
+            showMainNotice(desktop::MessageBoxIcon::warning,"DirectMusic Producer",e.what());
+        }
     }
-    void showComposeWarning(const juce::String& message,ProducerWarningDialog::Layout layout) {
-        const juce::Component::SafePointer previousFocus(juce::Component::getCurrentlyFocusedComponent());
-        auto* dialog=new ProducerWarningDialog(*this,"Signpost Track",message,layout);
-        dialog->enterModalState(true,juce::ModalCallbackFunction::create(
-            [safe=juce::Component::SafePointer<Main>(this),focus=previousFocus](int) mutable{
+    void showApplicationWarning(const juce::String& title,const juce::String& message,ApplicationWarningLayout layout,
+                                std::function<void()> closed) {
+        if(applicationWarning&&applicationWarning->active())return;
+        const auto toRect=[](IntRect area){
+            return desktop::sequence::Rect{static_cast<float>(area.getX()),static_cast<float>(area.getY()),
+                static_cast<float>(area.getWidth()),static_cast<float>(area.getHeight())};
+        };
+        const auto placement=IntRect{layout.width,layout.height}
+            .withCentre(mainScreenBounds().getCentre()).constrainedWithin(windowWorkArea(mainContentView()).reduced(12));
+        applicationWarning=std::make_unique<desktop::ApplicationWarningWindow>(title.toStdString(),message.toStdString(),
+            desktop::ApplicationWarningWindow::Layout{layout.width,layout.height,toRect(layout.messageBounds),
+                toRect({layout.warningOrigin.x-1,layout.warningOrigin.y-1,30,28}),layout.background});
+        if(!applicationWarning->show(mainContentView(),toRect(placement),closed)){
+            applicationWarning.reset();
+            if(closed)closed();
+        }
+    }
+    void showComposeWarning(const juce::String& message,ApplicationWarningLayout layout) {
+        showApplicationWarning("Signpost Track",message,layout,
+            [safe = Reference(this), focus = focusBeforeMenu()]() mutable {
                 if(safe)safe->restoreWindowFocus(focus);
-            }),true);
-        dialog->focusOK();
+            });
     }
     void applyChordComposition(const std::shared_ptr<ProducerDocument>& segment,std::size_t track,std::uint32_t seed) {
         const auto changed=desktop::composeSegmentChords(*segment,desktop::snapshotCatalog(documents),track,seed);
@@ -11418,8 +13444,8 @@ private:
         const auto first=std::find_if(tracks.begin(),tracks.end(),[](const auto& lane){return !lane.events.empty();});
         const auto track=requested.value_or(selected?selected->index:first!=tracks.end()?first->index:tracks.front().index);
         const auto warn=[this](const juce::String& reason){
-            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"Signpost Track",
-                "Unable to compose chords.\n"+reason,"OK",this);
+            showMainNotice(desktop::MessageBoxIcon::warning,"Signpost Track",
+                "Unable to compose chords.\n"+reason);
         };
         try{
             const auto map=desktop::segmentCompositionMap(segment->snapshot(),desktop::snapshotCatalog(documents),track);
@@ -11431,7 +13457,7 @@ private:
                     "If you wish to vary the chordmap or style at runtime, you can\n"
                     "designate these as 'Audition (Design) Only' in their track\n"
                     "property pages",
-                    {391,165,{63,20,311,86},{22,25},juce::Colours::white});
+                    {391,165,{63,20,311,86},{22,25},0xffffffff});
                 return;
             }
             const auto lane=std::find_if(tracks.begin(),tracks.end(),[&](const auto& candidate){return candidate.index==track;});
@@ -11448,66 +13474,157 @@ private:
                     "Unable to compose chords.\n"
                     "The composition engine was unable to find any chords in the\n"
                     "chordmap that matched the given signposts.",
-                    {391,126,{63,18,311,44},{22,24},juce::Colours::white});
+                    {391,126,{63,18,311,44},{22,24},0xffffffff});
                 return;
             }
             if(map->nodes.empty()||dm::hasChordMapSignpostRoles(*map)){
                 applyChordComposition(segment,track,map->nodes.empty()?0:nextChordPathSeed++);
                 return;
             }
-            entryDialog=std::make_unique<AppOwnedAlertWindow>("Compose Chords",
-                "Replace the Chord Track in these groups using "+juce::String(map->name)+" and the selected Signpost Track?",
-                juce::MessageBoxIconType::NoIcon,this);
-            entryDialog->setLookAndFeel(&look);
-            entryDialog->addTextEditor("seed","0","Seed (0–4294967295)");
-            entryDialog->addButton("Compose",1,juce::KeyPress(juce::KeyPress::returnKey));
-            entryDialog->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey));
-            entryDialog->enterModalState(true,juce::ModalCallbackFunction::create(
-                [safe=juce::Component::SafePointer<Main>(this),dialog=juce::Component::SafePointer<juce::AlertWindow>(entryDialog.get()),
-                    segment,track](int result){
-                    if(dialog)dialog->setVisible(false);
-                    if(!safe||!dialog||result!=1)return;
+            showTextEntry({composeChordsTitle,
+                    "Replace the Chord Track in these groups using "+map->name+" and the selected Signpost Track?",
+                    "Seed (0–4294967295)", "Compose", 75, "Compose Chords display unavailable",
+                    "PRODUCER_COMPOSE_SEED_SURFACE_FAILURE", false, "Seed"}, "0",
+                [safe=Reference(this),segment,track](std::optional<juce::String> entered){
+                    if(!safe||!entered)return;
                     try{
-                        const auto text=dialog->getTextEditorContents("seed").trim().toStdString();
+                        const auto text=entered->trim().toStdString();
                         std::uint32_t seed=0;
                         const auto parsed=std::from_chars(text.data(),text.data()+text.size(),seed);
                         if(parsed.ec!=std::errc{}||parsed.ptr!=text.data()+text.size())
                             throw std::runtime_error("Enter a seed from 0 to 4294967295");
                         safe->applyChordComposition(segment,track,seed);
                     }catch(const std::exception& e){safe->error(e.what());}
-                }),false);
+                });
         }catch(const std::exception& e){warn(juce::String::fromUTF8(e.what()));}
     }
+    static desktop::TextChoiceContent::Choices projectChoices(const juce::StringArray& names, int selected,
+            float japanesePopupHeight = 11, float japaneseFaceHeight = 15) {
+        desktop::TextChoiceContent::Choices choices{{}, selected};
+        choices.items.reserve(static_cast<std::size_t>(names.size()));
+        for (int index = 0; index < names.size(); ++index) {
+            const auto label = names[index];
+            choices.items.push_back({index + 1, label.toStdString(),
+                producerJapaneseTextHeight(label, 12, japanesePopupHeight), true, std::nullopt, false,
+                producerJapaneseTextHeight(label, 15, japaneseFaceHeight)});
+        }
+        return choices;
+    }
+
+    void showNativeProjectChoice(desktop::TextChoiceContent::Form form, std::vector<desktop::TextChoiceContent::Field> fields,
+            std::function<void(const desktop::TextChoiceContent::Value&)> accept) {
+        const auto title = form.title;
+        projectChoiceSheet_.show(mainContentView(), title.c_str(), true,
+            [accept = std::move(accept)](std::optional<desktop::TextChoiceContent::Value> values) {
+                if (values) accept(*values);
+            }, std::move(form), std::move(fields));
+    }
+
+    void showProjectChoice(ProjectChoiceForm layout, const juce::StringArray& names, std::function<void(int)> accept,
+            int selected = 1) {
+        using Content = desktop::TextChoiceContent;
+        constexpr int height = 184, cancelWidth = 61, gap = 16;
+        const auto acceptLeft = static_cast<float>((layout.width - layout.acceptWidth - cancelWidth - gap) / 2);
+        const auto acceptWidth = static_cast<float>(layout.acceptWidth);
+        Content::Form form{layout.width, height, {acceptLeft, 147, acceptWidth, 28},
+            {acceptLeft + acceptWidth + gap, 147, cancelWidth, 28}, layout.title, layout.description,
+            layout.acceptLabel, "Cancel", layout.failureStatus, layout.failureVariable, layout.title, layout.labelColon, true};
+        const auto fieldWidth = layout.width * 4 / 5;
+        const auto fieldLeft = static_cast<float>((layout.width - fieldWidth) / 2);
+        std::vector<Content::Field> fields{{{fieldLeft, 104, static_cast<float>(fieldWidth), 22}, layout.fieldLabel,
+            projectChoices(names, selected)}};
+        showNativeProjectChoice(std::move(form), std::move(fields), [accept = std::move(accept)](const Content::Value& value) {
+            accept(std::get<int>(value.front()));
+        });
+    }
+    void showTextEntry(desktop::TextEntryContent::Layout layout, const juce::String& initialText,
+                       std::function<void(std::optional<juce::String>)> finish) {
+        const auto restoreBookmark = std::string_view(layout.title) == newBookmarkName.title;
+        const auto safe = Reference(this);
+        textEntrySheet_.show(mainContentView(), std::move(layout), initialText.toStdString(),
+            [safe, restoreBookmark, finish=std::move(finish)](std::optional<std::string> entered) {
+                if (safe && restoreBookmark) safe->bookmarkTools.focusAdd();
+                finish(entered ? std::optional(juce::String::fromUTF8(entered->c_str())) : std::nullopt);
+            });
+    }
     void showNewProject(const juce::String& initialName = "Project1",std::function<void()> finished={}) {
-        entryDialog=std::make_unique<AppOwnedAlertWindow>("New Project","Create a Project to own its documents.",juce::MessageBoxIconType::NoIcon,this);entryDialog->setLookAndFeel(&look);
-        entryDialog->addTextEditor("name",initialName,"Name:");entryDialog->addButton("Create",1,juce::KeyPress(juce::KeyPress::returnKey));entryDialog->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey));
-        entryDialog->enterModalState(true,juce::ModalCallbackFunction::create(
-            [safe=juce::Component::SafePointer<Main>(this),dialog=juce::Component::SafePointer<juce::AlertWindow>(entryDialog.get()),
-             finished=std::move(finished)](int result){
-                if(dialog)dialog->setVisible(false);
-                if(!safe||!dialog||result!=1)return;
-                const auto name=dialog->getTextEditorContents("name").trim();
-                if(name.isEmpty()){safe->error("Name must not be empty");return;}
+        showTextEntry(newProjectName, initialName,
+            [safe = Reference(this), finished = std::move(finished)](std::optional<juce::String> entered) {
+                if (!safe || !entered) return;
+                const auto name = entered->trim();
+                if (name.isEmpty()) {
+                    safe->error("Name must not be empty");
+                    return;
+                }
                 safe->replaceProject(std::make_shared<producer::project::Session>(name.toStdString()));
-                if(finished)finished();
-            }),false);
+                if (finished) finished();
+            });
+    }
+    enum class OpenSelection { one, multiple };
+    void chooseFilePanel(desktop::AppKitFilePanel::Mode mode, const juce::String& title,
+                         const juce::File& initial, const juce::String& pattern, const juce::String& invalidType,
+                         bool multiple, const juce::String& accessoryLabel,
+                         std::function<void(const juce::Array<juce::File>&)> completed) {
+        desktop::AppKitFilePanel::Options options{
+            title.toStdString(), initial.getFullPathName().toStdString(), {}, invalidType.toStdString(),
+            multiple, accessoryLabel.toStdString()
+        };
+        for (const auto& filter : juce::StringArray::fromTokens(pattern, ";", "")) {
+            if (filter.startsWith("*."))
+                options.extensions.push_back(filter.substring(2).toStdString());
+        }
+        filePanel = std::make_unique<desktop::AppKitFilePanel>(mode, options,
+            [safe = Reference(this), completed = std::move(completed)](const auto& paths) {
+                if (!safe) return;
+                safe->filePanel.reset();
+                juce::Array<juce::File> files;
+                for (const auto& path : paths)
+                    files.add(juce::File(path.string()));
+                completed(files);
+            });
+    }
+    void chooseOpenFiles(const juce::String& title, const juce::File& initial,
+                         const juce::String& pattern, OpenSelection selection,
+                         std::function<void(const juce::Array<juce::File>&)> completed,
+                         const char* invalidType = "Choose a file with an allowed extension.") {
+        const auto multiple = selection == OpenSelection::multiple;
+        if (filePanel) return;
+        chooseFilePanel(desktop::AppKitFilePanel::Mode::open, title, initial, pattern, ui(invalidType),
+                        multiple, {}, std::move(completed));
+    }
+    void chooseSaveFile(const juce::String& title, const juce::File& initial,
+                        const juce::String& pattern, bool warnAboutOverwriting,
+                        std::function<void(const juce::File&)> completed, bool showMidiType = false) {
+        juce::ignoreUnused(warnAboutOverwriting);
+        if (filePanel) {
+            completed({});
+            return;
+        }
+        chooseFilePanel(desktop::AppKitFilePanel::Mode::save, title, initial, pattern,
+                        ui("Choose a file with an allowed extension."), false,
+                        showMidiType ? ui(midiCaptureFileTypeLabel) : juce::String{},
+                        [completed = std::move(completed)](const auto& files) { completed(files.getFirst()); });
     }
     void chooseOpen(){
-        chooser=std::make_unique<juce::FileChooser>("Open Producer document",juce::File{},"*.pro;*.sgp;*.sgt;*.stp;*.sty;*.bnp;*.bnd;*.dlp;*.dls;*.wav;*.wvp;*.cdp;*.cdm;*.aup;*.spp;*.cop;*.tgp;*.mid;*.midi");
-        chooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles,[safe=juce::Component::SafePointer<Main>(this)](const auto& selected){if(safe&&selected.getResult().existsAsFile())safe->openPath(selected.getResult());});
+        chooseOpenFiles("Open Producer document",{},
+            "*.pro;*.sgp;*.sgt;*.stp;*.sty;*.bnp;*.bnd;*.dlp;*.dls;*.wav;*.wvp;*.cdp;*.cdm;*.aup;*.spp;*.cop;*.tgp;*.mid;*.midi",
+            OpenSelection::one,[safe=Reference(this)](const auto& files){
+                const auto file=files.getFirst();
+                if(safe&&file.existsAsFile())safe->openPath(file);
+            });
     }
     void chooseReferenceProject(){
         if(confirmationPending)return;
-        chooser=std::make_unique<juce::FileChooser>("Open Reference Project",juce::File{},"*.pro");
-        chooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles,
-            [safe=juce::Component::SafePointer<Main>(this)](const auto& selected){
-                if(!safe||selected.getResult()==juce::File{})return;
+        chooseOpenFiles("Open Reference Project",{},"*.pro",OpenSelection::one,
+            [safe=Reference(this)](const auto& files){
+                const auto selected=files.getFirst();
+                if(!safe||selected==juce::File{})return;
                 try{
-                    const auto path=std::filesystem::canonical(selected.getResult().getFullPathName().toStdString());
+                    const auto path=std::filesystem::canonical(selected.getFullPathName().toStdString());
                     auto session=std::make_shared<const project::Session>(project::Session::load(path));
                     if(safe->projectSession->attachReferenceProject(std::move(session)))safe->refresh();
                 }catch(const std::exception& e){safe->error(e.what());}
-            });
+            },"Choose a Producer project (.pro) file.");
     }
     void previewReferenceSegment(const std::shared_ptr<const project::Session>& reference,const ProducerDocument& source) {
         const auto& projects=projectSession->referenceProjects();
@@ -11518,18 +13635,18 @@ private:
                 return;
             }
         auto* preview=new ReferenceSegmentPreview(reference,source);
-        workspace.addDocument(preview,juce::Colour(0xffc0c0c0),true);
+        workspace.addDocument(preview,editorWindowColour,true);
         workspace.fitWindows();
         workspace.setActiveDocument(preview);
     }
     void confirmReferenceProjectClose(const std::shared_ptr<const project::Session>& reference) {
         if(confirmationPending)return;
         const auto files=projectSession->filesLinkedFrom(*reference);
-        const auto close=[safe=juce::Component::SafePointer<Main>(this),reference,linked=!files.empty()]{
+        const auto close=[safe=Reference(this),reference,linked=!files.empty()]{
             if(!safe)return;
             if(linked&&safe->audio.playing())safe->stopMusic();
             safe->projectSession->detachReferenceProject(*reference);
-            safe->workspace.closeProjectDocuments([&](const juce::Component& component){
+            safe->workspace.closeProjectDocuments([&](const desktop::Workspace::Document& component){
                 const auto* preview=dynamic_cast<const ReferenceSegmentPreview*>(&component);
                 return !preview||preview->project!=reference;
             });
@@ -11539,12 +13656,9 @@ private:
         juce::String message="Closing this Reference Project makes these Segment Trigger links unavailable in the current Project.\n";
         for(const auto& file:files)message+="\n"+juce::String(file.string());
         confirmationPending=true;
-        confirmation=juce::AlertWindow::showScopedAsync(juce::MessageBoxOptions()
-            .withTitle("Close Reference Project "+juce::String(reference->name())).withMessage(message)
-            .withIconType(juce::MessageBoxIconType::WarningIcon)
-            .withButton(juce::MessageBoxButtonOptions("Yes",1))
-            .withButton(juce::MessageBoxButtonOptions("No",0).withRole(juce::MessageBoxButtonRole::cancel).withPreferredAction())
-            .withAssociatedComponent(this),[safe=juce::Component::SafePointer<Main>(this),close](int answer){
+        showConfirmation({"Close Reference Project "+std::string(reference->name()),message.toStdString(),
+            desktop::MessageBoxIcon::warning,{{"Yes",1},{"No",0}},1,0},
+            [safe=Reference(this),close](int answer){
                 if(!safe)return;
                 safe->confirmationPending=false;
                 if(answer==1)close();
@@ -11565,7 +13679,7 @@ private:
     }
     void createProjectFolder(const juce::File& parent={}) {
         if(projectDirectory()==juce::File{}){
-            saveProjectToFile([safe=juce::Component::SafePointer<Main>(this)](bool saved){
+            saveProjectToFile([safe=Reference(this)](bool saved){
                 if(safe&&saved)safe->createProjectFolder();
             });
             return;
@@ -11585,7 +13699,7 @@ private:
         row->setSelected(true,true);
         tree.scrollToKeepItemVisible(row);
         tree.beginRename(row->renameBounds(),folder.getFileName(),
-            [safe=juce::Component::SafePointer<Main>(this),session=std::weak_ptr(projectSession),folder](const auto& name){
+            [safe=Reference(this),session=std::weak_ptr(projectSession),folder](const auto& name){
                 if(!safe||session.lock()!=safe->projectSession||name==folder.getFileName())return;
                 if(name.isEmpty()||name.containsAnyOf("/\\:")||name.startsWithChar('.')){
                     safe->error("Enter a valid folder name");
@@ -11603,23 +13717,17 @@ private:
             });
     }
     static juce::int64 clipboardRevision() {
-#if JUCE_MAC
         return desktop::projectClipboardChangeCount();
-#else
-        return 0;
-#endif
     }
     bool treeHasEditFocus() const {
-        const auto* focused=getCurrentlyFocusedComponent();
-        if(!focused)focused=menuReturnFocus.getComponent();
-        return focused&&(focused==&tree||tree.isParentOf(focused))&&!dynamic_cast<const juce::TextEditor*>(focused);
+        return tree.treeHasFocus();
     }
     static bool isTreeClipboardCommand(int command) {
         return command==editCut||command==editCopy||command==editPaste||command==editPasteOverwrite;
     }
     const ProjectItem* selectedProjectTreeItem() const {
         const auto* item=dynamic_cast<const ProjectItem*>(tree.getSelectedItem(0));
-        return item&&item->getRowNumberInTree()>=0&&!item->unavailable?item:nullptr;
+        return item&&!item->unavailable?item:nullptr;
     }
     std::shared_ptr<ProducerDocument> treePathDocument(const juce::var& source) const {
         const auto* drag=dynamic_cast<const ProjectTreeDrag*>(source.getObject());
@@ -11701,7 +13809,7 @@ private:
         clipboard={};
         commands.commandStatusChanged();
     }
-    void addTreePasteItem(juce::PopupMenu& menu,const juce::File& folder) {
+    void addTreePasteItem(desktop::MenuModel& menu,const juce::File& folder) {
         menu.addItem(TRANS("Paste"),canPasteTreePath(folder),false,
             projectMenuAction([folder](Main& main){main.pasteTreePath(folder);}));
     }
@@ -11752,7 +13860,7 @@ private:
                 row->setSelected(true,true);
                 tree.scrollToKeepItemVisible(row);
             }
-            if(tree.isShowing())tree.grabKeyboardFocus();
+            if(tree.presentationVisible())tree.focusTree();
             commands.commandStatusChanged();
             return true;
         }catch(const std::exception& e){error(e.what());return false;}
@@ -11760,23 +13868,13 @@ private:
     void confirmTreeAction(const juce::String& title,const juce::String& message,const juce::String& button,
             std::function<void(Main&)> action) {
         if(confirmationPending||afterTake||recordTake)return;
-        entryDialog=std::make_unique<AppOwnedAlertWindow>(title,message,juce::MessageBoxIconType::WarningIcon,this);
-        auto* dialog=entryDialog.get();
-        dialog->setLookAndFeel(&look);
-        dialog->addButton(button,1);
-        dialog->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey),juce::KeyPress(juce::KeyPress::returnKey));
-        confirmationPending=true;
-        dialog->enterModalState(true,juce::ModalCallbackFunction::create(
-            [safe=juce::Component::SafePointer<Main>(this),window=juce::Component::SafePointer<juce::AlertWindow>(dialog),
+        showProjectActionConfirmation(title,message,{{button.toStdString(),1},{"Cancel",0}},1,
+            [safe=Reference(this),
              session=std::weak_ptr(projectSession),action=std::move(action)](int answer){
-                if(window)window->setVisible(false);
-                if(!safe)return;
-                safe->confirmationPending=false;
-                if(answer!=1||session.lock()!=safe->projectSession)return;
+                if(!safe||answer!=1||session.lock()!=safe->projectSession)return;
                 try{action(*safe);}
                 catch(const std::exception& e){safe->error(e.what());}
-            }),false);
-        if(auto* cancel=dialog->getButton("Cancel"))cancel->grabKeyboardFocus();
+            });
     }
     void confirmTreeRevert(const std::shared_ptr<ProducerDocument>& document) {
         if(!document->dirty())return;
@@ -11797,7 +13895,7 @@ private:
                 if(file.exists()&&!file.moveToTrash())throw std::runtime_error("Could not move the selected item to Trash");
             });
             for(const auto& document:removed)main.forgetDraft(document);
-            main.workspace.closeProjectDocuments([&](const juce::Component& view){
+            main.workspace.closeProjectDocuments([&](const desktop::Workspace::Document& view){
                 const auto* editor=dynamic_cast<const DocumentEditor*>(&view);
                 return !editor||std::ranges::find(removed,editor->document)==removed.end();
             });
@@ -11805,16 +13903,16 @@ private:
         });
     }
     void beginProjectRename() {
-        if(!rootItem||!tree.isShowing())return;
+        if(!rootItem||!tree.presentationVisible())return;
         const auto previous=projectSession->project().path();
         tree.scrollToKeepItemVisible(rootItem);
         tree.beginRename(rootItem->renameBounds(),projectSession->name(),
-            [safe=juce::Component::SafePointer<Main>(this),session=std::weak_ptr(projectSession),previous](const auto& name){
+            [safe=Reference(this),session=std::weak_ptr(projectSession),previous](const auto& name){
                 if(!safe||session.lock()!=safe->projectSession)return;
                 try {
                     safe->projectSession->renameProject(name.toStdString());
                     if(!previous.empty()&&previous!=safe->projectSession->project().path())
-                        safe->recentProjects.removeFile(juce::File(previous.string()));
+                        safe->recentProjects.removeString(juce::File(previous.string()).getFullPathName());
                     safe->rememberProjectPath();
                     safe->rememberTransportAudioPath();
                     safe->rememberEditorViews();
@@ -11827,10 +13925,8 @@ private:
         const auto source=projectDirectory();
         const auto parent=source==juce::File{}?juce::File::getSpecialLocation(juce::File::userDocumentsDirectory):source.getParentDirectory();
         const auto suggested=parent.getNonexistentChildFile(juce::String(projectSession->name())+" Copy",{},false);
-        chooser=std::make_unique<juce::FileChooser>("Duplicate "+juce::String(projectSession->name()),suggested.withFileExtension(".pro"),"*.pro");
-        chooser->launchAsync(juce::FileBrowserComponent::saveMode|juce::FileBrowserComponent::canSelectFiles,
-            [safe=juce::Component::SafePointer<Main>(this),session=projectSession](const auto& selected){
-                const auto file=selected.getResult();
+        chooseSaveFile("Duplicate "+juce::String(projectSession->name()),suggested.withFileExtension(".pro"),"*.pro",false,
+            [safe=Reference(this),session=projectSession](const juce::File& file){
                 if(!safe||session!=safe->projectSession||file==juce::File{})return;
                 const auto folder=file.getSiblingFile(file.getFileNameWithoutExtension());
                 const auto copy=folder.getChildFile(file.getFileNameWithoutExtension()+".pro");
@@ -11845,25 +13941,17 @@ private:
         const auto path=projectSession->project().path();
         auto message="Delete Project \""+juce::String(projectSession->name())+"\"? Unsaved changes will be discarded.";
         if(!path.empty())message+="\nYou can also move its design files inside the Project folder to Trash.";
-        entryDialog=std::make_unique<AppOwnedAlertWindow>("Delete Project",message,juce::MessageBoxIconType::WarningIcon,this);
-        entryDialog->setLookAndFeel(&look);
-        if(path.empty())entryDialog->addButton("Delete",1);
+        std::vector<desktop::ClassicMessageOptions::Button> buttons;
+        if(path.empty())buttons.push_back({"Delete",1});
         else {
-#if JUCE_MAC
-            entryDialog->addButton("Delete Design Files",2);
-#endif
-            entryDialog->addButton("Project File Only",1);
+            buttons.push_back({"Delete Design Files",2});
+            buttons.push_back({"Project File Only",1});
         }
-        entryDialog->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey),juce::KeyPress(juce::KeyPress::returnKey));
-        confirmationPending=true;
-        auto* dialog=entryDialog.get();
-        dialog->enterModalState(true,juce::ModalCallbackFunction::create(
-            [safe=juce::Component::SafePointer<Main>(this),window=juce::Component::SafePointer<juce::AlertWindow>(dialog),
-                session=projectSession,path](int answer){
-                if(window)window->setVisible(false);
-                if(!safe)return;
-                safe->confirmationPending=false;
-                if(answer==0||safe->projectSession!=session)return;
+        const auto preferred=buttons.size();
+        buttons.push_back({"Cancel",0});
+        showProjectActionConfirmation("Delete Project",message,std::move(buttons),preferred,
+            [safe=Reference(this),session=projectSession,path](int answer){
+                if(!safe||answer==0||safe->projectSession!=session)return;
                 try {
                     if(!path.empty()){
                         juce::Array<juce::File> files;
@@ -11879,26 +13967,19 @@ private:
                         }
                         const juce::File projectFile(path.string());
                         if(projectFile.existsAsFile())files.add(projectFile);
-#if JUCE_MAC
                         desktop::trashProjectFiles(files);
-#else
-                        if(!projectFile.moveToTrash())throw std::runtime_error("Could not move the Project to Trash");
-#endif
-                        safe->recentProjects.removeFile(projectFile);
+                        safe->recentProjects.removeString(projectFile.getFullPathName());
                         safe->saveRecentProjects();
                     }
                     safe->replaceProject(nullptr);
                 }catch(const std::exception& e){safe->error(e.what());}
-            }),false);
-        if(auto* cancel=dialog->getButton("Cancel"))cancel->grabKeyboardFocus();
+            });
     }
     static constexpr const char* insertProjectFilter="*.sgp;*.sgt;*.stp;*.sty;*.bnp;*.bnd;*.dlp;*.dls;*.wvp;*.cdp;*.cdm;*.aup;*.spp;*.cop;*.tgp";
     juce::Array<juce::File> projectClipboardFiles() const {
         juce::Array<juce::File> files;
-#if JUCE_MAC
         for(const auto& file:desktop::clipboardProjectFiles())
             if(file.existsAsFile()&&juce::WildcardFileFilter(insertProjectFilter,{},{}).isFileSuitable(file))files.add(file);
-#endif
         return files;
     }
     void insertProjectPaths(const juce::Array<juce::File>& files,const juce::File& folder={}) {
@@ -11917,36 +13998,34 @@ private:
             refreshTree();
             treeDocuments.at(last.get())->setOpen(true);
             selectTreeDocument(last,juce::sendNotification);
-            if(tree.isShowing())tree.grabKeyboardFocus();
+            if(tree.presentationVisible())tree.focusTree();
         }catch(const std::exception& e){error(e.what());}
     }
     void chooseInsertProjectFiles(const juce::File& folder={}){
         if(!projectOpen)return;
-        chooser=std::make_unique<juce::FileChooser>("Insert Files into Project",folder==juce::File{}?projectDirectory():folder,insertProjectFilter);
-        chooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles|
-            juce::FileBrowserComponent::canSelectMultipleItems,
-            [safe=juce::Component::SafePointer<Main>(this),session=projectSession,folder](const auto& selected){
-                if(safe&&safe->projectSession==session)safe->insertProjectPaths(selected.getResults(),folder);
+        chooseOpenFiles("Insert Files into Project",folder==juce::File{}?projectDirectory():folder,
+            insertProjectFilter,OpenSelection::multiple,
+            [safe=Reference(this),session=projectSession,folder](const auto& files){
+                if(safe&&safe->projectSession==session)safe->insertProjectPaths(files,folder);
             });
     }
     void chooseMediaImport(bool midi){
-        chooser=std::make_unique<juce::FileChooser>(midi?"Import Standard MIDI File":"Import Wave File",
-            juce::File{},midi?"*.mid;*.midi":"*.wav");
-        chooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles,
-            [safe=juce::Component::SafePointer<Main>(this)](const auto& selected){
-                if(safe&&selected.getResult().existsAsFile())safe->openPath(selected.getResult());
+        chooseOpenFiles(midi?"Import Standard MIDI File":"Import Wave File",{},
+            midi?"*.mid;*.midi":"*.wav",OpenSelection::one,
+            [safe=Reference(this)](const auto& files){
+                const auto file=files.getFirst();
+                if(safe&&file.existsAsFile())safe->openPath(file);
             });
     }
     enum class ProjectImport { midi, wave, variations };
     void chooseProjectImport(ProjectImport mode,const juce::File& folder) {
         const auto title=mode==ProjectImport::midi?"Import MIDI Files as Segments":
             mode==ProjectImport::wave?"Import Wave Files as Segments":"Import Wave Files as Segment Variations";
-        chooser=std::make_unique<juce::FileChooser>(title,folder==juce::File{}?projectDirectory():folder,mode==ProjectImport::midi?"*.mid;*.midi":"*.wav");
-        chooser->launchAsync(juce::FileBrowserComponent::openMode|juce::FileBrowserComponent::canSelectFiles|
-            juce::FileBrowserComponent::canSelectMultipleItems,
-            [safe=juce::Component::SafePointer<Main>(this),session=projectSession,mode,folder](const auto& chosen){
-                if(safe&&safe->projectSession==session&&!chosen.getResults().isEmpty())
-                    safe->importProjectFiles(chosen.getResults(),mode,folder);
+        chooseOpenFiles(title,folder==juce::File{}?projectDirectory():folder,
+            mode==ProjectImport::midi?"*.mid;*.midi":"*.wav",OpenSelection::multiple,
+            [safe=Reference(this),session=projectSession,mode,folder](const auto& files){
+                if(safe&&safe->projectSession==session&&!files.isEmpty())
+                    safe->importProjectFiles(files,mode,folder);
             });
     }
     void importProjectFiles(const juce::Array<juce::File>& files,ProjectImport mode,const juce::File& folder) {
@@ -12003,7 +14082,7 @@ private:
             refreshTree();
             openTreeDocument(imported.back());
             if(!notices.isEmpty())
-                juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,"MIDI Import",notices.joinIntoString("\n"));
+                showNotice(desktop::MessageBoxIcon::information,"MIDI Import",notices.joinIntoString("\n"));
         }catch(const std::exception& e){error(e.what());}
     }
     desktop::AudioExportRequest exportRequest(const ProducerDocument& source,const juce::File& file,
@@ -12046,26 +14125,30 @@ private:
     }
     void showWaveCaptureOptions(){
         if(fileOutputStartFailed)return;
-        juce::PopupMenu menu;
         constexpr int cancelCapture=4;
-        if(waveCapture)menu.addItem(cancelCapture,TRANS("Cancel WAV Capture"));
-        else{
-            menu.addSectionHeader("WAV Capture Source");
-            menu.addItem(1,TRANS("Automatic"),true,waveCaptureSource==WaveCaptureSource::automatic);
-            menu.addItem(2,TRANS("Mix Output"),true,waveCaptureSource==WaveCaptureSource::mix);
-            menu.addItem(3,TRANS("AudioPath FileOutput"),true,waveCaptureSource==WaveCaptureSource::fileOutput);
-        }
-        menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(waveCaptureButton),
-            [safe=juce::Component::SafePointer<Main>(this)](int choice){
-                if(!safe||!choice)return;
-                if(choice==cancelCapture){
-                    if(safe->waveCapture&&safe->waveCapture->cancel())safe->audio.setOutputCapture(nullptr);
-                    return;
-                }
-                if(safe->waveCapture||safe->fileOutputStartFailed)return;
-                safe->waveCaptureSource=static_cast<WaveCaptureSource>(choice);
-                safe->updateWaveCaptureControls(safe->audio.stats().outputReady);
-            });
+        auto perform=[safe=Reference(this)](int choice){
+            if(!safe||!choice)return;
+            if(choice==cancelCapture){
+                if(safe->waveCapture&&safe->waveCapture->cancel())safe->audio.setOutputCapture(nullptr);
+                return;
+            }
+            if(safe->waveCapture||safe->fileOutputStartFailed)return;
+            safe->waveCaptureSource=static_cast<WaveCaptureSource>(choice);
+            safe->updateWaveCaptureControls(safe->audio.stats().outputReady);
+        };
+        if (!waveCaptureMenu_) waveCaptureMenu_ = std::make_unique<desktop::ClassicContextMenu>();
+        using Item = desktop::ClassicContextMenu::Item;
+        std::vector<Item> items;
+        if (waveCapture) items.push_back({cancelCapture, TRANS("Cancel WAV Capture")});
+        else items = {
+            Item::heading("WAV Capture Source"),
+            {.id=1,.label=TRANS("Automatic"),.checked=waveCaptureSource==WaveCaptureSource::automatic},
+            {.id=2,.label=TRANS("Mix Output"),.checked=waveCaptureSource==WaveCaptureSource::mix},
+            {.id=3,.label=TRANS("AudioPath FileOutput"),.checked=waveCaptureSource==WaveCaptureSource::fileOutput}
+        };
+        if(!exportTools.displayed())return;
+        waveCaptureMenu_->openNative(exportTools.menuHost(),exportTools.menuAnchor(ExportControl::waveCapture),items,"WAV Capture menu",
+            "PRODUCER_WAV_CAPTURE_MENU_SURFACE_FAILURE", {.minimumWidth=184,.fontHeight=14.0f}, std::move(perform));
     }
     producer::engine::FileOutputLayout captureFileOutput() const {
         if(auto active=audio.playingFileOutput())return *active;
@@ -12080,15 +14163,13 @@ private:
         if(waveCapture||fileOutputStartFailed)return;
         const auto initial=waveCaptureFile==juce::File{}
             ?juce::File::getSpecialLocation(juce::File::userDocumentsDirectory):waveCaptureFile;
-        chooser=std::make_unique<juce::FileChooser>("Export to Wave: Set Filename",initial,"*.wav");
-        chooser->launchAsync(juce::FileBrowserComponent::saveMode|juce::FileBrowserComponent::canSelectFiles,
-            [safe=juce::Component::SafePointer<Main>(this)](const auto& chosen){
-                const auto file=chosen.getResult();
+        chooseSaveFile("Export to Wave: Set Filename",initial,"*.wav",false,
+            [safe=Reference(this)](const juce::File& file){
                 if(!safe||safe->waveCapture||file==juce::File{})return;
                 if(!file.hasFileExtension("wav")){safe->error("Choose a .wav destination for WAV capture");return;}
                 safe->waveCaptureFile=file;
-                safe->waveCaptureName.setText(file.getFileName(),juce::dontSendNotification);
-                safe->waveCaptureName.setTooltip(file.getFullPathName());
+                safe->exportTools.setDestination(desktop::NativeExportToolbar::Destination::wave,
+                    file.getFileName().toStdString(),file.getFullPathName().toStdString());
                 safe->waveCaptureResult.clear();
                 safe->updateWaveCaptureControls(safe->audio.stats().outputReady);
             });
@@ -12097,21 +14178,18 @@ private:
         fileOutputStartFailed=true;
         waveCaptureResult="FileOutput capture could not start";
         updateWaveCaptureControls(audio.stats().outputReady);
-        fileOutputWarning=std::make_unique<FileOutputWarning>(*this,
-            juce::String::fromUTF8(destination.c_str()),juce::String::fromUTF8(failure.what()));
-        auto* dialog=fileOutputWarning.get();
-        dialog->enterModalState(true,juce::ModalCallbackFunction::create(
-            [safe=juce::Component::SafePointer<Main>(this),window=juce::Component::SafePointer(dialog)](int){
-                if(!safe||!window)return;
-                window->setVisible(false);
-                if(safe->waveCaptureButton.isShowing())safe->waveCaptureButton.grabKeyboardFocus();
-            }),false);
-        dialog->focusOK();
+        const auto closed=[safe=Reference(this)]{
+            if(safe)safe->exportTools.focus(ExportControl::waveCapture);
+        };
+        fileOutputWarning=std::make_unique<desktop::FileOutputWarningWindow>(destination.string(),failure.what());
+        if(!fileOutputWarning->show(mainContentView(),closed)) {
+            fileOutputWarning.reset();
+            closed();
+        }
     }
     void clearWaveCaptureDestination(){
         waveCaptureFile=juce::File{};
-        waveCaptureName.setText({},juce::dontSendNotification);
-        waveCaptureName.setTooltip({});
+        exportTools.setDestination(desktop::NativeExportToolbar::Destination::wave,{},{});
     }
     void clearFileOutputFailure(){
         fileOutputStartFailed=false;
@@ -12129,7 +14207,7 @@ private:
             if(waveCaptureSource==WaveCaptureSource::fileOutput&&!layout.configured())
                 throw std::runtime_error("The AudioPath has no FileOutput effects");
         }catch(const std::exception& e){error(e.what());return;}
-        const auto start=[safe=juce::Component::SafePointer<Main>(this),file,layout]{
+        const auto start=[safe=Reference(this),file,layout]{
             if(!safe||safe->waveCapture||safe->waveCaptureFile!=file)return;
             const std::filesystem::path path=file.getFullPathName().toStdString();
             auto failurePath=path;
@@ -12166,11 +14244,11 @@ private:
     }
     void confirmCaptureReplacement(const juce::File& file,const juce::String& format,std::function<void()> start){
         if(!file.existsAsFile()){start();return;}
-        juce::AlertWindow::showAsync(juce::MessageBoxOptions().withIconType(juce::MessageBoxIconType::WarningIcon)
-            .withTitle("Replace "+format+" capture?").withMessage("Replace "+file.getFileName()+" when this capture is saved?")
-            .withButton(juce::MessageBoxButtonOptions("Replace",1).withRole(juce::MessageBoxButtonRole::destroy))
-            .withButton(juce::MessageBoxButtonOptions("Cancel",0).withRole(juce::MessageBoxButtonRole::cancel).withPreferredAction())
-            .withAssociatedComponent(this),[start=std::move(start)](int result){if(result==1)start();});
+        desktop::ClassicMessageOptions options{"Replace "+format.toStdString()+" capture?",
+            "Replace "+file.getFileName().toStdString()+" when this capture is saved?",
+            desktop::MessageBoxIcon::warning,{{"Replace",1,true},{"Cancel",0}},1,0};
+        const auto replace=[start=std::move(start)](int result){if(result==1)start();};
+        showMainMessage(std::move(options),replace);
     }
     void finishWaveCapture(){
         if(waveCapture->stage()!=desktop::WaveCapture::Stage::recording)return;
@@ -12183,17 +14261,17 @@ private:
         const auto stage=waveCapture?waveCapture->stage():Stage::cancelled;
         const auto recording=stage==Stage::recording;
         const auto finishing=stage==Stage::finishing;
-        waveCaptureBrowse.setEnabled(!waveCapture&&!fileOutputStartFailed);
-        waveCaptureButton.setButtonText(fileOutputStartFailed?"Clear failed WAV capture":
-            !waveCapture?"Start WAV Capture":recording?"Stop WAV Capture":"Finalizing WAV...");
-        waveCaptureButton.setEnabled(fileOutputStartFailed||(waveCapture?recording||finishing:outputReady&&waveCaptureFile!=juce::File{}));
-        waveCaptureButton.setToggleState(recording||fileOutputStartFailed,juce::dontSendNotification);
+        const auto browseEnabled=!waveCapture&&!fileOutputStartFailed;
+        const auto captureEnabled=fileOutputStartFailed||(waveCapture?recording||finishing:outputReady&&waveCaptureFile!=juce::File{});
+        const auto title=fileOutputStartFailed?"Clear failed WAV capture":
+            !waveCapture?"Start WAV Capture":recording?"Stop WAV Capture":"Finalizing WAV...";
         const auto source=waveCaptureSource==WaveCaptureSource::mix?"Mix Output":
             waveCaptureSource==WaveCaptureSource::fileOutput?"AudioPath FileOutput":"Automatic";
-        if(fileOutputStartFailed)waveCaptureButton.setTooltip("Clear failed WAV capture");
-        else if(recording)waveCaptureButton.setTooltip("Stop WAV capture (right-click to cancel)");
-        else if(finishing)waveCaptureButton.setTooltip("Finalizing WAV (right-click to cancel)");
-        else waveCaptureButton.setTooltip(juce::String("Start or stop export to WAV file. Right-click to change source (")+source+").");
+        const juce::String tooltip=fileOutputStartFailed?"Clear failed WAV capture":
+            recording?"Stop WAV capture (right-click to cancel)":finishing?"Finalizing WAV (right-click to cancel)":
+            juce::String("Start or stop export to WAV file. Right-click to change source (")+source+").";
+        exportTools.setControl(ExportControl::waveBrowse,{"Choose WAV capture destination","Set Wave Filename",browseEnabled});
+        exportTools.setControl(ExportControl::waveCapture,{title,tooltip.toStdString(),captureEnabled,recording||fileOutputStartFailed});
     }
     void pollWaveCapture(){
         if(!waveCapture)return;
@@ -12224,40 +14302,40 @@ private:
         if(midiCapture)return;
         const auto initial=midiCaptureFile==juce::File{}
             ?juce::File::getSpecialLocation(juce::File::userDocumentsDirectory):midiCaptureFile;
-        midiCaptureFileType.refreshColour();
-        chooser=std::make_unique<juce::FileChooser>("Export to MIDI: Set Filename",initial,"*.mid;*.midi");
-        chooser->launchAsync(juce::FileBrowserComponent::saveMode|juce::FileBrowserComponent::canSelectFiles,
-            [safe=juce::Component::SafePointer<Main>(this)](const auto& chosen){
+        chooseSaveFile("Export to MIDI: Set Filename",initial,"*.mid;*.midi",false,
+            [safe=Reference(this)](const juce::File& file){
                 if(!safe)return;
-                if(safe->midiCaptureBrowse.isShowing()&&safe->midiCaptureBrowse.isEnabled())
-                    safe->midiCaptureBrowse.grabKeyboardFocus();
-                const auto file=chosen.getResult();
+                safe->exportTools.focus(ExportControl::midiBrowse);
                 if(safe->midiCapture||file==juce::File{})return;
                 if(!file.hasFileExtension("mid;midi")){safe->error("Choose a .mid or .midi destination for MIDI capture");return;}
                 safe->midiCaptureFile=file;
-                safe->midiCaptureName.setText(file.getFileName(),juce::dontSendNotification);
-                safe->midiCaptureName.setTooltip(file.getFullPathName());
+                safe->exportTools.setDestination(desktop::NativeExportToolbar::Destination::midi,
+                    file.getFileName().toStdString(),file.getFullPathName().toStdString());
                 safe->midiCaptureResult.clear();
                 safe->updateMidiCaptureControls(safe->audio.stats().outputReady);
-            }, &midiCaptureFileType);
+            }, true);
     }
     void showMidiCaptureOptions(){
-        if(midiCapture||midiCaptureFile==juce::File{}||(midiExportStartWindow&&midiExportStartWindow->isVisible()))return;
-        midiExportStartWindow=desktop::midiExportStartDialog(*this,midiCaptureLeadIn,
-            [safe=juce::Component::SafePointer<Main>(this)](std::optional<bool> leadIn){
-                if(!safe)return;
-                if(leadIn){
-                    safe->midiCaptureLeadIn=*leadIn;
-                    safe->viewSettings->setValue("midi-capture-lead-in",*leadIn);
-                }
-                if(safe->midiCaptureButton.isShowing()&&safe->midiCaptureButton.isEnabled())
-                    safe->midiCaptureButton.grabKeyboardFocus();
-            });
+        if(midiCapture||midiCaptureFile==juce::File{})return;
+        auto closed=[safe=Reference(this)](std::optional<bool> leadIn){
+            if(!safe)return;
+            if(leadIn){
+                safe->midiCaptureLeadIn=*leadIn;
+                safe->viewSettings->setValue("midi-capture-lead-in",*leadIn);
+            }
+            safe->exportTools.focus(ExportControl::midiCapture);
+        };
+        if(midiExportStartWindow&&midiExportStartWindow->active())return;
+        midiExportStartWindow=std::make_unique<desktop::MidiExportStartWindow>(midiCaptureLeadIn);
+        if(!midiExportStartWindow->show(mainContentView(),closed)) {
+            midiExportStartWindow.reset();
+            closed(std::nullopt);
+        }
     }
     void startMidiCapture(){
         const auto file=midiCaptureFile;
         if(file==juce::File{}||midiCapture)return;
-        const auto start=[safe=juce::Component::SafePointer<Main>(this),file]{
+        const auto start=[safe=Reference(this),file]{
             if(!safe||safe->midiCapture||safe->midiCaptureFile!=file)return;
             try{
                 const auto path=file.getFullPathName().toStdString();
@@ -12293,14 +14371,12 @@ private:
         using Stage=desktop::MidiPerformanceCapture::Stage;
         const auto stage=midiCapture?midiCapture->stage():Stage::cancelled;
         const bool armed=stage==Stage::armed,recording=stage==Stage::recording;
-        midiCaptureBrowse.setEnabled(!midiCapture);
-        midiCaptureButton.setEnabled(midiCapture?armed||recording:outputReady&&!audio.midiPerformanceRunning()&&midiCaptureFile!=juce::File{});
-        midiCaptureButton.setButtonText(!midiCapture?"Arm MIDI Capture":armed?"Cancel MIDI Wait":
-            recording?"Stop MIDI Capture":"Finalizing MIDI...");
-        midiCaptureButton.setToggleState(armed||recording,juce::dontSendNotification);
-        midiCaptureButton.setTooltip(midiCapture?midiCaptureButton.getButtonText():
-            juce::String("Start or stop export to MIDI file. Right-click to set start time."));
-        midiCaptureCancel.setEnabled(recording||stage==Stage::finishing);
+        const auto captureEnabled=midiCapture?armed||recording:outputReady&&!audio.midiPerformanceRunning()&&midiCaptureFile!=juce::File{};
+        const auto title=!midiCapture?"Arm MIDI Capture":armed?"Cancel MIDI Wait":recording?"Stop MIDI Capture":"Finalizing MIDI...";
+        const auto tooltip=midiCapture?title:"Start or stop export to MIDI file. Right-click to set start time.";
+        exportTools.setControl(ExportControl::midiBrowse,{"Choose MIDI capture destination","Set MIDI Filename",!midiCapture});
+        exportTools.setControl(ExportControl::midiCapture,{title,tooltip,captureEnabled,armed||recording});
+        exportTools.setControl(ExportControl::discardMidi,{"Discard MIDI Take","Discard MIDI Take",recording||stage==Stage::finishing});
     }
     void pollMidiCapture(){
         if(!midiCapture)return;
@@ -12315,8 +14391,7 @@ private:
                 transport.phase==engine::TransportPhase::ended;
             if(!midiCaptureManualFinish&&transport.run!=midiCaptureInitialRun&&primaryFinished){
                 midiCaptureFile=juce::File{};
-                midiCaptureName.setText({},juce::dontSendNotification);
-                midiCaptureName.setTooltip({});
+                exportTools.setDestination(desktop::NativeExportToolbar::Destination::midi,{},{});
             }
         }
         else if(stage==Stage::cancelled)midiCaptureResult="MIDI capture cancelled";
@@ -12333,51 +14408,43 @@ private:
     }
     void chooseAudioExport(){
         const auto source=target();if(exportJob||!source||source->kind()!=dm::Kind::segment)return;
-        entryDialog=std::make_unique<AppOwnedAlertWindow>("Export Audio","Render the selected timeline once as stereo 16-bit PCM. Transport speed, count-in and repeats are excluded.",juce::MessageBoxIconType::NoIcon,this);
-        entryDialog->setLookAndFeel(&look);
-        entryDialog->addTextEditor("begin","0","Start (ticks):");
-        entryDialog->addTextEditor("end",juce::String(static_cast<juce::int64>(source->segment().length)),"End (exclusive ticks):");
-        entryDialog->addComboBox("rate",{"44100","48000","96000"},"Sample rate:");
-        entryDialog->getComboBoxComponent("rate")->setSelectedId(2,juce::dontSendNotification);
-        entryDialog->addButton("Choose File...",1,juce::KeyPress(juce::KeyPress::returnKey));
-        entryDialog->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey));
-        entryDialog->enterModalState(true,juce::ModalCallbackFunction::create(
-            [safe=juce::Component::SafePointer<Main>(this),dialog=juce::Component::SafePointer<juce::AlertWindow>(entryDialog.get()),source](int result){
-                if(dialog)dialog->setVisible(false);
-                if(!safe||!dialog||result!=1)return;
-                try {
-                    const auto integer=[&](const char* field){
-                        const auto text=dialog->getTextEditorContents(field).trim().toStdString();
-                        std::size_t used=0;const auto value=std::stoll(text,&used);
-                        if(used!=text.size())throw std::runtime_error("Enter whole tick values");
-                        return value;
-                    };
-                    const auto begin=integer("begin"),end=integer("end");
-                    if(begin<0||begin>=end||end>source->segment().length)throw std::runtime_error("Export range must be inside the Segment");
-                    const auto rate=dialog->getComboBoxComponent("rate")->getText().getDoubleValue();
-                    const auto folder=source->path().empty()?juce::File::getSpecialLocation(juce::File::userDocumentsDirectory):juce::File(source->path().string()).getParentDirectory();
-                    safe->chooser=std::make_unique<juce::FileChooser>("Export Audio",folder.getChildFile(source->name()+".wav"),"*.wav");
-                    safe->chooser->launchAsync(juce::FileBrowserComponent::saveMode|juce::FileBrowserComponent::canSelectFiles|juce::FileBrowserComponent::warnAboutOverwriting,
-                        [safe,source,begin,end,rate](const auto& chosen){
-                            const auto file=chosen.getResult();
-                            if(!safe||safe->exportJob||safe->preparingPluginExport||file==juce::File{})return;
-                            try {
-                                if(!file.hasFileExtension("wav"))throw std::runtime_error("Choose a .wav destination for audio export");
-                                if(safe->waveCaptureUses(file.getFullPathName().toStdString()))
-                                    throw std::runtime_error("WAV capture is already using this destination");
-                                if(safe->midiCapture&&sameOutputPath(file.getFullPathName().toStdString(),safe->midiCaptureFile.getFullPathName().toStdString()))
-                                    throw std::runtime_error("MIDI capture is already using this destination");
-                                safe->startRangeExport(safe->exportRequest(*source,file,begin,end,rate),file);
-                            }catch(const std::exception& e){safe->error(e.what());}
-                        });
-                }catch(const std::exception& e){safe->error(e.what());}
-            }),false);
+        const auto chooseFile=[safe=Reference(this),source](desktop::ExportRangeContent::Range range){
+            if(!safe)return;
+            try {
+                const auto integer=[](const std::string& field){
+                    const auto text=juce::String::fromUTF8(field.c_str()).trim().toStdString();
+                    std::size_t used=0;const auto value=std::stoll(text,&used);
+                    if(used!=text.size())throw std::runtime_error("Enter whole tick values");
+                    return value;
+                };
+                const auto begin=integer(range.begin),end=integer(range.end);
+                if(begin<0||begin>=end||end>source->segment().length)throw std::runtime_error("Export range must be inside the Segment");
+                const auto folder=source->path().empty()?juce::File::getSpecialLocation(juce::File::userDocumentsDirectory):juce::File(source->path().string()).getParentDirectory();
+                safe->chooseSaveFile("Export Audio",folder.getChildFile(source->name()+".wav"),"*.wav",true,
+                    [safe,source,begin,end,rate=range.sampleRate](const juce::File& file){
+                        if(!safe||safe->exportJob||safe->preparingPluginExport||file==juce::File{})return;
+                        try {
+                            if(!file.hasFileExtension("wav"))throw std::runtime_error("Choose a .wav destination for audio export");
+                            if(safe->waveCaptureUses(file.getFullPathName().toStdString()))
+                                throw std::runtime_error("WAV capture is already using this destination");
+                            if(safe->midiCapture&&sameOutputPath(file.getFullPathName().toStdString(),safe->midiCaptureFile.getFullPathName().toStdString()))
+                                throw std::runtime_error("MIDI capture is already using this destination");
+                            safe->startRangeExport(safe->exportRequest(*source,file,begin,end,rate),file);
+                        }catch(const std::exception& e){safe->error(e.what());}
+                    });
+            }catch(const std::exception& e){safe->error(e.what());}
+        };
+        const auto segmentLength=juce::String(static_cast<juce::int64>(source->segment().length));
+        exportRangeSheet_.show(mainContentView(),desktop::ExportRangeContent::title,false,
+            [chooseFile](std::optional<desktop::ExportRangeContent::Range> range){
+                if(range)chooseFile(*range);
+            },segmentLength.toStdString());
     }
     void startRangeExport(desktop::AudioExportRequest request,const juce::File& file){
         const auto rate=request.sampleRate;
         preparingPluginExport=true;
         commands.commandStatusChanged();
-        auto complete=[safe=juce::Component::SafePointer<Main>(this),session=projectSession,request=std::move(request),file]
+        auto complete=[safe=Reference(this),session=projectSession,request=std::move(request),file]
             (auto rack,auto problem) mutable{
             if(!safe||safe->projectSession!=session)return;
             safe->preparingPluginExport=false;
@@ -12389,26 +14456,28 @@ private:
                 safe->exportJob=std::make_unique<desktop::AudioExportJob>(std::move(request));
                 safe->rangeExportFile=file;
                 safe->exportName=file.getFileName();safe->exportResult.clear();
-                safe->exportFraction=-1;
-                safe->exportProgress.setTextToDisplay("Preparing audio...");
-                safe->cancelExport.setEnabled(true);safe->resized();
+                safe->updateRangeExportToolbar(-1, "Preparing audio...", true);
+                safe->resized();
             }catch(const std::exception& e){safe->error(e.what());}
             safe->commands.commandStatusChanged();
         };
         if(pluginInstruments)pluginInstruments->prepareExport(rate,std::move(complete));
         else complete(std::shared_ptr<engine::InstrumentRack>{},std::string{});
     }
+    void updateRangeExportToolbar(double fraction, const juce::String& status, bool cancellable) {
+        rangeExportToolbar.setProgress(fraction, status.toStdString(), cancellable);
+    }
     void pollExport(){
         if(!exportJob)return;
         using Stage=desktop::AudioExportJob::Stage;
         const auto stage=exportJob->stage();
         if(stage==Stage::preparing||stage==Stage::rendering||stage==Stage::cancelling||stage==Stage::publishing){
-            exportFraction=exportJob->fraction();
-            cancelExport.setEnabled(stage==Stage::preparing||stage==Stage::rendering);
-            if(stage==Stage::cancelling){exportFraction=-1;exportProgress.setTextToDisplay("Cancelling...");}
-            else if(stage==Stage::preparing)exportProgress.setTextToDisplay("Preparing audio...");
-            else if(stage==Stage::publishing||exportFraction>=1)exportProgress.setTextToDisplay("Finalizing...");
-            else exportProgress.setTextToDisplay("Exporting " + juce::String(static_cast<int>(std::max(0.0,exportFraction)*100)) + "%");
+            const auto fraction = exportJob->fraction();
+            const bool cancellable = stage == Stage::preparing || stage == Stage::rendering;
+            if (stage == Stage::cancelling) updateRangeExportToolbar(-1, "Cancelling...", cancellable);
+            else if (stage == Stage::preparing) updateRangeExportToolbar(fraction, "Preparing audio...", cancellable);
+            else if (stage == Stage::publishing || fraction >= 1) updateRangeExportToolbar(fraction, "Finalizing...", cancellable);
+            else updateRangeExportToolbar(fraction, "Exporting " + juce::String(static_cast<int>(std::max(0.0, fraction) * 100)) + "%", cancellable);
             return;
         }
         if(stage==Stage::succeeded)exportResult="Exported "+exportName;
@@ -12426,15 +14495,14 @@ private:
         try {
             auto output=std::make_shared<producer::formats::MidiExport>(producer::formats::exportMidi(document->root()));
             const auto folder=document->path().empty()?juce::File::getSpecialLocation(juce::File::userDocumentsDirectory):juce::File(document->path().string()).getParentDirectory();
-            chooser=std::make_unique<juce::FileChooser>("Export Standard MIDI File",folder.getChildFile(document->name()+".mid"),"*.mid");
-            chooser->launchAsync(juce::FileBrowserComponent::saveMode|juce::FileBrowserComponent::canSelectFiles|juce::FileBrowserComponent::warnAboutOverwriting,
-                [safe=juce::Component::SafePointer<Main>(this),output](const auto& selected){if(!safe||selected.getResult()==juce::File{})return;try{
-                    const auto path=selected.getResult().getFullPathName().toStdString();
+            chooseSaveFile("Export Standard MIDI File",folder.getChildFile(document->name()+".mid"),"*.mid",true,
+                [safe=Reference(this),output](const juce::File& file){if(!safe||file==juce::File{})return;try{
+                    const auto path=file.getFullPathName().toStdString();
                     if((safe->midiCapture&&sameOutputPath(path,safe->midiCaptureFile.getFullPathName().toStdString()))||
                         safe->waveCaptureUses(path))
                         throw std::runtime_error("A performance capture is already using this destination");
                     producer::formats::writeFileAtomic(path,output->bytes);
-                    if(!output->notices.empty()){juce::String message;for(const auto& line:output->notices)message+=juce::String(line)+"\n";juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::InfoIcon,"MIDI Export",message);}
+                    if(!output->notices.empty()){juce::String message;for(const auto& line:output->notices)message+=juce::String(line)+"\n";safe->showNotice(desktop::MessageBoxIcon::information,"MIDI Export",message);}
                 }catch(const std::exception& e){safe->error(e.what());}});
         }catch(const std::exception& e){error(e.what());}
     }
@@ -12445,7 +14513,8 @@ private:
     void saveDocumentFromCommand(const std::shared_ptr<ProducerDocument>& document,bool as){
         auto* editor=dynamic_cast<ScriptEditor*>(rootEditor(document));
         if(!editor){saveDocument(document,as);return;}
-        saveDocument(document,as,[safe=juce::Component::SafePointer<ScriptEditor>(editor)](bool saved){
+        juce::WeakReference<ScriptEditor> safe(editor);
+        saveDocument(document,as,[safe](bool saved){
             if(saved&&safe)safe->recheckSavedSource();
         });
     }
@@ -12490,7 +14559,7 @@ private:
             return;
         }
         const bool segmentSaveAs=as&&document->kind()==dm::Kind::segment&&!document->path().empty();
-        const auto commit=[safe=juce::Component::SafePointer<Main>(this),session=projectSession,document,segmentSaveAs,done=std::move(done)](const juce::File& file){
+        const auto commit=[safe=Reference(this),session=projectSession,document,segmentSaveAs,done=std::move(done)](const juce::File& file){
             bool saved=false;
             if(safe&&safe->projectSession==session&&file!=juce::File{})try {
                 std::shared_ptr<ProducerDocument> copy;
@@ -12518,7 +14587,7 @@ private:
                     auto* fileRow=row->second->getParentItem();
                     fileRow->setSelected(true,true,juce::sendNotificationSync);
                     safe->tree.scrollToKeepItemVisible(fileRow);
-                    if(safe->tree.isShowing())safe->tree.grabKeyboardFocus();
+                    if(safe->tree.presentationVisible())safe->tree.focusTree();
                 }
             }
             if(done)done(saved);
@@ -12530,9 +14599,7 @@ private:
             directory=juce::File(projectSession->project().path().string()).getParentDirectory();
         if(const auto folder=projectSession->draftDirectory(*document);!folder.empty())directory=juce::File(folder.string());
         const auto initial=document->path().empty()?directory.getChildFile(document->name()+dm::authoringExtension(kind)):juce::File(document->path().string());
-        chooser=std::make_unique<juce::FileChooser>(segmentSaveAs?"Save Segment As":"Save Producer document",initial,segmentSaveAs?"*.sgp":"*");
-        chooser->launchAsync(juce::FileBrowserComponent::saveMode|juce::FileBrowserComponent::canSelectFiles|juce::FileBrowserComponent::warnAboutOverwriting,
-            [commit](const auto& selected){commit(selected.getResult());});
+        chooseSaveFile(segmentSaveAs?"Save Segment As":"Save Producer document",initial,segmentSaveAs?"*.sgp":"*",true,commit);
     }
     void saveProjectFromCommand() {
         if(confirmationPending||!flushScripts()||!storePluginInstruments())return;
@@ -12550,7 +14617,7 @@ private:
     }
     void saveProjectToFile(Completion done={}) {
         if(!flushScripts()||!storePluginInstruments()){if(done)done(false);return;}
-        const auto commit=[safe=juce::Component::SafePointer<Main>(this),session=projectSession,done=std::move(done)](const juce::File& file) {
+        const auto commit=[safe=Reference(this),session=projectSession,done=std::move(done)](const juce::File& file) {
             bool saved=false;
             if(safe&&safe->projectSession==session&&file!=juce::File{}){
                 try{
@@ -12568,9 +14635,9 @@ private:
             if(done)done(saved);
         };
         if(!projectSession->project().path().empty()){commit(juce::File(projectSession->project().path().string()));return;}
-        chooser=std::make_unique<juce::FileChooser>("Save Project and child documents",juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile(projectSession->name()+".pro"),"*.pro");
-        chooser->launchAsync(juce::FileBrowserComponent::saveMode|juce::FileBrowserComponent::canSelectFiles|juce::FileBrowserComponent::warnAboutOverwriting,
-            [commit](const auto& selected){commit(selected.getResult());});
+        chooseSaveFile("Save Project and child documents",
+            juce::File::getSpecialLocation(juce::File::userDocumentsDirectory).getChildFile(projectSession->name()+".pro"),
+            "*.pro",true,commit);
     }
     static juce::String formatTransportMilliseconds(juce::int64 milliseconds){
         const auto digits=[](juce::int64 value,int width){return juce::String(value).paddedLeft('0',width);};
@@ -12595,30 +14662,26 @@ private:
         // SEG-14 figure 26 retains coloured glyphs after closing the Project.
         // Keep their command and accessibility states disabled without a target.
         const bool closedProject=projectWasClosed&&!projectOpen;
-        fromStartButton.setRetainIconColoursWhenDisabled(closedProject);
-        playButton.setRetainIconColoursWhenDisabled(closedProject);
-        recordButton.setRetainIconColoursWhenDisabled(closedProject);
-        transportTransition.setPrimaryActionAvailable(canTransition());
-        transportTransition.setEnabled(canConfigureTransition());
         const bool wavePlaying=waveTransportAuditioning();
         const bool showStop=playing||wavePlaying||showClosedProjectStop;
-        fromStartButton.setIcon(showStop?ToolbarIcon::stop:ToolbarIcon::fromStart);
-        fromStartButton.setButtonText(ui(showStop?"Stop Immediately":"Play From Start"));
-        fromStartButton.setTooltip(ui(playing?"Stop Immediately. Ctrl+click to stop Primary only.":
-            showStop?"Stop Immediately":"Play From Start"));
-        fromStartButton.setEnabled(playing||showClosedProjectStop||(hasPlayableTransportTarget()&&!recordTake));
-        playButton.setIcon(showStop?ToolbarIcon::stopAtBoundary:ToolbarIcon::play);
-        playButton.setButtonText(ui(showStop?"Stop at Boundary":"Play"));
-        playButton.setTooltip(ui(showStop?"Stop at Boundary":"Play (Space)"));
-        playButton.setEnabled(playing||hasPlayableTransportTarget());
+        const auto startTitle=ui(showStop?"Stop Immediately":"Play From Start");
+        const auto startTooltip=ui(playing?"Stop Immediately. Ctrl+click to stop Primary only.":
+            showStop?"Stop Immediately":"Play From Start");
+        const auto playTitle=ui(showStop?"Stop at Boundary":"Play");
+        const auto playTooltip=ui(showStop?"Stop at Boundary":"Play (Space)");
+        const auto startEnabled=playing||showClosedProjectStop||(hasPlayableTransportTarget()&&!recordTake);
+        const auto playEnabled=playing||hasPlayableTransportTarget();
+        transportControls.setControl(TransportControl::fromStart,{startTitle.toStdString(),{},startTooltip.toStdString(),
+            showStop?"stop":"from-start",startEnabled,true,false,closedProject});
+        transportControls.setControl(TransportControl::play,{playTitle.toStdString(),{},playTooltip.toStdString(),
+            showStop?"stop-at-boundary":"play",playEnabled,true,false,closedProject});
+        transportControls.setControl(TransportControl::transition,{"Transition",{},
+            ui("Transition. Right-click or Shift+F10 to set options.").toStdString(),"transition",canConfigureTransition(),canTransition()});
         const bool auxiliary=!playing&&!wavePlaying&&(audio.auditioning()||hasSecondaries()||pendingScriptPrimary.has_value());
-        // The toolbar hides its children as a group. Panic's local visibility follows the Project.
-        if(auxiliary!=showAuxiliaryStop||panicButton.isVisible()!=projectOpen){
-            showAuxiliaryStop=auxiliary;
-            resized();
-        }
-        stopBeatButton.setEnabled(playing);
-        stopMeasureButton.setEnabled(playing);
+        const auto previousWidth=workspaceTools.contentWidth();
+        showAuxiliaryStop=auxiliary;
+        updateWorkspaceToolbar(playing);
+        if(workspaceTools.contentWidth()!=previousWidth)resized();
     }
     void timerCallback() override {
         if(pluginInstruments)pluginInstruments->poll();
@@ -12637,14 +14700,14 @@ private:
         }
         updateWaveCaptureControls(stats.outputReady);
         updateMidiCaptureControls(stats.outputReady);
-        const bool showCursor=transportTools.playCursor.getToggleState(),soundingAudio=audio.playing();
+        const bool showCursor=followsTransportCursor(),soundingAudio=audio.playing();
         const bool playing=timing.active()&&timing.run!=handledTransportEnd;
         const auto root=audioDocument.lock();
         const auto ref=audio.referencedPrimary();const auto sounding=ref?referencedDocument(*ref):root;
         const auto replacedPrimary=showCursor&&timing.replacedPrimary?root:nullptr;
         const bool directSegment=!ref&&!playingStyle&&!scriptPrimary&&!pendingScriptPrimary;
-        if(synthTools.isShowing())updateSynthStatus(stats);
-        if(outputTools.isShowing())outputTools.update();
+        if(synthStatusIsShowing())updateSynthStatus(stats);
+        if(outputTools.displayed())outputTools.update();
         if(!timing.active()&&timing.phase!=engine::TransportPhase::idle&&timing.run!=handledTransportEnd){
             handledTransportEnd=timing.run;
             const bool ended=timing.phase==engine::TransportPhase::ended;
@@ -12698,23 +14761,26 @@ private:
         const auto offset=cancelledCountIn?-timing.cancelledCountInRemaining
             :displayedPosition?displayedPosition->offset:livePosition?timing.offset:
             positionSource?scoreTempo(positionSource).seconds(transitionOffset.value_or(editPosition)):0;
-        elapsedStatus.setText(ui("Elapsed")+" "+formatTransportTime(elapsed),juce::dontSendNotification);
-        offsetStatus.setText(ui("Offset %s",formatTransportOffset(offset,livePosition||cancelledCountIn)),juce::dontSendNotification);
+        auto elapsedText=ui("Elapsed")+" "+formatTransportTime(elapsed);
+        auto offsetText=ui("Offset %s",formatTransportOffset(offset,livePosition||cancelledCountIn));
         const auto* activeBand=dynamic_cast<BandEditor*>(workspace.getActiveDocument());
         const auto* dls=dynamic_cast<DlsEditor*>(workspace.getActiveDocument());
         if(dls&&dls->openedPoolWave()){
-            elapsedStatus.setText(dls->waveZoomStatus(),juce::dontSendNotification);
-            offsetStatus.setText(dls->waveFormatStatus(),juce::dontSendNotification);
+            elapsedText=dls->waveZoomStatus();
+            offsetText=dls->waveFormatStatus();
         }else if(const auto* wave=dynamic_cast<WaveEditor*>(workspace.getActiveDocument())){
-            elapsedStatus.setText(wave->zoomStatus(),juce::dontSendNotification);
-            offsetStatus.setText(wave->formatStatus(),juce::dontSendNotification);
+            elapsedText=wave->zoomStatus();
+            offsetText=wave->formatStatus();
         }
         const bool showStatus=viewVisible(statusBar);
         const bool showPosition=showStatus&&!projectWasClosed&&!idleWorkspace&&!activeBand;
-        offsetStatus.setVisible(showPosition&&!offsetStatus.getBounds().isEmpty());
-        elapsedStatus.setVisible(showPosition&&!elapsedStatus.getBounds().isEmpty());
-        bandMixStatus.setText(activeBand?activeBand->mixStatus():juce::String{},juce::dontSendNotification);
-        bandMixStatus.setVisible(showStatus&&activeBand&&bandMixStatus.getText().isNotEmpty());
+        const auto mixText=activeBand?activeBand->mixStatus():juce::String{};
+        mainStatus.setCaption(StatusField::elapsed,elapsedText.toStdString());
+        mainStatus.setCaption(StatusField::offset,offsetText.toStdString());
+        mainStatus.setCaption(StatusField::mix,mixText.toStdString());
+        mainStatus.setVisible(StatusField::offset,showPosition);
+        mainStatus.setVisible(StatusField::elapsed,showPosition);
+        mainStatus.setVisible(StatusField::mix,showStatus&&activeBand&&mixText.isNotEmpty());
         juce::String eventStatus;
         if(auto* view=currentView()){
             eventStatus=view->curveDrawStatus();
@@ -12730,8 +14796,8 @@ private:
                 }
             }
         }
-        noteStatus.setText(eventStatus,juce::dontSendNotification);
-        noteStatus.setVisible(showPosition&&!noteStatus.getBounds().isEmpty()&&eventStatus.isNotEmpty());
+        mainStatus.setCaption(StatusField::note,eventStatus.toStdString());
+        mainStatus.setVisible(StatusField::note,showPosition&&eventStatus.isNotEmpty());
         const auto direct=audio.transitionStatus();
         const auto* currentScript=displayedScriptPrimary(direct);
         if(source||(playing&&(ref||currentScript||playingStyle))){
@@ -12818,20 +14884,21 @@ private:
         if(!scriptTrackStatus.empty())label+="    "+juce::String(scriptTrackStatus).substring(0,180);
         if(auto hint=outputTools.hoverStatus();hint.isNotEmpty())label=hint;
         else if(auto hint=secondaryTools.hoverStatus();hint.isNotEmpty())label=hint;
-        else if(auto hint=transportTools.hoverStatus();hint.isNotEmpty())label=hint;
-        else if(transportTransition.isVisible()&&transportTransition.isEnabled()&&transportTransition.isMouseOver())label=transportTransition.getTooltip();
-        else if(tempoModifierButton.isVisible()&&tempoModifierButton.isMouseOver())label=tempoModifierButton.getTooltip();
-        else if(midiCaptureBrowse.isVisible()&&midiCaptureBrowse.isMouseOver())label=midiCaptureBrowse.getTooltip();
-        status.setText(label,juce::dontSendNotification);
-        recordButton.setIcon(recordTake?ToolbarIcon::stopRecording:ToolbarIcon::record);
-        recordButton.setButtonText(ui(recordTake?"Stop MIDI Recording":"Record MIDI"));
-        recordButton.setTooltip(ui(recordTake?"Stop MIDI Recording (Ctrl+R)":"Toggle MIDI Recording (Ctrl+R)"));
-        recordButton.setEnabled(recordTake||(!primaryStyle&&waveTransport.document.expired()&&chordMapTransport.expired()&&
-            transitionRequests.empty()&&transportDocument()&&midi.enabled&&midi.inputConnected));
+        else if(auto hint=transportOptionsHoverHelp();hint.isNotEmpty())label=hint;
+        else if(transportControls.hovered(TransportControl::transition))label=ui("Transition. Right-click or Shift+F10 to set options.");
+        else if(transportControls.hovered(TransportControl::modifier))label=ui("Tempo Modifier. Right-click to change.");
+        else if(exportTools.hovered(ExportControl::midiBrowse))label="Set MIDI Filename";
+        mainStatus.setCaption(StatusField::message,label.toStdString());
+        const auto recordTitle=ui(recordTake?"Stop MIDI Recording":"Record MIDI");
+        const auto recordTooltip=ui(recordTake?"Stop MIDI Recording (Ctrl+R)":"Toggle MIDI Recording (Ctrl+R)");
+        const auto recordEnabled=recordTake||(!primaryStyle&&waveTransport.document.expired()&&chordMapTransport.expired()&&
+            transitionRequests.empty()&&transportDocument()&&midi.enabled&&midi.inputConnected);
+        transportControls.setControl(TransportControl::record,{recordTitle.toStdString(),{},recordTooltip.toStdString(),
+            recordTake?"stop-recording":"record",recordEnabled,true,false,projectWasClosed&&!projectOpen});
         updateTransportButtons(playing);
-        tempoModifierButton.setEnabled(transitionRequests.empty());
-        transportTools.metronome.setEnabled(transitionRequests.empty());
-        if(bookmarkList.isShowing())updateBookmarkControls();
+        transportControls.setControlEnabled(TransportControl::modifier,transitionRequests.empty());
+        transportTools.setMetronomeEnabled(transitionRequests.empty());
+        if(bookmarkTools.displayed())updateBookmarkControls();
         const auto transitionSource=transitionPosition?transitionPosition->source.lock():nullptr;
         if(transitionPosition&&(!showCursor||!transitionSource||cursorFor(transitionSource)!=transitionPosition->editCursor))
             transitionPosition.reset();
@@ -12866,108 +14933,52 @@ private:
         if(stats.triggerDrops)tooltip+="SegmentRef voice capacity drops: "+std::to_string(stats.triggerDrops);
         if(stats.routingDrops)tooltip+="Shared Mute PChannel capacity drops: "+std::to_string(stats.routingDrops);
         if(stats.scriptDrops)tooltip+="Script Track delivery capacity drops: "+std::to_string(stats.scriptDrops);
-        status.setTooltip(tooltip);
+        mainStatus.setTooltip(std::move(tooltip));
         updateTransportDisplay();commands.commandStatusChanged();
+    }
+    bool synthStatusIsShowing() const {
+        if(const auto* palette=toolbarWindows[synthDockIndex].get())return palette->isVisible();
+        return synthDock.isShowing();
     }
     void updateSynthStatus(const engine::AudioStats& stats) {
         const auto& synth=stats.synth;
         const auto rate=stats.sampleRate;
         const auto percent=[](double value){return juce::String(value,1).paddedLeft('0',4)+"%";};
-        synthTools.cpu.setText("CPU "+percent(synth.callbackPercent)+" Peak "+
-            percent(synth.peakCallbackPercent)+" at "+formatTransportTime(synth.peakCallbackAtSeconds),juce::dontSendNotification);
-        synthTools.voices.setText("Voices "+juce::String(synth.voices)+" Peak "+juce::String(synth.peakVoices)+
-            " at "+formatTransportTime(synth.peakVoicesAtSeconds),juce::dontSendNotification);
-        synthTools.memory.setText("Memory Use "+juce::String(static_cast<double>(synth.loadedPcmBytes)/1024,1)+" KiB",juce::dontSendNotification);
-        synthTools.latency.setText(stats.outputReady&&rate>0
-            ?"Latency "+juce::String(1000.0*synth.outputLatencySamples/rate,1)+" ms":"Latency —",juce::dontSendNotification);
-        synthTools.latency.setTooltip("Output latency reported by the device. Callback buffer: "+juce::String(stats.bufferFrames)+" frames.");
-        synthTools.reset.setEnabled(stats.outputReady);
+        const auto cpu="CPU "+percent(synth.callbackPercent)+" Peak "+
+            percent(synth.peakCallbackPercent)+" at "+formatTransportTime(synth.peakCallbackAtSeconds);
+        const auto voices="Voices "+juce::String(synth.voices)+" Peak "+juce::String(synth.peakVoices)+
+            " at "+formatTransportTime(synth.peakVoicesAtSeconds);
+        const auto memory="Memory Use "+juce::String(static_cast<double>(synth.loadedPcmBytes)/1024,1)+" KiB";
+        const auto latency=stats.outputReady&&rate>0
+            ?"Latency "+juce::String(1000.0*synth.outputLatencySamples/rate,1)+" ms":"Latency —";
+        const auto latencyHelp="Output latency reported by the device. Callback buffer: "+juce::String(stats.bufferFrames)+" frames.";
+        synthTools.update({{cpu.toStdString(), voices.toStdString(), memory.toStdString(), latency.toStdString()},
+            latencyHelp.toStdString(), stats.outputReady});
     }
+    JUCE_DECLARE_WEAK_REFERENCEABLE(Main)
 };
 
-class Window final : public juce::DocumentWindow {
+class Window final {
 public:
-    explicit Window(const juce::File& viewSettings, bool useAppKit)
-        : DocumentWindow("DirectMusic Producer",juce::Colour(0xffc0c0c0),allButtons,!useAppKit) {
-        setUsingNativeTitleBar(true);
-        content=new Main(viewSettings);
-        setContentOwned(content,true);
-        setResizable(true,true);
-        centreWithSize(1280,800);
-        setResizeLimits(324,580,3200,2400);
-        const auto state=content->mainWindowState();
-#if JUCE_MAC
-        if (useAppKit) {
-            const bool fullScreen=state.startsWithIgnoreCase("fs ");
-            if (state.isNotEmpty()) restoreWindowStateFromString(fullScreen ? state.substring(3) : state);
-#if PRODUCER_DESKTOP_RESKIA
-            if (desktop::appKitReskiaFrameRequested()) setLookAndFeel(&content->getLookAndFeel());
-#endif
-            const auto peerOptions=juce::DesktopWindowOptions().withStyleFlags(getDesktopWindowStyleFlags());
-            appKit.emplace(*this,peerOptions,getBounds(),juce::Point<int>{324,580},juce::Point<int>{3200,2400},
-                           [this] { closeButtonPressed(); },nullptr,std::function<void()>{},true);
-            content->restoreFloatingToolbars();
-            appKit->show(fullScreen);
-            juce::Logger::writeToLog("Main window: AppKit");
-        } else
-#endif
-        {
-            if (state.isNotEmpty()) restoreWindowStateFromString(state);
-            content->restoreFloatingToolbars();
-            setVisible(true);
-        }
-#if PRODUCER_DESKTOP_RESKIA
-        desktop::observeWindowBackingChanges(*this);
-#endif
+    Window(const juce::File& viewSettings, std::function<void()> quitApplication)
+        : content(std::make_unique<Main>(viewSettings,true,std::move(quitApplication))) {
+        content->showMainWindow();
     }
-    ~Window() override {
-#if JUCE_MAC
-        if (appKit) {
-            content->rememberMainWindowState(appKit->windowState());
-            setLookAndFeel(nullptr);
-            content=nullptr;
-            clearContentComponent();
-            appKit.reset();
-            return;
-        }
-#endif
-        content->rememberMainWindowState(getWindowStateAsString());
-    }
-    Main* content=nullptr;
-    void closeButtonPressed() override {juce::JUCEApplication::getInstance()->systemRequestedQuit();}
-private:
-#if JUCE_MAC
-    std::optional<desktop::AppKitWindow> appKit;
-#endif
-    bool keyPressed(const juce::KeyPress& key) override {
-        // Without a focused child JUCE sends the key directly to this window.
-        if(key==juce::KeyPress(juce::KeyPress::F1Key,0,0))
-            return content->perform(juce::ApplicationCommandTarget::InvocationInfo(helpContext));
-        return juce::DocumentWindow::keyPressed(key);
-    }
-    void activeWindowStatusChanged() override {
-        juce::DocumentWindow::activeWindowStatusChanged();
-        if(isActiveWindow()&&content)content->focusOpenedProjectTree();
-    }
+
+    std::unique_ptr<Main> content;
 };
-class ProducerApplication final : public juce::JUCEApplication {
+class ProducerApplication {
 public:
-    const juce::String getApplicationName() override {return "DirectMusic Producer";}
-    const juce::String getApplicationVersion() override {return "0.1.0";}
-    void initialise(const juce::String& commandLine) override {
-        auto args=juce::StringArray::fromTokens(commandLine,true);
-        const auto argument=[&](const char* flag){const auto i=args.indexOf(flag);return i>=0&&i+1<args.size()?args[i+1].unquoted():juce::String{};};
+    explicit ProducerApplication(std::function<void()> stop) : stop_(std::move(stop)) {}
+
+    void initialise(const juce::StringArray& args) {
+        const auto argument=[&](const char* flag){const auto i=args.indexOf(flag);return i>=0&&i+1<args.size()?args[i+1]:juce::String{};};
         const auto viewSettings=argument("--ui-settings");
         if(args.contains("--ui-settings")&&!juce::File::isAbsolutePath(viewSettings)){
             juce::Logger::writeToLog("--ui-settings requires an absolute file path");setApplicationReturnValue(1);quit();return;
         }
-#if JUCE_MAC
-        const auto useAppKit=desktop::appKitWindowsRequested();
-#else
-        constexpr bool useAppKit=false;
-#endif
-        desktop::setProducerDefaultLook(true);
-        window=std::make_unique<Window>(viewSettings.isEmpty()?juce::File{}:juce::File(viewSettings),useAppKit);
+        const auto settingsFile = viewSettings.isEmpty() ? juce::File{} : juce::File(viewSettings);
+        window = std::make_unique<Window>(settingsFile, [this] { systemRequestedQuit(); });
         if(const auto file=argument("--open");file.isNotEmpty()){
             if(!window->content->openPath(juce::File(file),!args.contains("--quiet-import"),Main::ProjectOpenView::firstDocument))setApplicationReturnValue(1);
         } else {
@@ -12979,12 +14990,460 @@ public:
         if(const auto output=argument("--export-audio");output.isNotEmpty()){const auto begin=argument("--export-begin").getLargeIntValue(),end=argument("--export-end").getLargeIntValue();window->content->exportAudioPath(juce::File(output),begin,end,argument("--export-rate").isEmpty()?48000:argument("--export-rate").getDoubleValue(),[this](bool ok){if(!ok)setApplicationReturnValue(1);});}
         const auto snapshot=argument("--snapshot");
         if(snapshot.isNotEmpty()){
-#if PRODUCER_DESKTOP_RESKIA
-            if(args.contains("--snapshot-reskia"))window->content->selectSequenceRendererForSnapshot();
-#endif
             const auto delay = argument("--snapshot-delay-ms");
             const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
             juce::Timer::callAfterDelay(milliseconds,[this,snapshot]{if(window&&!window->content->snapshot(juce::File(snapshot)))setApplicationReturnValue(1);});
+        }
+        if(const auto nativeSnapshot=argument("--snapshot-native-sequence");nativeSnapshot.isNotEmpty()){
+            const auto delay=argument("--snapshot-delay-ms");
+            const auto milliseconds=delay.isEmpty()?1000:std::clamp(delay.getIntValue(),1,60000);
+            juce::Timer::callAfterDelay(milliseconds,[this,nativeSnapshot]{
+                if(window&&!window->content->snapshotNativeSequence(juce::File(nativeSnapshot)))setApplicationReturnValue(1);
+            });
+        }
+        if (const auto menu = argument("--snapshot-timeline-menu"); menu.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, menu] {
+                if (!window || !window->content->snapshotNativeMenu(juce::File(menu))) setApplicationReturnValue(1);
+            });
+        }
+        if (const auto help = argument("--snapshot-help"); help.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, help] {
+                if (window && !window->content->snapshotHelp(juce::File(help))) setApplicationReturnValue(1);
+            });
+        }
+        if(const auto waveform=argument("--snapshot-native-waveform");waveform.isNotEmpty()){
+            const auto delay=argument("--snapshot-delay-ms");
+            const auto milliseconds=delay.isEmpty()?1000:std::clamp(delay.getIntValue(),1,60000);
+            juce::Timer::callAfterDelay(milliseconds,[this,waveform]{
+                if(window&&!window->content->snapshotNativeWaveform(juce::File(waveform)))setApplicationReturnValue(1);
+            });
+        }
+        if(const auto properties=argument("--snapshot-properties");properties.isNotEmpty()){
+            const auto delay=argument("--snapshot-delay-ms");
+            const auto milliseconds=delay.isEmpty()?1000:std::clamp(delay.getIntValue(),1,60000);
+            juce::Timer::callAfterDelay(milliseconds,[this,properties]{
+                if(window&&!window->content->snapshotProperties(juce::File(properties)))setApplicationReturnValue(1);
+            });
+        }
+        if (const auto messages = argument("--snapshot-script-messages"); messages.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, messages] {
+                if (window && !window->content->snapshotScriptMessages(juce::File(messages))) setApplicationReturnValue(1);
+            });
+        }
+        if (const auto confirmation = argument("--snapshot-save-confirmation"); confirmation.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, confirmation] {
+                if (window && !window->content->snapshotSaveConfirmation(juce::File(confirmation)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        const auto messageBox = argument("--snapshot-message-box");
+        if (const auto path = messageBox.isEmpty() ? argument("--snapshot-warning") : messageBox; path.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, path] {
+                const juce::File output(path);
+                if (!output.getParentDirectory().createDirectory() ||
+                    !desktop::snapshotClassicMessageWindow(output.getFullPathName().toRawUTF8())) setApplicationReturnValue(1);
+            });
+        }
+        if (const auto warning = argument("--snapshot-file-output-warning"); warning.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, warning] {
+                if (window && !window->content->snapshotFileOutputWarning(juce::File(warning)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if (const auto warning = argument("--snapshot-application-warning"); warning.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, warning] {
+                if (window && !window->content->snapshotApplicationWarning(juce::File(warning)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if (const auto trackChoices = argument("--snapshot-track-choices"); trackChoices.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, trackChoices] {
+                if (window && !window->content->snapshotTrackChoices(juce::File(trackChoices)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if (const auto parameter = argument("--snapshot-add-parameter"); parameter.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, parameter] {
+                if (window && !window->content->snapshotAddParameter(juce::File(parameter))) setApplicationReturnValue(1);
+            });
+        }
+        if (const auto assignment = argument("--snapshot-plugin-assignment"); assignment.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, assignment] {
+                if (window && !window->content->snapshotPluginAssignment(juce::File(assignment)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if (const auto parameters = argument("--snapshot-plugin-parameters"); parameters.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, parameters] {
+                if (window && !window->content->snapshotPluginParameters(juce::File(parameters)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if (const auto embellishment = argument("--snapshot-groove-embellishment"); embellishment.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, embellishment] {
+                if (window && !window->content->snapshotGrooveEmbellishment(juce::File(embellishment)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if (const auto echoCurve = argument("--snapshot-echo-curve-frame"); echoCurve.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, echoCurve] {
+                if (window && !window->content->snapshotEchoCurveFrame(juce::File(echoCurve)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if (const auto length = argument("--snapshot-segment-length"); length.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, length] {
+                if (window && !window->content->snapshotSegmentLength(juce::File(length))) setApplicationReturnValue(1);
+            });
+        }
+        if (const auto length = argument("--snapshot-motif-length"); length.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, length] {
+                if (window && !window->content->snapshotMotifLength(juce::File(length)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if (const auto length = argument("--snapshot-pattern-length"); length.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, length] {
+                if (!desktop::snapshotPatternLength(juce::File(length))) setApplicationReturnValue(1);
+            });
+        }
+        if (const auto meter = argument("--snapshot-time-signature-form"); meter.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, meter] {
+                if (!desktop::snapshotTimeSignature(juce::File(meter))) setApplicationReturnValue(1);
+            });
+        }
+        if (const auto seed = argument("--snapshot-style-seed"); seed.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, seed] {
+                if (window && !window->content->snapshotStyleSeed(juce::File(seed)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if (const auto warning = argument("--snapshot-clock-time-warning"); warning.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, warning] {
+                if (window && !window->content->snapshotClockTimeWarning(juce::File(warning)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if (const auto projectName = argument("--snapshot-project-name"); projectName.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, projectName] {
+                if (window && !window->content->snapshotTextEntry(newProjectName.title, juce::File(projectName)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if (const auto bookmarkName = argument("--snapshot-bookmark-name"); bookmarkName.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, bookmarkName] {
+                if (window && !window->content->snapshotTextEntry(newBookmarkName.title, juce::File(bookmarkName)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if (const auto motifName = argument("--snapshot-motif-name"); motifName.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, motifName] {
+                if (window && !window->content->snapshotTextEntry(renameMotifName.title, juce::File(motifName)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if (const auto treeName = argument("--snapshot-tree-name"); treeName.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, treeName] {
+                if (window && !window->content->snapshotTextEntry(renameTreeItemName.title, juce::File(treeName)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if (const auto seed = argument("--snapshot-compose-seed"); seed.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, seed] {
+                if (window && !window->content->snapshotTextEntry(composeChordsTitle, juce::File(seed)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if (const auto range = argument("--snapshot-export-range"); range.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, range] {
+                if (window && !window->content->snapshotExportRange(juce::File(range)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if (const auto profile = argument("--snapshot-dls-profile"); profile.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, profile] {
+                if (window && !window->content->snapshotDlsProfile(juce::File(profile)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if (const auto variable = argument("--snapshot-script-variable"); variable.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, variable] {
+                if (window && !window->content->snapshotScriptVariable(juce::File(variable)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if (const auto streaming = argument("--snapshot-wave-streaming"); streaming.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, streaming] {
+                if (window && !window->content->snapshotWaveStreaming(juce::File(streaming)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if (const auto choice = argument("--snapshot-project-choice"); choice.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, choice] {
+                if (window && !window->content->snapshotProjectChoice(juce::File(choice)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if (const auto controller = argument("--snapshot-sequence-controller"); controller.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, controller] {
+                if (window && !window->content->snapshotSequenceController(juce::File(controller))) setApplicationReturnValue(1);
+            });
+        }
+        if (const auto batch = argument("--snapshot-note-batch"); batch.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, batch] {
+                if (window && !window->content->snapshotNoteBatch(juce::File(batch))) setApplicationReturnValue(1);
+            });
+        }
+        if (const auto colour = argument("--snapshot-note-colour"); colour.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, colour] {
+                if (window && !window->content->snapshotNoteColour(juce::File(colour))) setApplicationReturnValue(1);
+            });
+        }
+        if (const auto quantize = argument("--snapshot-quantize-divisions"); quantize.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, quantize] {
+                if (window && !window->content->snapshotQuantizeDivisions(juce::File(quantize)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if (const auto waveChoices = argument("--snapshot-dls-region-wave"); waveChoices.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, waveChoices] {
+                if (window && !window->content->snapshotDlsRegionWave(juce::File(waveChoices))) setApplicationReturnValue(1);
+            });
+        }
+        if (const auto collectionChoices = argument("--snapshot-dls-collection-choices"); collectionChoices.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, collectionChoices] {
+                if (window && !window->content->snapshotDlsCollectionChoices(juce::File(collectionChoices)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if (const auto chordMapChoices = argument("--snapshot-chordmap-choices"); chordMapChoices.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, chordMapChoices] {
+                if (window && !window->content->snapshotChordMapChoices(juce::File(chordMapChoices)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if (const auto wavePage = argument("--snapshot-wave-property-page"); wavePage.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, wavePage] {
+                if (window && !window->content->snapshotWavePropertyPageChoices(juce::File(wavePage)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if (const auto waveTrack = argument("--snapshot-wave-track-choices"); waveTrack.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, waveTrack] {
+                if (window && !window->content->snapshotWaveTrackChoices(juce::File(waveTrack)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if (const auto placement = argument("--snapshot-placement-wave-source"); placement.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, placement] {
+                if (window && !window->content->snapshotPlacementWaveSourceChoices(juce::File(placement)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if (const auto waveDocument = argument("--snapshot-wave-track-document-choices"); waveDocument.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, waveDocument] {
+                if (window && !window->content->snapshotWaveTrackDocumentChoices(juce::File(waveDocument)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if (const auto styleBands = argument("--snapshot-style-bands"); styleBands.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, styleBands] {
+                if (window && !window->content->snapshotStyleBands(juce::File(styleBands)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if (const auto patternChoices = argument("--snapshot-pattern-choices"); patternChoices.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, patternChoices] {
+                if (window && !window->content->snapshotPatternChoices(juce::File(patternChoices)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if (const auto newFileChoices = argument("--snapshot-new-file-choices"); newFileChoices.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, newFileChoices] {
+                if (window && !window->content->snapshotNewFileChoices(juce::File(newFileChoices)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if (const auto partChoices = argument("--snapshot-pattern-part-display-choices"); partChoices.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, partChoices] {
+                if (!Timeline::snapshotPatternPartDisplayChoices(juce::File(partChoices)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if (const auto muteRemap = argument("--snapshot-mute-remap"); muteRemap.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, muteRemap] {
+                if (!window || !window->content->snapshotMuteRemap(juce::File(muteRemap)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if (const auto audioPathChoices = argument("--snapshot-audiopath-choices"); audioPathChoices.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, audioPathChoices] {
+                if (window && !window->content->snapshotAudioPathChoices(juce::File(audioPathChoices)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if (const auto audioPathDrag = argument("--snapshot-audiopath-palette-drag"); audioPathDrag.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, audioPathDrag] {
+                if (window && !window->content->snapshotAudioPathPaletteDrag(juce::File(audioPathDrag)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if (const auto audioPathCell = argument("--snapshot-audiopath-effect-cell-drag"); audioPathCell.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, audioPathCell] {
+                if (window && !window->content->snapshotAudioPathEffectCellDrag(juce::File(audioPathCell)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if (const auto alertChoices = argument("--snapshot-alert-choices"); alertChoices.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, alertChoices] {
+                if (window && !window->content->snapshotAlertChoices(juce::File(alertChoices)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if (const auto paletteDrag = argument("--snapshot-toolgraph-palette-drag"); paletteDrag.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, paletteDrag] {
+                if (window && !window->content->snapshotToolGraphPaletteDrag(juce::File(paletteDrag)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if (const auto containerFiles = argument("--snapshot-container-files"); containerFiles.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, containerFiles] {
+                if (!ObjectGraphEditor::snapshotContainerFiles(juce::File(containerFiles)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if (const auto triggerChoices = argument("--snapshot-trigger-choices"); triggerChoices.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, triggerChoices] {
+                if (window && !window->content->snapshotTriggerChoices(juce::File(triggerChoices)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if (const auto pchannelChoices = argument("--snapshot-pchannel-choices"); pchannelChoices.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, pchannelChoices] {
+                if (window && !window->content->snapshotPChannelChoices(juce::File(pchannelChoices)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if (const auto settings = argument("--snapshot-settings"); settings.isNotEmpty()) {
+            const auto delay = argument("--snapshot-delay-ms");
+            const auto milliseconds = delay.isEmpty() ? 1000 : std::clamp(delay.getIntValue(), 1, 60000);
+            juce::Timer::callAfterDelay(milliseconds, [this, settings] {
+                if (window && !window->content->snapshotApplicationSettings(juce::File(settings)))
+                    setApplicationReturnValue(1);
+            });
+        }
+        if(const auto guid=argument("--snapshot-guid");guid.isNotEmpty()){
+            const auto delay=argument("--snapshot-delay-ms");
+            const auto milliseconds=delay.isEmpty()?1000:std::clamp(delay.getIntValue(),1,60000);
+            juce::Timer::callAfterDelay(milliseconds,[this,guid]{
+                if(window&&!window->content->snapshotGuid(juce::File(guid)))setApplicationReturnValue(1);
+            });
         }
         if(const auto probe=argument("--performance-probe");probe.isNotEmpty()){
             const auto seconds=argument("--seconds");
@@ -12996,15 +15455,24 @@ public:
         else if(const auto probe=argument("--audio-probe");probe.isNotEmpty()){audioProbe(juce::File(probe),true);}
         else if(const auto probe=argument("--monitor-probe");probe.isNotEmpty()){monitorProbe(juce::File(probe));}
         else if(const auto probe=argument("--document-audio-probe");probe.isNotEmpty()){audioProbe(juce::File(probe),false,false,(args.contains("--require-dls")?1u:0u)|(args.contains("--require-waves")?2u:0u)|(args.contains("--require-pcm")?4u:0u));}
-        else if(args.contains("--smoke-test"))juce::Timer::callAfterDelay(2500,[]{juce::JUCEApplication::quit();});
+        else if(args.contains("--smoke-test"))juce::Timer::callAfterDelay(2500,[this]{quit();});
     }
-    void shutdown() override {
+    void shutdown() {
         loadTimer.reset();
         window.reset();
-        desktop::setProducerDefaultLook(false);
     }
-    void systemRequestedQuit() override {if(window)window->content->requestQuit([]{juce::JUCEApplication::quit();});else quit();}
+    void systemRequestedQuit() {
+        if(window)window->content->requestQuit([this]{quit();});
+        else quit();
+    }
+    int returnValue() const { return returnValue_; }
+
 private:
+    void quit() { stop_(); }
+    void setApplicationReturnValue(int value) { returnValue_ = value; }
+
+    const std::function<void()> stop_;
+    int returnValue_ = 0;
     std::unique_ptr<Window> window;
     producer::engine::AudioStats first;
     struct ProbeTimer : juce::Timer {std::function<void()> action;void timerCallback() override {if(action)action();}};
@@ -13106,5 +15574,22 @@ private:
         });
     }
 };
+
 }
-START_JUCE_APPLICATION(ProducerApplication)
+
+int main(int argc, char* argv[]) {
+    juce::StringArray args;
+    for (int i = 1; i < argc; ++i)
+        args.add(juce::String::fromUTF8(argv[i]));
+
+    std::optional<juce::ScopedJuceInitialiser_GUI> eventRuntime;
+    ProducerApplication application{desktop::stopAppKitApplication};
+    return desktop::runAppKitApplication([&] {
+        eventRuntime.emplace();
+        application.initialise(args);
+    }, [&] { application.systemRequestedQuit(); }, [&] {
+        application.shutdown();
+        eventRuntime.reset();
+        return application.returnValue();
+    });
+}

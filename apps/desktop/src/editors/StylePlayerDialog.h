@@ -1,75 +1,80 @@
 #pragma once
 
-#include "../appearance/ProducerLook.h"
-#include <juce_gui_basics/juce_gui_basics.h>
+#include <juce_events/juce_events.h>
 #include <array>
 #include <optional>
 #include <span>
 
+#include "../appearance/AppKitModalWindow.h"
+#include "../appearance/StylePlayerContent.h"
+
 namespace desktop {
 
-class StylePlayerDialog final : public ProducerAlertWindow, private juce::Timer, private juce::KeyListener {
-    class StyleSourceBox final : public juce::ComboBox, private juce::KeyListener {
-    public:
-        using juce::ComboBox::keyPressed;
-        ~StyleSourceBox() override;
-        void showPopup() override;
+class StylePlayerDialog final : private juce::Timer {
+    using Field = StylePlayerContent::Field;
+    StylePlayerContent content_;
 
-    private:
-        bool keyPressed(const juce::KeyPress&, juce::Component*) override;
-        juce::Component::SafePointer<juce::Component> popup_;
+    struct TextField {
+        StylePlayerContent& content;
+        Field field;
+        juce::String getText() const { return content.text(field); }
+        juce::String getTitle() const { return content.label(field); }
+        void setText(const juce::String& text, bool) { content.setText(field, text.toStdString()); }
     };
-
-    class LengthEditor final : public juce::TextEditor {
-    public:
-        std::function<void()> onTab;
-        bool keyPressed(const juce::KeyPress&) override;
+    struct LengthField : TextField { std::function<void()> onTab; };
+    struct Choice {
+        StylePlayerContent& content;
+        Field field;
+        std::function<void()> onChange;
+        int getSelectedId() const { return content.selectedChoice(field); }
+        int indexOfItemId(int id) const { return content.choiceIndex(field, id); }
+        void addItem(const juce::String&, int id);
+        void addItemList(const juce::StringArray&, int firstId);
+        void setSelectedId(int id, juce::NotificationType) { content.setChoice(field, id); }
+        void clear(juce::NotificationType) { content.clearChoices(field); }
+        void setEnabled(bool enabled) { content.setEnabled(field, enabled); }
+    };
+    struct Check {
+        StylePlayerContent& content;
+        Field field;
+        std::function<void()> onClick;
+        bool getToggleState() const { return content.checked(field); }
+        void setToggleState(bool value, juce::NotificationType) { content.setChecked(field, value); }
     };
 
 public:
-    StylePlayerDialog(juce::Component& owner, bool recompose);
+    explicit StylePlayerDialog(bool recompose);
     ~StylePlayerDialog() override;
+    bool show(void* ownerView, std::function<void(int)> complete);
+    bool isShowing() const { return window_.visible(); }
+    sequence::Rect screenBounds() const { return window_.screenBounds(); }
 
-    juce::TextEditor segmentName, seed, motifStartMeasure;
-    LengthEditor measures;
-    StyleSourceBox style;
-    juce::ComboBox chordMap, band, harmony, shape, activity, variation, motif;
-    ProducerCheckBox intro{"Intro"}, ending{"End"};
+    TextField segmentName{content_, Field::name}, seed{content_, Field::seed}, motifStartMeasure{content_, Field::motifStart};
+    LengthField measures{{content_, Field::length}, {}};
+    Choice style{content_, Field::style, {}}, chordMap{content_, Field::chordMap, {}}, band{content_, Field::band, {}},
+        harmony{content_, Field::harmony, {}}, shape{content_, Field::shape, {}}, activity{content_, Field::activity, {}},
+        variation{content_, Field::variation, {}}, motif{content_, Field::motif, {}};
+    Check intro{content_, Field::intro, {}}, ending{content_, Field::end, {}};
     std::function<std::optional<double>()> previewStatus;
-    std::function<void()> onRecomposePreview;
-    std::function<void()> onPlayPreview;
-    std::function<void()> onStopPreview;
+    std::function<void()> onRecomposePreview, onPlayPreview, onStopPreview, onStopMotif;
     std::function<void(std::size_t)> onPlayMotif;
-    std::function<void()> onStopMotif;
     std::function<bool()> canCompose;
     void setMotifPreviews(std::span<const std::pair<std::size_t, juce::String>>);
     void stopMotifPreview();
     void showLengthError();
     void showLengthPreview();
     void stopLengthPreview();
+    bool snapshot(const juce::File&) const;
+    bool snapshotClassicChoices(const juce::File&) const;
 
 private:
-    using juce::AlertWindow::keyPressed;
-    bool keyPressed(const juce::KeyPress&, juce::Component*) override;
-    void mouseDown(const juce::MouseEvent&) override;
-    void mouseDrag(const juce::MouseEvent&) override;
-    void mouseUp(const juce::MouseEvent&) override;
-    void showWindowMenu();
+    void activate(Field);
+    void showAbout();
     void timerCallback() override;
     void resetPreviewDisplay();
 
-    juce::Component form_;
-    std::array<juce::Label, 13> labels_;
-    double previewProgress_ = 0.0;
-    juce::ProgressBar previewBar_{previewProgress_};
-    juce::TextButton recomposePreview_{"Recompose Preview"};
-    juce::TextButton playPreview_{"Play Preview"};
-    juce::TextButton stopPreview_{"Stop Preview"};
-    std::array<juce::TextButton, 4> motifPreviews_;
-    juce::Label lengthError_;
-    juce::ScopedMessageBox aboutBox_;
-    juce::ComponentBoundsConstrainer movementBounds_;
-    std::optional<juce::Point<int>> titleDragOffset_;
+    std::array<std::optional<std::size_t>, 4> motifPreviews_;
+    AppKitModalWindow window_;
 };
 
 }

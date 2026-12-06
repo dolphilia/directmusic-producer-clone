@@ -1,22 +1,27 @@
 #pragma once
 
-#include "ProducerLook.h"
-#include <juce_gui_extra/juce_gui_extra.h>
+#include <juce_data_structures/juce_data_structures.h>
 #include <producer/engine/audio_player.h>
 #include <map>
 
+#include "NativeOutputStatusControls.h"
+
 namespace desktop {
 
-class OutputStatusToolbar final : public juce::Component {
+class OutputChannelNameWindow;
+
+class OutputStatusToolbar final
+{
 public:
     OutputStatusToolbar(producer::engine::AudioPlayer&,juce::PropertiesFile&);
-    ~OutputStatusToolbar() override;
+    ~OutputStatusToolbar();
 
     void update();
     int dockedWidth() const noexcept;
     int dockedHeight(int width) const noexcept;
     juce::String hoverStatus();
-    void resized() override;
+    bool displayed() const;
+    void attachNative(void*, sequence::Rect, sequence::Rect clip, bool insideHost);
     void diagnostics(juce::DynamicObject&) const;
     juce::String channelName(std::uint32_t) const;
     std::function<void()> layoutChanged;
@@ -24,29 +29,22 @@ public:
     std::function<void()> channelNameChanged;
 
 private:
-    void visibilityChanged() override;
-    class ChannelButton;
-    class AllNotesOffButton final : public ProducerToolbarButton {
-    public:
-        explicit AllNotesOffButton(OutputStatusToolbar&);
-    private:
-        void mouseDown(const juce::MouseEvent&) override;
-        void mouseUp(const juce::MouseEvent&) override;
-        bool keyPressed(const juce::KeyPress&) override;
-        OutputStatusToolbar& owner_;
-    };
     producer::engine::AudioPlayer& audio_;
     juce::PropertiesFile& settings_;
     std::vector<producer::engine::OutputChannelStatus> levels_;
-    AllNotesOffButton allNotesOff_{*this};
-    juce::Component strip_;
-    juce::Viewport viewport_;
-    std::map<std::uint32_t,std::unique_ptr<ChannelButton>> channels_;
-    std::unique_ptr<juce::DialogWindow> renameDialog_;
+    struct ChannelStatus {
+        juce::String name;
+        producer::engine::OutputChannelStatus level;
+    };
+    NativeOutputStatusControls view_;
+    std::map<std::uint32_t, ChannelStatus> channels_;
+    std::unique_ptr<OutputChannelNameWindow> renameDialog_;
     bool discardPeaks_=true;
 
     void clear();
-    void rename(ChannelButton&);
+    void sendAllNotesOff();
+    void rename(std::uint32_t);
+    JUCE_DECLARE_WEAK_REFERENCEABLE(OutputStatusToolbar)
 };
 
 }

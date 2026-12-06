@@ -1,7 +1,10 @@
 #include "PluginInstruments.h"
 #include "../playback/PluginRack.h"
-#include "ProducerLook.h"
-#include "ReskiaRaster.h"
+#include "AudioUnitEditor.h"
+#include "NativeAppKitWindow.h"
+#include "NativePluginAssignmentsWindow.h"
+#include "PluginParameterEditor.h"
+#include "Vst3Editor.h"
 
 #include <algorithm>
 #include <cmath>
@@ -17,152 +20,73 @@ using Loaded=PluginLoaded;
 
 struct AssignmentRow {std::uint32_t pchannel;juce::String text;};
 
-class AssignmentLabel final : public juce::Label {
-public:
-    using Label::Label;
 
-private:
-    void paint(juce::Graphics& output) override {
-        paintClassicControl(output, getLocalBounds(), "Plug-in assignment labels", [this](juce::Graphics& g) {
-            juce::Label::paint(g);
-        });
-    }
-};
-
-class AssignmentWindow final : public juce::DocumentWindow,private juce::ListBoxModel {
+class AssignmentWindow final {
 public:
-    explicit AssignmentWindow(juce::Component& owner)
-        :DocumentWindow("Plug-in Instruments",juce::Colour(0xffc0c0c0),closeButton),list_("PChannel instruments",this){
-        setUsingNativeTitleBar(true);
-        setContentNonOwned(&form_,false);
-        form_.addAndMakeVisible(list_);
-        form_.addAndMakeVisible(channelLabel_);
-        form_.addAndMakeVisible(pluginLabel_);
-        form_.addAndMakeVisible(channel_);
-        form_.addAndMakeVisible(plugins_);
-        for(auto* button:{&scan_,&assign_,&remove_,&edit_})form_.addAndMakeVisible(*button);
-        form_.addAndMakeVisible(status_);
-        list_.setTitle("PChannel assignments");
-        channel_.setTitle("PChannel");
-        channel_.setInputRestrictions(10,"0123456789");
-        channel_.setText("1",false);
-        plugins_.setTitle("Instrument");
-        plugins_.setTextWhenNothingSelected("Select an installed AU or VST3 instrument");
-        scan_.onClick=[this]{scan();};
-        assign_.onClick=[this]{assign(channel_.getText().getLargeIntValue(),plugins_.getSelectedItemIndex());};
-        remove_.onClick=[this]{if(auto row=selection())remove(*row);};
-        edit_.onClick=[this]{if(auto row=selection())edit(*row);};
-        centreAroundComponent(&owner,600,324);
-        resized();
-        enableAppKitBackingForOwnedPeer(*this, "Plug-in instrument assignments");
+    explicit AssignmentWindow(void* owner)
+        : native_(owner, NativeAppKitWindow::centredContentBounds(owner, {
+              NativePluginAssignmentsWindow::width, NativePluginAssignmentsWindow::height}), {
+            [this] { scan(); },
+            [this](std::int64_t channel, int plugin) { assign(channel, plugin); },
+            [this](std::uint32_t channel) { remove(channel); },
+            [this](std::uint32_t channel) { edit(channel); }
+        }) {}
+
+    bool isVisible() const { return native_.isVisible(); }
+    void showAssignment() { native_.show(); }
+    void focusEditorButton() { native_.focusEditorButton(); }
+
+    bool snapshot(const juce::File& file) const {
+        return isVisible() && file.getParentDirectory().createDirectory()
+            && native_.snapshot(file.getFullPathName().toRawUTF8());
     }
-    ~AssignmentWindow() override {list_.setModel(nullptr);clearContentComponent();}
-    void closeButtonPressed() override {setVisible(false);}
-    void resized() override{
-        juce::DocumentWindow::resized();
-        auto area=form_.getLocalBounds().reduced(12);
-        list_.setBounds(area.removeFromTop(157));
-        area.removeFromTop(12);
-        auto labels=area.removeFromTop(18);
-        channelLabel_.setBounds(labels.removeFromLeft(88));
-        pluginLabel_.setBounds(labels);
-        auto row=area.removeFromTop(24);
-        channel_.setBounds(row.removeFromLeft(72));row.removeFromLeft(16);
-        scan_.setBounds(row.removeFromRight(84));row.removeFromRight(8);
-        plugins_.setBounds(row);
-        area.removeFromTop(10);row=area.removeFromTop(25);
-        assign_.setBounds(row.removeFromLeft(104));row.removeFromLeft(8);
-        remove_.setBounds(row.removeFromLeft(104));row.removeFromLeft(8);
-        edit_.setBounds(row.removeFromLeft(104));
-        status_.setBounds(area);
+
+    void setPlugins(const std::vector<juce::PluginDescription>& choices) {
+        std::vector<std::string> captions;
+        captions.reserve(choices.size());
+        for (const auto& plugin : choices)
+            captions.push_back((plugin.name + " (" + plugin.pluginFormatName + ")").toStdString());
+        native_.setPlugins(std::move(captions));
     }
-    void setPlugins(const std::vector<juce::PluginDescription>& choices){
-        plugins_.clear(juce::dontSendNotification);
-        for(std::size_t i=0;i<choices.size();++i)
-            plugins_.addItem(choices[i].name+" ("+choices[i].pluginFormatName+")",static_cast<int>(i+1));
+
+    void update(std::vector<AssignmentRow> values, bool busy, bool editable, const juce::String& status) {
+        std::vector<NativePluginAssignmentsWindow::Row> rows;
+        rows.reserve(values.size());
+        for (const auto& entry : values)
+            rows.push_back({entry.pchannel, entry.text.toStdString()});
+        native_.update(std::move(rows), busy, editable, status.toStdString());
     }
-    void update(std::vector<AssignmentRow> values,bool busy,bool editable,const juce::String& status){
-        const auto channel=selection();
-        rows_=std::move(values);
-        list_.updateContent();
-        if(channel){
-            const auto found=std::find_if(rows_.begin(),rows_.end(),[&](const auto& row){return row.pchannel==*channel;});
-            if(found==rows_.end())list_.deselectAllRows();
-            else list_.selectRow(static_cast<int>(found-rows_.begin()),false,true);
-        }
-        scan_.setEnabled(!busy&&editable);assign_.setEnabled(!busy&&editable);
-        remove_.setEnabled(!busy&&editable);edit_.setEnabled(!busy);
-        if(status_.getText()!=status)status_.setText(status,juce::dontSendNotification);
-    }
+
     std::function<void()> scan;
-    std::function<void(juce::int64,int)> assign;
-    std::function<void(std::uint32_t)> remove,edit;
+    std::function<void(juce::int64, int)> assign;
+    std::function<void(std::uint32_t)> remove, edit;
+
 private:
-    juce::Component form_;
-    juce::ListBox list_;
-    AssignmentLabel channelLabel_{"","PChannel"},pluginLabel_{"","Instrument"},status_;
-    ProducerInsetTextEditor channel_;
-    ProducerClassicComboBox plugins_;
-    ProducerDialogButton scan_{"Scan"},assign_{"Assign"},remove_{"Remove"},edit_{"Open Editor"};
-    std::vector<AssignmentRow> rows_;
-    std::optional<std::uint32_t> selection() const {
-        const auto index=list_.getSelectedRow();
-        return juce::isPositiveAndBelow(index,static_cast<int>(rows_.size()))?std::optional(rows_[index].pchannel):std::nullopt;
-    }
-    int getNumRows() override{return static_cast<int>(rows_.size());}
-    juce::String getNameForRow(int row) override {
-        return juce::isPositiveAndBelow(row,static_cast<int>(rows_.size()))?rows_[row].text:juce::String{};
-    }
-    void selectedRowsChanged(int) override {
-        if(auto channel=selection())channel_.setText(juce::String(std::uint64_t(*channel)+1),false);
-    }
-    void paint(juce::Graphics& output) override {
-        paintClassicControl(output, getLocalBounds(), "Plug-in assignment window", [this](juce::Graphics& g) {
-            juce::DocumentWindow::paint(g);
-        });
-    }
-    void paintListBoxItem(int row,juce::Graphics& output,int width,int height,bool selected) override{
-        if(!juce::isPositiveAndBelow(row,static_cast<int>(rows_.size())))return;
-        paintClassicControl(output, {0, 0, width, height}, "Plug-in assignment rows", [&](juce::Graphics& g) {
-            g.fillAll(selected?juce::Colour(0xff0a246a):juce::Colours::white);
-            g.setColour(selected?juce::Colours::white:juce::Colours::black);
-            g.setFont(juce::FontOptions(13));
-            g.drawFittedText(rows_[row].text,8,0,width-16,height,juce::Justification::centredLeft,1);
-        });
-    }
+    NativePluginAssignmentsWindow native_;
 };
 
-class EditorWindow final : public juce::DocumentWindow {
+class EditorWindow final {
 public:
-    EditorWindow(juce::Component& owner,juce::AudioProcessorEditor* editor,const juce::String& name,std::function<void()> closed)
-        :DocumentWindow(name,juce::Colour(0xffc0c0c0),closeButton),closed_(std::move(closed)){
-        const bool usesHostControls = dynamic_cast<juce::GenericAudioProcessorEditor*>(editor) != nullptr;
-        if (usesHostControls)
-            setLookAndFeel(&owner.getLookAndFeel());
-        setUsingNativeTitleBar(true);
-        setContentOwned(editor,true);
-        setResizable(editor->isResizable(),false);
-        centreAroundComponent(&owner,getWidth(),getHeight());
-        if (usesHostControls)
-            enableAppKitBackingForOwnedPeer(*this, "Generic plug-in editor");
-        setVisible(true);
+    EditorWindow(void* owner, juce::AudioProcessor& processor, const juce::String& name,
+                 std::function<void()> closed)
+        : editor_(processor, owner, [owner](sequence::Rect size) {
+              return NativeAppKitWindow::centredContentBounds(owner, {size.width, size.height});
+          }, name.toStdString(), std::move(closed)) {}
+
+    bool isVisible() const { return editor_.isVisible(); }
+    void raiseEditor() { editor_.raise(); }
+    bool snapshotParameters(const juce::File& file) const {
+        return isVisible() && file.getParentDirectory().createDirectory()
+            && editor_.snapshot(file.getFullPathName().toRawUTF8());
     }
-    ~EditorWindow() override {
-        clearContentComponent();
-        setLookAndFeel(nullptr);
-    }
-    void closeButtonPressed() override {
-        setVisible(false);
-        clearContentComponent();
-        closed_();
-    }
+
 private:
-    std::function<void()> closed_;
+    PluginParameterEditor editor_;
 };
 }
 
 struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
-    juce::Component& owner;
+    void* owner;
     engine::AudioPlayer& audio;
     std::function<bool()> canEdit;
     std::function<void(formats::Bytes)> save;
@@ -174,6 +98,8 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
     std::vector<juce::PluginDescription> choices;
     std::unique_ptr<AssignmentWindow> dialog;
     std::map<std::uint32_t,std::unique_ptr<EditorWindow>> editors;
+    std::map<std::uint32_t,std::unique_ptr<AudioUnitCocoaEditor>> audioUnitEditors;
+    std::map<std::uint32_t,std::unique_ptr<Vst3Editor>> vst3Editors;
     std::map<std::uint32_t,std::string> unavailable;
     std::vector<std::function<void()>> whenReady;
     std::uint64_t project=0;
@@ -181,10 +107,12 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
     bool refreshNeeded=true,lastCanEdit=false,reportedFailure=false;
     juce::String status;
 
-    Impl(juce::Component& parent,engine::AudioPlayer& player,std::function<bool()> editable,
+    Impl(void* parent,engine::AudioPlayer& player,std::function<bool()> editable,
         std::function<void(formats::Bytes)> store,std::function<void(std::string)> notice)
         :owner(parent),audio(player),canEdit(std::move(editable)),save(std::move(store)),report(std::move(notice)){}
     ~Impl(){
+        audioUnitEditors.clear();
+        vst3Editors.clear();
         editors.clear();
         audio.setInstrumentRack(nullptr);
     }
@@ -218,7 +146,7 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
             dialog->remove=[this](auto channel){remove(channel);};
             dialog->edit=[this](auto channel){edit(channel);};
         }
-        dialog->setVisible(true);dialog->toFront(true);
+        dialog->showAssignment();
         refreshNeeded=true;refresh();
     }
     void scan(){
@@ -244,6 +172,8 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
     void restore(formats::ByteView bytes){
         ++project;
         whenReady.clear();
+        audioUnitEditors.clear();
+        vst3Editors.clear();
         editors.clear();
         attach({});
         voices.clear();assignments.clear();unavailable.clear();status.clear();
@@ -315,6 +245,8 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
         attach(nextVoices);
         try{save(data);}
         catch(...){attach(previous);throw;}
+        audioUnitEditors.erase(channel);
+        vst3Editors.erase(channel);
         editors.erase(channel);
         voices=std::move(nextVoices);assignments=std::move(next);
         unavailable.erase(channel);invalid=false;status.clear();
@@ -358,8 +290,16 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
         }catch(const std::exception& e){notice(e.what());}
     }
     void edit(std::uint32_t channel){
+        if (const auto current = audioUnitEditors.find(channel); current != audioUnitEditors.end()) {
+            if (current->second->raiseIfVisible()) return;
+            audioUnitEditors.erase(current);
+        }
+        if (const auto current = vst3Editors.find(channel); current != vst3Editors.end()) {
+            if (current->second->raiseIfVisible()) return;
+            vst3Editors.erase(current);
+        }
         if(const auto current=editors.find(channel);current!=editors.end()&&current->second->isVisible()){
-            current->second->toFront(true);return;
+            current->second->raiseEditor();return;
         }
         const auto found=voices.find(channel);
         if(found==voices.end()){
@@ -368,11 +308,39 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
         }
         try {
             auto& processor=found->second->processor();
-            auto* editor=processor.hasEditor()?processor.createEditorAndMakeActive():nullptr;
-            if(!editor)editor=new juce::GenericAudioProcessorEditor(processor);
-            editors[channel]=std::make_unique<EditorWindow>(owner,editor,assignments.at(channel).description.name,[this]{
+            const auto& description=assignments.at(channel).description;
+            const auto& name=description.name;
+            auto closed=[this]{
                 try{store();}catch(const std::exception& e){notice(e.what());}
-            });
+                if(dialog)dialog->focusEditorButton();
+            };
+            if (description.pluginFormatName == "AudioUnit") {
+                auto fallback = [weak = weak_from_this(), channel, revision = project, closed] {
+                    const auto self = weak.lock();
+                    if (!self || self->project != revision) return;
+                    const auto voice = self->voices.find(channel);
+                    if (voice == self->voices.end()) return;
+                    self->audioUnitEditors.erase(channel);
+                    try {
+                        self->editors[channel] = std::make_unique<EditorWindow>(self->owner,
+                            voice->second->processor(), self->assignments.at(channel).description.name, closed);
+                    } catch (const std::exception& e) {
+                        self->notice(e.what());
+                    }
+                };
+                if (auto native = AudioUnitCocoaEditor::open(processor, owner,
+                                                           name.toStdString(), closed, fallback)) {
+                    audioUnitEditors[channel] = std::move(native);
+                    return;
+                }
+                fallback();
+                return;
+            }
+            if (auto native = Vst3Editor::open(processor, owner, name.toStdString(), closed)) {
+                vst3Editors[channel] = std::move(native);
+                return;
+            }
+            editors[channel] = std::make_unique<EditorWindow>(owner, processor, name, std::move(closed));
         }catch(const std::exception& e){notice(e.what());}
     }
     struct OfflineLoad : std::enable_shared_from_this<OfflineLoad>{
@@ -425,7 +393,7 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
     }
 };
 
-PluginInstruments::PluginInstruments(juce::Component& owner,engine::AudioPlayer& audio,std::function<bool()> canEdit,
+PluginInstruments::PluginInstruments(void* owner,engine::AudioPlayer& audio,std::function<bool()> canEdit,
     std::function<void(formats::Bytes)> save,std::function<void(std::string)> report)
     :impl_(std::make_shared<Impl>(owner,audio,std::move(canEdit),std::move(save),std::move(report))){}
 PluginInstruments::~PluginInstruments()=default;
@@ -435,4 +403,13 @@ void PluginInstruments::store(){impl_->store();}
 void PluginInstruments::poll(){impl_->poll();}
 void PluginInstruments::prepareExport(double rate,ExportReady done){impl_->prepareExport(rate,std::move(done));}
 bool PluginInstruments::ready() const noexcept{return !impl_->loading;}
+bool PluginInstruments::snapshotAssignment(const juce::File& file) const {
+    return impl_->dialog && impl_->dialog->snapshot(file);
+}
+
+bool PluginInstruments::snapshotParameters(const juce::File& file) const {
+    return std::any_of(impl_->editors.begin(), impl_->editors.end(), [&](const auto& entry) {
+        return entry.second->snapshotParameters(file);
+    });
+}
 }

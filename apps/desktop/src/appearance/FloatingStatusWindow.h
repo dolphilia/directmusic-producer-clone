@@ -1,57 +1,65 @@
 #pragma once
 
-#include <juce_gui_basics/juce_gui_basics.h>
+#include <juce_core/juce_core.h>
+
+#include "../sequence/SequenceRaster.h"
+
+#include <functional>
+#include <memory>
 #include <optional>
 
 namespace desktop {
 
-class FloatingStatusWindow : public juce::DocumentWindow, private juce::KeyListener {
-public:
-    static juce::Point<int> contentOrigin() noexcept;
+namespace sequence { struct Rect; }
 
-    FloatingStatusWindow(juce::Component& owner, const juce::String& title, juce::Component& toolbar,
-                         juce::Point<int> dropPoint, int toolbarWidth,
-                         std::function<int(int)> heightForWidth, juce::Point<int> dropGrip);
-    ~FloatingStatusWindow() override;
+class NativeFloatingPalette;
+
+class FloatingStatusWindow {
+public:
+    using Point = sequence::Point;
+    using Bounds = sequence::Rect;
+    struct ResizeLimits {
+        Point minimum, maximum;
+    };
+    static Point contentOrigin() noexcept;
+
+    using Reference = juce::WeakReference<FloatingStatusWindow>;
+    using NativeContent = std::function<void(void*, const sequence::Rect&)>;
+    enum class NativeContentLayout { toolbar, full };
+
+    FloatingStatusWindow(void* ownerView, const juce::String& title, Point dropPoint,
+                         int toolbarWidth, std::function<int(int)> heightForWidth,
+                         Point dropGrip, std::optional<ResizeLimits>, NativeContent,
+                         NativeContentLayout = NativeContentLayout::toolbar);
+    virtual ~FloatingStatusWindow();
+
+    FloatingStatusWindow(const FloatingStatusWindow&) = delete;
+    FloatingStatusWindow& operator=(const FloatingStatusWindow&) = delete;
+
+    void refreshNativeContent();
+    bool isActiveWindow() const;
+    bool hasEmbeddedPeer() const { return false; }
 
     void fitToolbar(int toolbarWidth);
     void constrainToDisplay();
-    void preserveFocusOnTitleDrag();
-    bool dragFrame = false;
+    Bounds screenContentBounds() const;
+    void placeAt(Point screenPosition);
+    void showPalette(bool visible);
+    void bringPaletteToFront(bool activate);
     std::function<void()> dock, hide;
-    std::function<void(juce::Point<int> screen, int gripX, int barCentreOffset)> titleDrop;
-    std::function<void(juce::Point<int> screen, int gripX, int barCentreOffset)> titleDragged;
+    std::function<void(Point screen, int gripX, int barCentreOffset)> titleDrop;
+    std::function<void(Point screen, int gripX, int barCentreOffset)> titleDragged;
     std::function<void()> titleDragEnded;
-    bool isTitleDragging() const noexcept { return titleDrag_.has_value(); }
+    bool isTitleDragging() const noexcept;
+    bool isVisible() const;
 
 private:
-    juce::Rectangle<int> captionArea() const;
-    bool canDragAt(juce::Point<int>) const;
-    juce::MouseCursor getMouseCursor() override;
-    void paint(juce::Graphics&) override;
-    void resized() override;
-    void activeWindowStatusChanged() override;
-    void visibilityChanged() override;
-    void closeButtonPressed() override;
-    void mouseDown(const juce::MouseEvent&) override;
-    void mouseDrag(const juce::MouseEvent&) override;
-    void mouseUp(const juce::MouseEvent&) override;
-    void mouseDoubleClick(const juce::MouseEvent&) override;
-    bool keyPressed(const juce::KeyPress&) override;
-    bool keyPressed(const juce::KeyPress&, juce::Component*) override;
-
-    struct TitleDrag {
-        juce::Point<int> mouseDown;
-        juce::Rectangle<int> startBounds;
-        juce::Component::SafePointer<juce::Component> focusBeforeDrag;
-    };
-    std::optional<TitleDrag> finishTitleDrag();
-    bool cancelTitleDrag();
-    std::optional<TitleDrag> titleDrag_;
-    bool preserveFocusOnTitleDrag_ = false;
-    juce::Component& toolbar_;
+    Bounds fittedBounds(Point screenPosition, int toolbarWidth) const;
+    void setScreenContentBounds(Bounds);
+    void closePalette();
     std::function<int(int)> heightForWidth_;
-    std::unique_ptr<juce::Button> close_;
+    std::unique_ptr<NativeFloatingPalette> native_;
+    JUCE_DECLARE_WEAK_REFERENCEABLE(FloatingStatusWindow)
 };
 
 }

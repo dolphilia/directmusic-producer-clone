@@ -1,42 +1,37 @@
 #pragma once
 
-#include <juce_gui_basics/juce_gui_basics.h>
+#include "ApplicationSettingsState.h"
+
+#include <juce_data_structures/juce_data_structures.h>
 
 namespace desktop {
 
-enum class DisplayLanguage { system = 1, english, japanese };
-enum class VerticalPlaybackDisplay { keyboardFollow = 1, pageTurn };
-
-struct ApplicationSettings {
-    DisplayLanguage language = DisplayLanguage::system;
-    bool reopenLastProject = true;
-    bool verticalEnabled = false;
-    VerticalPlaybackDisplay verticalPlayback = VerticalPlaybackDisplay::keyboardFollow;
-    bool workspaceToolbarEnabled = false;
-    bool sequenceToolbarEnabled = false;
-};
+class NativeApplicationCommands;
+class NativeSettingsWindow;
 
 ApplicationSettings loadApplicationSettings(juce::PropertiesFile&);
 void saveApplicationSettings(juce::PropertiesFile&, const ApplicationSettings&);
 bool configureApplicationLanguage(DisplayLanguage);
 juce::String applicationText(bool japanese, juce::StringRef english);
 
-class ApplicationSettingsWindow final : public juce::DocumentWindow {
+class ApplicationSettingsWindow final
+{
 public:
-    ApplicationSettingsWindow(juce::Component& owner, juce::ApplicationCommandManager&,
-                              juce::CommandID audioOptions, const ApplicationSettings&, bool japanese);
-    ~ApplicationSettingsWindow() override;
+    using AudioOptions = std::function<void(void*)>;
+    ApplicationSettingsWindow(void* ownerView, const NativeApplicationCommands&,
+                              AudioOptions, const ApplicationSettings&, bool japanese);
+    ~ApplicationSettingsWindow();
+    bool isVisible() const;
+    bool snapshot(const juce::File&) const;
 
     std::function<void(const ApplicationSettings&)> onChange;
     std::function<void()> onClose;
     void show();
+    juce::String windowState();
+    void restorePlacement(const juce::String&);
 
 private:
-    void closeButtonPressed() override;
-    bool keyPressed(const juce::KeyPress&) override;
-
-    class Content;
-    std::unique_ptr<Content> content;
+    std::unique_ptr<NativeSettingsWindow> native_;
 };
 
 }

@@ -10,6 +10,7 @@ using namespace producer;
 namespace {
 constexpr std::size_t maximumEvents=8192,maximumHeldNotes=1024;
 constexpr std::size_t maximumStateBytes=16*1024*1024;
+using Vst3Format = juce::VST3PluginFormatHeadless;
 void send(juce::MidiBuffer& midi,std::uint8_t status,std::uint8_t a,std::uint8_t b,int offset) noexcept{
     const std::uint8_t bytes[]{status,a,b};
     midi.addEvent(bytes,status==0xc0||status==0xd0?2:3,offset);
@@ -17,8 +18,8 @@ void send(juce::MidiBuffer& midi,std::uint8_t status,std::uint8_t a,std::uint8_t
 }
 PluginFormats makePluginFormats() {
     auto factory = std::make_shared<juce::AudioPluginFormatManager>();
-    factory->addFormat(std::make_unique<juce::VST3PluginFormat>());
-    factory->addFormat(std::make_unique<juce::AudioUnitPluginFormat>());
+    factory->addFormat(std::make_unique<Vst3Format>());
+    factory->addFormat(std::make_unique<juce::AudioUnitPluginFormatHeadless>());
     return factory;
 }
 
@@ -101,7 +102,7 @@ void loadPluginVoice(const PluginFormats& factory,PluginAssignment assignment,do
     if(description.pluginFormatName=="VST3"){
         const auto path=description.fileOrIdentifier;
         if(!juce::File::isAbsolutePath(path)||
-            !juce::VST3PluginFormat{}.getDefaultLocationsToSearch().isFileInPath(juce::File(path),true)){
+            !Vst3Format{}.getDefaultLocationsToSearch().isFileInPath(juce::File(path),true)){
             done({},"The VST3 is outside the installed plug-in folders");
             return;
         }

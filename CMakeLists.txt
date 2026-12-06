@@ -11,7 +11,7 @@ endif()
 
 include(cmake/ProducerWarnings.cmake)
 include(CTest)
-option(PRODUCER_BUILD_DESKTOP "Build the JUCE desktop application" ON)
+option(PRODUCER_BUILD_DESKTOP "Build the macOS desktop application" ${APPLE})
 option(PRODUCER_BUILD_RUST_PROTOTYPE "Build the Rust desktop prototype" OFF)
 option(PRODUCER_BUILD_C_PROTOTYPE "Build the macOS C desktop prototype" OFF)
 
@@ -19,8 +19,16 @@ if(PRODUCER_BUILD_C_PROTOTYPE AND NOT APPLE)
   message(FATAL_ERROR "The C desktop prototype currently requires macOS.")
 endif()
 
+if(PRODUCER_BUILD_DESKTOP AND NOT APPLE)
+  message(FATAL_ERROR "The desktop application requires macOS. Set PRODUCER_BUILD_DESKTOP=OFF to build the core libraries.")
+endif()
+
 if(PRODUCER_BUILD_C_PROTOTYPE)
   enable_language(OBJC)
+endif()
+
+if(PRODUCER_BUILD_DESKTOP)
+  enable_language(OBJCXX)
 endif()
 
 if(PRODUCER_BUILD_RUST_PROTOTYPE OR PRODUCER_BUILD_C_PROTOTYPE)

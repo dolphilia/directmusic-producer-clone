@@ -1,11 +1,23 @@
 #include "ChordMapEditor.h"
-#include "../appearance/IconAssets.h"
-#include "../appearance/ProducerLook.h"
-#include "../appearance/ReskiaRaster.h"
+#include "../appearance/MenuModel.h"
+#include "../appearance/ClassicWarningPaint.h"
+#include "../appearance/NativeFixedTable.h"
+#include "../appearance/ClassicMessageWindow.h"
+#include "../appearance/AppKitControlButtons.h"
+#include "../appearance/AppKitProjectTreeDockControl.h"
+#include "../appearance/DesignerControls.h"
+#include "../appearance/AppKitEditorPointer.h"
+#include "../appearance/AppKitHorizontalScrollbar.h"
+#include "../appearance/ClassicButtonPaint.h"
+#include "../appearance/NativeDragPreview.h"
+#include "../appearance/ViewportWheel.h"
+#include "../appearance/ClassicContextMenu.h"
+#include <numbers>
 #include <algorithm>
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -24,8 +36,9 @@ constexpr std::string_view signpostGroupLabels="1234567ABCDEF";
 constexpr int firstGroupColumn=5, numberedGroupCount=7;
 constexpr int signpostColumnsWidth=(1+static_cast<int>(signpostGroupLabels.size()))*signpostGroupColumnWidth
     +3*signpostChordColumnWidth;
+constexpr int pathMargin=4, minPathWidth=230, pathDividerWidth=7, minSignpostWidth=signpostColumnsWidth+4;
 constexpr auto newSignpostText="<new>";
-const juce::Colour signpostBackground{0xff808080};
+constexpr std::uint32_t signpostBackground=0xff808080;
 std::uint32_t signpostGroupForColumn(int column) {
     const int index=column-firstGroupColumn;
     if(index<0||static_cast<std::size_t>(index)>=signpostGroupLabels.size())return 0;
@@ -55,153 +68,92 @@ juce::String signpostChordLabel(const dm::ChordMapChord& chord) {
     return chord.subChords.empty()?chordLabel(chord):
         juce::String(chord.subChords.front().harmony.root/12+1)+chordLabel(chord);
 }
+namespace seq = desktop::sequence;
+
+seq::Point operator-(seq::Point value) { return {-value.x,-value.y}; }
+seq::Point operator*(seq::Point value,float scale) { return {value.x*scale,value.y*scale}; }
+
+void chordMapFocus(seq::Painter& painter, seq::Rect bounds, std::uint32_t colour) {
+    for(float x=bounds.x;x<bounds.right();x+=2) {
+        painter.fill({x,bounds.y,1,1},colour);
+        painter.fill({x,bounds.bottom()-1,1,1},colour);
+    }
+    for(float y=bounds.y+2;y<bounds.bottom()-1;y+=2) {
+        painter.fill({bounds.x,y,1,1},colour);
+        painter.fill({bounds.right()-1,y,1,1},colour);
+    }
+}
 }
 
-juce::ScrollBar* ChordMapEditor::PathViewport::createScrollBarComponent(bool vertical) {
-    return new ProducerScrollBar(vertical);
-}
-bool ChordMapEditor::PathViewport::keyPressed(const juce::KeyPress& key) {
-    if(horizontal_.isVisible()&&(key==juce::KeyPress::leftKey||key==juce::KeyPress::rightKey
-                                ||!getVerticalScrollBar().isVisible()))
-        return horizontal_.keyPressed(key);
-    return juce::Viewport::keyPressed(key);
-}
+#include "ChordMapPathViewport.inc"
 
-class ChordMapEditor::Palette final : public juce::ListBox, private juce::ListBoxModel {
+#include "ChordMapPalette.inc"
+
+class ChordMapEditor::SignpostTable final
+{
+    using ScreenPoint=seq::Point;
+    using Reference=juce::WeakReference<SignpostTable>;
+    JUCE_DECLARE_WEAK_REFERENCEABLE(SignpostTable)
+
+    static std::vector<desktop::NativeFixedTable::Column> columns() {
+        std::vector<desktop::NativeFixedTable::Column> result;
+        const auto add = [&](juce::String name, int width) {
+            result.push_back({std::move(name), width, width, width});
+        };
+        add(juce::String::fromUTF8("→"), signpostGroupColumnWidth);
+        for (const auto* name : {"C1", "C2", "SP"}) add(name, signpostChordColumnWidth);
+        for (const auto label : signpostGroupLabels) add(juce::String::charToString(label), signpostGroupColumnWidth);
+        return result;
+    }
+
+    static void paintHeading(seq::Painter& painter, seq::Rect cell, const juce::String& name, bool, bool) {
+        if (cell.intersect(painter.dirty()).empty()) return;
+        painter.fill(cell, 0xffededed);
+        painter.fill({cell.x, cell.y, cell.width, 1}, 0xffffffff);
+        painter.fill({cell.x, cell.y, 1, cell.height}, 0xffffffff);
+        painter.fill({cell.right() - 1, cell.y, 1, cell.height}, 0xff000000);
+        painter.fill({cell.x, cell.bottom() - 1, cell.width, 1}, 0xff000000);
+        painter.text({cell.x + 1, cell.y, cell.width - 2, cell.height}, name.toRawUTF8(),
+                     seq::Font::caption, 11, 0xff000000, seq::TextAlignment::centre);
+    }
 public:
-    explicit Palette(ChordMapEditor& editor):editor_(editor) {
-        setTitle("Chord Palette");
-        setModel(this);
-        setRowHeight(paletteRowHeight);
-        getViewport()->setScrollBarsShown(false,false,true,false);
-        setColour(backgroundColourId,juce::Colour(0xffdfdcf5));
-    }
-    ~Palette() override { setModel(nullptr); }
-
-private:
-    int getNumRows() override { return static_cast<int>(editor_.view_.palette.size()); }
-    int paletteIndex(int row) const { return static_cast<int>(editor_.view_.palette.size())-1-row; }
-    const dm::ChordMapChord& chordAt(int row) const {
-        return editor_.view_.palette[static_cast<std::size_t>(paletteIndex(row))];
-    }
-    juce::String getNameForRow(int row) override {
-        return row>=0&&row<getNumRows()?chordLabel(chordAt(row),true):juce::String{};
-    }
-    void paintListBoxItem(int row,juce::Graphics& output,int width,int height,bool selected) override {
-        if(row<0||row>=getNumRows())return;
-        const auto& chord=chordAt(row);
-        const auto pitch=chord.subChords.empty()?0:chord.subChords.front().harmony.root;
-        constexpr unsigned blackKeys=(1u<<1)|(1u<<3)|(1u<<6)|(1u<<8)|(1u<<10);
-        const bool black=(blackKeys&(1u<<(pitch%12)))!=0;
-        desktop::paintEditorRegion(output,{0,0,width,height},"ChordMap palette",[&](juce::Graphics& g){
-            g.fillAll(selected?juce::Colour(0xff0066b8):black?juce::Colours::black:juce::Colour(0xfffbfbe7));
-            g.setColour(juce::Colours::black);
-            g.fillRect(0,height-1,width,1);
-            g.setColour(black||selected?juce::Colours::white:juce::Colours::black);
-            g.setFont(juce::FontOptions(14.0f));
-            g.drawText(getNameForRow(row),4,0,width-6,height,juce::Justification::centredLeft);
+    bool snapshotContextMenu(const juce::File& file) const { return contextMenu_.snapshot(file); }
+    explicit SignpostTable(ChordMapEditor& editor) : editor_(editor)
+        , table_(columns(), {.rowHeight = 16, .headerHeight = 17, .inset = 2,
+              .background = signpostBackground, .rowBackground = signpostBackground,
+              .selection = signpostBackground, .rowSurface = "ChordMap Signpost rows",
+              .rowFailure = "PRODUCER_CHORD_MAP_SIGNPOST_SURFACE_FAILURE", .rowUnavailable = "Signpost rows unavailable",
+              .headerSurface = "ChordMap signpost heading",
+              .headerFailure = "PRODUCER_TABLE_HEADER_SURFACE_FAILURE",
+              .paintHeaderBackground = [](seq::Painter& painter, seq::Rect bounds) {
+                  painter.fill(bounds, signpostBackground);
+              }, .paintHeaderCell = paintHeading,
+              .paintCell = [this](seq::Painter& painter, seq::Rect bounds, int row, int column) {
+                  paintCellFace(painter, bounds, row, column + 1);
+              }}, [this](int row, int column) { return cellText(row, column + 1); })
+    {
+        table_.setTableTitle("Signpost Table");
+        table_.rowTitle = [](int row) { return "Row " + juce::String(row + 1); };
+        table_.setRowInput({
+            .contextMenu = {},
+            .cellClick = [this](int row,int column,seq::Point screen,bool context,bool doubleClick) {
+                nativeCellClick(row,column+1,screen,context,doubleClick);
+            },
+            .cellAccessibility = [this](int row,int column,desktop::ClassicChoiceList::AccessibleCell& cell) {
+                describeNativeCell(row,column+1,cell);
+            },
+            .cellShortcut = [this](auto key) { return nativeCellShortcut(key); }
         });
     }
-    void selectedRowsChanged(int row) override {
-        if(row>=0&&row<getNumRows())editor_.paletteIndex_=static_cast<std::size_t>(paletteIndex(row));
+    void refresh() {
+        table_.setRowCount(getNumRows());
+        repaintCells();
     }
-    juce::var getDragSourceDescription(const juce::SparseSet<int>& rows) override {
-        if(rows.size()!=1)return {};
-        const int row=rows[0];
-        if(row<0||row>=getNumRows())return {};
-        return paletteIndex(row);
+    void focusGrid() {
+        table_.focusRows();
     }
-    void listWasScrolled() override {
-        if(editor_.detailsVisible_||editor_.syncingPathScroll_)return;
-        const juce::ScopedValueSetter sync(editor_.syncingPathScroll_,true);
-        auto& path=editor_.graphViewport_;
-        path.setViewPosition(path.getViewPositionX(),getViewport()->getViewPositionY());
-    }
-    ChordMapEditor& editor_;
-};
-
-class ChordMapEditor::SignpostTable final : public juce::TableListBox, private juce::TableListBoxModel {
-    class HeaderLook final : public juce::LookAndFeel_V2 {
-        void drawTableHeaderBackground(juce::Graphics& output,juce::TableHeaderComponent& header) override {
-            desktop::paintEditorRegion(output,header.getLocalBounds(),"ChordMap signpost header background",
-                [](juce::Graphics& g){g.fillAll(signpostBackground);});
-        }
-        void drawTableHeaderColumn(juce::Graphics& output,juce::TableHeaderComponent&,const juce::String& name,
-                                   int,int width,int height,bool,bool,int) override {
-            const juce::Rectangle<int> cell(0,0,width,height);
-            desktop::paintEditorRegion(output,cell,"ChordMap signpost headers",[&](juce::Graphics& g){
-                g.setColour(juce::Colour(0xffededed));
-                g.fillRect(cell);
-                g.setColour(juce::Colours::white);
-                g.fillRect(cell.withHeight(1));
-                g.fillRect(cell.withWidth(1));
-                g.setColour(juce::Colours::black);
-                g.fillRect(cell.withLeft(width-1));
-                g.fillRect(cell.withTop(height-1));
-                g.setFont(juce::FontOptions(11.0f));
-                g.drawText(name,cell.reduced(1,0),juce::Justification::centred);
-            });
-        }
-    };
-    class NewSignpostCell final : public juce::Button {
-    public:
-        NewSignpostCell():juce::Button(newSignpostText){setTitle("New Signpost");}
-    private:
-        void paintButton(juce::Graphics& output,bool over,bool down) override {
-            const auto bounds=getLocalBounds();
-            desktop::paintEditorRegion(output,bounds,"ChordMap new signpost",[&](juce::Graphics& g){
-                g.fillAll(down?juce::Colour(0xffd4d0c8):over?juce::Colour(0xffeeeeee):juce::Colours::white);
-                g.setColour(juce::Colours::black);
-                g.fillRect(bounds.withLeft(bounds.getRight()-1));
-                g.fillRect(bounds.withTop(bounds.getBottom()-1));
-                g.setFont(juce::FontOptions(10.0f,juce::Font::italic));
-                g.drawText(getButtonText(),bounds,juce::Justification::centred);
-                if(hasKeyboardFocus(false))drawProducerFocusDots(g,bounds.reduced(2));
-            });
-        }
-    };
-    class GroupCell final : public juce::Button {
-    public:
-        explicit GroupCell(SignpostTable& table):juce::Button(juce::String{}),table_(table) {setToggleable(true);}
-        void bind(int row,int column) {
-            row_=row;
-            column_=column;
-            const auto& signpost=table_.editor_.view_.signposts[static_cast<std::size_t>(row)];
-            const auto label=signpostGroupLabels[static_cast<std::size_t>(column-firstGroupColumn)];
-            setTitle("Group "+juce::String::charToString(label)+" for "+signpostChordLabel(signpost.chord));
-            setToggleState((signpost.groups&signpostGroupForColumn(column))!=0,juce::dontSendNotification);
-        }
-    private:
-        void clicked() override {table_.toggleGroup(row_,column_);}
-        void paintButton(juce::Graphics& g,bool,bool) override {
-            table_.paintCell(g,row_,column_,getWidth(),getHeight(),false);
-        }
-        SignpostTable& table_;
-        int row_=0,column_=firstGroupColumn;
-    };
-public:
-    explicit SignpostTable(ChordMapEditor& editor):editor_(editor) {
-        setTitle("Signpost Table");
-        setModel(this);
-        setLookAndFeel(&headerLook_);
-        setHeaderHeight(17);
-        setRowHeight(16);
-        setColour(juce::ListBox::backgroundColourId,signpostBackground);
-        setColour(juce::ListBox::outlineColourId,juce::Colour(0xffdddddd));
-        setOutlineThickness(2);
-        auto& header=getHeader();
-        constexpr int visible=juce::TableHeaderComponent::visible;
-        const auto addColumn=[&](const juce::String& name,int id,int width) {
-            header.addColumn(name,id,width,width,width,visible);
-        };
-        addColumn(juce::String::fromUTF8("→"),1,signpostGroupColumnWidth);
-        for(const auto& item:std::array<std::pair<const char*,int>,3>{{{"C1",2},{"C2",3},{"SP",4}}})
-            addColumn(item.first,item.second,signpostChordColumnWidth);
-        for(int i=0;i<static_cast<int>(signpostGroupLabels.size());++i)
-            addColumn(juce::String::charToString(signpostGroupLabels[static_cast<std::size_t>(i)]),
-                firstGroupColumn+i,signpostGroupColumnWidth);
-    }
-    ~SignpostTable() override { setModel(nullptr);setLookAndFeel(nullptr); }
+    void* nativeKeyView() const { return table_.rowsView(); }
+    void present(void* host, seq::Rect bounds, seq::Rect clip) { table_.present(host,bounds,clip); }
     std::optional<dm::ChordMapChordAddress> selectedSignpostChord() const {
         const auto row=static_cast<std::size_t>(focusRow_);
         if(row>=editor_.view_.signposts.size())return {};
@@ -219,41 +171,110 @@ public:
     void focusSignpost(std::size_t row) {
         focusRow_=static_cast<int>(row);
         focusColumn_=4;
-        scrollToEnsureRowIsOnscreen(focusRow_);
-        repaint();
+        table_.scrollToEnsureRowIsOnscreen(focusRow_);
+        repaintCells();
     }
 
 private:
-    int getNumRows() override { return static_cast<int>(editor_.view_.signposts.size())+1; }
+    int getNumRows()
+    { return static_cast<int>(editor_.view_.signposts.size()) + 1; }
     bool newRow(int row) const { return row==static_cast<int>(editor_.view_.signposts.size()); }
-    void paintRowBackground(juce::Graphics& output,int,int width,int height,bool) override {
-        desktop::paintEditorRegion(output,{0,0,width,height},"ChordMap signpost row background",
-            [](juce::Graphics& g){g.fillAll(signpostBackground);});
+    void repaintCells() { table_.repaintCells(); }
+
+    bool isNativeButton(int row,int column) const {
+        return newRow(row) ? column==4 : signpostGroupForColumn(column)!=0;
     }
-    void paintCell(juce::Graphics& output,int row,int column,int width,int height,bool) override {
-        desktop::paintEditorRegion(output,{0,0,width,height},"ChordMap signpost cells",
-            [&](juce::Graphics& g){paintSignpostCell(g,row,column,width,height);});
-    }
-    void paintSignpostCell(juce::Graphics& g,int row,int column,int width,int height) {
-        const bool focused=row==focusRow_&&column==focusColumn_;
-        g.fillAll(focused?juce::Colour(0xff0066b8):juce::Colours::white);
-        g.setColour(juce::Colours::black);
-        g.fillRect(width-1,0,1,height);g.fillRect(0,height-1,width,1);
-        auto text=cellText(row,column);
-        if(text.isEmpty())return;
-        g.setColour(focused?juce::Colours::white:juce::Colours::black);
-        auto style=column>=2&&column<=4?juce::Font::italic:juce::Font::plain;
-        if(column==4&&row>=0&&static_cast<std::size_t>(row)<editor_.view_.signposts.size()){
-            const auto& chord=editor_.view_.signposts[static_cast<std::size_t>(row)].chord;
-            if(std::ranges::any_of(editor_.view_.nodes,[&](const auto& node){
-                return (node.flags&(dm::chordMapStartSignpost|dm::chordMapEndSignpost))&&
-                    dm::sameChordMapHarmony(node.chord,chord);
-            }))style=juce::Font::bold;
+
+    void describeNativeCell(int row,int column,desktop::ClassicChoiceList::AccessibleCell& cell) {
+        if (row<0 || row>=getNumRows() || !isNativeButton(row,column)) return;
+        if (newRow(row)) cell.text="New Signpost";
+        else {
+            const auto& signpost=editor_.view_.signposts[static_cast<std::size_t>(row)];
+            const auto label=signpostGroupLabels[static_cast<std::size_t>(column-firstGroupColumn)];
+            cell.text=("Group "+juce::String::charToString(label)+" for "+signpostChordLabel(signpost.chord)).toStdString();
+            cell.checked=(signpost.groups&signpostGroupForColumn(column))!=0;
         }
-        g.setFont(juce::FontOptions(10.0f,style));
-        g.drawFittedText(text,1,0,width-2,height-1,juce::Justification::centred,1);
+        cell.activate=[safe=Reference(this),row,column] {
+            if (safe) safe->nativeCellClick(row,column,{},false,false);
+        };
     }
-    juce::String getCellTooltip(int row,int column) override { return cellText(row,column); }
+
+    void nativeCellClick(int row,int column,ScreenPoint screen,bool context,bool doubleClick) {
+        if (row<0 || row>=getNumRows()) return;
+        if (context) {
+            selectCell(row,column,true,screen);
+            return;
+        }
+        if (doubleClick) {
+            openCell(row,column);
+            return;
+        }
+        if (!isNativeButton(row,column)) {
+            selectCell(row,column,false,{});
+            return;
+        }
+        if (newRow(row)) editor_.insertSignpost();
+        else toggleGroup(row,column);
+    }
+
+    void focusNativeCell(int row,int column) {
+        focusRow_=row;
+        focusColumn_=column;
+        table_.selectRow(row);
+        table_.revealColumn(column-1);
+        repaintCells();
+    }
+
+    bool nativeCellShortcut(desktop::ClassicChoiceList::Shortcut key) {
+        if (key.command || key.control || key.option) return false;
+        constexpr int width=firstGroupColumn-1+static_cast<int>(signpostGroupLabels.size());
+        if (key.code==48) {
+            const int direction=key.shift?-1:1;
+            const auto current=focusRow_*width+focusColumn_-1;
+            for (int position=current+direction;juce::isPositiveAndBelow(position,getNumRows()*width);position+=direction) {
+                const int row=position/width, column=position%width+1;
+                if (!isNativeButton(row,column)) continue;
+                focusNativeCell(row,column);
+                return true;
+            }
+            return false;
+        }
+        if (key.shift) return false;
+        switch (key.code) {
+            case 36: case 49: case 76: nativeCellClick(focusRow_,focusColumn_,{},false,false); return true;
+            case 123: focusNativeCell(focusRow_,std::max(1,focusColumn_-1)); return true;
+            case 124: focusNativeCell(focusRow_,std::min(width,focusColumn_+1)); return true;
+            case 125: focusNativeCell(std::min(getNumRows()-1,focusRow_+1),focusColumn_); return true;
+            case 126: focusNativeCell(std::max(0,focusRow_-1),focusColumn_); return true;
+            default: return false;
+        }
+    }
+
+    void paintCellFace(seq::Painter& painter,seq::Rect box,int row,int column) const {
+        const bool focused=row==focusRow_&&column==focusColumn_;
+        auto paper=focused?0xff0066b8u:0xffffffffu;
+        auto ink=focused?0xffffffffu:0xff000000u;
+        auto font=column>=2&&column<=4?seq::Font::timingItalic:seq::Font::caption;
+        const bool newSignpost=newRow(row)&&column==4;
+        if(newSignpost){
+            paper=0xffffffffu;
+            ink=0xff000000u;
+        }else if(column==4&&!newRow(row)&&isPathSignpost(row))font=seq::Font::captionBold;
+        painter.fill(box,paper);
+        painter.fill({box.right()-1,box.y,1,box.height},0xff000000);
+        painter.fill({box.x,box.bottom()-1,box.width,1},0xff000000);
+        const auto text=cellText(row,column);
+        if(text.isNotEmpty())painter.text({box.x+1,box.y,box.width-2,box.height-1},text.toRawUTF8(),font,10,ink,
+                                           seq::TextAlignment::centre,0.65f,true);
+        const bool buttonFocused=newSignpost&&focused&&desktop::NativeAppKitWindow::viewHasKeyboardFocus(table_.rowsView());
+        if(buttonFocused)chordMapFocus(painter,{box.x+2,box.y+2,box.width-4,box.height-4},ink);
+    }
+    bool isPathSignpost(int row) const {
+        const auto& chord=editor_.view_.signposts[static_cast<std::size_t>(row)].chord;
+        return std::ranges::any_of(editor_.view_.nodes,[&](const auto& node){
+            return (node.flags&(dm::chordMapStartSignpost|dm::chordMapEndSignpost))&&dm::sameChordMapHarmony(node.chord,chord);
+        });
+    }
     juce::String cellText(int row,int column) const {
         if(row<0||row>static_cast<int>(editor_.view_.signposts.size()))return {};
         if(newRow(row))return column==4?newSignpostText:"";
@@ -266,25 +287,13 @@ private:
         if(signpost.groups&signpostGroupForColumn(column))return "X";
         return {};
     }
-    juce::Component* refreshComponentForCell(int row,int column,bool,juce::Component* current) override {
-        if(row>=0&&static_cast<std::size_t>(row)<editor_.view_.signposts.size()&&signpostGroupForColumn(column)){
-            auto* cell=current?static_cast<GroupCell*>(current):new GroupCell(*this);
-            cell->bind(row,column);
-            return cell;
-        }
-        if(!newRow(row)||column!=4){delete current;return nullptr;}
-        if(current)return current;
-        auto* button=new NewSignpostCell;
-        button->onClick=[this]{editor_.insertSignpost();};
-        return button;
-    }
-    void cellClicked(int row,int column,const juce::MouseEvent& event) override {
-        focusRow_=row;focusColumn_=column;repaint();
+    void selectCell(int row,int column,bool context,ScreenPoint screen) {
+        focusRow_=row;focusColumn_=column;repaintCells();
         editor_.clearPathPropertySelection();
         const auto signpost=static_cast<std::size_t>(row);
-        if(event.mods.isPopupMenu()){
+        if(context){
             if(column==4&&signpost<editor_.view_.signposts.size())
-                showSignpostMenu(signpost,event.getScreenPosition());
+                showSignpostMenu(signpost,screen);
             return;
         }
         if((column==2||column==3)&&signpost<editor_.view_.signposts.size()&&
@@ -292,21 +301,16 @@ private:
             editor_.commit("Add Cadence Chord",[&](auto& root){dm::addDefaultChordMapCadence(root,signpost);});
         if(editor_.propertySelectionChanged)editor_.propertySelectionChanged(false);
     }
-    void showSignpostMenu(std::size_t row,juce::Point<int> screenPosition) {
+    void showSignpostMenu(std::size_t row,ScreenPoint screenPosition) {
         enum {copy=1,paste,insert,remove,properties};
-        static ProducerMenuLook look{210,ProducerMenuLook::Scope::popupAndSubmenus};
-        juce::PopupMenu menu;
-        menu.setLookAndFeel(&look);
+        desktop::MenuModel menu;
         menu.addItem(copy,TRANS("Copy"));
         menu.addItem(paste,TRANS("Paste"),clipboard_.has_value());
         menu.addItem(insert,TRANS("Insert into Chordmap"));
         menu.addItem(remove,TRANS("Delete Chord"));
         menu.addSeparator();
         menu.addItem(properties,TRANS("Properties"));
-        const auto options=juce::PopupMenu::Options{}.withTargetComponent(this)
-            .withTargetScreenArea({screenPosition.x,screenPosition.y,1,1})
-            .withParentComponent(getTopLevelComponent()).withMaximumNumColumns(1);
-        menu.showMenuAsync(options,[safe=juce::Component::SafePointer<SignpostTable>(this),row](int action){
+        const auto perform = [safe=Reference(this),row](int action){
             if(!safe||row>=safe->editor_.view_.signposts.size())return;
             auto& editor=safe->editor_;
             if(action==copy){
@@ -323,12 +327,17 @@ private:
             }else if(action==properties&&editor.propertySelectionChanged){
                 editor.propertySelectionChanged(true);
             }
-        });
+        };
+        contextMenu_.openOnScreen(editor_.directEditorView(),
+            {static_cast<float>(screenPosition.x), static_cast<float>(screenPosition.y), 1, 1},
+            menu, "ChordMap menu", "PRODUCER_CHORD_MAP_POPUP_SURFACE_FAILURE",
+            {.standard = true, .minimumWidth = 210, .fontHeight = 13, .padding = 3},
+            [safe = ChordMapEditor::Reference(&editor_)] { return safe != nullptr; }, perform);
     }
-    void cellDoubleClicked(int row,int column,const juce::MouseEvent&) override {
+    void openCell(int row,int column) {
         if(row<0||row>=static_cast<int>(editor_.view_.signposts.size())||signpostGroupForColumn(column))return;
         if(column>=2&&column<=4&&editor_.propertySelectionChanged){
-            focusRow_=row;focusColumn_=column;repaint();
+            focusRow_=row;focusColumn_=column;repaintCells();
             if(selectedSignpostChord())editor_.propertySelectionChanged(true);
             return;
         }
@@ -348,596 +357,43 @@ private:
         });
     }
     ChordMapEditor& editor_;
-    HeaderLook headerLook_;
     std::optional<dm::CopiedChordMapSignpostChord> clipboard_;
     int focusRow_=0,focusColumn_=2;
+    desktop::NativeFixedTable table_;
+    desktop::ClassicContextMenu contextMenu_;
 };
 
-class ChordMapEditor::Graph final:public juce::Component,public juce::DragAndDropTarget {
-    class Port final:public juce::Button {
-    public:
-        Port(Graph& graph,ConnectionAddress address)
-            :juce::Button(juce::String{}),graph_(graph),address_(address) {
-            onClick=[this]{if(occupied_)graph_.pickConnection(address_);};
-        }
-        void bind(const juce::String& chord,bool occupied,bool selected) {
-            occupied_=occupied;
-            setTitle(chord+(occupied?" Connection ":" Add Connection")+
-                (occupied?juce::String(static_cast<int>(address_.second)+1):juce::String{}));
-            setWantsKeyboardFocus(occupied);
-            setToggleState(selected,juce::dontSendNotification);
-            repaint();
-        }
-    private:
-        void mouseDown(const juce::MouseEvent& event) override {
-            juce::Button::mouseDown(event);
-            dragging_=false;
-        }
-        void mouseDrag(const juce::MouseEvent& event) override {
-            if(event.mods.isLeftButtonDown()&&!event.mods.isPopupMenu()&&event.getDistanceFromDragStart()>=5){
-                const auto position=event.getEventRelativeTo(&graph_).getPosition();
-                if(std::exchange(dragging_,true))graph_.moveConnectionPreview(address_,position);
-                else graph_.beginConnection(address_,position);
-                return;
-            }
-            juce::Button::mouseDrag(event);
-        }
-        void mouseUp(const juce::MouseEvent& event) override {
-            if(!std::exchange(dragging_,false)){juce::Button::mouseUp(event);return;}
-            setState(buttonNormal);
-            graph_.finishConnection(address_,event.getEventRelativeTo(&graph_).getPosition());
-        }
-        void paintButton(juce::Graphics& output,bool,bool) override {
-            const auto bounds=getLocalBounds();
-            desktop::paintEditorRegion(output,bounds,"ChordMap connection ports",[&](juce::Graphics& g){
-                g.fillAll(juce::Colour(getToggleState()?0xffffea00:0xffc9c6d8));
-                g.setColour(juce::Colours::white);
-                g.fillRect(bounds.withHeight(1));
-                g.fillRect(bounds.withWidth(1));
-                g.setColour(juce::Colours::black);
-                g.fillRect(bounds.withLeft(bounds.getRight()-1));
-                g.fillRect(bounds.withTop(bounds.getBottom()-1));
-            });
-        }
-        Graph& graph_;
-        const ConnectionAddress address_;
-        bool occupied_=false,dragging_=false;
-    };
-    class Node final:public juce::TextButton {
-    public:
-        Node(Graph& graph,std::uint16_t id):graph_(graph),id_(id){
-            setClickingTogglesState(false);
-            onClick=[this]{graph_.editor_.selectNode(id_,true);};
-        }
-        void bind(const dm::ChordMapNode& node,bool designer,bool selected) {
-            designer_=designer;
-            roles_=node.flags&(dm::chordMapStartSignpost|dm::chordMapEndSignpost);
-            const auto label=designer_?signpostChordLabel(node.chord):nodeLabel(node);
-            setButtonText(label);
-            juce::String title=label;
-            if(designer_&&(roles_&dm::chordMapStartSignpost))title+=" Start Signpost";
-            if(designer_&&(roles_&dm::chordMapEndSignpost))title+=" End Signpost";
-            setTitle(title);
-            setToggleState(selected,juce::dontSendNotification);
-            const auto count=designer_?node.connections.size()+1:0;
-            while(ports_.size()>count)ports_.pop_back();
-            while(ports_.size()<count){
-                ports_.push_back(std::make_unique<Port>(graph_,ConnectionAddress{id_,ports_.size()}));
-                addAndMakeVisible(*ports_.back());
-            }
-            for(std::size_t i=0;i<count;++i){
-                const int top=(count==1?nodeHeight/2-4:8)+static_cast<int>(i)*portHeight;
-                ports_[i]->setBounds(pathNodeWidth+1,top,portWidth,portHeight);
-                ports_[i]->bind(label,i<node.connections.size(),graph_.selectedConnection_==ConnectionAddress{id_,i});
-            }
-            repaint();
-        }
-        int layoutWidth() const { return designer_?pathNodeWidth+connectionBoxWidth:nodeWidth; }
-        int layoutHeight() const {return ports_.empty()?nodeHeight:std::max(nodeHeight,ports_.back()->getBottom());}
-        juce::Rectangle<int> pathBody() const {return {getX(),getY(),pathNodeWidth,nodeHeight};}
-        juce::Point<int> portCentre(std::size_t index) const {
-            return getPosition()+ports_.at(index)->getBounds().getCentre();
-        }
-        juce::Point<float> portEnd(std::size_t index) const {
-            return (portCentre(index)+juce::Point<int>{(portWidth+1)/2,0}).toFloat();
-        }
-        bool hitTest(int x,int y) override {
-            if(!designer_||pathBody().withZeroOrigin().contains(x,y))
-                return juce::TextButton::hitTest(x,y);
-            return std::ranges::any_of(ports_,[x,y](const auto& port){
-                return port->getBounds().contains(x,y);
-            });
-        }
-        void mouseDown(const juce::MouseEvent& event) override {
-            popupPressed_=designer_&&event.mods.isPopupMenu();
-            if(popupPressed_)return;
-            anchor_=getPosition();dragged_=false;juce::TextButton::mouseDown(event);
-        }
-        void mouseDrag(const juce::MouseEvent& event) override {
-            if(popupPressed_)return;
-            if(!dragged_&&event.getDistanceFromDragStart()<5)return;
-            dragged_=true;
-            if(isEndSignpost())return;
-            const auto offset=event.getEventRelativeTo(&graph_).getOffsetFromDragStart();
-            auto moved=anchor_+offset;
-            moved.x=std::clamp(moved.x,0,std::min(20000,graph_.getWidth()-getWidth()));
-            moved.y=std::clamp(moved.y,0,std::min(20000,graph_.getHeight()-getHeight()));
-            setTopLeftPosition(moved);graph_.repaint();
-        }
-        void mouseUp(const juce::MouseEvent& event) override {
-            if(popupPressed_){
-                popupPressed_=false;
-                graph_.openPathMenu(event,id_);
-                return;
-            }
-            if(!dragged_){juce::TextButton::mouseUp(event);return;}
-            setState(buttonNormal);
-            dragged_=false;
-            if(isEndSignpost()){
-                graph_.selectEndFromBody(id_,event.getEventRelativeTo(&graph_).getMouseDownPosition());
-                return;
-            }
-            const auto at=getPosition();
-            if(at!=anchor_)graph_.editor_.moveNode(id_,{at.x,at.y});
-        }
-    private:
-        bool isEndSignpost() const {return designer_&&(roles_&dm::chordMapEndSignpost);}
-        void paintButton(juce::Graphics& output,bool over,bool down) override {
-            if(!designer_){juce::TextButton::paintButton(output,over,down);return;}
-            const auto body=juce::Rectangle<int>{0,0,pathNodeWidth,nodeHeight};
-            desktop::paintEditorRegion(output,body,"ChordMap chord nodes",
-                [&](juce::Graphics& g){paintNode(g,body);});
-        }
-        void paintNode(juce::Graphics& g,juce::Rectangle<int> body) const {
-            const auto selected=getToggleState()||(graph_.marquee_&&graph_.marquee_->contains(pathBody()));
-            g.setColour(juce::Colour(selected?0xffff0000:0xff004079));
-            g.fillRect(body);
-            g.setColour(juce::Colours::black);
-            g.drawRect(body);
-            int labelX=2;
-            if(roles_&dm::chordMapStartSignpost){
-                desktop::drawControlIcon(g, "chordmap-start-signpost", 0, 0);
-                labelX=13;
-            }
-            if(roles_&dm::chordMapEndSignpost){
-                desktop::drawControlIcon(g, "chordmap-end-signpost", labelX - 1, 0);
-                labelX+=12;
-            }
-            g.setColour(juce::Colours::yellow);
-            g.setFont(juce::FontOptions(12.0f,roles_?juce::Font::bold:juce::Font::plain));
-            labelX=std::max(labelX,13);
-            g.drawFittedText(getButtonText(),labelX,2,body.getWidth()-labelX-2,15,juce::Justification::centredLeft,1);
-            if(hasKeyboardFocus(false))drawProducerFocusDots(g,body.reduced(2));
-        }
-        Graph& graph_;
-        std::uint16_t id_;
-        juce::Point<int> anchor_;
-        std::vector<std::unique_ptr<Port>> ports_;
-        std::uint32_t roles_=0;
-        bool designer_=false,dragged_=false,popupPressed_=false;
-    };
-public:
-    explicit Graph(ChordMapEditor& editor):editor_(editor) {
-        setTitle("Chord Map Graph");
-        setWantsKeyboardFocus(true);
-    }
-    void clearPathSelectAll() { allSelected_=false; }
-    bool clearPropertySelection() {
-        const bool changed=selectedConnection_.has_value()||chordPropertiesNode_.has_value();
-        selectedConnection_.reset();
-        chordPropertiesNode_.reset();
-        return changed;
-    }
-    void refreshPropertySelection() {
-        if(!pathConnection())selectedConnection_.reset();
-        if(chordPropertiesNode_&&!nodeFor(*chordPropertiesNode_))chordPropertiesNode_.reset();
-    }
-    std::optional<dm::ChordMapChordAddress> pathChordProperties() const {
-        if(editor_.detailsVisible_||!chordPropertiesNode_||!nodeFor(*chordPropertiesNode_))return {};
-        return dm::ChordMapChordAddress{dm::ChordMapChordOwner::node,*chordPropertiesNode_};
-    }
-    std::optional<ConnectionSelection> pathConnection() const {
-        if(!selectedConnection_||editor_.detailsVisible_)return {};
-        const auto [source,index]=*selectedConnection_;
-        const auto* node=nodeFor(source);
-        if(!node||index>=node->connections.size())return {};
-        return ConnectionSelection{*selectedConnection_,node->connections[index]};
-    }
-    std::optional<juce::Point<int>> cursor() const {return cursor_;}
-    int signpostPairY(int endX) const {
-        std::set<int> occupiedRows;
-        for(const auto& [id,button]:nodes_){
-            const auto area=button->getBounds();
-            if(area.getX()>=pathNodeWidth+connectionBoxWidth&&
-                (area.getX()>=endX+pathNodeWidth+connectionBoxWidth||area.getRight()<=endX))continue;
-            for(int row=area.getY()/paletteRowHeight;row<=(area.getBottom()-1)/paletteRowHeight;++row){
-                if(area.getY()<row*paletteRowHeight+nodeHeight)occupiedRows.insert(row);
-            }
-        }
-        int row=0;
-        while(occupiedRows.contains(row))++row;
-        return row*paletteRowHeight;
-    }
-    void sync(int width,int height) {
-        std::set<std::uint16_t> present;
-        int canvasWidth=std::max(320,width),canvasHeight=std::max(230,height);
-        if(!editor_.detailsVisible_){
-            canvasWidth=std::max(canvasWidth,pathMeasures*beatsPerBar*beatWidth);
-            canvasHeight=std::max(canvasHeight,paletteLead+static_cast<int>(editor_.view_.palette.size())*paletteRowHeight);
-        }
-        for(std::size_t i=0;i<editor_.view_.nodes.size();++i) {
-            const auto& node=editor_.view_.nodes[i];
-            present.insert(node.id);
-            auto& button=nodes_[node.id];
-            if(!button){button=std::make_unique<Node>(*this,node.id);addAndMakeVisible(*button);}
-            button->bind(node,!editor_.detailsVisible_,
-                editor_.selected_==node.id||(!editor_.detailsVisible_&&allSelected_));
-            const auto ordinal=static_cast<int>(i);
-            const auto initial=dm::ChordMapPosition{18+128*(ordinal%3),35+76*(ordinal/3)};
-            const auto at=node.position.value_or(initial);
-            button->setBounds(at.x,at.y,button->layoutWidth(),button->layoutHeight());
-            canvasWidth=std::max(canvasWidth,at.x+button->getWidth()+68);
-            canvasHeight=std::max(canvasHeight,at.y+button->getHeight()+68);
-        }
-        std::erase_if(nodes_,[&](const auto& entry){return !present.contains(entry.first);});
-        setSize(canvasWidth,canvasHeight);
-        repaint();
-    }
-    void paint(juce::Graphics& output) override {
-        desktop::paintEditorRegion(output,getLocalBounds(),"ChordMap graph",
-            [this](juce::Graphics& g){paintGraph(g);});
-    }
-    void paintGraph(juce::Graphics& g) const {
-        const auto clip=g.getClipBounds();
-        if(editor_.detailsVisible_){
-            g.fillAll(juce::Colour(0xfff0f0f0));
-            g.setColour(juce::Colour(0xffd9d9d9));
-            for(int x=clip.getX()/16*16;x<clip.getRight();x+=16)g.drawVerticalLine(x,clip.getY(),clip.getBottom());
-            for(int y=clip.getY()/16*16;y<clip.getBottom();y+=16)g.drawHorizontalLine(y,clip.getX(),clip.getRight());
-        }else{
-            const auto top=juce::Colour(cursor_?0xffffffc0:0xffbdbdbd);
-            const auto bottom=juce::Colour(cursor_?0xfffffff2:0xffeeeeee);
-            g.setGradientFill(juce::ColourGradient(top,0,0,bottom,0,
-                static_cast<float>(editor_.graphViewport_.getHeight()),false));
-            g.fillRect(clip);
-            for(int beat=clip.getX()/beatWidth;beat*beatWidth<clip.getRight();++beat){
-                g.setColour(beat%beatsPerBar==0?juce::Colours::black:juce::Colour(0xff6b7198));
-                g.drawVerticalLine(beat*beatWidth,clip.getY(),clip.getBottom());
-            }
-        }
-        for(const auto& source:editor_.view_.nodes) {
-            const auto origin=nodes_.at(source.id)->getBounds().toFloat();
-            for(std::size_t i=0;i<source.connections.size();++i) {
-                const auto& edge=source.connections[i];
-                const auto target=nodes_.find(edge.destination);
-                if(!edge.destination||target==nodes_.end())continue;
-                if(!editor_.detailsVisible_){
-                    const ConnectionAddress address{source.id,i};
-                    if(selectedConnection_!=address){
-                        g.setColour(juce::Colours::black);
-                        g.drawLine(pathLine(*nodes_.at(source.id),i,*target->second),1.0f);
-                    }
-                    continue;
-                }
-                const auto chosen=editor_.selected_==source.id&&editor_.page_.getSelectedId()==connectionsPage&&editor_.connection_==i;
-                g.setColour(juce::Colour(chosen?0xff000080:0xff466178));
-                if(edge.destination==source.id) {
-                    const auto loop=juce::Rectangle<float>(origin.getCentreX()-14,origin.getY()-18,28,24);
-                    g.drawEllipse(loop,chosen?2.0f:1.0f);
-                    g.drawArrow({loop.getRight(),loop.getCentreY(),loop.getRight()-3,origin.getY()},1,6,6);
-                    continue;
-                }
-                const auto end=target->second->getBounds().toFloat();
-                const auto a=origin.getCentre(),b=end.getCentre();
-                const auto delta=b-a;
-                const auto originUnit=std::max(std::abs(delta.x)/(origin.getWidth()/2+3),std::abs(delta.y)/(nodeHeight/2.0f+3));
-                const auto endUnit=std::max(std::abs(delta.x)/(end.getWidth()/2+3),std::abs(delta.y)/(nodeHeight/2.0f+3));
-                if(originUnit<=1||endUnit<=1||1/originUnit+1/endUnit>=1)continue;
-                const auto sideways=juce::Point<float>(-delta.y,delta.x)*(3.0f/delta.getDistanceFromOrigin());
-                g.drawArrow({a+delta/originUnit+sideways,b-delta/endUnit+sideways},chosen?2.0f:1.2f,8,7);
-            }
-        }
-        if(nodes_.empty()&&editor_.detailsVisible_){
-            g.setColour(juce::Colours::black);
-            g.drawText("Choose a palette chord, then click Add Chord.",16,14,312,24,juce::Justification::centredLeft);
-        }
-    }
-private:
-    struct ConnectionPreview {
-        ConnectionAddress address;
-        juce::Line<float> line;
-    };
-    static juce::Line<float> pathLine(const Node& start,std::size_t index,const Node& target) {
-        const auto end=target.pathBody();
-        return {start.portEnd(index),{static_cast<float>(end.getX()),static_cast<float>(end.getCentreY())}};
-    }
-    const dm::ChordMapNode* nodeFor(std::uint16_t id) const {
-        const auto found=std::ranges::find(editor_.view_.nodes,id,&dm::ChordMapNode::id);
-        return found==editor_.view_.nodes.end()?nullptr:&*found;
-    }
-    void pickConnection(ConnectionAddress address) {
-        const auto [source,index]=address;
-        const auto* node=nodeFor(source);
-        if(!node||index>=node->connections.size())return;
-        cursor_=nodes_.at(source)->portCentre(index);
-        chordPropertiesNode_.reset();
-        selectedConnection_=address;
-        editor_.selected_.reset();
-        allSelected_=false;
-        editor_.configure();
-        grabKeyboardFocus();
-        if(editor_.propertySelectionChanged)editor_.propertySelectionChanged(false);
-    }
-    void selectEndFromBody(std::uint16_t id,juce::Point<int> origin) {
-        selectAt(origin,id);
-        chordPropertiesNode_=id;
-        if(editor_.propertySelectionChanged)editor_.propertySelectionChanged(false);
-    }
-    void beginConnection(ConnectionAddress address,juce::Point<int> position) {
-        const auto [source,index]=address;
-        const auto* node=nodeFor(source);
-        if(editor_.detailsVisible_||!node||index>node->connections.size())return;
-        const auto& button=*nodes_.at(source);
-        if(index<node->connections.size())pickConnection(address);
-        else selectAt(button.portCentre(index),std::nullopt);
-        preview_=ConnectionPreview{address,{button.portEnd(index),position.toFloat()}};
-        repaint();
-    }
-    void moveConnectionPreview(ConnectionAddress address,juce::Point<int> position) {
-        if(!preview_||preview_->address!=address)return;
-        preview_->line.setEnd(position.toFloat());
-        repaint();
-    }
-    void finishConnection(ConnectionAddress address,juce::Point<int> position) {
-        if(!preview_||preview_->address!=address)return;
-        preview_.reset();
-        repaint();
-        if(editor_.detailsVisible_||!editor_.graphViewport_.getViewArea().contains(position))return;
-        const auto [source,index]=address;
-        const auto* node=nodeFor(source);
-        if(!node||index>node->connections.size())return;
-        const auto target=std::find_if(nodes_.rbegin(),nodes_.rend(),[&](const auto& entry){
-            return entry.first&&entry.first!=source&&entry.second->pathBody().contains(position);
-        });
-        if(target==nodes_.rend())return;
-        const auto sourceBeat=nodes_.at(source)->getX()/beatWidth;
-        const auto targetBeat=target->second->getX()/beatWidth;
-        if(targetBeat<=sourceBeat)return;
-        const auto destination=target->first;
-        if(std::ranges::any_of(node->connections,[destination](const auto& edge){return edge.destination==destination;})){
-            juce::AlertWindow::showMessageBoxAsync(juce::MessageBoxIconType::WarningIcon,"Chordmap Designer",
-                "Multiple connections between chords are not allowed.","OK",this);
-            return;
-        }
-        const bool redirect=index<node->connections.size();
-        auto connection=redirect?node->connections[index]:dm::ChordMapConnection{};
-        const bool variable=dm::chordMapEditMode(editor_.document->root())==dm::ChordMapEditMode::variable;
-        if(!redirect||!variable){
-            const auto beats=static_cast<std::uint16_t>(targetBeat-sourceBeat);
-            connection.minBeats=variable?1:beats;
-            connection.maxBeats=beats;
-        }
-        connection.destination=destination;
-        if(editor_.commit(redirect?"Redirect Connection":"Add Connection",[&](auto& root){
-            dm::setChordMapConnection(root,source,redirect?std::optional(index):std::nullopt,connection);
-        }))pickConnection(address);
-    }
-    std::optional<std::size_t> paletteDropIndex(const SourceDetails& details) const {
-        if(editor_.detailsVisible_||details.sourceComponent.get()!=editor_.pathPalette_.get()||
-            !details.description.isInt())return {};
-        const int index=static_cast<int>(details.description);
-        if(index<0||static_cast<std::size_t>(index)>=editor_.view_.palette.size())return {};
-        return static_cast<std::size_t>(index);
-    }
-    bool isInterestedInDragSource(const SourceDetails& details) override {
-        return paletteDropIndex(details).has_value();
-    }
-    void itemDropped(const SourceDetails& details) override {
-        if(const auto index=paletteDropIndex(details);index&&getLocalBounds().contains(details.localPosition))
-            insertAt(details.localPosition,index);
-    }
-    void mouseDown(const juce::MouseEvent& event) override {
-        if(!editor_.detailsVisible_&&!event.mods.isPopupMenu()){
-            marqueePressed_=event.mods.isLeftButtonDown();
-            selectAt(event.getPosition(),std::nullopt);
-        }
-    }
-    void mouseDrag(const juce::MouseEvent& event) override {
-        if(!marqueePressed_||event.getDistanceFromDragStart()<5)return;
-        marquee_=juce::Rectangle<int>(event.getMouseDownPosition(),event.getPosition());
-        repaint();
-    }
-    void mouseUp(const juce::MouseEvent& event) override {
-        marqueePressed_=false;
-        if(marquee_){marquee_.reset();repaint();}
-        if(!editor_.detailsVisible_&&event.mods.isPopupMenu()&&!event.mouseWasDraggedSinceMouseDown())
-            openPathMenu(event,std::nullopt);
-    }
-    void paintOverChildren(juce::Graphics& output) override {
-        if(editor_.detailsVisible_)return;
-        if(!selectedConnection_&&!preview_&&!marquee_&&!cursor_)return;
-        desktop::paintEditorRegion(output,getLocalBounds(),"ChordMap graph selection",
-            [this](juce::Graphics& g){paintGraphSelection(g);});
-    }
-    void paintGraphSelection(juce::Graphics& g) const {
-        if(const auto selected=pathConnection()){
-            const auto destination=nodes_.find(selected->connection.destination);
-            if(selected->connection.destination&&destination!=nodes_.end()){
-                const auto [source,index]=selected->address;
-                g.setColour(juce::Colours::red);
-                g.drawLine(pathLine(*nodes_.at(source),index,*destination->second),1.5f);
-            }
-        }
-        g.setColour(juce::Colour(0xff31313a));
-        if(preview_)g.drawLine(preview_->line,1.0f);
-        if(marquee_){
-            constexpr float dashes[]{2.0f,2.0f};
-            const auto bounds=marquee_->toFloat();
-            const std::array corners{bounds.getTopLeft(),bounds.getTopRight(),bounds.getBottomRight(),bounds.getBottomLeft()};
-            for(std::size_t i=0;i<corners.size();++i)
-                g.drawDashedLine({corners[i],corners[(i+1)%corners.size()]},dashes,2);
-        }
-        if(!cursor_)return;
-        g.setColour(juce::Colour(0xffb10000));
-        const auto clip=g.getClipBounds();
-        g.drawVerticalLine(cursor_->x,static_cast<float>(clip.getY()),static_cast<float>(clip.getBottom()));
-    }
-    bool keyPressed(const juce::KeyPress& key) override {
-        if(editor_.detailsVisible_)return false;
-        if(key==juce::KeyPress::escapeKey&&(preview_||marqueePressed_)){
-            preview_.reset();
-            marquee_.reset();
-            marqueePressed_=false;
-            repaint();
-            return true;
-        }
-        if(key==juce::KeyPress::insertKey&&cursor_){insertAt(*cursor_);return true;}
-        if(key==juce::KeyPress::deleteKey&&hasSelection()){deleteSelection();return true;}
-        if(key==juce::KeyPress('a',juce::ModifierKeys::commandModifier,0)&&!nodes_.empty()){selectAll();return true;}
-        return false;
-    }
-    bool hasSelection() const { return allSelected_?!nodes_.empty():editor_.selectedNode()!=nullptr; }
-    bool selects(std::uint16_t id) const { return allSelected_||editor_.selected_==id; }
-    void selectAt(juce::Point<int> position,std::optional<std::uint16_t> node) {
-        cursor_=position;
-        if(node)editor_.selectNode(*node,false);
-        else{
-            const bool cleared=clearPropertySelection();
-            allSelected_=false;
-            editor_.selected_.reset();
-            editor_.configure();
-            if(cleared&&editor_.propertySelectionChanged)editor_.propertySelectionChanged(false);
-        }
-        editor_.repaint(editor_.pathRuler_);
-        grabKeyboardFocus();
-    }
-    void selectAll() {
-        allSelected_=true;
-        editor_.configure();
-    }
-    void insertAt(juce::Point<int> position,std::optional<std::size_t> palette={}) {
-        const int x=std::clamp(position.x,0,20000)/beatWidth*beatWidth;
-        const int y=std::clamp(position.y,0,20000);
-        std::uint16_t id=0;
-        if(editor_.commit("Insert Chord",[&](auto& root){
-            id=palette?dm::addChordMapNode(root,palette):dm::addDefaultChordMapNode(root);
-            dm::setChordMapNodePosition(root,id,{x,y});
-        })){
-            if(palette){
-                editor_.pathPalette_->deselectAllRows();
-                if(!cursor_)cursor_=position;
-                editor_.repaint(editor_.pathRuler_);
-                grabKeyboardFocus();
-            }
-            editor_.selectNode(id,false);
-        }
-    }
-    void deleteSelection() {
-        editor_.commit("Delete Chord",[&](auto& root){
-            for(const auto& node:editor_.view_.nodes)
-                if(selects(node.id))dm::deleteChordMapNode(root,node.id);
-        });
-        allSelected_=false;
-        editor_.configure();
-    }
-    void toggleSignpost(std::uint32_t role) {
-        const bool start=role==dm::chordMapStartSignpost;
-        editor_.commit(start?"Toggle Beginning Signpost":"Toggle End Signpost",[&](auto& root){
-            for(const auto& node:editor_.view_.nodes)
-                if(selects(node.id))dm::setChordMapNode(root,node.id,node.flags^role);
-        });
-    }
-    void openPathMenu(const juce::MouseEvent& event,std::optional<std::uint16_t> node) {
-        const auto at=event.getEventRelativeTo(this).getPosition();
-        selectAt(at,node);
-        enum {cut=1,copy,paste,all,insert,remove,toggleBeginning,toggleEnd,properties};
-        static ProducerMenuLook look{274,ProducerMenuLook::Scope::popupAndSubmenus};
-        juce::PopupMenu menu;
-        menu.setLookAndFeel(&look);
-        const auto item=[&](int id,const char* label,bool enabled,const juce::String& shortcut={}){
-            juce::PopupMenu::Item entry(TRANS(label));
-            entry.itemID=id;
-            entry.isEnabled=enabled;
-            entry.shortcutKeyDescription=shortcut;
-            menu.addItem(std::move(entry));
-        };
-        item(cut,"Cut",false,juce::CharPointer_UTF8("⌘X"));
-        item(copy,"Copy",false,juce::CharPointer_UTF8("⌘C"));
-        item(paste,"Paste",false,juce::CharPointer_UTF8("⌘V"));
-        item(all,"Select All",!nodes_.empty(),juce::CharPointer_UTF8("⌘A"));
-        menu.addSeparator();
-        item(insert,"Insert",true,"Ins");
-        item(remove,"Delete",hasSelection(),"Del");
-        menu.addSeparator();
-        item(toggleBeginning,"Toggle Beginning Signpost",hasSelection());
-        item(toggleEnd,"Toggle End Signpost",hasSelection());
-        item(properties,"Properties",node.has_value(),"F11");
-        const auto screen=event.getScreenPosition();
-        const auto options=juce::PopupMenu::Options{}.withTargetComponent(this)
-            .withTargetScreenArea({screen.x,screen.y,1,1})
-            .withParentComponent(getTopLevelComponent()).withMaximumNumColumns(1);
-        menu.showMenuAsync(options,[safe=juce::Component::SafePointer<Graph>(this),at](int action){
-            if(!safe)return;
-            if(action==all)safe->selectAll();
-            else if(action==insert)safe->insertAt(at);
-            else if(action==remove)safe->deleteSelection();
-            else if(action==toggleBeginning)safe->toggleSignpost(dm::chordMapStartSignpost);
-            else if(action==toggleEnd)safe->toggleSignpost(dm::chordMapEndSignpost);
-            else if(action==properties)safe->editor_.showDetails(chordPage);
-        });
-    }
-    ChordMapEditor& editor_;
-    std::map<std::uint16_t,std::unique_ptr<Node>> nodes_;
-    std::optional<juce::Point<int>> cursor_;
-    std::optional<ConnectionAddress> selectedConnection_;
-    std::optional<ConnectionPreview> preview_;
-    std::optional<juce::Rectangle<int>> marquee_;
-    std::optional<std::uint16_t> chordPropertiesNode_;
-    bool marqueePressed_=false;
-    bool allSelected_=false;
-};
+#include "ChordMapGraph.inc"
+
+#include "ChordMapChrome.inc"
 
 ChordMapEditor::ChordMapEditor(std::shared_ptr<producer::project::Document> source)
     :DocumentEditor(std::move(source)),graph_(std::make_unique<Graph>(*this)){
     pathPalette_=std::make_unique<Palette>(*this);
     signpostTable_=std::make_unique<SignpostTable>(*this);
-    pathPane_.setInterceptsMouseClicks(false,false);
-    paneLayout_.setItemLayout(0,230,-1,-0.5);
-    paneLayout_.setItemLayout(1,7,7,7);
-    paneLayout_.setItemLayout(2,signpostColumnsWidth+4,-1,-0.5);
-    for(auto* pane:std::initializer_list<juce::Component*>{&pathPane_,&paneDivider_,pathPalette_.get(),signpostTable_.get()})
-        addAndMakeVisible(*pane);
-    graphViewport_.setTitle("Chord Path");
-    graphViewport_.recreateScrollbars();
-    graphViewport_.getHorizontalScrollBar().setTitle("Chord Path horizontal position");
-    graphViewport_.getVerticalScrollBar().setTitle("Chord Path vertical position");
-    graphViewport_.setScrollBarThickness(17);
-    graphViewport_.setSingleStepSizes(beatWidth,paletteRowHeight);
-    pathHorizontal_.setTitle("Chord Path horizontal position");
-    pathHorizontal_.setSingleStepSize(beatWidth);
-    pathHorizontal_.addListener(this);
-    addAndMakeVisible(pathHorizontal_);
-    graphViewport_.setViewedComponent(graph_.get(),false);
-    graphViewport_.scrolled=[this]{
-        if(detailsVisible_)return;
-        pathHorizontal_.setCurrentRangeStart(graphViewport_.getViewPositionX(),juce::dontSendNotification);
-        if(!syncingPathScroll_){
-            const juce::ScopedValueSetter sync(syncingPathScroll_,true);
-            pathPalette_->getViewport()->setViewPosition(0,graphViewport_.getViewPositionY());
+    graphViewport_=std::make_unique<PathViewport>();
+    graphViewport_->scrolled=[this]{
+        if(!detailsVisible_){
+            if(!syncingPathScroll_){
+                const juce::ScopedValueSetter sync(syncingPathScroll_,true);
+                pathPalette_->setOffset(graphViewport_->getViewPositionY());
+            }
+            repaintPathRuler();
         }
-        repaint(pathRuler_);
+        if(chromeFace_)chromeFace_->present(directView_);
     };
-    formViewport_.setViewedComponent(&form_,false);formViewport_.setScrollBarsShown(true,false);
-    for(auto* item:std::initializer_list<juce::Component*>{&graphViewport_,&formViewport_,&palette_,&node_,&page_,&record_,
-        &layer_,&destination_,&cadence_,&status_,&addNode_,&apply_,&add_,&remove_,&addCadence_,&removeCadence_,
-        &chordKeys_,&scaleKeys_,&chordKeysLabel_,&scaleKeysLabel_})
-        addAndMakeVisible(item);
+    form_.useNativeFields({"Form fields unavailable",{},false,"PRODUCER_NATIVE_STYLE_FORM_SURFACE_FAILURE",
+        "ChordMap details fields"},[this]{if(nativeInputFocusChanged)nativeInputFocusChanged();});
+    form_.useVerticalScrollbar("ChordMap details vertical position","ChordMap details scrollbar",
+        [this]{if(chromeFace_)chromeFace_->connectDetailsKeyViews();});
     palette_.setTitle("Chord Palette");node_.setTitle("Graph Node");page_.setTitle("ChordMap Properties");
     layer_.setTitle("SubChord Layer");destination_.setTitle("Connection Destination");cadence_.setTitle("Cadence");
     page_.addItemList({"Map","Chord","Connections","SignPosts","Palette"},1);page_.setSelectedId(mapPage,juce::dontSendNotification);
-    status_.setFont(juce::FontOptions(12));status_.setJustificationType(juce::Justification::centredLeft);
+    for (auto* choice : {&palette_, &node_, &page_, &record_, &layer_, &destination_, &cadence_})
+        choice->clipAlignedPopupAtScreenBottom = true;
+    destination_.alignedFaceJapaneseTextHeight = 12.9f;
+    destination_.alignedPopupJapaneseTextHeight = 12.9f;
     chordKeysLabel_.setText("Chord Structure",juce::dontSendNotification);
-    for(auto* label:{&chordKeysLabel_,&scaleKeysLabel_})label->setFont(juce::FontOptions(12));
     chordKeys_.toggle=[this](unsigned note){toggleChordTone(note,false);};
     scaleKeys_.toggle=[this](unsigned note){toggleChordTone(note,true);};
     page_.onChange=[this]{if(!configuring_)configure();};
@@ -955,12 +411,52 @@ ChordMapEditor::ChordMapEditor(std::shared_ptr<producer::project::Document> sour
     add_.onClick=[this]{addItem();};remove_.onClick=[this]{removeItem();};
     addCadence_.onClick=[this]{if(selected_)commit("Add Cadence",[&](auto& root){dm::addChordMapCadence(root,signpost_,*selected_);});};
     removeCadence_.onClick=[this]{commit("Delete Cadence",[&](auto& root){dm::deleteChordMapCadence(root,signpost_,cadenceIndex_);});};
-    setSize(780,570);refreshDocument();
+    rulerFace_=std::make_unique<RulerFace>(*this);
+    chromeFace_=std::make_unique<ChromeFace>(*this);
+    const auto size=preferredEditorSize();
+    bounds_={0,0,size.x,size.y};
+    refreshDocument();
 }
-ChordMapEditor::~ChordMapEditor(){
-    pathHorizontal_.removeListener(this);
-    graphViewport_.scrolled=nullptr;
-    graphViewport_.setViewedComponent(nullptr,false);formViewport_.setViewedComponent(nullptr,false);
+ChordMapEditor::~ChordMapEditor() {
+    graphViewport_->scrolled=nullptr;
+    setDirectEditorView(nullptr);
+}
+void ChordMapEditor::setDirectEditorView(void* view) {
+    directView_=view;
+    chromeFace_->present(view);
+}
+
+void ChordMapEditor::resizeEditor(int width,int height) {
+    bounds_={0,0,static_cast<float>(width),static_cast<float>(height)};
+    layout();
+}
+
+void ChordMapEditor::placeHarmonyKeyboards() {
+    auto* host = detailsVisible_ && desktop::NativeAppKitWindow::viewIsShowing(directView_) ? directView_ : nullptr;
+    chordKeys_.place(host, chordKeyFrame_);
+    scaleKeys_.place(host, scaleKeyFrame_);
+}
+bool ChordMapEditor::focusDirectEditor() {
+    return detailsVisible_?page_.focus():graph_->focusNative();
+}
+bool ChordMapEditor::scrollDirectEditor(seq::Point position,float x,float y,bool shift) {
+    if(detailsVisible_&&form_.scroll(position,x,y,shift))return true;
+    return graphViewport_->bounds().contains(position)&&graphViewport_->scrollWheel(x,y,shift);
+}
+
+bool ChordMapEditor::hasNativeGraph() const { return graph_->hasNativeSurface(); }
+bool ChordMapEditor::hasNativeInputFocus() const { return form_.hasNativeInputFocus(); }
+bool ChordMapEditor::dropPaletteChord(std::size_t index,seq::Point screen) {
+    return graph_->dropPaletteChord(index,screen);
+}
+
+bool ChordMapEditor::snapshotDetailChoices(const juce::File& file) const {
+    return detailsVisible_ && desktop::NativeAppKitWindow::viewIsShowing(directView_)
+        && std::ranges::any_of(std::array{&palette_, &node_, &page_, &record_, &layer_, &destination_, &cadence_},
+            [&file](const auto* choice) { return choice->snapshot(file); });
+}
+bool ChordMapEditor::snapshotContextMenu(const juce::File& file) const {
+    return graph_->snapshotContextMenu(file) || signpostTable_->snapshotContextMenu(file);
 }
 const dm::ChordMapNode* ChordMapEditor::selectedNode() const {
     const auto found=std::find_if(view_.nodes.begin(),view_.nodes.end(),[&](const auto& n){return n.id==selected_;});
@@ -985,9 +481,9 @@ void ChordMapEditor::refreshDocument() {
     graph_->refreshPropertySelection();
     if(!graph_->pathConnection()&&!selectedNode())
         selected_=view_.nodes.empty()?std::nullopt:std::optional(view_.nodes.front().id);
-    pathPalette_->updateContent();
-    signpostTable_->updateContent();
-    setName(title());configure();
+    pathPalette_->refresh();
+    signpostTable_->refresh();
+    configure();
 }
 void ChordMapEditor::showDetails(int page) {
     const auto path=graph_->pathConnection();
@@ -1036,7 +532,7 @@ void ChordMapEditor::insertSignpost() {
     std::size_t index=0;
     if(commit("Add SignPost",[&](auto& root){index=dm::addDefaultChordMapSignpost(root);})){
         signpostTable_->focusSignpost(index);
-        signpostTable_->grabKeyboardFocus();
+        signpostTable_->focusGrid();
         if(propertySelectionChanged)propertySelectionChanged(true);
     }
 }
@@ -1051,13 +547,12 @@ void ChordMapEditor::insertSignpostPair(std::size_t signpost) {
         dm::setChordMapNodePosition(root,ids.second,{endX,rowY});
     })){
         selectNode(start,false);
-        const auto visible=graphViewport_.getViewArea();
-        if(!visible.contains(0,rowY))graphViewport_.setViewPosition(0,rowY);
+        if(!graphViewport_->viewArea().contains({0,static_cast<float>(rowY)}))graphViewport_->setViewPosition(0,rowY);
     }
 }
-juce::PopupMenu ChordMapEditor::chordMapMenu() {
-    juce::PopupMenu menu;
-    const auto safe=juce::Component::SafePointer(this);
+desktop::MenuModel ChordMapEditor::chordMapMenu() {
+    desktop::MenuModel menu;
+    const auto safe=Reference(this);
     menu.addItem(TRANS("Chord Path and Signposts"),true,!detailsVisible_,[safe]{
         if(safe){safe->detailsVisible_=false;safe->configure();}
     });
@@ -1078,6 +573,9 @@ juce::PopupMenu ChordMapEditor::chordMapMenu() {
 }
 void ChordMapEditor::configure() {
     configuring_=true;
+    const auto hadFormFocus=form_.hasNativeInputFocus();
+    for (auto* choice : {&palette_, &node_, &page_, &record_, &layer_, &destination_, &cadence_})
+        choice->dismissPopup();
     const auto page=page_.getSelectedId();
     const auto* node=selectedNode();
     const bool connecting=page==connectionsPage,signing=page==signpostsPage,palette=page==palettePage;
@@ -1174,77 +672,96 @@ void ChordMapEditor::configure() {
     remove_.setButtonText(signing?"Delete SignPost":connecting?"Delete Connection":"Delete Chord");
     remove_.setEnabled(signing?sign!=nullptr:node&&(page==chordPage||!node->connections.empty()));
     apply_.setEnabled(page==mapPage||chord||(connecting&&node));
-    for(auto* pane:std::initializer_list<juce::Component*>{&pathPane_,&paneDivider_,pathPalette_.get(),signpostTable_.get()})
-        pane->setVisible(!detailsVisible_);
-    pathHorizontal_.setVisible(!detailsVisible_);
-    graphViewport_.setScrollBarsShown(true,detailsVisible_,false,!detailsVisible_);
-    for(auto* detail:std::initializer_list<juce::Component*>{&formViewport_,&palette_,&node_,&page_,&addNode_,&apply_})
-        detail->setVisible(detailsVisible_);
-    if(!detailsVisible_)
-        for(auto* detail:std::initializer_list<juce::Component*>{&record_,&destination_,&layer_,&cadence_,&status_,
-                &add_,&remove_,&addCadence_,&removeCadence_,&chordKeys_,&scaleKeys_,&chordKeysLabel_,&scaleKeysLabel_})
-            detail->setVisible(false);
+    graphViewport_->setPathMode(!detailsVisible_);
+    form_.setVisible(detailsVisible_);
+    for(auto* choice:{&palette_,&node_,&page_})choice->setVisible(detailsVisible_);
+    addNode_.setVisible(detailsVisible_);
+    apply_.setVisible(detailsVisible_);
+    if(!detailsVisible_){
+        for(auto* choice:{&record_,&destination_,&layer_,&cadence_})choice->setVisible(false);
+        for(auto* button:{&add_,&remove_,&addCadence_,&removeCadence_})button->setVisible(false);
+        for(auto* label:{&status_,&chordKeysLabel_,&scaleKeysLabel_})label->setVisible(false);
+    }
+    if(!detailsVisible_){chordKeys_.setVisible(false);scaleKeys_.setVisible(false);}
     configuring_=false;
-    resized();
-    repaint();
+    layout();
+    if(hadFormFocus&&nativeInputFocusChanged)nativeInputFocusChanged();
 }
-void ChordMapEditor::resized() {
-    if(!detailsVisible_){layoutDesigner();return;}
-    auto area=getLocalBounds().reduced(8);
+void ChordMapEditor::layout() {
+    if(!detailsVisible_){
+        layoutDesigner();
+        return;
+    }
+    auto area=bounds_.reduced(8);
     auto top=area.removeFromTop(26);
-    palette_.setBounds(top.removeFromLeft(118));top.removeFromLeft(6);addNode_.setBounds(top.removeFromLeft(100));
-    top.removeFromLeft(8);node_.setBounds(top.removeFromLeft(std::min(164,top.getWidth())));
+    palette_.setBounds(top.removeFromLeft(118));top.removeFromLeft(6);
+    addNode_.setBounds(top.removeFromLeft(100));top.removeFromLeft(8);
+    node_.setBounds(top.removeFromLeft(std::min(164.0f,top.width)));
     area.removeFromTop(6);
-    auto side=area.removeFromRight(std::clamp(area.getWidth()/2,270,340));
-    area.removeFromRight(8);graphViewport_.setBounds(area);
-    graph_->sync(graphViewport_.getMaximumVisibleWidth()-14,graphViewport_.getMaximumVisibleHeight()-14);
+    auto side=area.removeFromRight(std::clamp(std::floor(area.width/2),270.0f,340.0f));
+    area.removeFromRight(8);
+    graphViewport_->setBounds(area);
+    graph_->sync(graphViewport_->getMaximumVisibleWidth()-14,graphViewport_->getMaximumVisibleHeight()-14);
     page_.setBounds(side.removeFromTop(25));side.removeFromTop(4);
-    for(auto* box:{&record_,&destination_,&layer_})if(box->isVisible()){box->setBounds(side.removeFromTop(24));side.removeFromTop(4);}
+    for(auto* box:{&record_,&destination_,&layer_})if(box->isVisible()){
+        box->setBounds(side.removeFromTop(24));side.removeFromTop(4);
+    }
     auto actions=side.removeFromBottom(26);
     apply_.setBounds(actions.removeFromLeft(62));actions.removeFromLeft(4);
-    if(add_.isVisible()){add_.setBounds(actions.removeFromLeft(std::min(119,actions.getWidth()/2)));actions.removeFromLeft(4);}
+    if(add_.isVisible()){
+        add_.setBounds(actions.removeFromLeft(std::min(119.0f,std::floor(actions.width/2))));
+        actions.removeFromLeft(4);
+    }
     if(remove_.isVisible())remove_.setBounds(actions);
     if(cadence_.isVisible()){
-        side.removeFromBottom(4);auto row=side.removeFromBottom(25);
-        cadence_.setBounds(row.removeFromLeft(row.getWidth()/3));row.removeFromLeft(4);
-        addCadence_.setBounds(row.removeFromLeft(row.getWidth()/2));removeCadence_.setBounds(row);
+        side.removeFromBottom(4);
+        auto row=side.removeFromBottom(25);
+        cadence_.setBounds(row.removeFromLeft(std::floor(row.width/3)));row.removeFromLeft(4);
+        addCadence_.setBounds(row.removeFromLeft(std::floor(row.width/2)));removeCadence_.setBounds(row);
     }
     if(status_.isVisible())status_.setBounds(side.removeFromBottom(24));
     if(scaleKeys_.isVisible()){
         auto labels=side.removeFromTop(18),keys=side.removeFromTop(38);
         if(chordKeys_.isVisible()){
-            const auto width=keys.getWidth()*3/4-7;
+            const auto width=std::floor(keys.width*3/4)-7;
             chordKeysLabel_.setBounds(labels.removeFromLeft(width));labels.removeFromLeft(7);
-            chordKeys_.setBounds(keys.removeFromLeft(width));keys.removeFromLeft(7);
+            chordKeyFrame_=keys.removeFromLeft(width);
+            keys.removeFromLeft(7);
         }
-        scaleKeysLabel_.setBounds(labels);scaleKeys_.setBounds(keys);
+        scaleKeysLabel_.setBounds(labels);
+        scaleKeyFrame_=keys;
         side.removeFromTop(5);
     }
-    formViewport_.setBounds(side);
-    form_.setSize(std::max(100,side.getWidth()-15),std::max(245,side.getHeight()));
-    form_.resized();
+    const int formWidth=std::max(100,juce::roundToInt(side.width)-15);
+    const int formHeight=std::max(245,juce::roundToInt(side.height));
+    form_.setBounds(side,formWidth,formHeight);
+    chromeFace_->present(directView_);
 }
+
 void ChordMapEditor::layoutDesigner() {
-    const auto bounds=getLocalBounds().reduced(4);
-    juce::Component* panes[]{&pathPane_,&paneDivider_,signpostTable_.get()};
-    paneLayout_.layOutComponents(panes,3,bounds.getX(),bounds.getY(),bounds.getWidth(),bounds.getHeight(),false,true);
-    auto path=pathPane_.getBounds().reduced(3);
-    pathHorizontal_.setBounds(path.removeFromBottom(17));
+    const auto bounds=bounds_.reduced(pathMargin);
+    const auto space=std::max(minPathWidth+minSignpostWidth,juce::roundToInt(bounds.width)-pathDividerWidth);
+    const auto rightWidth=std::clamp(juce::roundToInt(space*signpostRatio_.value_or(0.5)),
+        minSignpostWidth,space-minPathWidth);
+    const auto leftWidth=static_cast<float>(space-rightWidth);
+    const seq::Rect pathPane{bounds.x,bounds.y,leftWidth,bounds.height};
+    dividerFrame_={pathPane.right(),bounds.y,pathDividerWidth,bounds.height};
+    signpostFrame_={dividerFrame_.right(),bounds.y,static_cast<float>(rightWidth),bounds.height};
+    auto path=pathPane.reduced(3);
+    graphViewport_->setPathBarBounds(path.removeFromBottom(17));
     auto ruler=path.removeFromTop(33);
     constexpr int paletteWidth=80;
     paletteHeading_=ruler.removeFromLeft(paletteWidth);
-    pathRuler_=ruler.withTrimmedRight(17);
+    ruler.removeFromRight(17);
+    pathRuler_=ruler;
     auto palette=path.removeFromLeft(paletteWidth);
-    graphViewport_.setBounds(path);
-    graph_->sync(path.getWidth()-17,path.getHeight());
-    pathHorizontal_.setRangeLimits(0,graph_->getWidth(),juce::dontSendNotification);
-    const auto visible=graphViewport_.getViewArea();
-    pathHorizontal_.setCurrentRange(visible.getX(),visible.getWidth(),juce::dontSendNotification);
-    pathPalette_->setBounds(palette.withTrimmedTop(paletteLead));
+    graphViewport_->setBounds(path);
+    graph_->sync(juce::roundToInt(path.width)-17,juce::roundToInt(path.height));
+    palette.removeFromTop(paletteLead);
+    pathPalette_->setBounds(palette);
+    chromeFace_->present(directView_);
 }
-void ChordMapEditor::scrollBarMoved(juce::ScrollBar*,double start) {
-    graphViewport_.setViewPosition(static_cast<int>(std::lround(start)),graphViewport_.getViewPositionY());
-}
+
 std::optional<ChordMapEditor::ChordSelection> ChordMapEditor::selectedChord() const {
     const auto page=page_.getSelectedId();
     if(page==chordPage)if(const auto* node=selectedNode())
@@ -1283,44 +800,11 @@ void ChordMapEditor::toggleChordTone(unsigned note,bool scale){
         dm::setChordMapSubChord(root,selection->address,layerIndex_,sub);
     });
 }
-void ChordMapEditor::paint(juce::Graphics& output){
-    desktop::paintEditorRegion(output,getLocalBounds(),"ChordMap editor background",[](juce::Graphics& g){
-        g.fillAll(juce::Colour(0xffc0c0c0));
-    });
-    if(detailsVisible_)return;
-    const auto bounds=pathRuler_.getUnion(paletteHeading_.withHeight(paletteHeading_.getHeight()+paletteLead));
-    desktop::paintEditorRegion(output,bounds,"ChordMap ruler",[this](juce::Graphics& g){paintPathRuler(g);});
+
+void ChordMapEditor::repaintPathRuler(){
+    if(rulerFace_&&desktop::NativeAppKitWindow::viewIsShowing(directView_))rulerFace_->present(directView_);
 }
-void ChordMapEditor::paintPathRuler(juce::Graphics& g) {
-    g.setColour(juce::Colour(0xffdfdcf5));
-    g.fillRect(paletteHeading_.withHeight(paletteHeading_.getHeight()+paletteLead));
-    g.setColour(juce::Colours::black);
-    g.drawRect(paletteHeading_);
-    g.setFont(juce::FontOptions(12.0f,juce::Font::bold));
-    g.drawText("4/4",paletteHeading_.reduced(2,0).withHeight(16),juce::Justification::centredLeft);
-    juce::Graphics::ScopedSaveState clip(g);
-    g.reduceClipRegion(pathRuler_);
-    g.setGradientFill(juce::ColourGradient(juce::Colour(0xffbdbdbd),0,static_cast<float>(pathRuler_.getY()),
-        juce::Colours::white,0,static_cast<float>(pathRuler_.getBottom()),false));
-    g.fillRect(pathRuler_);
-    const auto left=graphViewport_.getViewPositionX();
-    const auto barY=pathRuler_.getBottom()-16;
-    for(int beat=left/beatWidth; ;++beat){
-        const auto x=pathRuler_.getX()+beat*beatWidth-left;
-        if(x>=pathRuler_.getRight())break;
-        const bool bar=beat%beatsPerBar==0;
-        g.setColour(bar?juce::Colours::black:juce::Colour(0xff6b7198));
-        g.drawVerticalLine(x,pathRuler_.getY(),pathRuler_.getBottom());
-        if(bar)g.drawText(juce::String(beat/beatsPerBar+1),x+2,barY,beatWidth,15,juce::Justification::centredLeft);
-    }
-    if(const auto cursor=graph_->cursor()){
-        g.setColour(juce::Colour(0xffb10000));
-        g.drawVerticalLine(pathRuler_.getX()+cursor->x-left,
-            static_cast<float>(pathRuler_.getY()),static_cast<float>(pathRuler_.getBottom()));
-    }
-    g.setColour(juce::Colours::black);
-    g.drawRect(pathRuler_);
-}
+
 bool ChordMapEditor::commit(const std::string& label,const std::function<void(producer::formats::Chunk&)>& edit){
     try{const bool edited=document->apply(label,edit);refreshDocument();if(edited&&changed)changed();return edited;}
     catch(const std::exception& e){refreshDocument();if(failure)failure(e.what());return false;}

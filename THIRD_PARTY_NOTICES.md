@@ -31,4 +31,4 @@ The C prototype GUI uses Clay [v0.14](https://github.com/nicbarker/clay/releases
 
 ## Reskia
 
-The C prototype and the optional macOS C++ Sequence renderer use Reskia at commit `b7e15639ead362c657bc63224b20539c536ae0b5`. The C++ trial bundles the library and the BSD 3-Clause license for the Reskia-specific and Skia-derived code under `Contents/Frameworks/` and `Contents/Resources/Reskia/`, respectively. [Pinned source license](https://github.com/dolphilia/reskia/blob/b7e15639ead362c657bc63224b20539c536ae0b5/LICENSE)
+The C prototype and the macOS C++ desktop use Reskia at commit `b7e15639ead362c657bc63224b20539c536ae0b5`. The C++ desktop bundles the library in `Contents/Frameworks/` and the BSD 3-Clause license for the Reskia-specific and Skia-derived code in `Contents/Resources/Reskia/`. [Pinned source license](https://github.com/dolphilia/reskia/blob/b7e15639ead362c657bc63224b20539c536ae0b5/LICENSE)

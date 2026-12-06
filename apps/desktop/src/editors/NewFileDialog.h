@@ -1,8 +1,10 @@
 #pragma once
 
-#include <juce_gui_basics/juce_gui_basics.h>
+#include <juce_core/juce_core.h>
 #include <producer/formats/directmusic.h>
 #include <vector>
+
+#include "NewFileWindow.h"
 
 namespace desktop {
 struct NewFileChoice {
@@ -10,7 +12,9 @@ struct NewFileChoice {
     juce::String name;
 };
 
+using NewFileDialog = NewFileWindow;
+
 // With default naming each choice carries the stem for its generated name.
-std::unique_ptr<juce::DialogWindow> newFileDialog(juce::Component& owner,
+std::unique_ptr<NewFileDialog> newFileDialog(void* owner,
     std::function<void(std::vector<NewFileChoice>, bool useDefaultName)> accepted,bool includeProject=true);
 }

@@ -1,7 +1,6 @@
 #pragma once
 
 #include <algorithm>
-#include <juce_gui_basics/juce_gui_basics.h>
 #include <producer/music/time.h>
 
 namespace desktop {
@@ -29,6 +28,5 @@ struct PatternRepeats {
     }
 };
 
-void paintPatternRepeatBackground(juce::Graphics&,juce::Rectangle<float>);
 
 }

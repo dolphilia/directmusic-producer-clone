@@ -1,7 +1,13 @@
 #pragma once
-#include "../appearance/ProducerLook.h"
+#include <juce_core/juce_core.h>
 #include <producer/formats/script_track.h>
 #include <producer/formats/segment_trigger.h>
+#include "SegmentTriggerWindow.h"
+#include "ScriptRoutineWindow.h"
+#include "NativeScriptRoutineProperties.h"
+#include "NativeSegmentTriggerProperties.h"
+
+class ProducerPropertyPages;
 
 namespace desktop {
 namespace dm=producer::formats::directmusic;
@@ -14,21 +20,19 @@ struct TriggerSource {
     std::optional<producer::formats::Guid> duplicateSegmentGuid{};
 };
 
-class SegmentTriggerDialog final : public AppOwnedAlertWindow {
+class SegmentTriggerDialog final
+{
 public:
-    SegmentTriggerDialog(juce::Component&,dm::SegmentTrigger,producer::music::MeterMap,
-        std::vector<TriggerSource> segments,std::vector<TriggerSource> styles,
-        juce::String title="Segment/Motif Trigger Properties");
-    ~SegmentTriggerDialog() override;
-    dm::SegmentTrigger value() const;
-    static std::unique_ptr<juce::TabbedComponent> modelessEditor(dm::SegmentTrigger,producer::music::MeterMap,
-        std::vector<TriggerSource> segments,std::vector<TriggerSource> styles,
-        std::function<void(const dm::SegmentTrigger&)> change,std::function<void(const juce::String&)> failure);
-    static std::unique_ptr<juce::TabbedComponent> modelessEmpty(producer::music::MeterMap);
+    static std::unique_ptr<NativeSegmentTriggerProperties> modelessEditor(const dm::SegmentTrigger*,producer::music::MeterMap,
+        std::vector<TriggerSource> segments,std::vector<TriggerSource> styles,int selectedPage,
+        std::function<bool(const dm::SegmentTrigger&)> change,std::function<void(const std::string&)> failure);
 private:
     class Form;
-    std::unique_ptr<Form> form_;
 };
+
+std::unique_ptr<SegmentTriggerWindow> showSegmentTriggerWindow(void* ownerView,dm::SegmentTrigger,producer::music::MeterMap,
+    std::vector<TriggerSource> segments,std::vector<TriggerSource> styles,juce::String title,
+    std::function<void(const dm::SegmentTrigger&)> apply,std::function<void(const std::string&)> failure);
 
 struct ScriptSource {
     juce::String label;
@@ -37,18 +41,18 @@ struct ScriptSource {
     bool available=true;
 };
 
-class ScriptRoutineDialog final : public AppOwnedAlertWindow {
+class ScriptRoutineDialog final
+{
 public:
-    ScriptRoutineDialog(juce::Component&,dm::ScriptTrackEvent,producer::music::MeterMap,producer::music::Tick length,
-        std::vector<ScriptSource>);
-    ~ScriptRoutineDialog() override;
-    dm::ScriptTrackEvent value() const;
-    static std::unique_ptr<juce::Component> modelessEditor(
+    static std::unique_ptr<NativeScriptRoutineProperties> modelessEditor(
         const dm::ScriptTrackEvent*,bool multiple,producer::music::MeterMap,producer::music::Tick length,
         std::vector<ScriptSource>,
         std::function<bool(const dm::ScriptTrackEvent&)> change,std::function<void(const std::string&)> failure);
 private:
     class Form;
-    std::unique_ptr<Form> form_;
 };
+
+std::unique_ptr<ScriptRoutineWindow> showScriptRoutineWindow(void* ownerView,dm::ScriptTrackEvent,producer::music::MeterMap,
+    producer::music::Tick length,std::vector<ScriptSource>,
+    std::function<void(const dm::ScriptTrackEvent&)> apply,std::function<void(const std::string&)> failure);
 }

@@ -1,18 +1,58 @@
 #include "ScriptEditor.h"
-#include "../appearance/HelpWindow.h"
-#include "../appearance/ReskiaRaster.h"
+#include "../appearance/AppKitControlButtons.h"
+#include "../appearance/ChoiceListPaint.h"
+#include "../appearance/ClassicButtonPaint.h"
+#include "../appearance/ClassicContextMenu.h"
+#include "../appearance/ClassicMessageWindow.h"
+#include "../appearance/NativeAppKitWindow.h"
+#include "../appearance/ScriptSourceInput.h"
+#include "../appearance/TextChoiceContent.h"
+#include "../sequence/SequenceView.h"
 
 #include <producer/formats/script.h>
 #include <producer/project/references.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <locale>
 #include <sstream>
+#include <utility>
 
 namespace dm=producer::formats::directmusic;
 namespace project=producer::project;
 namespace {
+constexpr auto variableTitle = "Set Script Variable";
+
+auto variableForm(ScriptEditor& owner, const std::string& name, std::string initialValue,
+        int selectedType) {
+    using desktop::sequence::Font;
+    using desktop::sequence::measureParagraphHeight;
+    using desktop::sequence::measureText;
+    const auto monitorWidth = juce::roundToInt(desktop::NativeAppKitWindow::visibleScreenBounds(owner.directEditorView()).width);
+    const auto width = std::clamp(static_cast<int>(std::ceil(measureText(name, Font::caption, 15))) + 40,
+        350, std::max(350, monitorWidth * 7 / 10));
+    const auto textWidth = static_cast<float>(width - 20);
+    const auto textHeight = measureParagraphHeight(name, Font::caption, 15, textWidth);
+    const auto lineHeight = measureParagraphHeight("M", Font::caption, 15, textWidth);
+    const auto extraHeight = std::max(0, static_cast<int>(std::ceil(textHeight - lineHeight)));
+    const auto height = 234 + extraHeight;
+    const auto fieldLeft = static_cast<float>(width / 10);
+    const auto fieldWidth = static_cast<float>(width * 8 / 10);
+    const auto acceptLeft = static_cast<float>((width - 120) / 2);
+    const auto buttonTop = std::round(static_cast<float>(height) * 0.95f) - 28;
+    desktop::TextChoiceContent::Form form{width, height,
+        {acceptLeft, buttonTop, 43, 28}, {acceptLeft + 59, buttonTop, 61, 28},
+        variableTitle, name, "Set", "Cancel",
+        "Set Script Variable display unavailable", "PRODUCER_SCRIPT_VARIABLE_SURFACE_FAILURE", variableTitle,
+        false, true, 59.0f + static_cast<float>(extraHeight)};
+    std::vector<desktop::TextChoiceContent::Field> fields{
+        {{fieldLeft, static_cast<float>(104 + extraHeight), fieldWidth, 22}, "Type", desktop::TextChoiceContent::Choices{
+            {{1, "Number", 12, true}, {2, "Boolean", 12, true}, {3, "Text", 12, true}}, selectedType}},
+        {{fieldLeft, static_cast<float>(154 + extraHeight), fieldWidth, 22}, "Value", std::move(initialValue)}};
+    return std::pair{std::move(form), std::move(fields)};
+}
+
 std::string sourceFromFile(const std::filesystem::path& path) {
     auto bytes=producer::formats::readFile(path);
     if(bytes.size()>=2&&((bytes[0]==0xff&&bytes[1]==0xfe)||(bytes[0]==0xfe&&bytes[1]==0xff))){
@@ -27,9 +67,7 @@ std::string sourceFromFile(const std::filesystem::path& path) {
     if(utf8.starts_with("\xef\xbb\xbf"))utf8.erase(0,3);
     return utf8;
 }
-project::ScriptValue inputValue(const juce::AlertWindow& dialog) {
-    const auto value=dialog.getTextEditorContents("value");
-    const auto type=dialog.getComboBoxComponent("type")->getSelectedId();
+project::ScriptValue inputValue(const juce::String& value, int type) {
     if(type==3)return value.toStdString();
     if(type==2){
         if(value.trim().equalsIgnoreCase("true"))return true;
@@ -45,269 +83,480 @@ project::ScriptValue inputValue(const juce::AlertWindow& dialog) {
 }
 }
 
-class ScriptEditor::Rows final : private juce::ListBoxModel {
-    class List final : public juce::ListBox {
-    public:
-        using ListBox::ListBox;
-    private:
-        void paint(juce::Graphics& output) override {
-            desktop::paintEditorRegion(output, getLocalBounds(), "Script routine list background",
-                                       [this](juce::Graphics& g) { ListBox::paint(g); });
-        }
-    };
+namespace {
+constexpr int scriptRowHeight = 22;
+constexpr desktop::ChoiceListStyle scriptRowStyle{
+    .selection = 0xff000080, .inset = 5, .background = 0xfff4f4f4};
+}
+
+class ScriptEditor::Rows final {
 public:
-    struct Routine {juce::String name;bool unsupported;};
-    explicit Rows(const char* title):list(title,this){list.setTitle(title);list.setRowHeight(22);}
-    ~Rows() override {list.setModel(nullptr);}
+    struct Routine { juce::String name; bool unsupported; };
     std::vector<Routine> items;
-    List list;
-    std::function<void()> selected,activated;
-    std::function<void(juce::Point<int>)> contextMenu;
-    void refresh(){list.updateContent();list.repaint();}
+    std::function<void()> selected, activated;
+    std::function<void(desktop::sequence::Point)> contextMenu;
+
+    void refresh() {
+        std::vector<desktop::ClassicPopupItem> rows;
+        rows.reserve(items.size());
+        for (std::size_t index = 0; index < items.size(); ++index) {
+            const auto& item = items[index];
+            const auto caption = item.name + (item.unsupported ? "    [Unsupported]" : "");
+            rows.push_back({static_cast<int>(index), caption.toStdString(), 12, true});
+        }
+        const auto selection = list_.selectedRows();
+        list_.setItems(std::move(rows), -1, false);
+        list_.setSelectedRows(selection, false);
+    }
+
+    int selectedRow() const { return list_.selectedRow(); }
+
+    void selectRows(const juce::SparseSet<int>& rows) {
+        std::vector<int> indices;
+        indices.reserve(static_cast<std::size_t>(rows.size()));
+        for (int index = 0; index < rows.size(); ++index) indices.push_back(rows[index]);
+        list_.setSelectedRows(indices);
+        if (selected) selected();
+    }
+
     juce::StringArray selectedNames() const {
         juce::StringArray names;
-        for(int i=0;i<list.getNumSelectedRows();++i){
-            const auto row=list.getSelectedRow(i);
-            if(juce::isPositiveAndBelow(row,static_cast<int>(items.size())))
+        for (const auto row : list_.selectedRows())
+            if (juce::isPositiveAndBelow(row, static_cast<int>(items.size())))
                 names.add(items[static_cast<std::size_t>(row)].name);
-        }
         return names;
     }
+
+    void place(void* host, desktop::sequence::Rect frame) {
+        if (!desktop::NativeAppKitWindow::viewIsShowing(host) || frame.empty() || frame.height < scriptRowHeight) {
+            if (host_) list_.detach();
+            host_ = nullptr;
+        } else if (host == host_) {
+            list_.setFrame(frame);
+        } else {
+            list_.detach();
+            host_ = list_.attach(host, frame) ? host : nullptr;
+        }
+    }
+
+    bool restoreNativeFocus() {
+        if (!host_) return false;
+        list_.focus();
+        return list_.hasKeyboardFocus();
+    }
+    bool hasNativeFocus() const { return host_ && list_.hasKeyboardFocus(); }
+    void* nativeView() const { return host_ ? list_.nativeView() : nullptr; }
+
 private:
-    int getNumRows() override{return static_cast<int>(items.size());}
-    juce::String getNameForRow(int row) override {
-        if(!juce::isPositiveAndBelow(row,getNumRows()))return {};
-        const auto& item=items[static_cast<std::size_t>(row)];
-        return item.name+(item.unsupported?"    [Unsupported]":"");
+    bool shortcut(desktop::ClassicChoiceList::Shortcut key) {
+        if (key.option || key.command) return false;
+        if (key.code == 48 && !key.control) {
+            desktop::NativeAppKitWindow::focusSiblingView(nativeView(), key.shift);
+            return true;
+        }
+        if (key.shift || (key.control ? key.code != 15 : key.code != 49)) return false;
+        if (activated) activated();
+        return true;
     }
-    void selectedRowsChanged(int) override {if(selected)selected();}
-    void listBoxItemClicked(int,const juce::MouseEvent& e) override {
-        if(e.mods.isPopupMenu()&&contextMenu)contextMenu(e.getScreenPosition());
-    }
-    void listBoxItemDoubleClicked(int,const juce::MouseEvent& e) override {if(!e.mods.isPopupMenu()&&activated)activated();}
-    void returnKeyPressed(int) override {if(activated)activated();}
-    void paintListBoxItem(int row,juce::Graphics& output,int w,int h,bool active) override {
-        desktop::paintEditorRegion(output, {0, 0, w, h}, "Script routine rows", [&](juce::Graphics& g) {
-            g.fillAll(active?juce::Colour(0xff000080):juce::Colour(0xfff4f4f4));
-            g.setColour(active?juce::Colours::white:juce::Colours::black);
-            g.setFont(juce::FontOptions(12));
-            g.drawText(getNameForRow(row),5,0,w-10,h,juce::Justification::centredLeft);
-        });
-    }
+
+    desktop::ClassicChoiceList list_{{
+        .label = "Script Routines", .rowHeight = scriptRowHeight, .row = scriptRowStyle,
+        .failureVariable = "PRODUCER_SCRIPT_ROUTINES_SURFACE_FAILURE", .surfaceName = "Script routine rows",
+        .unavailableStatus = "Script rows unavailable", .viewportColour = 0xffffffff,
+        .multipleSelection = true, .scrollbarLabel = "Script Routines vertical scroll",
+        .onDoubleClick = [this](int) { if (activated) activated(); }, .classicScrollbar = true,
+        .onActivate = [this](int) { if (activated) activated(); },
+        .onShortcut = [this](auto key) { return shortcut(key); },
+        .onContextMenu = [this](int, auto point) { if (contextMenu) contextMenu(point); }
+    }, [this](int) { if (selected) selected(); }};
+    void* host_ = nullptr;
 };
 
-class ScriptEditor::Variables final : private juce::TableListBoxModel {
+class ScriptEditor::Variables final {
+    using Rect = desktop::sequence::Rect;
 public:
-    explicit Variables(ScriptEditor& owner):owner_(owner),table(*this) {
-        table.setTitle("Script Variables");
-        table.setRowHeight(22);
-        table.setHeaderHeight(22);
-        table.getHeader().addColumn("Name",1,118,60,-1,juce::TableHeaderComponent::visible);
-        table.getHeader().addColumn("Value",2,118,60,-1,juce::TableHeaderComponent::visible);
-        table.getHeader().setStretchToFitActive(true);
-        table.getHeader().setLookAndFeel(&headerLook_);
-    }
-    ~Variables() override {
-        table.getHeader().setLookAndFeel(nullptr);
-        table.setModel(nullptr);
-    }
+    explicit Variables(ScriptEditor& owner) : owner_(owner) {}
     std::function<void()> selected;
+
     void refresh(const project::ScriptSession* session) {
-        const auto selected=cell(table.getSelectedRow(),1);
+        const auto name = cell(list_.selectedRow(), 0);
         values_.clear();
-        if(session){
-            const auto& variables=session->initialized()?session->variables():session->declaredVariables();
-            for(const auto& [key,variable]:variables)
-                values_.emplace_back(variable.name,std::holds_alternative<std::monostate>(variable.value)
-                    ?"<Empty>":project::scriptValueText(variable.value));
+        if (session) {
+            const auto& variables = session->initialized() ? session->variables() : session->declaredVariables();
+            for (const auto& [key, variable] : variables)
+                values_.emplace_back(variable.name, std::holds_alternative<std::monostate>(variable.value)
+                    ? "<Empty>" : project::scriptValueText(variable.value));
         }
-        table.updateContent();
-        const auto found=std::find_if(values_.begin(),values_.end(),[&](const auto& row){return row.first==selected;});
-        if(found!=values_.end())table.selectRow(static_cast<int>(found-values_.begin()),true);
-        else table.deselectAllRows();
-        table.repaint();
+        const auto found = std::find_if(values_.begin(), values_.end(), [&](const auto& item) { return item.first == name; });
+        const int current = found == values_.end() ? -1 : static_cast<int>(found - values_.begin());
+        std::vector<desktop::ClassicPopupItem> rows;
+        rows.reserve(values_.size());
+        for (std::size_t index = 0; index < values_.size(); ++index) {
+            const auto& [key, value] = values_[index];
+            rows.push_back({static_cast<int>(index), (key + ": " + value).toStdString(), 12, true});
+        }
+        list_.setItems(std::move(rows), current, false);
+        if (auto* host = owner_.directEditorView()) place(host, bounds_);
     }
-private:
-    class Table final : public juce::TableListBox {
-    public:
-        explicit Table(Variables& rows):TableListBox({},&rows),rows_(rows) {}
-    private:
-        void paint(juce::Graphics& output) override {
-            desktop::paintEditorRegion(output, getLocalBounds(), "Script variable table background",
-                                       [this](juce::Graphics& g) { juce::ListBox::paint(g); });
+
+    int selectedRow() const { return list_.selectedRow(); }
+    bool restoreNativeFocus() {
+        if (!host_) return false;
+        list_.focus();
+        return list_.hasKeyboardFocus();
+    }
+    bool hasNativeFocus() const { return host_ && list_.hasKeyboardFocus(); }
+    void* nativeView() const { return host_ ? list_.nativeView() : nullptr; }
+
+    Rect columnHeading(int column) const {
+        return {bounds_.x + column * columnWidth_, bounds_.y, columnWidth_, std::min(bounds_.height, float(scriptRowHeight))};
+    }
+
+    void place(void* host, Rect bounds) {
+        bounds_ = bounds;
+        if (!desktop::NativeAppKitWindow::viewIsShowing(host) || bounds.empty()) {
+            heading_.detach();
+            if (host_) list_.detach();
+            host_ = nullptr;
+            return;
         }
-        juce::String getNameForRow(int row) override {return rows_.cell(row,1)+": "+rows_.cell(row,2);}
-        Variables& rows_;
-    };
+        const float headingHeight = std::min(float(scriptRowHeight), bounds.height);
+        const Rect header{bounds.x, bounds.y, bounds.width, headingHeight};
+        const Rect body{bounds.x, bounds.y + headingHeight, bounds.width, bounds.height - headingHeight};
+        const bool scrolls = values_.size() * scriptRowHeight > static_cast<std::size_t>(body.height);
+        const auto available = std::max(0.0f, bounds.width - (scrolls ? 18.0f : 0.0f));
+        columnWidth_ = std::max(60.0f, std::floor(available / 2));
+        heading_.attach(host, header);
+        heading_.invalidate({0, 0, header.width, header.height});
+        if (body.height < scriptRowHeight || body.empty()) {
+            if (host_) list_.detach();
+            host_ = nullptr;
+        } else if (host == host_) {
+            list_.setFrame(body);
+            list_.refreshPresentation();
+        } else {
+            list_.detach();
+            host_ = list_.attach(host, body) ? host : nullptr;
+        }
+    }
+
+private:
     ScriptEditor& owner_;
-    std::vector<std::pair<juce::String,juce::String>> values_;
-    ProducerTableHeaderLook headerLook_;
-public:
-    Table table;
-private:
-    int getNumRows() override {return static_cast<int>(values_.size());}
-    juce::String cell(int row,int column) const {
-        if(!juce::isPositiveAndBelow(row,static_cast<int>(values_.size())))return {};
-        const auto& item=values_[static_cast<std::size_t>(row)];
-        return column==1?item.first:item.second;
+    std::vector<std::pair<juce::String, juce::String>> values_;
+    void* host_ = nullptr;
+    Rect bounds_{};
+    float columnWidth_ = 118;
+
+    juce::String cell(int row, int column) const {
+        if (!juce::isPositiveAndBelow(row, static_cast<int>(values_.size()))) return {};
+        const auto& item = values_[static_cast<std::size_t>(row)];
+        return column == 0 ? item.first : item.second;
     }
-    void paintRowBackground(juce::Graphics& output,int,int w,int h,bool selected) override {
-        desktop::paintEditorRegion(output, {0, 0, w, h}, "Script variable rows", [&](juce::Graphics& g) {
-            g.fillAll(selected?juce::Colour(0xff000080):juce::Colour(0xfff4f4f4));
-        });
+
+    Rect cellFrame(Rect row, int column) const {
+        return {row.x + column * columnWidth_, row.y, columnWidth_, row.height};
     }
-    void paintCell(juce::Graphics& output,int row,int column,int w,int h,bool selected) override {
-        desktop::paintEditorRegion(output, {0, 0, w, h}, "Script variable cells", [&](juce::Graphics& g) {
-            g.setColour(selected?juce::Colours::white:juce::Colours::black);
-            g.setFont(juce::FontOptions(12));
-            g.drawText(cell(row,column),5,0,w-10,h,juce::Justification::centredLeft);
-        });
+
+    bool shortcut(desktop::ClassicChoiceList::Shortcut key) {
+        if (key.option || key.command) return false;
+        if (key.code == 48 && !key.control) {
+            desktop::NativeAppKitWindow::focusSiblingView(nativeView(), key.shift);
+            return true;
+        }
+        if (key.code != 14 || !key.control || key.shift) return false;
+        owner_.changeVariable();
+        return true;
     }
-    void selectedRowsChanged(int) override {if(selected)selected();}
-    void returnKeyPressed(int) override {owner_.changeVariable();}
-    void cellClicked(int row,int column,const juce::MouseEvent& e) override {
-        if(!juce::isPositiveAndBelow(row,getNumRows()))return;
-        if(e.mods.isPopupMenu()){
-            juce::PopupMenu menu;
-            menu.setLookAndFeel(&owner_.getLookAndFeel());
-            menu.addItem(1,TRANS("Set Variable..."));
-            menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(&table).withMousePosition(),
-                [safe=juce::Component::SafePointer<ScriptEditor>(&owner_)](int result){
-                    if(safe&&result==1)safe->changeVariable();
-                });
-        }else if(column==2&&!e.mods.isMiddleButtonDown())owner_.changeVariable();
-    }
+
+    desktop::sequence::View heading_{[this](auto& painter) {
+        const Rect header{0, 0, bounds_.width, std::min(bounds_.height, float(scriptRowHeight))};
+        desktop::paintClassicHeader(painter, header);
+        desktop::paintClassicHeaderColumn(painter, cellFrame(header, 0), "Name", false, false, 11);
+        desktop::paintClassicHeaderColumn(painter, cellFrame(header, 1), "Value", false, false, 11);
+    }, {"Unavailable", {}, false, "PRODUCER_TABLE_HEADER_SURFACE_FAILURE", "Script variables heading"}};
+
+    desktop::ClassicChoiceList list_{{
+        .label = "Script Variables", .rowHeight = scriptRowHeight, .row = scriptRowStyle,
+        .failureVariable = "PRODUCER_SCRIPT_VARIABLE_ROWS_SURFACE_FAILURE", .surfaceName = "Script variable rows",
+        .unavailableStatus = "Script rows unavailable", .viewportColour = 0xffffffff,
+        .scrollbarLabel = "Script Variables vertical scroll",
+        .paintRow = [this](auto& painter, Rect bounds, int row, bool selected) {
+            painter.fill(bounds, selected ? scriptRowStyle.selection : scriptRowStyle.background);
+            for (int column = 0; column < 2; ++column) {
+                const auto area = cellFrame(bounds, column);
+                const auto value = cell(row, column);
+                painter.text({area.x + 5, area.y, area.width - 10, area.height}, value.toRawUTF8(),
+                    desktop::sequence::Font::caption, 12, selected ? 0xffffffff : 0xff000000);
+            }
+        },
+        .accessibleCells = [this](int row, Rect bounds) {
+            return std::vector<desktop::ClassicChoiceList::AccessibleCell>{
+                {cellFrame(bounds, 0), cell(row, 0).toStdString()}, {cellFrame(bounds, 1), cell(row, 1).toStdString()}};
+        },
+        .singleSelectionKeyboard = true, .classicScrollbar = true,
+        .onActivate = [this](int) { owner_.changeVariable(); },
+        .onShortcut = [this](auto key) { return shortcut(key); },
+        .onContextMenu = [this](int, auto point) { owner_.showContextMenu(point, false); },
+        .onRowClick = [this](int, auto point) { if (point.x >= columnWidth_) owner_.changeVariable(); }
+    }, [this](int) { if (selected) selected(); }};
 };
 
-void ScriptEditor::PaneLabel::paint(juce::Graphics& output) {
-    desktop::paintEditorRegion(output, getLocalBounds(), "Script pane labels",
-                               [this](juce::Graphics& g) { juce::Label::paint(g); });
-}
+class ScriptEditor::DesignerChrome final {
+    using Rect = desktop::sequence::Rect;
+    using Window = desktop::NativeAppKitWindow;
+    enum Button : std::size_t { properties, container, messages, adopt, refresh, call, initialize, variable, buttonCount };
 
-void ScriptEditor::SourceEditor::setTemporaryUnderlining(const juce::Array<juce::Range<int>>& ranges) {
-    // macOS may clear a composition with a single empty range.
-    markedText = std::ranges::any_of(ranges, [](const auto& range) { return !range.isEmpty(); });
-    juce::TextEditor::setTemporaryUnderlining(ranges);
-}
+public:
+    explicit DesignerChrome(ScriptEditor& editor) : editor_(editor) {
+        buttons_.setPreservesMouseFocus(messages, true);
+    }
 
-bool ScriptEditor::SourceEditor::keyPressed(const juce::KeyPress& key) {
-    const auto command = juce::ModifierKeys::commandModifier;
-    if (!isReadOnly() && key == juce::KeyPress('z', command, 0)) {
-        performPopupMenuAction(juce::StandardApplicationCommandIDs::undo);
-        return true;
+    void layout(int width, int height) {
+        bounds_ = {0, 0, static_cast<float>(width), static_cast<float>(height)};
+        auto area = bounds_.reduced(8);
+        auto header = area.removeFromTop(29);
+        frames_[properties] = header.removeFromLeft(137).reduced(2);
+        frames_[container] = header.removeFromLeft(90).reduced(2);
+        frames_[messages] = header.removeFromLeft(130).reduced(2);
+        frames_[adopt] = editor_.sourceText_ ? Rect{} : header.removeFromLeft(133).reduced(2);
+        labels_[0] = header;
+        auto left = area.removeFromLeft(std::max(0.0f, area.width - std::max(225.0f, std::floor(area.width * 2 / 5))));
+        labels_[1] = left.removeFromTop(22);
+        sourceFrame_ = left.reduced(2);
+        auto top = area.removeFromTop(std::floor(area.height / 2));
+        auto routinesHeader = top.removeFromTop(26);
+        frames_[refresh] = routinesHeader.removeFromRight(87).reduced(2);
+        labels_[2] = routinesHeader;
+        frames_[call] = top.removeFromBottom(26).removeFromRight(112).reduced(2);
+        routinesFrame_ = top.reduced(2);
+        auto variablesHeader = area.removeFromTop(26);
+        frames_[initialize] = variablesHeader.removeFromRight(101).reduced(2);
+        labels_[3] = variablesHeader;
+        frames_[variable] = area.removeFromBottom(26).removeFromRight(119).reduced(2);
+        variablesFrame_ = area.reduced(2);
+        present();
     }
-    if (!isReadOnly() && (key == juce::KeyPress('y', command, 0) ||
-                         key == juce::KeyPress('z', command | juce::ModifierKeys::shiftModifier, 0))) {
-        performPopupMenuAction(juce::StandardApplicationCommandIDs::redo);
-        return true;
-    }
-    return juce::TextEditor::keyPressed(key);
-}
 
-void ScriptEditor::SourceEditor::addPopupMenuItems(juce::PopupMenu& menu, const juce::MouseEvent* event) {
-    juce::TextEditor::addPopupMenuItems(menu, event);
-    for (juce::PopupMenu::MenuItemIterator items(menu); items.next();) {
-        auto& item = items.getItem();
-        if (item.itemID == juce::StandardApplicationCommandIDs::undo)
-            item.isEnabled = !hasMarkedText() && (owner.draft_ || owner.document->canUndo());
-        if (item.itemID == juce::StandardApplicationCommandIDs::redo)
-            item.isEnabled = !hasMarkedText() && !owner.draft_ && owner.document->canRedo();
-    }
-}
+    void relayout() { layout(static_cast<int>(bounds_.width), static_cast<int>(bounds_.height)); }
 
-void ScriptEditor::SourceEditor::performPopupMenuAction(int item) {
-    const bool redo = item == juce::StandardApplicationCommandIDs::redo;
-    if (redo || item == juce::StandardApplicationCommandIDs::undo) {
-        // JUCE's local history includes the temporary text supplied by the IME.
-        if (owner.changeSourceHistory && owner.flushSource()) owner.changeSourceHistory(redo);
-        return;
+    void syncActions() {
+        const auto ready = editor_.session_ && editor_.session_->initialized();
+        enabled_[refresh] = editor_.sourceText_.has_value();
+        enabled_[initialize] = editor_.session_.has_value();
+        enabled_[call] = editor_.session_ && editor_.routines_->selectedRow() >= 0;
+        enabled_[variable] = ready && editor_.variables_->selectedRow() >= 0;
+        captions_[initialize] = ready ? "Reinitialize" : "Initialize";
     }
-    juce::TextEditor::performPopupMenuAction(item);
-}
+
+    bool canCall() const { return enabled_[call]; }
+    bool attached() const { return surface_.attached(); }
+
+    std::optional<std::size_t> focusedButton() const {
+        if (attached())
+            for (std::size_t index = 0; index < frames_.size(); ++index)
+                if (buttons_.focused(index)) return index;
+        return std::nullopt;
+    }
+
+    bool focusButton(std::size_t index) { return attached() && buttons_.focus(index); }
+
+    void present() {
+        auto* host = editor_.directEditorView_;
+        editor_.routines_->place(host, routinesFrame_);
+        editor_.variables_->place(host, variablesFrame_);
+        auto& source = *editor_.nativeSource_;
+        if (!Window::viewIsShowing(host) || bounds_.empty()) {
+            source.detach();
+            buttons_.detach();
+            surface_.detach();
+            return;
+        }
+        surface_.attach(host, bounds_);
+        const auto wasAttached = source.attached();
+        if (sourceFrame_.empty() || !source.attach(host, sourceFrame_, bounds_, desktop::ScriptSourceInput::Host::peer)) {
+            source.detach();
+        } else if (!wasAttached) {
+            juce::Logger::writeToLog("Script Source: AppKit text view");
+        }
+        placeControls(host);
+        surface_.invalidate(bounds_);
+    }
+
+private:
+    static constexpr int buttonKeyOrder[]{1, 2, 3, 4, 5, 7, 8, 10};
+    ScriptEditor& editor_;
+    std::array<std::string, buttonCount> captions_{"Script Properties...", "Container", "Message Window",
+        "Use Inline Source...", "Refresh", "Call Routine(s)", "Initialize", "Set Variable..."};
+    std::array<bool, buttonCount> enabled_{true, true, true, true, false, false, false, false};
+    Rect bounds_{0, 0, 865, 580}, sourceFrame_{}, routinesFrame_{}, variablesFrame_{};
+    std::array<Rect, buttonCount> frames_{};
+    std::array<Rect, 4> labels_{};
+    desktop::sequence::View surface_{[this](auto& painter) { paint(painter); },
+        {"Script Designer controls unavailable", {}, false, "PRODUCER_SCRIPT_DESIGNER_SURFACE_FAILURE",
+         "Script Designer controls"}};
+    desktop::AppKitControlButtons buttons_{captions_, [this](std::size_t index) { activate(static_cast<Button>(index)); },
+        [this](std::size_t index) { if (attached()) surface_.invalidate(frames_[index]); }, false, {}, true};
+
+    std::array<std::string_view, 4> labelText() const { return {editor_.state_, "Source", "Routines", "Variables"}; }
+
+    void placeControls(void* host) {
+        std::array<desktop::AppKitControlButtons::Placement, buttonCount> placements{};
+        std::vector<std::pair<int, void*>> keys;
+        for (std::size_t index = 0; index < frames_.size(); ++index) {
+            const auto clip = frames_[index].intersect(bounds_);
+            if (clip.empty()) continue;
+            placements[index] = {frames_[index], clip, enabled_[index]};
+            buttons_.setTitle(index, captions_[index]);
+            keys.emplace_back(buttonKeyOrder[index], buttons_.nativeButton(index));
+        }
+        buttons_.attachInView(host, placements);
+        if (auto* routines = editor_.routines_->nativeView()) keys.emplace_back(6, routines);
+        if (auto* variables = editor_.variables_->nativeView()) keys.emplace_back(9, variables);
+        if (editor_.nativeSource_->attached()) keys.emplace_back(11, editor_.nativeSource_->accessibilityHandle());
+        std::ranges::sort(keys, {}, &std::pair<int, void*>::first);
+        std::vector<void*> order;
+        order.reserve(keys.size());
+        for (const auto& [position, view] : keys) order.push_back(view);
+        Window::connectKeyViews(order);
+        const auto titles = labelText();
+        std::array<desktop::AppKitControlButtons::Label, 6> captions{};
+        for (std::size_t index = 0; index < labels_.size(); ++index)
+            captions[index] = {labels_[index].intersect(bounds_), titles[index]};
+        captions[4] = {editor_.variables_->columnHeading(0).intersect(bounds_), "Name", true};
+        captions[5] = {editor_.variables_->columnHeading(1).intersect(bounds_), "Value", true};
+        buttons_.setLabels(host, captions);
+    }
+
+    void activate(Button button) {
+        if (!enabled_[button]) return;
+        switch (button) {
+            case properties: if (editor_.flushSource() && editor_.openProperties) editor_.openProperties(); break;
+            case container: if (editor_.openContainer) editor_.openContainer(); break;
+            case messages: if (editor_.openMessages) editor_.openMessages(); break;
+            case adopt: editor_.adoptSource(); break;
+            case refresh: editor_.refreshSource(); break;
+            case call: editor_.callRoutines(); break;
+            case initialize: editor_.resetOrInitialize(); break;
+            case variable: editor_.changeVariable(); break;
+            case buttonCount: break;
+        }
+    }
+
+    void paint(desktop::sequence::Painter& painter) const {
+        using desktop::sequence::Font;
+        using desktop::sequence::TextAlignment;
+        const auto titles = labelText();
+        for (std::size_t index = 0; index < labels_.size(); ++index) {
+            const auto frame = labels_[index];
+            if (titles[index].empty() || frame.empty()) continue;
+            painter.text({frame.x + 5, frame.y + 1, frame.width - 10, frame.height - 2}, titles[index],
+                Font::caption, 15, 0xff000000, TextAlignment::left, 0.7f, true);
+        }
+        for (std::size_t index = 0; index < frames_.size(); ++index) {
+            if (frames_[index].empty()) continue;
+            desktop::paintClassicButton(painter, frames_[index], {captions_[index], 11, enabled_[index],
+                false, buttons_.pressed(index), false, buttons_.focused(index), 4, 0.7f});
+        }
+    }
+};
 
 ScriptEditor::ScriptEditor(std::shared_ptr<project::Document> owner,std::function<void(const std::string&,bool)> message,
     std::function<void(const juce::StringArray&)> diagnostic)
-    :DocumentEditor(std::move(owner)),routines_(std::make_unique<Rows>("Script Routines")),
+    :DocumentEditor(std::move(owner)),routines_(std::make_unique<Rows>()),
     variables_(std::make_unique<Variables>(*this)),report_(std::move(message)),reportDiagnostic_(std::move(diagnostic)) {
-    for(auto* component:std::initializer_list<juce::Component*>{&sourceLabel_,&routinesLabel_,&variablesLabel_,&state_,
-        &source_,&messages_,&routines_->list,&variables_->table,&refresh_,&initialize_,&call_,&variable_,&properties_,&container_,&adopt_})
-        addAndMakeVisible(component);
-    int focusOrder=1;
-    for(auto* component:std::initializer_list<juce::Component*>{&properties_,&container_,&messages_,&adopt_,
-        &refresh_,&routines_->list,&call_,&initialize_,&variables_->table,&variable_,&source_})
-        component->setExplicitFocusOrder(focusOrder++);
-    sourceLabel_.setText("Source",juce::dontSendNotification);
-    routinesLabel_.setText("Routines",juce::dontSendNotification);
-    variablesLabel_.setText("Variables",juce::dontSendNotification);
-    source_.setName("Script Source");
-    source_.setTitle("Script Source");
-    useReskiaTextEditor(source_);
-    source_.setMultiLine(true,false);
-    source_.setScrollbarsShown(true);
-    source_.setFont(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(),13,juce::Font::plain));
-    source_.setColour(juce::TextEditor::textColourId,juce::Colours::black);
-    source_.setReturnKeyStartsNewLine(true);
-    source_.setTabKeyUsedAsCharacter(true);
-    source_.onTextChange=[this]{draft_=true;startTimer(450);};
-    source_.onFocusLost=[this]{flushSource();};
-    refresh_.onClick=[this]{refreshSource();};
-    initialize_.onClick=[this]{resetOrInitialize();};
-    call_.onClick=[this]{callRoutines();};
-    variable_.onClick=[this]{changeVariable();};
-    properties_.onClick=[this]{if(flushSource()&&openProperties)openProperties();};
-    container_.onClick=[this]{if(openContainer)openContainer();};
-    adopt_.onClick=[this]{adoptSource();};
-    messages_.setMouseClickGrabsKeyboardFocus(false);
-    messages_.onClick=[this]{if(openMessages)openMessages();};
-    routines_->list.setMultipleSelectionEnabled(true);
+    desktop::ScriptSourceInput::Actions actions;
+    actions.changed = [this] { draft_ = true; startTimer(450); };
+    actions.blurred = [safe = Reference(this)] {
+        if (!safe || safe->nativeHelpTransfer_) return;
+        juce::MessageManager::callAsync([safe] { if (safe && !safe->nativeHelpTransfer_) safe->flushSource(); });
+    };
+    actions.changeHistory = [this](bool redo) { if (changeSourceHistory && flushSource()) changeSourceHistory(redo); };
+    actions.canChangeHistory = [this](bool redo) { return redo ? !draft_ && document->canRedo() : draft_ || document->canUndo(); };
+    nativeSource_ = std::make_unique<desktop::ScriptSourceInput>(std::move(actions));
+    chrome_ = std::make_unique<DesignerChrome>(*this);
     routines_->selected=[this]{syncControls();};
     variables_->selected=[this]{syncControls();};
     routines_->activated=[this]{callRoutines();};
-    routines_->contextMenu=[this](juce::Point<int> position){
-        auto& list=routines_->list;
-        juce::PopupMenu menu;
-        menu.setLookAndFeel(&getLookAndFeel());
-        menu.addItem(1,TRANS("Call Routine(s)"),call_.isEnabled());
-        const auto options=juce::PopupMenu::Options().withTargetComponent(&list)
-            .withTargetScreenArea({position.x,position.y,1,1})
-            .withParentComponent(getTopLevelComponent());
-        menu.showMenuAsync(options,
-            [safe=juce::Component::SafePointer<ScriptEditor>(this)](int result){
-                if(!safe)return;
-                auto& rows=safe->routines_->list;
-                if(rows.hasKeyboardFocus(true)&&!rows.isCurrentlyBlockedByAnotherModalComponent())
-                    if(auto* accessibility=rows.getAccessibilityHandler())accessibility->grabFocus();
-                if(result==1)safe->callRoutines();
-            });
-    };
-    setName(title());
-    setSize(865,580);
+    routines_->contextMenu = [this](auto position) { showContextMenu(position, true); };
     refreshDocument(SessionUpdate::opening);
 }
-ScriptEditor::~ScriptEditor(){stopTimer();}
-void ScriptEditor::resized() {
-    auto area=getLocalBounds().reduced(8);
-    auto header=area.removeFromTop(29);
-    properties_.setBounds(header.removeFromLeft(137).reduced(2));
-    container_.setBounds(header.removeFromLeft(90).reduced(2));
-    messages_.setBounds(header.removeFromLeft(130).reduced(2));
-    if(adopt_.isVisible())adopt_.setBounds(header.removeFromLeft(133).reduced(2));
-    state_.setBounds(header);
-    auto left=area.removeFromLeft(std::max(0,area.getWidth()-std::max(225,area.getWidth()*2/5)));
-    sourceLabel_.setBounds(left.removeFromTop(22));
-    source_.setBounds(left.reduced(2));
-    auto top=area.removeFromTop(area.getHeight()/2);
-    auto routinesHeader=top.removeFromTop(26);
-    refresh_.setBounds(routinesHeader.removeFromRight(87).reduced(2));
-    routinesLabel_.setBounds(routinesHeader);
-    call_.setBounds(top.removeFromBottom(26).removeFromRight(112).reduced(2));
-    routines_->list.setBounds(top.reduced(2));
-    auto variablesHeader=area.removeFromTop(26);
-    initialize_.setBounds(variablesHeader.removeFromRight(101).reduced(2));
-    variablesLabel_.setBounds(variablesHeader);
-    variable_.setBounds(area.removeFromBottom(26).removeFromRight(119).reduced(2));
-    variables_->table.setBounds(area.reduced(2));
+ScriptEditor::~ScriptEditor() {
+    stopTimer();
+    if(dismissInlineSource_)dismissInlineSource_();
 }
+void ScriptEditor::showContextMenu(desktop::sequence::Point position, bool routine) {
+    const auto caption = routine ? TRANS("Call Routine(s)") : TRANS("Set Variable...");
+    if (!contextMenu_) contextMenu_ = std::make_unique<desktop::ClassicContextMenu>();
+    const std::array items{desktop::ClassicContextMenu::Item{1, caption, !routine || chrome_->canCall()}};
+    const auto name = routine ? "Script routine menu" : "Script variable menu";
+    const auto failure = routine ? "PRODUCER_SCRIPT_ROUTINE_MENU_SURFACE_FAILURE" : "PRODUCER_SCRIPT_VARIABLE_MENU_SURFACE_FAILURE";
+    const auto finish = [safe = Reference(this), routine](int result) {
+        if (!safe) return;
+        if (routine) {
+            safe->routines_->restoreNativeFocus();
+            if (result == 1) safe->callRoutines();
+        } else {
+            safe->variables_->restoreNativeFocus();
+            if (result == 1) safe->changeVariable();
+        }
+    };
+    contextMenu_->openOnScreen(directEditorView_, position, items, name, failure, {.embed=routine}, finish);
+}
+
+bool ScriptEditor::snapshotContextMenu(const juce::File& file) const {
+    return contextMenu_ && contextMenu_->snapshot(file);
+}
+void ScriptEditor::resizeEditor(int width, int height) {
+    chrome_->layout(width, height);
+}
+
+void ScriptEditor::setDirectEditorView(void* view) {
+    directEditorView_ = view;
+    chrome_->present();
+}
+
+bool ScriptEditor::focusDirectEditor() {
+    return routines_->restoreNativeFocus();
+}
+
+void* ScriptEditor::nativeDialogOwner() const {
+    return directEditorView_;
+}
+
+bool ScriptEditor::hasNativeDesigner() const {
+    return chrome_->attached();
+}
+std::optional<ScriptEditor::NativeFocus> ScriptEditor::nativeEditorFocus() const {
+    if (routines_->hasNativeFocus()) return NativeFocus{.list=NativeListFocus::routines};
+    if (variables_->hasNativeFocus()) return NativeFocus{.list=NativeListFocus::variables};
+    if (auto button = chrome_->focusedButton()) return NativeFocus{.button=button};
+    return std::nullopt;
+}
+
+bool ScriptEditor::restoreNativeEditorFocus(const NativeFocus& focus) {
+    if (focus.button) return chrome_->focusButton(*focus.button);
+    if (focus.list == NativeListFocus::routines) return routines_->restoreNativeFocus();
+    if (focus.list == NativeListFocus::variables) return variables_->restoreNativeFocus();
+    return false;
+}
+
+bool ScriptEditor::hasSourceFocus() const {
+    return nativeSource_->focused();
+}
+
+bool ScriptEditor::beginNativeSourceHelpTransfer() {
+    nativeHelpTransfer_ = nativeSource_->focused();
+    return nativeHelpTransfer_;
+}
+
+void ScriptEditor::endNativeSourceHelpTransfer(bool restoreFocus) {
+    if (!nativeHelpTransfer_) return;
+    nativeHelpTransfer_ = false;
+    if (restoreFocus && nativeSource_->attached() && desktop::NativeAppKitWindow::viewIsShowing(directEditorView_)) {
+        nativeSource_->focus();
+    }
+}
+
 void ScriptEditor::report(const std::string& text,bool selectMessage) {
     if(report_)report_(text,selectMessage);
 }
@@ -340,24 +589,20 @@ void ScriptEditor::refreshDocument(SessionUpdate update) {
         if(sourceChanged&&!draft_){
             const auto text=juce::String(sourceText_.value_or(""));
             const auto normalized=text.replace("\r\n","\n").replaceCharacter('\r','\n');
-            if(source_.getText()!=normalized)source_.setText(normalized,false);
+            nativeSource_->setText(normalized.toStdString());
         }
         rebuildSession(update);
     }
-    adopt_.setVisible(!sourceText_);
-    source_.setReadOnly(!sourceText_);
-    state_.setText(sourceText_?juce::String(language_)+(session_&&session_->initialized()?"  •  Initialized":""):
-        "External source: "+juce::String(data.sourceFile),juce::dontSendNotification);
-    syncControls();
-    resized();
+    const auto state = sourceText_ ? juce::String(language_) + (session_ && session_->initialized() ? "  •  Initialized" : "")
+                                   : "External source: " + juce::String(data.sourceFile);
+    nativeSource_->setEditable(sourceText_.has_value());
+    state_ = state.toStdString();
+    chrome_->syncActions();
+    chrome_->relayout();
 }
 void ScriptEditor::syncControls() {
-    const bool ready=session_&&session_->initialized();
-    refresh_.setEnabled(sourceText_.has_value());
-    initialize_.setEnabled(bool(session_));
-    initialize_.setButtonText(ready?"Reinitialize":"Initialize");
-    call_.setEnabled(session_&&routines_->list.getSelectedRow()>=0);
-    variable_.setEnabled(ready&&variables_->table.getSelectedRow()>=0);
+    chrome_->syncActions();
+    chrome_->present();
 }
 void ScriptEditor::refreshVariables() {
     variables_->refresh(session_?&*session_:nullptr);
@@ -387,7 +632,7 @@ void ScriptEditor::rebuildSession(SessionUpdate update) {
         if(selection.contains(items[i].name))rows.addRange({static_cast<int>(i),static_cast<int>(i)+1});
     routines_->refresh();
     if(rows.isEmpty()&&!items.empty())rows.addRange({0,1});
-    routines_->list.setSelectedRows(rows);
+    routines_->selectRows(rows);
     refreshVariables();
 }
 void ScriptEditor::recheckSavedSource() {
@@ -402,28 +647,16 @@ void ScriptEditor::refreshSource() {
     }catch(const std::exception& e){report(std::string("Refresh — ")+e.what());}
     refreshDocument();
 }
-bool ScriptEditor::keyPressed(const juce::KeyPress& key) {
-    if(routines_->list.hasKeyboardFocus(true)&&
-        (key==juce::KeyPress::spaceKey||key==juce::KeyPress('r',juce::ModifierKeys::ctrlModifier,0))){
-        callRoutines();
-        return true;
-    }
-    if(key==juce::KeyPress('e',juce::ModifierKeys::ctrlModifier,0)&&variables_->table.hasKeyboardFocus(true)){
-        changeVariable();
-        return true;
-    }
-    return false;
-}
 void ScriptEditor::timerCallback(){
-    if(!source_.getProperties().contains(desktop::helpFocusTransfer)||source_.hasKeyboardFocus(false))flushSource();
+    if (!nativeHelpTransfer_) flushSource();
 }
 bool ScriptEditor::flushSource() {
     // The editor buffer includes the IME preedit. Keep the timer running until the IME commits or cancels it.
-    if(source_.hasMarkedText())return false;
+    if (nativeSource_->hasMarkedText()) return false;
     stopTimer();
     if(!draft_)return true;
     try {
-        const auto entered=source_.getText();
+        const auto entered = juce::String(nativeSource_->text());
         auto value=entered.toStdString();
         if(sourceText_&&sourceText_->find("\r\n")!=std::string::npos)
             value=entered.replace("\n","\r\n").toStdString();
@@ -473,25 +706,42 @@ void ScriptEditor::callRoutines() {
 }
 void ScriptEditor::changeVariable() {
     if(!flushSource()||!session_||!session_->initialized())return;
-    const auto row=variables_->table.getSelectedRow();
+    const auto row=variables_->selectedRow();
     if(row<0||static_cast<std::size_t>(row)>=session_->variables().size())return;
     const auto& selected=std::next(session_->variables().begin(),row)->second;
-    dialog_=std::make_unique<ProducerAlertWindow>("Set Script Variable",selected.name,juce::MessageBoxIconType::NoIcon,this);
-    dialog_->setLookAndFeel(&getLookAndFeel());
-    dialog_->addComboBox("type",{"Number","Boolean","Text"},"Type");
-    dialog_->getComboBoxComponent("type")->setSelectedId(std::holds_alternative<bool>(selected.value)?2:
-        std::holds_alternative<std::string>(selected.value)?3:1,juce::dontSendNotification);
-    dialog_->addTextEditor("value",project::scriptValueText(selected.value),"Value");
-    dialog_->addButton("Set",1,juce::KeyPress(juce::KeyPress::returnKey));
-    dialog_->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey));
-    dialog_->enterModalState(true,juce::ModalCallbackFunction::create(
-        [safe=juce::Component::SafePointer<ScriptEditor>(this),dialog=juce::Component::SafePointer<juce::AlertWindow>(dialog_.get()),name=selected.name](int choice){
-            if(dialog)dialog->setVisible(false);
-            if(!safe||!dialog||choice!=1||!safe->session_)return;
-            try{safe->session_->setValue(name,inputValue(*dialog));safe->refreshVariables();}
-            catch(const std::exception& e){safe->report(e.what());}
-        }),false);
+    const auto selectedType=std::holds_alternative<bool>(selected.value)?2:
+        std::holds_alternative<std::string>(selected.value)?3:1;
+    const auto initialValue = project::scriptValueText(selected.value);
+    auto [form, fields] = variableForm(*this, selected.name, initialValue, selectedType);
+    const auto nativeFocus = nativeEditorFocus();
+    variableSheet_.show(nativeDialogOwner(), variableTitle, true,
+        [safe=Reference(this), nativeFocus, name=selected.name]
+        (std::optional<desktop::TextChoiceContent::Value> value) {
+            if (!safe) return;
+            if (nativeFocus) safe->restoreNativeEditorFocus(*nativeFocus);
+            if (!value) return;
+            safe->setVariable(name, juce::String(std::get<std::string>((*value)[1])), std::get<int>((*value)[0]));
+        }, std::move(form), std::move(fields));
 }
+
+void ScriptEditor::setVariable(const std::string& name, const juce::String& value, int type) {
+    if (!session_) return;
+    try {
+        session_->setValue(name, inputValue(value, type));
+        refreshVariables();
+    } catch (const std::exception& error) {
+        report(error.what());
+    }
+}
+
+bool ScriptEditor::snapshotVariableForm(const juce::File& file) const {
+    return file.getParentDirectory().createDirectory() && variableSheet_.snapshot(file.getFullPathName().toRawUTF8());
+}
+
+bool ScriptEditor::snapshotVariableChoices(const juce::File& file) const {
+    return file.getParentDirectory().createDirectory() && variableSheet_.snapshotChoices(file.getFullPathName().toRawUTF8());
+}
+
 void ScriptEditor::adoptSource() {
     const auto data=dm::inspectScript(document->root());
     if(data.source)return;
@@ -501,19 +751,25 @@ void ScriptEditor::adoptSource() {
     }
     const auto resolution=project::resolveReference(document->path(),data.sourceFile);
     if(!resolution.path){report(resolution.problem);return;}
-    dialog_=std::make_unique<ProducerAlertWindow>("Use Inline Source",
-        "Copy the referenced file into this Script. Undo restores the external reference.",juce::MessageBoxIconType::NoIcon,this);
-    dialog_->setLookAndFeel(&getLookAndFeel());
-    dialog_->addButton("Copy Source",1,juce::KeyPress(juce::KeyPress::returnKey));
-    dialog_->addButton("Cancel",0,juce::KeyPress(juce::KeyPress::escapeKey));
-    dialog_->enterModalState(true,juce::ModalCallbackFunction::create(
-        [safe=juce::Component::SafePointer<ScriptEditor>(this),dialog=juce::Component::SafePointer<juce::AlertWindow>(dialog_.get()),
-            path=*resolution.path,revision=document->revision()](int choice){
-            if(dialog)dialog->setVisible(false);
-            if(!safe||choice!=1||safe->document->revision()!=revision)return;
-            try{
-                const auto text=sourceFromFile(path);
-                if(safe->document->apply("Use Inline Script Source",[&](auto& root){dm::setScriptSource(root,text);})&&safe->changed)safe->changed();
-            }catch(const std::exception& e){safe->report(e.what());}
-        }),false);
+    constexpr auto title="Use Inline Source";
+    constexpr auto message="Copy the referenced file into this Script. Undo restores the external reference.";
+    const auto finish=[safe=Reference(this),
+                       path=*resolution.path,revision=document->revision()](int choice){
+        if(!safe||choice!=1||safe->document->revision()!=revision)return;
+        try{
+            const auto text=sourceFromFile(path);
+            if(safe->document->apply("Use Inline Script Source",[&](auto& root){dm::setScriptSource(root,text);})&&safe->changed)safe->changed();
+        }catch(const std::exception& e){safe->report(e.what());}
+    };
+    if(auto dismiss=std::exchange(dismissInlineSource_,{}))dismiss();
+    const auto nativeFocus = nativeEditorFocus();
+    const auto finishNative = [safe=Reference(this), nativeFocus, finish](int choice) {
+        finish(choice);
+        if (safe && nativeFocus && !safe->restoreNativeEditorFocus(*nativeFocus))
+            safe->nativeSource_->focus();
+    };
+    desktop::showClassicMessageWindow(nativeDialogOwner(),
+        {.title=title,.message=message,.icon=desktop::MessageBoxIcon::none,
+         .buttons={{"Copy Source",1},{"Cancel",0}},.cancelled=0,.compactButtons=true},
+        finishNative,&dismissInlineSource_);
 }

@@ -1,24 +1,14 @@
 #pragma once
 
-#include <juce_gui_basics/juce_gui_basics.h>
-#include <functional>
-#include <memory>
-#include <optional>
+#include "NoteBatchWindow.h"
+#include <juce_core/juce_core.h>
 
 namespace desktop {
 
-enum class NoteBatchAction {velocity, quantize};
-enum class NoteBatchTarget {selected = 1, part, allParts};
-
-struct NoteBatchOptions {
-    NoteBatchTarget target = NoteBatchTarget::selected;
-    int start = 0, end = 0, minimum = 1, maximum = 127;
-    bool limit = false, percent = true;
-    int divisions = 4, strength = 100;
-    bool starts = false, durations = false;
-};
-
-std::unique_ptr<juce::DialogWindow> showNoteBatchDialog(juce::Component&, NoteBatchAction, bool hasSelection,
-    const NoteBatchOptions&, std::function<void(std::optional<NoteBatchOptions>)>);
+using NoteBatchDialog = NoteBatchWindow;
+std::unique_ptr<NoteBatchDialog> showNoteBatchDialog(void* ownerView, NoteBatchAction, bool hasSelection,
+    const NoteBatchOptions&, NoteBatchWindow::Finished);
+bool snapshotNoteBatch(const NoteBatchDialog&, const juce::File&);
+bool snapshotQuantizeDivisions(const NoteBatchDialog&, const juce::File&);
 
 }

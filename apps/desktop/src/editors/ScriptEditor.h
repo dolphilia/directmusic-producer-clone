@@ -1,20 +1,42 @@
 #pragma once
 
 #include "DocumentEditor.h"
-#include "../appearance/ProducerLook.h"
-#include <juce_gui_basics/juce_gui_basics.h>
 #include <producer/project/script_session.h>
+#include <cstddef>
+#include <optional>
+#include "../appearance/DirectEditorPresentation.h"
+#include "../appearance/TextChoiceContent.h"
+#include <juce_events/juce_events.h>
 
-class ScriptEditor final : public juce::Component,public DocumentEditor,private juce::Timer {
+namespace desktop { class ClassicContextMenu; class ScriptSourceInput; }
+
+class ScriptEditor final : public DocumentEditor, public desktop::DirectEditorPresentation, private juce::Timer {
 public:
     ScriptEditor(std::shared_ptr<producer::project::Document>,std::function<void(const std::string&,bool)> message,
         std::function<void(const juce::StringArray&)> diagnostic);
     ~ScriptEditor() override;
     void refreshDocument() override;
-    void resized() override;
-    bool keyPressed(const juce::KeyPress&) override;
     bool flushSource();
-    bool hasSourceFocus() const { return source_.hasKeyboardFocus(false); }
+    bool hasSourceFocus() const;
+    bool beginNativeSourceHelpTransfer();
+    void endNativeSourceHelpTransfer(bool restoreFocus);
+    desktop::sequence::Point preferredEditorSize() const override { return {865, 580}; }
+    void resizeEditor(int, int) override;
+    std::string editorWindowTitle() const override { return title(); }
+    enum class NativeListFocus { none, routines, variables };
+    struct NativeFocus {
+        NativeListFocus list = NativeListFocus::none;
+        std::optional<std::size_t> button;
+    };
+    void* directEditorView() const override { return directEditorView_; }
+    void setDirectEditorView(void*) override;
+    bool focusDirectEditor() override;
+    bool hasNativeDesigner() const;
+    std::optional<NativeFocus> nativeEditorFocus() const;
+    bool restoreNativeEditorFocus(const NativeFocus&);
+    bool snapshotVariableForm(const juce::File&) const;
+    bool snapshotVariableChoices(const juce::File&) const;
+    bool snapshotContextMenu(const juce::File&) const;
     void recheckSavedSource();
     std::function<void()> openContainer,openMessages,openProperties,refreshReferences;
     std::function<void(bool redo)> changeSourceHistory;
@@ -23,30 +45,22 @@ public:
 private:
     class Rows;
     class Variables;
-    class PaneLabel final : public juce::Label {
-        void paint(juce::Graphics&) override;
-    };
-    class SourceEditor final : public juce::TextEditor {
-    public:
-        explicit SourceEditor(ScriptEditor& editor) : owner(editor) {}
-        bool hasMarkedText() const noexcept { return markedText; }
-    private:
-        bool keyPressed(const juce::KeyPress&) override;
-        void addPopupMenuItems(juce::PopupMenu&, const juce::MouseEvent*) override;
-        void performPopupMenuAction(int item) override;
-        void setTemporaryUnderlining(const juce::Array<juce::Range<int>>& ranges) override;
-        ScriptEditor& owner;
-        bool markedText = false;
-    };
+    using Reference = juce::WeakReference<ScriptEditor>;
+    JUCE_DECLARE_WEAK_REFERENCEABLE(ScriptEditor)
     enum class SessionUpdate { opening, replacing, refreshing };
-    PaneLabel sourceLabel_,routinesLabel_,variablesLabel_,state_;
-    SourceEditor source_{*this};
-    ProducerDialogButton refresh_{"Refresh"},initialize_{"Initialize"},variable_{"Set Variable..."},call_{"Call Routine(s)"};
-    ProducerDialogButton properties_{"Script Properties..."},container_{"Container"},adopt_{"Use Inline Source..."};
-    ProducerDialogButton messages_{"Message Window"};
+    class DesignerChrome;
+    void* nativeDialogOwner() const;
+    void* directEditorView_ = nullptr;
+    std::unique_ptr<desktop::ScriptSourceInput> nativeSource_;
+    bool nativeHelpTransfer_ = false;
+    std::string state_;
+    std::unique_ptr<DesignerChrome> chrome_;
     std::unique_ptr<Rows> routines_;
     std::unique_ptr<Variables> variables_;
-    std::unique_ptr<juce::AlertWindow> dialog_;
+    std::unique_ptr<desktop::ClassicContextMenu> contextMenu_;
+    void showContextMenu(desktop::sequence::Point, bool routine);
+    desktop::AppKitTextChoiceSheet variableSheet_;
+    std::function<void()> dismissInlineSource_;
     std::optional<producer::project::ScriptSession> session_;
     std::optional<std::string> sourceText_;
     std::function<void(const std::string&,bool)> report_;
@@ -66,5 +80,6 @@ private:
     void reportSyntaxError(const std::string& issue,
         const std::optional<producer::project::ScriptSourcePosition>& position,SessionUpdate);
     void changeVariable();
+    void setVariable(const std::string& name, const juce::String& value, int type);
     void adoptSource();
 };

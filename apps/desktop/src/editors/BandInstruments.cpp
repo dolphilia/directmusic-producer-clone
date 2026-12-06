@@ -1,4 +1,5 @@
 #include "BandInstruments.h"
+#include "../appearance/ClassicContextMenu.h"
 #include <array>
 #include <cstdlib>
 
@@ -95,16 +96,16 @@ void setStandardBandPatch(producer::formats::directmusic::BandInstrument& value,
     value.collection.reset();
     value.flags=(value.flags&~0x1700u)|0x1003u|((patch&0x007f7f00u)?0x200u:0x100u);
 }
-juce::PopupMenu bandPatchMenu(bool percussion,std::vector<std::uint32_t>& choices) {
-    juce::PopupMenu menu;
-    const auto add=[&](juce::PopupMenu& target,std::uint32_t patch,const char* name){
+MenuModel bandPatchMenu(bool percussion, std::vector<std::uint32_t>& choices) {
+    MenuModel menu;
+    const auto add=[&](MenuModel& target,std::uint32_t patch,const char* name){
         choices.push_back(patch);
         target.addItem(static_cast<int>(choices.size()),name);
     };
     if(percussion){
         for(const auto& kit:drumKits)add(menu,kit.code,kit.name);
     }else for(unsigned family=0;family<std::size(families);++family){
-        juce::PopupMenu category,variations;
+        MenuModel category,variations;
         for(const auto& entry:gsVariations)if((entry.code&127u)/8==family)add(variations,entry.code,entry.name);
         if(variations.getNumItems()){
             category.addSubMenu("GS",variations);
@@ -116,5 +117,17 @@ juce::PopupMenu bandPatchMenu(bool percussion,std::vector<std::uint32_t>& choice
     menu.addSeparator();
     menu.addItem(bandOtherDls,"Other DLS...");
     return menu;
+}
+
+namespace {
+ClassicContextMenu::Style bandPatchStyle(bool percussion) {
+    return {.standard=true,.minimumWidth=percussion?160:168,.fontHeight=13,.escapeClosesMenu=true};
+}
+}
+
+void openBandPatchMenu(ClassicContextMenu& popup, void* owner, sequence::Rect anchor,
+                       const MenuModel& menu, bool percussion, std::function<void(int)> perform) {
+    popup.openNative(owner, anchor, menu, "Band instrument menu", "PRODUCER_BAND_INSTRUMENT_MENU_SURFACE_FAILURE",
+        bandPatchStyle(percussion), {}, std::move(perform));
 }
 }

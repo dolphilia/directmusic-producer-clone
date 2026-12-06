@@ -1,9 +1,10 @@
 #pragma once
-#include <juce_gui_basics/juce_gui_basics.h>
+#include <juce_core/juce_core.h>
 #include <producer/project/document.h>
 #include <producer/formats/wave_track.h>
 #include <producer/formats/style.h>
 #include <producer/formats/style_player.h>
+#include <array>
 #include <set>
 #include <map>
 #include <span>
@@ -14,25 +15,50 @@
 #include "BandInstruments.h"
 #include "NoteBatchDialog.h"
 #include "PatternRoll.h"
+#include "../sequence/SequenceGeometry.h"
 
-class Timeline final : public juce::Viewport,public DocumentEditor {
+#include "../appearance/DirectEditorPresentation.h"
+#include "../appearance/NativeAppKitWindow.h"
+namespace desktop { class ClassicContextMenu; class SequencePartWindow; }
+class Timeline final : public DocumentEditor, public desktop::DirectEditorPresentation
+{
 public:
+    using Reference = juce::WeakReference<Timeline>;
     explicit Timeline(std::shared_ptr<producer::project::Document>);
     ~Timeline() override;
     static constexpr int sequenceToolbarWidth = 392;
     static constexpr int sequenceToolbarMinimumWidth = 176;
     static int sequenceToolbarHeightForWidth(int width);
-    juce::Component* sequenceToolbar();
+    bool hasSequenceToolbar() const;
+    void attachSequenceToolbar(void*, desktop::sequence::Rect frame, desktop::sequence::Rect clip, bool floating);
     std::function<void()> sequenceToolbarAvailabilityChanged;
     std::function<juce::String(std::uint32_t)> pchannelName;
     std::function<void(std::uint32_t,const juce::String&)> renamePChannel;
     std::function<desktop::BandDlsPatchDisplay(const producer::formats::directmusic::BandInstrument&)> dlsPatchDisplay;
     void refreshPChannelNames();
-#if PRODUCER_DESKTOP_RESKIA
-    bool canUseReskiaSequenceRenderer() const;
-    bool usesReskiaSequenceRenderer() const;
-    void selectSequenceRenderer(bool useReskia);
-#endif
+    bool snapshotNativeSequence(const juce::File& path) const;
+    void refreshDirectEditorView();
+    bool snapshotContextMenu(const juce::File& path) const;
+    bool snapshotSequenceController(const juce::File& path) const;
+    bool snapshotNoteBatch(const juce::File& path) const;
+    bool snapshotQuantizeDivisions(const juce::File& path) const;
+    static bool snapshotPatternPartDisplayChoices(const juce::File& path);
+    bool snapshotMuteRemap(const juce::File& path) const;
+    bool snapshotPChannelChoices(const juce::File& path) const;
+    bool hasNativeSequenceView() const;
+    bool hasNativeSequenceToolbarDisplay() const;
+    bool hasAppKitKeyboardFocus() const;
+    void* directEditorView() const override { return directView_; }
+    void setDirectEditorView(void*) override;
+    void resizeEditor(int width, int height) override;
+    desktop::sequence::Point preferredEditorSize() const override { return {760,560}; }
+    std::string editorWindowTitle() const override;
+    bool isShowing() const;
+    void setEnabled(bool enabled);
+    bool focusDirectEditor() override;
+    bool scrollDirectEditor(desktop::sequence::Point, float, float, bool) override;
+    desktop::ProjectTreeDropHit projectTreeDropAt(desktop::sequence::Point, const juce::var&) override;
+    std::function<bool(desktop::NativeAppKitWindow::KeyStroke)> nativeEditorCommand;
     std::function<void()> requestProperties;
     std::function<void(bool triggerRowClick)> selectSegmentTransport;
     std::function<void(std::uint32_t channel,std::uint32_t groups,std::uint8_t pitch,producer::music::Tick)> auditionKey;
@@ -113,9 +139,11 @@ public:
     const producer::formats::directmusic::CommandEvent* selectedCommand() const;
     const producer::formats::directmusic::MarkerTrack* selectedMarkerTrack() const;
     const producer::formats::directmusic::MarkerEvent* selectedMarker() const;
+    std::optional<std::pair<std::size_t,std::size_t>> selectedMarkerAddress() const {return selectedMarker()?event_:std::nullopt;}
     bool multipleMarkersSelected() const;
     const producer::formats::directmusic::LyricTrack* selectedLyricTrack() const;
     const producer::formats::directmusic::LyricEvent* selectedLyric() const;
+    std::optional<std::pair<std::size_t,std::size_t>> selectedLyricAddress() const {return selectedLyric()?event_:std::nullopt;}
     const producer::formats::directmusic::MuteTrack* selectedMuteTrack() const;
     const producer::formats::directmusic::MuteEvent* selectedMute() const;
     std::uint32_t selectedMuteChannel() const noexcept {return muteChannel_;}
@@ -125,6 +153,7 @@ public:
     const producer::music::ParameterCurve* selectedParamCurve() const;
     const producer::music::ParameterCurve* parameterCurveForProperties() const;
     const producer::music::ParameterCurve* displayedParameterCurve() const;
+    std::optional<std::array<std::size_t,4>> selectedParamCurveAddress() const;
     std::vector<producer::music::ParameterCurve> selectedParamCurveGroup() const;
     bool canEditSelectedEchoParamCurveGroup() const;
     static constexpr auto flipParameterCurvesVerticallyLabel="Flip Parameter Curves Vertically";
@@ -262,19 +291,32 @@ public:
     };
     ViewState viewState() const;
     void restoreViewState(const ViewState&, std::optional<std::pair<std::size_t,std::size_t>> scriptCall={});
-    void resized() override;
-    void visibleAreaChanged(const juce::Rectangle<int>&) override;
 private:
-    juce::ScrollBar* createScrollBarComponent(bool isVertical) override;
+    JUCE_DECLARE_WEAK_REFERENCEABLE(Timeline)
+    void* directView_ = nullptr;
+    class ControlLayout;
+    std::unique_ptr<ControlLayout> controlLayout_;
+    bool isEnabled() const;
+    int getWidth() const;
+    int getHeight() const;
+    int getViewWidth() const;
+    int getViewHeight() const;
+    int getViewPositionY() const;
+    int getMaximumVisibleHeight() const;
+    int getScrollBarThickness() const;
+    void setVerticalPosition(int position);
+    void visibleAreaChanged();
+    void resized();
     void layoutVerticalScrollBar();
     class Canvas;
     std::set<std::size_t> chordFunctionality_;
+    std::unique_ptr<desktop::ClassicContextMenu> nativeContextMenu_;
     bool chordFlats_=false;
-    Canvas* canvas_;
+    bool vertical_=false, verticalPages_=false, verticalRequested_=false, verticalAvailable_=true;
+    std::unique_ptr<Canvas> canvas_;
     class VerticalCanvas;
     std::unique_ptr<VerticalCanvas> verticalCanvas_;
     void updateVerticalView();
-    bool vertical_=false, verticalPages_=false, verticalRequested_=false, verticalAvailable_=true;
     Selection kind_=Selection::segment;
     bool sequenceKeyboardSelected_=false;
     std::size_t track_=SIZE_MAX;
@@ -379,17 +421,17 @@ private:
     void insertCurve(producer::music::Tick,int);
     void insertCurve(producer::music::Curve,bool showProperties);
     void showAddSequenceParts();
-    std::unique_ptr<juce::AlertWindow> partDialog_;
-    std::unique_ptr<juce::DialogWindow> noteBatchDialog_;
+    std::unique_ptr<desktop::SequencePartWindow> partDialog_;
+    std::unique_ptr<desktop::NoteBatchDialog> noteBatchDialog_;
     juce::PropertySet* noteBatchSettings_=nullptr;
     bool quantizeStarts_=false,quantizeDurations_=false;
     void openNoteBatch(desktop::NoteBatchAction);
     void applyNoteBatch(desktop::NoteBatchAction,const desktop::NoteBatchOptions&);
     enum class ContextMenuTarget { sequence, afterSequenceEnd, ruler };
-    void contextMenu(std::optional<juce::Point<int>> position={},
+    void contextMenu(std::optional<desktop::sequence::Point> position={},
                      ContextMenuTarget target=ContextMenuTarget::sequence);
-    void showChordMenu(juce::Point<int> screenPosition);
-    void addPasteMenu(juce::PopupMenu&,const EditorClipboard&,const juce::String& shortcut={}) const;
+    void showChordMenu(desktop::sequence::Point screenPosition);
+    void addPasteMenu(desktop::MenuModel&,const EditorClipboard&,const juce::String& shortcut={}) const;
     std::pair<producer::music::Tick,producer::music::Tick> segmentTriggerPasteCell(std::size_t track) const;
     void selectSegmentTriggers(std::size_t track,std::vector<std::size_t>,producer::music::Tick position);
     void pasteSegmentTriggers(const CopiedSegmentTriggers&,bool overwrite);

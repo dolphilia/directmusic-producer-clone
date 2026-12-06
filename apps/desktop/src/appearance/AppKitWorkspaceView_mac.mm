@@ -2,87 +2,10 @@
 #import <QuartzCore/CALayer.h>
 
 #include "AppKitWorkspaceView.h"
-#include "ReskiaRaster.h"
 
-@interface ProducerDragOverlayView : NSView {
-@public
-    std::function<void(juce::Graphics&)> paintGuide;
-}
-@end
+#include "../sequence/SequenceView.h"
 
-@implementation ProducerDragOverlayView
-- (BOOL)isFlipped { return YES; }
-- (NSView*)hitTest:(NSPoint)point {
-    (void)point;
-    return nil;
-}
-- (void)viewDidChangeBackingProperties {
-    [super viewDidChangeBackingProperties];
-    [self setNeedsDisplay:YES];
-}
-- (void)drawRect:(NSRect)dirtyRect {
-    (void)dirtyRect;
-    if (!paintGuide || self.window == nil) return;
-    const auto size = self.bounds.size;
-    const juce::Rectangle<int> bounds{juce::roundToInt(size.width), juce::roundToInt(size.height)};
-    if (bounds.isEmpty()) return;
-    const auto scale = static_cast<float>(self.window.backingScaleFactor);
-    juce::Image image;
-    bool reskia = false;
-#if PRODUCER_DESKTOP_RESKIA
-    static const bool useReskia = juce::SystemStats::getEnvironmentVariable("PRODUCER_RESKIA_CONTROLS", {}) == "1";
-    if (useReskia) {
-        const auto* failure = desktop::rasteriseReskiaImage(image, bounds, scale, paintGuide);
-        static const char* lastFailure = nullptr;
-        static bool reported = false;
-        if (!reported || failure != lastFailure) {
-            if (failure)
-                juce::Logger::writeToLog(juce::String("Workspace drag guide: using JUCE after Reskia failure: ") + failure);
-            lastFailure = failure;
-            reported = true;
-        }
-        reskia = failure == nullptr;
-    }
-#endif
-    if (!reskia) {
-        const auto device = (bounds.toFloat() * scale).getSmallestIntegerContainer();
-        image = juce::Image(juce::Image::ARGB, device.getWidth(), device.getHeight(), true, juce::SoftwareImageType{});
-        if (!image.isValid()) return;
-        juce::Graphics g(image);
-        g.addTransform(juce::AffineTransform::scale(scale));
-        paintGuide(g);
-    }
-    const juce::Image::BitmapData pixels(image, juce::Image::BitmapData::readOnly);
-    auto data = CFDataCreate(nullptr, pixels.data, static_cast<CFIndex>(pixels.lineStride) * pixels.height);
-    if (!data) return;
-    auto provider = CGDataProviderCreateWithCFData(data);
-    CFRelease(data);
-    if (!provider) return;
-    auto colourSpace = CGColorSpaceCreateDeviceRGB();
-    const auto format = kCGBitmapByteOrder32Little | static_cast<CGBitmapInfo>(kCGImageAlphaPremultipliedFirst);
-    auto frame = CGImageCreate(pixels.width, pixels.height, 8, 32, pixels.lineStride, colourSpace,
-                               format, provider, nullptr, false, kCGRenderingIntentDefault);
-    CGColorSpaceRelease(colourSpace);
-    CGDataProviderRelease(provider);
-    if (!frame) return;
-    auto context = NSGraphicsContext.currentContext.CGContext;
-    CGContextSaveGState(context);
-    CGContextTranslateCTM(context, 0, size.height);
-    CGContextScaleCTM(context, 1, -1);
-    CGContextSetInterpolationQuality(context, kCGInterpolationNone);
-    CGContextDrawImage(context, self.bounds, frame);
-    CGContextRestoreGState(context);
-    CGImageRelease(frame);
-    static bool loggedReskia = false;
-    static bool loggedJuce = false;
-    auto& logged = reskia ? loggedReskia : loggedJuce;
-    if (!logged) {
-        juce::Logger::writeToLog(reskia ? "Workspace drag guide: Reskia CPU raster presented by AppKit"
-                                        : "Workspace drag guide: JUCE CPU raster presented by AppKit");
-        logged = true;
-    }
-}
-@end
+#include <algorithm>
 
 @interface ProducerWorkspaceView : NSView
 @end
@@ -102,15 +25,126 @@
 
 namespace desktop {
 
-bool appKitWorkspaceOverlaps(const juce::Component& component, juce::Rectangle<int> screenBounds) {
-    auto* anchor = static_cast<NSView*>(component.getWindowHandle());
+namespace {
+sequence::Point documentMousePosition(NSEvent* event) {
+    const auto point = event.window ? [event.window convertPointToScreen:event.locationInWindow] : NSEvent.mouseLocation;
+    return {static_cast<float>(point.x), static_cast<float>(NSMaxY(NSScreen.screens.firstObject.frame) - point.y)};
+}
+
+NSCursor* documentResizeCursor(unsigned edges) {
+    if (@available(macOS 15.0, *)) {
+        static_assert(static_cast<unsigned>(AppKitDocumentFrameInput::top) == NSCursorFrameResizePositionTop);
+        static_assert(static_cast<unsigned>(AppKitDocumentFrameInput::left) == NSCursorFrameResizePositionLeft);
+        static_assert(static_cast<unsigned>(AppKitDocumentFrameInput::bottom) == NSCursorFrameResizePositionBottom);
+        static_assert(static_cast<unsigned>(AppKitDocumentFrameInput::right) == NSCursorFrameResizePositionRight);
+        return [NSCursor frameResizeCursorFromPosition:static_cast<NSCursorFrameResizePosition>(edges)
+                                          inDirections:NSCursorFrameResizeDirectionsAll];
+    }
+    return edges & (AppKitDocumentFrameInput::left | AppKitDocumentFrameInput::right)
+        ? NSCursor.resizeLeftRightCursor : NSCursor.resizeUpDownCursor;
+}
+}
+
+class AppKitDocumentFrameInput::Input : public std::enable_shared_from_this<Input> {
+public:
+    Input(HitAt hitAt, Drag drag) : hitAt_(std::move(hitAt)), dragFrame_(std::move(drag)) {}
+
+    ~Input() {
+        if (monitor_) [NSEvent removeMonitor:monitor_];
+    }
+
+    void installMonitor() {
+        const auto weak = weak_from_this();
+        monitor_ = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown | NSEventMaskLeftMouseDragged
+            | NSEventMaskLeftMouseUp | NSEventMaskMouseMoved | NSEventMaskCursorUpdate | NSEventMaskMouseExited
+            handler:^NSEvent*(NSEvent* event) {
+                if (auto input = weak.lock()) return input->handle(event);
+                return event;
+            }];
+    }
+
+    void anchorTo(NSWindow* window) {
+        if (window_ == window) return;
+        if (drag_) dragFrame_({}, true);
+        drag_ = false;
+        hover_ = 0;
+        window_ = window;
+    }
+
+private:
+    void updateCursor(unsigned edges) {
+        if (!edges && hover_) [NSCursor.arrowCursor set];
+        hover_ = edges;
+        if (!hover_ || refreshPending_) return;
+        refreshPending_ = true;
+        const auto weak = weak_from_this();
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (auto input = weak.lock()) {
+                input->refreshPending_ = false;
+                if (input->hover_ && NSApp.active && !NSApp.modalWindow)
+                    [documentResizeCursor(input->hover_) set];
+            }
+        });
+    }
+
+    NSEvent* handle(NSEvent* event) {
+        const auto type = event.type;
+        if (drag_ && type == NSEventTypeLeftMouseUp) {
+            drag_ = false;
+            dragFrame_({}, true);
+            return nil;
+        }
+        if (drag_ && type == NSEventTypeLeftMouseDragged && !NSApp.modalWindow) {
+            dragFrame_(documentMousePosition(event), false);
+            return nil;
+        }
+        if (drag_ && (type == NSEventTypeLeftMouseDown || NSApp.modalWindow || !(NSEvent.pressedMouseButtons & 1))) {
+            drag_ = false;
+            dragFrame_({}, true);
+        }
+        if (drag_) return event;
+        const bool beginning = type == NSEventTypeLeftMouseDown;
+        const auto hit = window_ && event.window == window_ && !NSApp.modalWindow
+            && (beginning || type == NSEventTypeMouseMoved || type == NSEventTypeCursorUpdate)
+            ? hitAt_(documentMousePosition(event), beginning ? std::max(1, static_cast<int>(event.clickCount)) : 0) : 0;
+        const auto edges = hit & ~static_cast<unsigned>(caption);
+        updateCursor(edges);
+        if (hit && beginning) {
+            drag_ = true;
+            return nil;
+        }
+        return edges && type == NSEventTypeCursorUpdate ? nil : event;
+    }
+
+    HitAt hitAt_;
+    Drag dragFrame_;
+    NSWindow* window_ = nil;
+    id monitor_ = nil;
+    unsigned hover_ = 0;
+    bool drag_ = false;
+    bool refreshPending_ = false;
+};
+
+AppKitDocumentFrameInput::AppKitDocumentFrameInput(HitAt hitAt, Drag drag)
+    : input_(std::make_shared<Input>(std::move(hitAt), std::move(drag))) {
+    input_->installMonitor();
+}
+
+AppKitDocumentFrameInput::~AppKitDocumentFrameInput() = default;
+
+void AppKitDocumentFrameInput::setAnchor(void* anchorView) {
+    input_->anchorTo(static_cast<NSView*>(anchorView).window);
+}
+
+bool appKitWorkspaceOverlaps(void* anchorView, sequence::Rect screenBounds) {
+    auto* anchor = static_cast<NSView*>(anchorView);
     auto* window = anchor.window;
     if (window == nil)
         return false;
 
     const auto desktopTop = NSMaxY(NSScreen.screens.firstObject.frame);
-    const auto screenRect = NSMakeRect(screenBounds.getX(), desktopTop - screenBounds.getBottom(),
-                                       screenBounds.getWidth(), screenBounds.getHeight());
+    const auto screenRect = NSMakeRect(screenBounds.x, desktopTop - screenBounds.bottom(),
+                                       screenBounds.width, screenBounds.height);
     const auto windowRect = [window convertRectFromScreen:screenRect];
     for (NSView* view in window.contentView.subviews) {
         if ([view isKindOfClass:ProducerWorkspaceView.class] && !view.hidden && view.subviews.count != 0
@@ -120,14 +154,13 @@ bool appKitWorkspaceOverlaps(const juce::Component& component, juce::Rectangle<i
     return false;
 }
 
-AppKitWorkspaceView::AppKitWorkspaceView(juce::Component& workspace, std::function<void(void*)> activateDocument)
-    : workspace(workspace), view([ProducerWorkspaceView new]) {
+AppKitWorkspaceView::AppKitWorkspaceView(std::function<void(void*)> activateDocument)
+    : view([ProducerWorkspaceView new]) {
     auto* clip = static_cast<ProducerWorkspaceView*>(view);
     clip.clipsToBounds = YES;
-    updateFrame();
     mouseMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown
                                                        handler:^NSEvent*(NSEvent* event) {
-        if (event.window != clip.window || clip.superview == nil || clip.hidden)
+        if (NSApp.modalWindow || event.window != clip.window || clip.superview == nil || clip.hidden)
             return event;
 
         const auto point = [clip.superview convertPoint:event.locationInWindow fromView:nil];
@@ -144,35 +177,31 @@ AppKitWorkspaceView::~AppKitWorkspaceView() {
     if (mouseMonitor != nullptr)
         [NSEvent removeMonitor:static_cast<id>(mouseMonitor)];
     auto* clip = static_cast<ProducerWorkspaceView*>(view);
-    [static_cast<ProducerDragOverlayView*>(dragOverlay) release];
+    dragOverlay.reset();
     [clip removeFromSuperview];
     [clip release];
 }
 
-void AppKitWorkspaceView::setDragOverlay(juce::Rectangle<int> bounds, std::function<void(juce::Graphics&)> paint) {
-    auto* overlay = static_cast<ProducerDragOverlayView*>(dragOverlay);
-    if (bounds.isEmpty()) {
-        if (overlay != nil) {
-            [overlay removeFromSuperview];
-            overlay->paintGuide = {};
-        }
+void AppKitWorkspaceView::setDragOverlay(sequence::Rect bounds, DragOverlayPainter paint) {
+    if (bounds.empty()) {
+        if (dragOverlay) dragOverlay->detach();
+        paintDragOverlay = {};
         return;
     }
-    if (overlay == nil) {
-        overlay = [ProducerDragOverlayView new];
-        dragOverlay = overlay;
-    }
-    auto* clip = static_cast<ProducerWorkspaceView*>(view);
-    if (clip.subviews.lastObject != overlay)
-        [clip addSubview:overlay positioned:NSWindowAbove relativeTo:nil];
-    overlay.frame = NSMakeRect(bounds.getX(), bounds.getY(), bounds.getWidth(), bounds.getHeight());
-    overlay->paintGuide = std::move(paint);
-    [overlay setNeedsDisplay:YES];
+    if (!dragOverlay)
+        dragOverlay = std::make_unique<sequence::View>(
+            [this](auto& painter) { if (paintDragOverlay) paintDragOverlay(painter); },
+            sequence::ViewOptions{"Dock guide unavailable", {}, false,
+                "PRODUCER_WORKSPACE_DRAG_GUIDE_SURFACE_FAILURE", "Workspace drag guide"});
+    paintDragOverlay = std::move(paint);
+    dragOverlay->attach(view, bounds);
+    dragOverlay->raise();
+    dragOverlay->invalidate({0, 0, bounds.width, bounds.height});
 }
 
-void AppKitWorkspaceView::updateFrame() {
+void AppKitWorkspaceView::updateFrame(void* anchorView, sequence::Rect frame, bool visible) {
     auto* clip = static_cast<ProducerWorkspaceView*>(view);
-    auto* root = static_cast<NSView*>(workspace.getWindowHandle());
+    auto* root = static_cast<NSView*>(anchorView);
     auto* parent = root.window.contentView;
     if (clip.superview != parent) {
         [clip removeFromSuperview];
@@ -181,16 +210,13 @@ void AppKitWorkspaceView::updateFrame() {
     if (parent == nil)
         return;
 
-    const auto bounds = workspace.getTopLevelComponent()->getLocalArea(&workspace, workspace.getLocalBounds());
-    const auto frame = NSMakeRect(bounds.getX(), bounds.getY(), bounds.getWidth(), bounds.getHeight());
-    clip.frame = [root convertRect:frame toView:parent];
-    clip.hidden = !workspace.isVisible();
+    clip.frame = [root convertRect:NSMakeRect(frame.x, frame.y, frame.width, frame.height) toView:parent];
+    clip.hidden = !visible;
 }
 
-int AppKitWorkspaceView::stackingIndex(const juce::Component& child) const {
+int AppKitWorkspaceView::stackingIndex(void* childView) const {
     auto* clip = static_cast<ProducerWorkspaceView*>(view);
-    auto* childView = static_cast<NSView*>(child.getWindowHandle());
-    const auto index = [clip.subviews indexOfObjectIdenticalTo:childView];
+    const auto index = [clip.subviews indexOfObjectIdenticalTo:static_cast<NSView*>(childView)];
     return index == NSNotFound ? -1 : static_cast<int>(index);
 }
 

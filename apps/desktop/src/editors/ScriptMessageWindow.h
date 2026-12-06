@@ -1,41 +1,27 @@
 #pragma once
 
-#include "../appearance/ProducerLook.h"
-#include <deque>
+#include <functional>
+#include <string>
 
-class ScriptMessageWindow final : public juce::DocumentWindow, private juce::ListBoxModel {
+#include "../sequence/SequenceRaster.h"
+#include <memory>
+
+class ScriptMessageWindow final {
 public:
-    explicit ScriptMessageWindow(juce::Component& owner);
-    ~ScriptMessageWindow() override;
+    explicit ScriptMessageWindow(void* ownerView);
+    ~ScriptMessageWindow();
+
     void show();
-    void append(juce::String message, bool selectMessage = false);
+    void append(std::string message, bool selectMessage = false);
     void clear();
-    void closeButtonPressed() override;
-    void resized() override;
+    void closeButtonPressed();
+    bool isVisible() const;
+    bool isActiveWindow() const;
+    desktop::sequence::Rect screenBounds() const;
+    bool snapshot(const char* path) const;
     std::function<void()> closed;
 
 private:
-    class MessageList final : public juce::ListBox {
-    public:
-        using ListBox::ListBox;
-    private:
-        void paint(juce::Graphics&) override;
-    };
-    class MessageLabel final : public juce::Label {
-    public:
-        using Label::Label;
-    private:
-        void paint(juce::Graphics&) override;
-    };
-    void paint(juce::Graphics&) override;
-    int getNumRows() override;
-    juce::String getNameForRow(int row) override;
-    juce::String getTooltipForRow(int row) override;
-    void paintListBoxItem(int row,juce::Graphics&,int width,int height,bool selected) override;
-
-    std::deque<juce::String> messages_;
-    juce::Component content_;
-    MessageList list_{"Messages",this};
-    MessageLabel label_{"Messages","Messages"};
-    ProducerDialogButton clear_{"Clear"};
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
 };

@@ -1,6 +1,7 @@
 #pragma once
 
-#include <juce_gui_basics/juce_gui_basics.h>
+#include "../appearance/MenuModel.h"
+#include "../sequence/SequenceRaster.h"
 #include <producer/formats/band.h>
 
 namespace desktop {
@@ -12,5 +13,8 @@ struct BandDlsPatchDisplay {
 juce::String bandPatchName(const producer::formats::directmusic::BandInstrument&);
 juce::String bandPanName(int value);
 void setStandardBandPatch(producer::formats::directmusic::BandInstrument&,std::uint32_t patch);
-juce::PopupMenu bandPatchMenu(bool percussion,std::vector<std::uint32_t>& choices);
+MenuModel bandPatchMenu(bool percussion, std::vector<std::uint32_t>& choices);
+class ClassicContextMenu;
+void openBandPatchMenu(ClassicContextMenu&, void* owner, sequence::Rect anchor,
+                       const MenuModel&, bool percussion, std::function<void(int)> perform);
 }

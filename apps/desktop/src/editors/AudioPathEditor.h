@@ -1,37 +1,48 @@
 #pragma once
 
 #include "DocumentEditor.h"
-#include "../appearance/ProducerLook.h"
+#include "../appearance/AppKitProjectTreeDockControl.h"
+#include "../appearance/DesignerControls.h"
+#include "../appearance/DirectEditorPresentation.h"
+namespace desktop { class ClassicContextMenu; }
+#include "../appearance/AudioPathBusesContent.h"
+#include "../appearance/InsertEffectContent.h"
+#include "../appearance/TextChoiceContent.h"
 #include <producer/formats/audio_path.h>
 
-class AudioPathEditor final : public juce::Component,public juce::DragAndDropContainer,public DocumentEditor {
+class AudioPathEditor final : public DocumentEditor, public desktop::DirectEditorPresentation
+{
 public:
     AudioPathEditor(std::shared_ptr<producer::project::Document>,bool embedded);
     ~AudioPathEditor() override;
     void refreshDocument() override;
     std::string title() const override;
     bool isRootEditor() const noexcept override{return !embedded_;}
-    void resized() override;
+    desktop::sequence::Point preferredEditorSize() const override { return {900, 480}; }
+    void resizeEditor(int width, int height) override;
+    std::string editorWindowTitle() const override { return title(); }
+    void* directEditorView() const override { return directView_; }
+    void setDirectEditorView(void*) override;
+    bool focusDirectEditor() override;
+    void setDocumentActive(bool);
+    bool hasNativeDesigner() const;
+    bool snapshotForm(const juce::File&) const;
+    bool snapshotChoices(const juce::File&) const;
+    bool snapshotPaletteDrag(const juce::File&) const;
+    bool snapshotEffectCellDrag(const juce::File&) const;
+    bool snapshotContextMenu(const juce::File&) const;
     std::function<void()> assignToPrimary;
 private:
-    void dragOperationStarted(const juce::DragAndDropTarget::SourceDetails&) override;
     class MixTable;
     class EffectPalette;
-    class PaneLabel final : public juce::Label {
-        void paint(juce::Graphics&) override;
-    };
-    class PaneDivider final : public juce::StretchableLayoutResizerBar {
-    public:
-        using StretchableLayoutResizerBar::StretchableLayoutResizerBar;
-    private:
-        void paint(juce::Graphics&) override;
-    };
+    using Button = desktop::DesignerControls::Button;
+    using Reference = juce::WeakReference<AudioPathEditor>;
+    JUCE_DECLARE_WEAK_REFERENCEABLE(AudioPathEditor)
     struct MixRow {
         std::optional<std::size_t> port,route,buffer;
         juce::String group;
     };
     using Edit=std::function<void(producer::formats::Chunk&)>;
-    using Apply=std::function<void(AudioPathEditor&,const juce::AlertWindow&)>;
 
     bool embedded_,valid_=false;
     std::string pathName_;
@@ -40,20 +51,35 @@ private:
     std::optional<std::size_t> port_,route_,buffer_,effect_;
     std::unique_ptr<MixTable> mix_;
     std::unique_ptr<EffectPalette> palette_;
-    juce::StretchableLayoutManager split_;
-    PaneDivider divider_{&split_,1,true};
-    std::unique_ptr<juce::AlertWindow> dialog_;
-    std::unique_ptr<juce::DialogWindow> insertEffectDialog_;
-    ProducerInsetTextEditor name_;
-    PaneLabel paletteLabel_,notice_;
-    ProducerDialogButton addPort_{"Add Port..."},addRoute_{"Add Route..."},editRoute_{"Route Properties..."},deleteRoute_{"Remove Route"};
-    ProducerDialogButton addBuffer_{"Add Buffer..."},editBuffer_{"Buffer Properties..."},deleteBuffer_{"Remove Buffer"};
-    ProducerDialogButton addSend_{"Insert Send..."},addEffect_{"Insert Effect..."},editEffect_{"Effect Properties..."};
-    ProducerDialogButton deleteEffect_{"Delete Effect"},effectUp_{"Move Earlier"},effectDown_{"Move Later"};
-    ProducerDialogButton assign_{"Assign to Primary"};
+    std::string notice_;
+    desktop::AppKitTextChoiceSheet choiceSheet_;
+    desktop::AppKitContentSheet<desktop::AudioPathBusesContent, desktop::AudioPathBusesContent::Value> busesSheet_;
+    desktop::AppKitContentSheet<desktop::InsertEffectContent, desktop::InsertEffectContent::Choice> insertEffectSheet_;
+    Button addPort_{"Add Port..."},addRoute_{"Add Route..."},editRoute_{"Route Properties..."},deleteRoute_{"Remove Route"};
+    Button addBuffer_{"Add Buffer..."},editBuffer_{"Buffer Properties..."},deleteBuffer_{"Remove Buffer"};
+    Button addSend_{"Insert Send..."},addEffect_{"Insert Effect..."},editEffect_{"Effect Properties..."};
+    Button deleteEffect_{"Delete Effect"},effectUp_{"Move Earlier"},effectDown_{"Move Later"};
+    Button assign_{"Assign to Primary"};
+    std::unique_ptr<desktop::DesignerControls> chrome_;
+    std::unique_ptr<desktop::ClassicContextMenu> cellMenu_;
+    void* directView_ = nullptr;
+    desktop::sequence::Rect bounds_, mixFrame_, dividerFrame_, paletteFrame_;
+    struct DividerDrag { float start; int width; double fraction; };
+    std::optional<DividerDrag> dividerDrag_;
+    double paletteFraction_ = 0.22;
+    int paletteWidth_ = 0, maximumPaletteWidth_ = 0;
+    bool dividerHighlighted_ = false;
+    std::unique_ptr<desktop::AppKitPaneControl> dividerInput_;
+    void* nativePresentationAnchor() const;
+    void placeNativeControls();
+    void restoreFocusIfDisabled(const Button&);
+    void setPaletteWidth(int);
 
+    void setNotice(std::string);
     void commit(const std::string&,const Edit&);
-    void show(std::string title,std::string instruction,const std::function<void(juce::AlertWindow&)>&,Apply);
+    void rename(const std::string&);
+    void showChoiceForm(desktop::TextChoiceContent::Form, std::vector<desktop::TextChoiceContent::Field>,
+                        std::function<void(AudioPathEditor&, const desktop::TextChoiceContent::Value&)>);
     void editPort(bool add);
     void editRoute(bool add);
     void addBuffer();

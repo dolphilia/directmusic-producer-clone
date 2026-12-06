@@ -13,8 +13,8 @@ inline std::string documentDesignFileName(const producer::project::Document& doc
         : document.path().filename().string();
 }
 
-// Common document ownership for internal windows. The JUCE Component remains
-// in each concrete editor; music and project modules do not depend on it.
+// Common document ownership and commands for internal windows. The workspace
+// presents the concrete editor using its platform-specific view.
 class DocumentEditor {
 public:
     explicit DocumentEditor(std::shared_ptr<producer::project::Document> source):document(std::move(source)){}

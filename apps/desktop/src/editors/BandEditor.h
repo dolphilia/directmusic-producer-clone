@@ -1,10 +1,14 @@
 #pragma once
 #include "DocumentEditor.h"
-#include <juce_gui_basics/juce_gui_basics.h>
 
-class PChannelListDialog;
+#include "../appearance/AppKitDocumentViewport.h"
+#include "../appearance/AppKitHorizontalScrollbar.h"
+#include "../appearance/DesignerControls.h"
+#include "../appearance/DirectEditorPresentation.h"
+namespace desktop { class ClassicContextMenu; class PChannelListWindow; }
 
-class BandEditor final:public juce::Component,public DocumentEditor,private juce::TableListBoxModel {
+class BandEditor final : public DocumentEditor, public desktop::DirectEditorPresentation
+{
 public:
     BandEditor(std::shared_ptr<producer::project::Document>,producer::formats::directmusic::BandAddress={});
     ~BandEditor() override;
@@ -13,7 +17,8 @@ public:
     std::size_t selectedInstrument() const noexcept{return selected_;}
     void selectPChannel(std::uint32_t);
     const juce::String& mixStatus() const noexcept{return mixStatus_;}
-    juce::Component::SafePointer<juce::Component> returnTo;
+    juce::WeakReference<desktop::DirectEditorPresentation> returnTo;
+    using Reference = juce::WeakReference<BandEditor>;
     std::function<void()> requestProperties,assignDls;
     std::function<juce::String(std::uint32_t)> pchannelName;
     std::function<juce::String(const producer::formats::directmusic::BandInstrument&)> dlsPatchName;
@@ -21,21 +26,42 @@ public:
     void refreshDocument() override;
     std::string title() const override;
     bool isRootEditor() const noexcept override{return address.standalone();}
-    void paint(juce::Graphics&) override;
-    void resized() override;
+    desktop::sequence::Point preferredEditorSize() const override { return {760, 460}; }
+    void resizeEditor(int width, int height) override;
+    std::string editorWindowTitle() const override { return title(); }
+    void* directEditorView() const override { return directView_; }
+    void setDirectEditorView(void*) override;
+    bool focusDirectEditor() override;
+    bool scrollDirectEditor(desktop::sequence::Point, float x, float y, bool shift) override;
+    bool hasNativeDesigner() const;
+    bool snapshotContextMenu(const juce::File&) const;
+    bool snapshotPChannelChoices(const juce::File&) const;
 private:
     class Mixer;
     class Keyboard;
     class ChannelTable;
-    juce::Component content_;
-    juce::Viewport viewport_;
+    class Chrome;
+    using PanelButton = desktop::DesignerControls::Button;
+    using MenuPoint = desktop::sequence::Point;
+    JUCE_DECLARE_WEAK_REFERENCEABLE(BandEditor)
     std::unique_ptr<Mixer> mixer_;
     std::unique_ptr<Keyboard> keyboard_;
     std::unique_ptr<ChannelTable> list_;
-    std::unique_ptr<PChannelListDialog> channels_;
-    juce::TextButton add_{"Add/Remove PChannels"},properties_{"Properties"},insert_{"Insert in Primary"},assign_{"Assign DLS..."};
-    juce::TextButton allKeys_{"All Keys"},noKeys_{"No Keys"};
-    juce::Label notice_,downloadKeysLabel_{"","DLS Download Keys (0-127)"};
+    std::unique_ptr<desktop::PChannelListWindow> channels_;
+    std::unique_ptr<desktop::ClassicContextMenu> channelMenu_;
+    PanelButton add_{"Add/Remove PChannels"},properties_{"Properties"},insert_{"Insert in Primary"},assign_{"Assign DLS..."};
+    PanelButton allKeys_{"All Keys"},noKeys_{"No Keys"};
+    std::string notice_;
+    std::unique_ptr<Chrome> chrome_;
+    desktop::AppKitDocumentViewport viewport_;
+    void* directView_ = nullptr;
+    desktop::sequence::Rect bounds_, contentBounds_, viewportBounds_, tableBounds_, mixerBounds_, keyboardBounds_,
+        noticeBounds_, downloadKeysBounds_, verticalBounds_, horizontalBounds_;
+    int offsetX_ = 0, offsetY_ = 0;
+    void placeNativeControls();
+    void setViewportOffset(int x, int y);
+    desktop::AppKitVerticalScrollbar vertical_;
+    desktop::AppKitHorizontalScrollbar horizontal_;
     juce::String mixStatus_;
     producer::formats::directmusic::BandView band_;
     std::vector<juce::String> instrumentLabels_;
@@ -43,19 +69,14 @@ private:
     std::optional<producer::formats::Guid> identity_;
     std::size_t selected_=0;
     bool valid_=false,updating_=false,channelHighlighted_;
-    int getNumRows() override;
-    juce::String cellText(std::size_t row,int column) const;
+    int channelCount() const;
+    juce::String cellText(std::size_t row, int column) const;
     juce::String rowName(int) const;
-    void paintRowBackground(juce::Graphics&,int,int,int,bool) override;
-    void paintCell(juce::Graphics&,int,int,int,int,bool) override;
-    juce::String getCellTooltip(int,int) override;
-    void cellClicked(int,int,const juce::MouseEvent&) override;
-    void cellDoubleClicked(int,int,const juce::MouseEvent&) override;
-    void backgroundClicked(const juce::MouseEvent&) override;
-    void returnKeyPressed(int) override;
-    void deleteKeyPressed(int) override;
-    void selectedRowsChanged(int) override;
-    void showChannelMenu(juce::Point<int> screenPosition);
+    void selectChannelRow(int);
+    void activateChannelRow(int);
+    void deleteChannelRow(int);
+    void showChannelMenu(MenuPoint screenPosition);
+    void setNotice(std::string);
     void showChannels();
     void updateMixReadout(std::optional<std::pair<int,int>> values={});
     void highlightChannel();

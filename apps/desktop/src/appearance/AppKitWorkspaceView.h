@@ -1,26 +1,42 @@
 #pragma once
 
-#include <functional>
-#include <juce_gui_basics/juce_gui_basics.h>
+#include "../sequence/SequenceRaster.h"
+namespace desktop::sequence { class View; }
 
 namespace desktop {
 
-bool appKitWorkspaceOverlaps(const juce::Component&, juce::Rectangle<int> screenBounds);
+bool appKitWorkspaceOverlaps(void* anchorView, sequence::Rect screenBounds);
+class AppKitDocumentFrameInput final {
+public:
+    enum Hit : unsigned { top = 1, left = 2, bottom = 4, right = 8, caption = 16 };
+    using HitAt = std::function<unsigned(sequence::Point, int clickCount)>;
+    using Drag = std::function<void(sequence::Point, bool finished)>;
+
+    AppKitDocumentFrameInput(HitAt, Drag);
+    ~AppKitDocumentFrameInput();
+    void setAnchor(void* anchorView);
+
+private:
+    class Input;
+    std::shared_ptr<Input> input_;
+};
 
 class AppKitWorkspaceView final {
 public:
-    AppKitWorkspaceView(juce::Component& workspace, std::function<void(void*)> activateDocument);
+    using DragOverlayPainter = std::function<void(sequence::Painter&)>;
+
+    explicit AppKitWorkspaceView(std::function<void(void*)> activateDocument);
     ~AppKitWorkspaceView();
 
-    void updateFrame();
-    void setDragOverlay(juce::Rectangle<int> bounds, std::function<void(juce::Graphics&)> paint);
+    void updateFrame(void* anchorView, sequence::Rect frame, bool visible);
+    void setDragOverlay(sequence::Rect bounds, DragOverlayPainter paint);
     void* nativeView() const { return view; }
-    int stackingIndex(const juce::Component& child) const;
+    int stackingIndex(void* childView) const;
 
 private:
-    juce::Component& workspace;
     void* view;
-    void* dragOverlay = nullptr;
+    DragOverlayPainter paintDragOverlay;
+    std::unique_ptr<sequence::View> dragOverlay;
     void* mouseMonitor;
 };
 

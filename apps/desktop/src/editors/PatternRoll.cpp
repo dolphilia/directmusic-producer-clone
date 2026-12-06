@@ -1,9 +1,13 @@
 #include "PatternRoll.h"
+#include "../appearance/MenuModel.h"
 #include "PatternRepeats.h"
-#include "../appearance/PianoRollAppearance.h"
-#if PRODUCER_DESKTOP_RESKIA
-#include "../appearance/ReskiaRaster.h"
-#endif
+#include "../appearance/PianoRollPaint.h"
+#include "../appearance/AppKitControlButtons.h"
+#include "../appearance/AppKitEditorPointer.h"
+#include "../appearance/AppKitHorizontalScrollbar.h"
+#include "../appearance/ClassicButtonPaint.h"
+#include "../appearance/ClassicContextMenu.h"
+#include "../sequence/SequenceView.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -18,56 +22,195 @@ constexpr int patternTopPitch=70;
 constexpr double baseTicksPerPixel=6;
 const music::HarmonyTimeline referenceHarmony;
 
-const juce::Image& overlapHatch() {
-    static const auto tile=[]{
-        constexpr int spacing=8;
-        juce::Image image(juce::Image::RGB,spacing,spacing,false);
-        const juce::Colour purple(0xff800080),stripe(0xffffdfff);
-        for(int y=0;y<spacing;++y)
-            for(int x=0;x<spacing;++x)
-                image.setPixelAt(x,y,x==y?stripe:purple);
-        return image;
-    }();
-    return tile;
-}
+
 
 bool sharp(int pitch) {
     constexpr bool keys[]{false,true,false,true,false,false,true,false,true,false,true,false};
     return keys[pitch%12];
 }
 }
-void desktop::paintPatternRepeatBackground(juce::Graphics& g,juce::Rectangle<float> area) {
-    if(area.isEmpty())return;
-    static const auto tile=[]{
-        constexpr int spacing=8;
-        juce::Image image(juce::Image::ARGB,spacing,spacing,true);
-        const juce::Colour line(0x34555560);
-        for(int y=0;y<spacing;++y)
-            for(int x=0;x<spacing;++x)
-                if(x==y||x+y==spacing-1)image.setPixelAt(x,y,line);
-        return image;
-    }();
-    juce::Graphics::ScopedSaveState save(g);
-    g.setTiledImageFill(tile,0,0,1.0f);
-    g.fillRect(area);
-}
-PatternRoll::PatternRoll(bool classicPitchRail)
-    : vertical_(classicPitchRail?std::unique_ptr<juce::ScrollBar>(std::make_unique<ProducerScrollBar>(true))
-                               :std::make_unique<juce::ScrollBar>(true)),
-      pitchRailWidth_(classicPitchRail?timelinePitchRailWidth:scrollSize) {
-    setTitle("Pattern Piano Roll");setWantsKeyboardFocus(true);
-    for(auto* bar:{&horizontal_,vertical_.get()}){addAndMakeVisible(*bar);bar->addListener(this);}
-    horizontal_.setTitle("Pattern time");vertical_->setTitle("Pattern pitch");
-    for(bool increase:{true,false}){
-        auto& button=increase?pitchIn_:pitchOut_;
-        button.setTitle(increase?"Zoom Pattern Pitch In":"Zoom Pattern Pitch Out");
-        button.setTooltip(button.getTitle());
-        button.onClick=[this,increase]{zoomPitch(increase);};
-        addChildComponent(button);
+
+class PatternRoll::NativeFace final {
+    using Scrollbar = desktop::AppKitHorizontalScrollbar;
+
+public:
+    explicit NativeFace(PatternRoll& owner) : owner_(owner) {}
+
+    void present(void* host, Rect clip) {
+        host_ = host;
+        clip_ = clip;
+        refresh();
     }
+    void refresh() {
+        const auto frame = owner_.frame_;
+        const auto visible = frame.intersect(clip_);
+        if (!owner_.visible_ || visible.empty() || !desktop::NativeAppKitWindow::viewIsShowing(host_)) {
+            pointer_.detach();
+            time_.detach();
+            pitch_.detach();
+            zoom_.detach();
+            surface_.detach();
+            return;
+        }
+        const Point origin{frame.x, frame.y};
+        const auto localClip = visible.translated({-origin.x, -origin.y});
+        surface_.attach(host_, frame);
+        surface_.setContentClip(localClip);
+        pointer_.attach(host_, frame, localClip);
+        if (!owner_.timelineGutter_) {
+            const auto bar = owner_.timeBounds_.translated(origin);
+            time_.attachRange(host_, bar, {owner_.timeLength_, owner_.timeExtent_,
+                owner_.left_ - owner_.timeStart_, 192, owner_.timeStart_}, bar.intersect(visible));
+        } else time_.detach();
+        const auto pitchBar = owner_.pitchBounds_.translated(origin);
+        pitch_.attachRange(host_, pitchBar, {128, owner_.pitchExtent_, double(127 - owner_.topPitch_), 1},
+            pitchBar.intersect(visible));
+        std::array<desktop::AppKitControlButtons::Placement, 2> zoom{};
+        if (!owner_.timelineGutter_ && owner_.part_) {
+            for (std::size_t i = 0; i < zoom.size(); ++i) {
+                const auto button = owner_.zoomBounds_[i].translated(origin);
+                zoom[i] = {button, button.intersect(visible), owner_.canZoomPitch(i == 0)};
+            }
+        }
+        zoom_.attachInView(host_, zoom);
+        repaint();
+    }
+
+    void repaint() { surface_.invalidate({0, 0, owner_.frame_.width, owner_.frame_.height}); }
+    bool focusInput() const { return pointer_.focus(); }
+    bool hasInputFocus() const { return pointer_.focused(); }
+    bool isShowing() const { return surface_.attached(); }
+    void* host() const { return isShowing() ? host_ : nullptr; }
+    bool zoomHovered(std::size_t index) const { return zoom_.hovered(index); }
+    bool zoomPressed(std::size_t index) const { return zoom_.pressed(index); }
+
+    void appendKeyViews(std::vector<void*>& views) const {
+        if (!isShowing()) return;
+        if (auto* input = pointer_.nativeView()) views.push_back(input);
+        if (time_.attached()) views.push_back(time_.nativeView());
+        if (pitch_.attached()) views.push_back(pitch_.nativeView());
+        if (!owner_.timelineGutter_ && owner_.part_) {
+            for (std::size_t index = 0; index < 2; ++index)
+                if (owner_.canZoomPitch(index == 0)) views.push_back(zoom_.nativeButton(index));
+        }
+    }
+
+private:
+    PatternRoll& owner_;
+    void* host_ = nullptr;
+    Rect clip_;
+    desktop::sequence::View surface_{[this](auto& painter) { owner_.paintNativeRoll(painter, {}); },
+        {"Piano Roll unavailable", {}, false, "PRODUCER_PATTERN_ROLL_SURFACE_FAILURE", "Pattern Piano Roll", {}, true}};
+    Scrollbar time_{"Pattern time", [this](double offset) { owner_.setTimeOffset(offset); },
+        Scrollbar::WheelAxis::horizontal, "Pattern time scrollbar", Scrollbar::ArrowExtent::extended, 192};
+    desktop::AppKitVerticalScrollbar pitch_{"Pattern pitch", [this](double offset) { owner_.setPitchOffset(offset); },
+        "Pattern pitch scrollbar", Scrollbar::ArrowExtent::extended, 1};
+    desktop::AppKitControlButtons zoom_{std::array<std::string, 2>{"Zoom Pattern Pitch In", "Zoom Pattern Pitch Out"},
+        [this](std::size_t index) { owner_.zoomPitch(index == 0); },
+        [this](std::size_t index) { surface_.invalidate(owner_.zoomBounds_[index]); }, true, {}, true};
+    desktop::AppKitEditorPointer pointer_{"Pattern Piano Roll", "", {
+        .press = [this](auto event) {
+            const auto tracking = owner_.beginGesture(event.local, event.toggle, event.contextMenu);
+            if (event.clicks == 2 && !event.contextMenu) owner_.doubleClickAt(event.local);
+            return tracking;
+        },
+        .drag = [this](auto event) { owner_.dragGesture(event.local, event.dragged, event.option); },
+        .release = [this](auto event) {
+            if (!event.contextMenu) owner_.finishGesture();
+            else if (!event.dragged) owner_.contextMenu(event.screen);
+        },
+        .cancel = [this] { owner_.cancelGesture(); },
+        .scroll = [this](float x, float y, bool shift) { return owner_.scroll(x, y, shift); },
+        .hitTest = [this](auto point) {
+            return !owner_.pitchBounds_.contains(point)
+                && (owner_.timelineGutter_ || (!owner_.timeBounds_.contains(point)
+                    && (!owner_.part_ || std::ranges::none_of(owner_.zoomBounds_, [point](Rect rect) { return rect.contains(point); }))));
+        },
+        .key = [this](unsigned code, bool command) {
+            if (command) return false;
+            switch (code) {
+                case 53: return owner_.handleKey(Key::escape);
+                case 36: case 76: return owner_.handleKey(Key::enter);
+                case 114: return owner_.handleKey(Key::insert);
+                case 51: case 117: return owner_.handleKey(Key::remove);
+                default: return false;
+            }
+        },
+        .optionKey = [this](unsigned code) { return (code == 36 || code == 76) && owner_.handleKey(Key::enter, true); },
+        .horizontalResizeCursor = [this](auto point) { return owner_.hasResizeHandle(point); }
+    }, true};
+};
+
+class PatternRoll::EmbeddedInput final {
+public:
+    explicit EmbeddedInput(PatternRoll& owner) : owner_(owner) { pointer_.setAccessible(false); }
+
+    void present(void* host, Rect frame, Rect clip) {
+        host_ = host;
+        frame_ = frame;
+        clip_ = clip;
+        if (!host_ || clip_.empty()) {
+            pointer_.detach();
+            pitch_.detach();
+            return;
+        }
+        pointer_.attach(host_, frame_, clip_);
+        const Point origin{frame_.x, frame_.y};
+        const auto bar = owner_.pitchBounds_.translated(origin);
+        pitch_.attachRange(host_, bar, {128, owner_.pitchExtent_, double(127 - owner_.topPitch_), 1},
+            bar.intersect(clip_.translated(origin)));
+    }
+    void refresh() { if (host_) present(host_, frame_, clip_); }
+    bool focus() const { return pointer_.focus(); }
+    bool focused() const { return pointer_.focused(); }
+
+private:
+    PatternRoll& owner_;
+    void* host_ = nullptr;
+    Rect frame_, clip_;
+    desktop::AppKitVerticalScrollbar pitch_{"Pattern pitch", [this](double offset) { owner_.setPitchOffset(offset); },
+        "Pattern pitch scrollbar", desktop::AppKitHorizontalScrollbar::ArrowExtent::thickness, 1};
+    desktop::AppKitEditorPointer pointer_{"", "", {
+        .press = [this](auto event) {
+            const auto tracking = owner_.beginGesture(event.local, event.toggle, event.contextMenu);
+            if (tracking && event.contextMenu) owner_.contextMenu(event.screen);
+            return tracking && !event.contextMenu;
+        },
+        .drag = [this](auto event) { owner_.dragGesture(event.local, event.dragged, event.option); },
+        .release = [this](auto event) {
+            const juce::WeakReference<PatternRoll> safe(&owner_);
+            owner_.finishGesture();
+            if (safe && event.clicks >= 2 && event.pressTravel < 4 && event.pressSeconds <= 0.3)
+                safe->doubleClickAt(event.local);
+        },
+        .cancel = [this] { owner_.cancelGesture(); },
+        .scroll = {},
+        .hitTest = [this](auto point) { return owner_.part_ && owner_.gridBounds().contains(point); },
+        .scrollAt = [this](auto point, float x, float y, bool shift) {
+            const auto& forward = owner_.scrollEmbeddedTimeline;
+            return owner_.scroll(x, y, shift) || (forward && forward(point, x, y, shift));
+        },
+        .cursor = [this](auto event) {
+            using Cursor = desktop::AppKitEditorPointer::Cursor;
+            const auto gesture = owner_.gesture_;
+            return gesture == Gesture::resizeStart || gesture == Gesture::resizeEnd || owner_.hasResizeHandle(event.local)
+                ? Cursor::horizontalResize : Cursor::arrow;
+        }
+    }, true};
+};
+
+PatternRoll::PatternRoll(bool classicPitchRail)
+    :
+      pitchRailWidth_(classicPitchRail?timelinePitchRailWidth:scrollSize) {
+    if (classicPitchRail) embeddedInput_ = std::make_unique<EmbeddedInput>(*this);
+    else face_ = std::make_unique<NativeFace>(*this);
 }
+
 PatternRoll::~PatternRoll() {
-    horizontal_.removeListener(this);vertical_->removeListener(this);
+    gesture_ = Gesture::none;
+    contextMenu_.reset();
+    if (embeddedInput_) embeddedInput_->present(nullptr, {}, {});
+    if (face_) face_->present(nullptr, {});
 }
 void PatternRoll::showPart(const dm::StylePart* part,unsigned level,std::uint32_t visibleVariations,
                            dm::StyleNoteColours colours,bool keepView,std::shared_ptr<const music::HarmonyTimeline> harmony) {
@@ -148,12 +291,13 @@ void PatternRoll::notify(std::optional<std::size_t> primary) {
     if(!primary&&!selected_.empty())primary=*selected_.begin();
     if(selectionChanged)selectionChanged(primary);
 }
-juce::Rectangle<int> PatternRoll::gridBounds() const {
+PatternRoll::Rect PatternRoll::gridBounds() const {
     auto width=std::max(0,getWidth()-gridLeft()-(timelineGutter_?0:pitchRailWidth_));
     if(motifTimeline_&&timelineEnd_)
         width=juce::roundToInt(std::clamp(x(*timelineEnd_)-gridLeft(),0.0f,static_cast<float>(width)));
-    return {gridLeft(),gridTop(),width,
-        std::max(1,getHeight()-gridTop()-(timelineGutter_?0:scrollSize))};
+    const auto height=std::max(1,getHeight()-gridTop()-(timelineGutter_?0:scrollSize));
+    return {static_cast<float>(gridLeft()), static_cast<float>(gridTop()),
+        static_cast<float>(width), static_cast<float>(height)};
 }
 int PatternRoll::gridTop() const {return timelineGutter_?0:rulerHeight;}
 int PatternRoll::gridLeft() const {
@@ -168,43 +312,40 @@ PatternRoll::Tick PatternRoll::time(float position) const {
 int PatternRoll::pitchAt(float position) const {
     return std::clamp(topPitch_-static_cast<int>(std::floor((position-gridTop())/keyHeight_)),0,127);
 }
-juce::Rectangle<float> PatternRoll::bounds(const DrawNote& note) const {
+PatternRoll::Rect PatternRoll::bounds(const DrawNote& note) const {
     const auto time=dm::styleGridTime(part_->meter,note.value.grid)+note.value.offset;
     return {x(time),static_cast<float>(gridTop()+(topPitch_-note.pitch)*keyHeight_+1),
         std::max(5.0f,x(time+note.value.duration)-x(time)),static_cast<float>(keyHeight_-2)};
 }
-std::optional<std::size_t> PatternRoll::hit(juce::Point<float> point) const {
-    if(!gridBounds().toFloat().contains(point))return {};
+std::optional<std::size_t> PatternRoll::hit(Point point) const {
+    if(!gridBounds().contains(point))return {};
     for(std::size_t i=pitches_.size();i-->0;)
         if(visible(i)&&bounds({part_->notes[i],*pitches_[i]}).contains(point))return i;
     return {};
 }
 PatternRoll::Gesture PatternRoll::noteGesture(std::size_t index,float position) const {
     const auto box=bounds({part_->notes[index],*pitches_[index]});
-    const auto edge=std::min(5.0f,box.getWidth()/3);
-    if(timelineGutter_&&position<box.getX()+edge)return Gesture::resizeStart;
-    if(position>=box.getRight()-edge)return Gesture::resizeEnd;
+    const auto edge=std::min(5.0f,box.width/3);
+    if(timelineGutter_&&position<box.x+edge)return Gesture::resizeStart;
+    if(position>=box.right()-edge)return Gesture::resizeEnd;
     return Gesture::move;
 }
-void PatternRoll::updateNoteCursor(juce::Point<float> point) {
+bool PatternRoll::hasResizeHandle(Point point) const {
     const auto index=hit(point);
     const auto handle=index?noteGesture(*index,point.x):Gesture::none;
-    setMouseCursor(handle==Gesture::resizeStart||handle==Gesture::resizeEnd?
-        juce::MouseCursor::LeftRightResizeCursor:juce::MouseCursor::NormalCursor);
+    return handle==Gesture::resizeStart||handle==Gesture::resizeEnd;
 }
 void PatternRoll::sync() {
     const auto grid=gridBounds();
-    pitchIn_.setVisible(!timelineGutter_&&part_);
-    pitchOut_.setVisible(pitchIn_.isVisible());
-    pitchIn_.setEnabled(canZoomPitch(true));
-    pitchOut_.setEnabled(canZoomPitch(false));
-    const auto pitchButtons=juce::Rectangle<int>(gridLeft()-36,3,36,17);
-    pitchIn_.setBounds(pitchButtons.withWidth(18));
-    pitchOut_.setBounds(pitchButtons.withTrimmedLeft(18));
-    horizontal_.setBounds(grid.getX(),grid.getBottom(),grid.getWidth(),scrollSize);
-    const bool segmentGrid=timelineGutter_&&!stylePatternEditing_&&!motifTimeline_;
-    const auto pitchRight=grid.getX()-(segmentGrid?desktop::timelineHeaderRuleWidth:0);
-    vertical_->setBounds(timelineGutter_?pitchRight-pitchRailWidth_:grid.getRight(),grid.getY(),pitchRailWidth_,grid.getHeight());
+    const bool segmentGrid = timelineGutter_ && !stylePatternEditing_ && !motifTimeline_;
+    const auto pitchRight = grid.x - (segmentGrid ? desktop::timelineHeaderRuleWidth : 0);
+    const Rect pitch{timelineGutter_ ? pitchRight - pitchRailWidth_ : grid.right(), grid.y,
+        static_cast<float>(pitchRailWidth_), grid.height};
+    const Rect time{grid.x, grid.bottom(), grid.width, scrollSize};
+    const auto zoomX = static_cast<float>(gridLeft() - 36);
+    zoomBounds_ = {Rect{zoomX, 3, 18, 17}, Rect{zoomX + 18, 3, 18, 17}};
+    pitchBounds_ = pitch;
+    timeBounds_ = time;
     if(!timelineGutter_){
         Tick first=0,last=3072;
         if(part_) {
@@ -217,20 +358,20 @@ void PatternRoll::sync() {
                 first=std::min(first,at);last=std::max(last,at+note.duration);
             }
         }
-        const auto visibleTime=std::max(1.0,grid.getWidth()*baseTicksPerPixel/zoom_);
-        horizontal_.setRangeLimits(first,std::max<double>(last+192,visibleTime));
-        horizontal_.setCurrentRange(left_,visibleTime,juce::dontSendNotification);
-        horizontal_.setSingleStepSize(192);
-        left_=static_cast<Tick>(horizontal_.getCurrentRangeStart());
+        const auto visibleTime = std::max(1.0, grid.width * baseTicksPerPixel / zoom_);
+        const auto stop = std::max<double>(last + 192, visibleTime);
+        timeStart_ = static_cast<double>(first);
+        timeLength_ = stop - timeStart_;
+        timeExtent_ = std::min(visibleTime, timeLength_);
+        left_ = static_cast<Tick>(std::clamp(static_cast<double>(left_), timeStart_, stop - timeExtent_));
     }
-    const auto visibleKeys=std::min(128.0,std::max(1.0,grid.getHeight()/static_cast<double>(keyHeight_)));
-    vertical_->setRangeLimits(0,128);
-    vertical_->setCurrentRange(127-topPitch_,visibleKeys,juce::dontSendNotification);
-    vertical_->setSingleStepSize(1);
-    topPitch_=127-static_cast<int>(vertical_->getCurrentRangeStart());
+    const auto visibleKeys = std::min(128.0, std::max(1.0, grid.height / static_cast<double>(keyHeight_)));
+    pitchExtent_ = visibleKeys;
+    topPitch_ = 127 - static_cast<int>(std::min<double>(127 - topPitch_, 128 - pitchExtent_));
+    if (face_) face_->refresh();
+    if (embeddedInput_) embeddedInput_->refresh();
     repaint();
 }
-void PatternRoll::resized(){sync();}
 void PatternRoll::followTimeline(Tick first,double ticksPerPixel,int gutterWidth,Tick end,Tick patternLength){
     const auto zoom=baseTicksPerPixel/ticksPerPixel;
     if(timelineGutter_==gutterWidth&&left_==first&&zoom_==zoom&&timelineEnd_==end&&patternLength_==patternLength)return;
@@ -239,7 +380,6 @@ void PatternRoll::followTimeline(Tick first,double ticksPerPixel,int gutterWidth
         resetPitchView(patternTopPitch);
     }
     timelineGutter_=gutterWidth;
-    horizontal_.setVisible(false);
     left_=first;
     timelineEnd_=end;
     patternLength_=patternLength;
@@ -250,29 +390,33 @@ void PatternRoll::followMotifTimeline(Tick first,double ticksPerPixel,Tick lengt
     motifTimeline_=true;
     followTimeline(first,ticksPerPixel,stylePianoWidth,length,length);
 }
-void PatternRoll::setInstrumentName(juce::String name){
-    if(getDescription()==name)return;
-    setDescription(name);
-    repaint();
-}
-void PatternRoll::paintNoteSummary(juce::Graphics& g,juce::Rectangle<int> area,Tick first,double ticksPerPoint) const {
+template<typename Line>
+void PatternRoll::visitNoteSummary(Rect area,Tick first,double ticksPerPoint,Line draw) const {
     int low=127,high=0;
     for(std::size_t i=0;i<pitches_.size();++i)if(visible(i)){
         low=std::min(low,*pitches_[i]);
         high=std::max(high,*pitches_[i]);
     }
-    if(high<low||area.isEmpty())return;
-    juce::Graphics::ScopedSaveState clip(g);
-    g.reduceClipRegion(area);
-    g.setColour(desktop::pianoRollNoteColour(false,noteColours_));
+    if(high<low||area.empty())return;
     for(std::size_t i=0;i<pitches_.size();++i)if(visible(i)){
         const auto& note=part_->notes[i];
         const auto start=dm::styleGridTime(part_->meter,note.grid)+note.offset-first;
-        const auto x=area.getX()+start/ticksPerPoint;
-        const auto y=high==low?area.getCentreY():
-            area.getY()+2+(high-*pitches_[i])*std::max(0,area.getHeight()-5)/(high-low);
-        g.drawHorizontalLine(y,static_cast<float>(x),static_cast<float>(x+note.duration/ticksPerPoint));
+        const auto x=area.x+start/ticksPerPoint;
+        const auto height = static_cast<int>(area.height);
+        const auto top = static_cast<int>(area.y);
+        const auto y = high == low ? top + height / 2 : top + 2 + (high - *pitches_[i]) * std::max(0, height - 5) / (high - low);
+        draw(static_cast<float>(x),y,static_cast<float>(note.duration/ticksPerPoint));
     }
+}
+
+
+void PatternRoll::paintNoteSummary(desktop::sequence::Painter& painter, Rect area, Tick first, double ticksPerPoint) const {
+    const auto ink = desktop::pianoRollNoteInk(false, noteColours_);
+    painter.clip(area, [&] {
+        visitNoteSummary(area, first, ticksPerPoint, [&](float x, int y, float width) {
+            painter.fill({x, static_cast<float>(y), width, 1}, ink);
+        });
+    });
 }
 void PatternRoll::zoomBy(double factor) {
     zoom_=std::clamp(zoom_*factor,0.25,8.0);sync();
@@ -288,251 +432,234 @@ void PatternRoll::zoomPitch(bool in){
     topPitch_=std::clamp(centre+getHeight()/(2*keyHeight_),0,127);
     sync();
 }
-void PatternRoll::scrollBarMoved(juce::ScrollBar* bar,double value) {
-    if(bar==&horizontal_)left_=static_cast<Tick>(value);
-    else topPitch_=127-static_cast<int>(value);
-    repaint();
-}
-void PatternRoll::paint(juce::Graphics& output) {
-#if PRODUCER_DESKTOP_RESKIA
-    desktop::paintWithOptionalReskia(output, getLocalBounds(), "PRODUCER_RESKIA_EDITORS", "Pattern roll",
-                                     [this](juce::Graphics& g) { paintRoll(g); });
-#else
-    paintRoll(output);
-#endif
+void PatternRoll::setTimeOffset(double offset) {
+    left_ = static_cast<Tick>(timeStart_ + offset);
+    face_->refresh();
 }
 
-void PatternRoll::paintRoll(juce::Graphics& g) {
-    g.fillAll(juce::Colour(motifTimeline_?0xffffffff:0xffc0c0c0));
-    const bool producerGrid=timelineGutter_||stylePatternEditing_;
-    const bool segmentGrid=timelineGutter_&&!stylePatternEditing_&&!motifTimeline_;
-    g.setFont(juce::FontOptions(producerGrid?10.0f:12.0f));
-    const auto grid=gridBounds();
-    const bool active=stylePatternEditing_||(timelineGutter_&&timelineActive&&timelineActive());
-    const auto whiteRow=active?0xffffffdc:0xfffafafa;
-    const auto whiteKey=active?0xffffffdc:0xfffffee9;
-    if(segmentGrid){
-        g.setColour(juce::Colours::white);
-        g.fillRect(grid);
-        if(active)desktop::paintTimelineRowBackground(g,grid,true);
-    }
-    for(int y=grid.getY(),pitch=topPitch_;y<grid.getBottom()&&pitch>=0;y+=keyHeight_,--pitch) {
-        const auto height=std::min(keyHeight_,grid.getBottom()-y);
-        const bool black=sharp(pitch);
-        const auto keyColour=producerGrid?(black?0xff000000:(segmentGrid?desktop::timelinePianoWhiteKeyColour:whiteKey))
-            :(black?0xff333333:0xfffafafa);
-        const auto rowColour=producerGrid?(black?0xffe4e3ef:whiteRow):(black?0xffdedede:0xfff7f7f7);
-        g.setColour(juce::Colour(keyColour));g.fillRect(0,y,grid.getX(),height);
-        if(!segmentGrid||black){
-            g.setColour(juce::Colour(segmentGrid?desktop::timelinePianoSharpRowColour:rowColour));
-            g.fillRect(grid.getX(),y,grid.getWidth(),height);
-        }
-        if(producerGrid){
-            g.setColour(juce::Colours::black);
-            g.fillRect(0,y,grid.getRight(),1);
-        }else{
-            g.setColour(juce::Colour(pitch%12==0?0xff999999:0xffd3d3d3));
-            g.drawHorizontalLine(y,0,static_cast<float>(grid.getRight()));
-        }
-        if(height>=(segmentGrid?7:10)&&(pianoKeyLabel||pitch%12==0)) {
-            const auto label=pianoKeyLabel?pianoKeyLabel(pitch):"C"+juce::String(pitch/12-(producerGrid?0:1));
-            if(label.isEmpty())continue;
-            juce::Graphics::ScopedSaveState style(g);
-            if(segmentGrid)g.setFont(juce::FontOptions(juce::Font::getDefaultMonospacedFontName(),
-                static_cast<float>(std::min(11,height)),juce::Font::plain));
-            g.setColour(sharp(pitch)?juce::Colours::white:juce::Colours::black);
-            const auto labelWidth=grid.getX()-6-(timelineGutter_?pitchRailWidth_:0)-
-                (segmentGrid?desktop::timelineHeaderRuleWidth:0);
-            g.drawText(label,3,y,labelWidth,height,juce::Justification::centredLeft);
+void PatternRoll::setPitchOffset(double offset) {
+    topPitch_ = 127 - static_cast<int>(offset);
+    if (face_) face_->refresh();
+    if (embeddedInput_) embeddedInput_->refresh();
+    repaint();
+}
+
+void PatternRoll::repaint() {
+    if (face_) face_->repaint();
+    else if (repaintEmbeddedRoll) repaintEmbeddedRoll();
+}
+
+void PatternRoll::paintNativeRoll(desktop::sequence::Painter& painter, Point offset) const {
+    namespace seq = desktop::sequence;
+    const auto rect = [offset](Rect box) { return box.translated(offset); };
+    const auto fill = [&](float x, float y, float width, float height, std::uint32_t ink) {
+        painter.fill(rect({x, y, width, height}), ink);
+    };
+    const auto grid = gridBounds();
+    const Rect local{0, 0, frame_.width, frame_.height};
+    painter.fill(rect(local), motifTimeline_ ? 0xffffffff : 0xffc0c0c0);
+    if (face_ && !timelineGutter_ && part_) {
+        static const std::array icons{seq::bundledControlSvg("zoom-in"), seq::bundledControlSvg("zoom-out")};
+        for (std::size_t index = 0; index < zoomBounds_.size(); ++index) {
+            const auto box = rect(zoomBounds_[index]);
+            const auto enabled = canZoomPitch(index == 0);
+            desktop::paintClassicButtonFace(painter, box,
+                {{}, 11, enabled, face_->zoomHovered(index), face_->zoomPressed(index)});
+            const Rect artwork{box.x + box.width * 0.5f - 6, box.y + box.height * 0.5f - 6, 12, 12};
+            painter.withOpacity(artwork, enabled ? 1.0f : 0.5f, [&] { painter.svg(artwork, icons[index]); });
         }
     }
-    if(segmentGrid){
-        g.setColour(juce::Colours::black);
-        g.fillRect(grid.getX()-desktop::timelineHeaderRuleWidth,grid.getY(),
-            desktop::timelineHeaderRuleWidth,grid.getHeight());
+    const bool producerGrid = timelineGutter_ || stylePatternEditing_;
+    const bool segmentGrid = timelineGutter_ && !stylePatternEditing_ && !motifTimeline_;
+    const bool active = stylePatternEditing_ || (timelineGutter_ && timelineActive && timelineActive());
+    const auto size = producerGrid ? 10.0f : 12.0f;
+    if (segmentGrid) {
+        if (active) painter.verticalGradient(rect(grid), 0xffffffc0, 0xffffffff);
+        else painter.fill(rect(grid), 0xffffffff);
     }
-    if(grid.isEmpty())return;
-    if(!part_) {
-        g.setColour(juce::Colours::black);
-        g.drawText("Select a Part.",grid.reduced(10),juce::Justification::centred);
+    for (int y = gridTop(), pitch = topPitch_; y < grid.bottom() && pitch >= 0; y += keyHeight_, --pitch) {
+        const auto top = static_cast<float>(y);
+        const auto height = std::min(static_cast<float>(keyHeight_), grid.bottom() - top);
+        const auto black = sharp(pitch);
+        const auto whiteKey = segmentGrid ? desktop::timelinePianoWhiteKeyColour : active ? 0xffffffdc : 0xfffffee9;
+        const auto keyInk = producerGrid ? black ? 0xff000000 : whiteKey : black ? 0xff333333 : 0xfffafafa;
+        const auto rowInk = producerGrid ? black ? 0xffe4e3ef : active ? 0xffffffdc : 0xfffafafa
+                                         : black ? 0xffdedede : 0xfff7f7f7;
+        fill(0, top, grid.x, height, keyInk);
+        if (!segmentGrid || black)
+            fill(grid.x, top, grid.width, height, segmentGrid ? desktop::timelinePianoSharpRowColour : rowInk);
+        fill(0, top, grid.right(), 1, producerGrid ? 0xff000000 : pitch % 12 == 0 ? 0xff999999 : 0xffd3d3d3);
+        if (height >= (segmentGrid ? 7 : 10) && (pianoKeyLabel || pitch % 12 == 0)) {
+            const auto label = pianoKeyLabel ? pianoKeyLabel(pitch) : "C" + juce::String(pitch / 12 - (producerGrid ? 0 : 1));
+            const auto width = grid.x - 6 - (timelineGutter_ ? pitchRailWidth_ : 0)
+                - (segmentGrid ? desktop::timelineHeaderRuleWidth : 0);
+            painter.text(rect({3, top, width, height}), label.toRawUTF8(), segmentGrid ? seq::Font::pitch : seq::Font::caption,
+                segmentGrid ? std::min(11.0f, height) : size, black ? 0xffffffff : 0xff000000,
+                seq::TextAlignment::left, 1, true);
+        }
+    }
+    if (segmentGrid)
+        fill(grid.x - desktop::timelineHeaderRuleWidth, grid.y, desktop::timelineHeaderRuleWidth,
+             grid.height, desktop::timelineRuleColour);
+    if (grid.empty()) return;
+    if (!part_) {
+        painter.text(rect(grid.reduced(10)), "Select a Part.", seq::Font::caption, size, 0xff000000, seq::TextAlignment::centre);
         return;
     }
-    const auto right=time(static_cast<float>(grid.getRight()));
-    const auto meter=part_->meter;
-    const auto partLength=dm::stylePatternLength(meter,part_->measures);
-    const desktop::PatternRepeats repeats{patternLength_,partLength,timelineEnd_.value_or(0)};
-    const auto beat=music::clocksPerQuarter*4/meter.denominator,measure=beat*meter.beats;
-    const auto floorBy=[](Tick value,Tick by){return value/by-(value%by<0?1:0);};
-    {
-        juce::Graphics::ScopedSaveState clip(g);
-        g.reduceClipRegion({grid.getX(),0,grid.getWidth(),grid.getBottom()});
-        if(timelineGutter_&&!motifTimeline_&&timelineEnd_){
-            g.setColour(juce::Colour(0xffd2d2d2));
-            if(part_->extraBars.pickup)
-                g.fillRect(x(-measure),static_cast<float>(grid.getY()),x(0)-x(-measure),static_cast<float>(grid.getHeight()));
-            if(part_->extraBars.extension)
-                g.fillRect(x(*timelineEnd_),static_cast<float>(grid.getY()),
-                    x(*timelineEnd_+measure*part_->extraBars.extension)-x(*timelineEnd_),static_cast<float>(grid.getHeight()));
+
+    const auto right = time(grid.right());
+    const auto meter = part_->meter;
+    const auto partLength = dm::stylePatternLength(meter, part_->measures);
+    const desktop::PatternRepeats repeats{patternLength_, partLength, timelineEnd_.value_or(0)};
+    const auto beat = music::clocksPerQuarter * 4 / meter.denominator;
+    const auto measure = beat * meter.beats;
+    const auto floorBy = [](Tick value, Tick by) { return value / by - (value % by < 0 ? 1 : 0); };
+    painter.clip(rect(Rect{grid.x, 0, grid.width, grid.bottom()}), [&] {
+        if (segmentGrid && timelineEnd_) {
+            if (part_->extraBars.pickup) fill(x(-measure), grid.y, x(0) - x(-measure), grid.height, 0xffd2d2d2);
+            if (part_->extraBars.extension) fill(x(*timelineEnd_), grid.y,
+                x(*timelineEnd_ + measure * part_->extraBars.extension) - x(*timelineEnd_), grid.height, 0xffd2d2d2);
         }
-        if(beat*zoom_/baseTicksPerPixel/meter.grids>=6) {
-            const auto start=dm::nearestStyleGrid(meter,left_);
-            const auto end=dm::nearestStyleGrid(meter,right);
-            g.setColour(juce::Colour(producerGrid?desktop::timelineGridColour:0xffcccccc));
-            for(auto gridLine=static_cast<Tick>(start);gridLine<=end;++gridLine)
-                g.drawVerticalLine(static_cast<int>(x(dm::styleGridTime(meter,static_cast<std::int32_t>(gridLine)))),grid.getY(),static_cast<float>(grid.getBottom()));
-        }
-        for(auto at=floorBy(left_,beat)*beat;at<=right;at+=beat) {
-            const bool bar=at%measure==0;
-            const auto px=static_cast<int>(x(at));
-            if(producerGrid){
-                if(!segmentGrid||px!=grid.getX()||!bar)
-                    desktop::drawTimelineBeatLine(g,px,bar?0:grid.getY(),grid.getBottom(),bar);
-            }else{
-                g.setColour(juce::Colour(bar?0xff777777:0xffaaaaaa));
-                g.drawVerticalLine(px,bar?0.0f:static_cast<float>(grid.getY()),static_cast<float>(grid.getBottom()));
-            }
-            if(bar&&!timelineGutter_){
-                g.setColour(juce::Colours::black);
-                g.drawText(juce::String(static_cast<juce::int64>(floorBy(at,measure)+1)),px+3,0,36,rulerHeight,juce::Justification::centredLeft);
+        if (beat * zoom_ / baseTicksPerPixel / meter.grids >= 6) {
+            const auto first = dm::nearestStyleGrid(meter, left_);
+            const auto last = dm::nearestStyleGrid(meter, right);
+            for (auto line = static_cast<Tick>(first); line <= last; ++line) {
+                const auto px = std::trunc(x(dm::styleGridTime(meter, static_cast<std::int32_t>(line))));
+                fill(px, grid.y, 1, grid.height, producerGrid ? desktop::timelineGridColour : 0xffcccccc);
             }
         }
-        const auto repeatStart=x(timelineGutter_&&patternLength_>0?std::min(patternLength_,partLength):partLength);
-        if(timelineGutter_&&timelineEnd_)
-            desktop::paintPatternRepeatBackground(g,{repeatStart,static_cast<float>(grid.getY()),
-                std::min(static_cast<float>(grid.getRight()),x(*timelineEnd_))-repeatStart,static_cast<float>(grid.getHeight())});
-        else if(repeatStart<grid.getRight()){
-            g.setColour(stylePatternEditing_?juce::Colours::white:juce::Colour(0x33000000));
-            g.fillRect(repeatStart,static_cast<float>(grid.getY()),grid.getRight()-repeatStart,static_cast<float>(grid.getHeight()));
+        for (auto at = floorBy(left_, beat) * beat; at <= right; at += beat) {
+            const auto bar = at % measure == 0;
+            const auto px = std::trunc(x(at));
+            const auto top = bar ? 0.0f : grid.y;
+            if (producerGrid && (!segmentGrid || px != grid.x || !bar)) {
+                const auto width = bar ? desktop::timelineRuleWidth : 1;
+                fill(px - width / 2, top, static_cast<float>(width), grid.bottom() - top,
+                     bar ? desktop::timelineRuleColour : desktop::timelineBeatColour);
+            } else if (!producerGrid) {
+                fill(px, top, 1, grid.bottom() - top, bar ? 0xff777777 : 0xffaaaaaa);
+            }
+            if (bar && !timelineGutter_)
+                painter.text(rect({px + 3, 0, 36, rulerHeight}), std::to_string(floorBy(at, measure) + 1),
+                             seq::Font::caption, size, 0xff000000);
         }
-    }
-    {
-        juce::Graphics::ScopedSaveState clip(g);
-        g.reduceClipRegion(grid);
-        struct Edge {float x;int change;};
-        std::array<std::vector<Edge>,128> noteEdges;
-        std::vector<juce::Rectangle<float>> selectedBoxes;
-        const auto drawNote=[&](juce::Rectangle<float> box,bool selected){
-            g.setColour(desktop::pianoRollNoteColour(selected,noteColours_));
-            g.fillRect(box);
-        };
-        const auto drawOccurrence=[&](juce::Rectangle<float> box,int pitch,bool selected,float actualEnd){
-            if(!box.intersects(grid.toFloat()))return;
-            if(timelineGutter_&&selected)selectedBoxes.push_back(box);
-            else drawNote(box,selected);
-            if(timelineGutter_){
-                // Ignore the extra pixel width used to make short notes editable.
-                const auto start=std::max(box.getX(),static_cast<float>(grid.getX()));
-                const auto end=std::min(actualEnd,static_cast<float>(grid.getRight()));
-                if(start<end){
-                    auto& edges=noteEdges[pitch];
-                    edges.push_back({start,1});
-                    edges.push_back({end,-1});
+        const auto repeatStart = x(timelineGutter_ && patternLength_ > 0 ? std::min(patternLength_, partLength) : partLength);
+        if (timelineGutter_ && timelineEnd_) {
+            const seq::Rect boxes[]{rect({repeatStart, grid.y, std::min(grid.right(), x(*timelineEnd_)) - repeatStart,
+                grid.height})};
+            painter.fillDiagonalHatch(boxes, {offset.x, offset.y}, 0x00000000, 0x34555560, true);
+        } else if (repeatStart < grid.right()) {
+            fill(repeatStart, grid.y, grid.right() - repeatStart, grid.height,
+                 stylePatternEditing_ ? 0xffffffff : 0x33000000);
+        }
+    });
+    painter.clip(rect(grid), [&] {
+        struct Edge { float x; int change; };
+        std::array<std::vector<Edge>, 128> noteEdges;
+        std::vector<seq::Rect> selectedBoxes;
+        const auto normal = desktop::pianoRollNoteInk(false, noteColours_);
+        const auto selection = desktop::pianoRollNoteInk(true, noteColours_);
+        const auto occurrence = [&](Rect box, int pitch, bool selected, float actualEnd) {
+            if (box.intersect(grid).empty()) return;
+            if (timelineGutter_ && selected) selectedBoxes.push_back(rect(box));
+            else painter.fill(rect(box), selected ? selection : normal);
+            if (timelineGutter_) {
+                const auto start = std::max(box.x, grid.x);
+                const auto end = std::min(actualEnd, grid.right());
+                if (start < end) {
+                    noteEdges[pitch].push_back({start, 1});
+                    noteEdges[pitch].push_back({end, -1});
                 }
             }
         };
-        for(std::size_t i=0;i<pitches_.size();++i)if(visible(i)){
-            const auto edited=preview_.find(i);
-            const auto note=edited==preview_.end()?DrawNote{part_->notes[i],*pitches_[i]}:edited->second;
-            const auto box=bounds(note);
-            const bool selected=selected_.contains(i);
-            const auto gridTime=dm::styleGridTime(meter,note.value.grid);
-            const auto at=gridTime+note.value.offset;
-            drawOccurrence(box,note.pitch,selected,x(at+note.value.duration));
-            repeats.visit(gridTime,at,note.value.duration,left_,right,[&](Tick base,Tick limit){
-                const auto start=x(base+at);
-                const auto end=x(std::min(base+at+note.value.duration,limit));
-                drawOccurrence(box.withX(start).withWidth(std::min(std::max(5.0f,end-start),x(limit)-start)),
-                    note.pitch,selected,end);
+        for (std::size_t i = 0; i < pitches_.size(); ++i) {
+            if (!visible(i)) continue;
+            const auto edited = preview_.find(i);
+            const auto note = edited == preview_.end() ? DrawNote{part_->notes[i], *pitches_[i]} : edited->second;
+            const auto box = bounds(note);
+            const auto selected = selected_.contains(i);
+            const auto atGrid = dm::styleGridTime(meter, note.value.grid);
+            const auto at = atGrid + note.value.offset;
+            occurrence(box, note.pitch, selected, x(at + note.value.duration));
+            repeats.visit(atGrid, at, note.value.duration, left_, right, [&](Tick base, Tick limit) {
+                const auto start = x(base + at);
+                const auto end = x(std::min(base + at + note.value.duration, limit));
+                occurrence(Rect{start, box.y, std::min(std::max(5.0f, end - start), x(limit) - start), box.height}, note.pitch, selected, end);
             });
         }
-        if(timelineGutter_){
-            g.setTiledImageFill(overlapHatch(),0,0,1.0f);
-            for(auto pitch=0;pitch<static_cast<int>(noteEdges.size());++pitch){
-                auto& edges=noteEdges[pitch];
-                if(edges.size()<4)continue;
-                std::ranges::sort(edges,[](const Edge& a,const Edge& b){
-                    return a.x==b.x?a.change>b.change:a.x<b.x;
-                });
-                const auto y=static_cast<float>(grid.getY()+(topPitch_-pitch)*keyHeight_+2);
-                int active=0;
-                float overlapStart=0;
-                for(const auto edge:edges){
-                    const auto previous=active;
-                    active+=edge.change;
-                    if(previous<2&&active>=2)overlapStart=edge.x;
-                    if(previous>=2&&active<2&&edge.x>overlapStart)
-                        g.fillRect(overlapStart,y,edge.x-overlapStart,static_cast<float>(keyHeight_-4));
-                }
+        std::vector<seq::Rect> overlaps;
+        for (auto pitch = 0; pitch < static_cast<int>(noteEdges.size()); ++pitch) {
+            auto& edges = noteEdges[pitch];
+            if (edges.size() < 4) continue;
+            std::ranges::sort(edges, [](Edge a, Edge b) { return a.x == b.x ? a.change > b.change : a.x < b.x; });
+            const auto y = grid.y + (topPitch_ - pitch) * keyHeight_ + 2;
+            int count = 0;
+            float from = 0;
+            for (const auto [x, change] : edges) {
+                const auto previous = count;
+                count += change;
+                if (previous < 2 && count >= 2) from = x;
+                if (previous >= 2 && count < 2 && x > from)
+                    overlaps.push_back(rect({from, y, x - from, static_cast<float>(keyHeight_ - 4)}));
             }
-            for(const auto box:selectedBoxes)drawNote(box,true);
         }
-        if(gesture_==Gesture::lasso){
-            g.setColour(juce::Colour(0x283b75ad));g.fillRect(lasso_);
-            g.setColour(juce::Colour(0xff456687));g.drawRect(lasso_,1);
+        painter.fillDiagonalHatch(overlaps, {offset.x, offset.y}, 0xff800080, 0xffffdfff, false);
+        for (const auto box : selectedBoxes) painter.fill(box, selection);
+        if (gesture_ == Gesture::lasso) {
+            painter.fill(rect(lasso_), 0x283b75ad);
+            painter.outline(rect(lasso_), 0xff456687);
         }
-        const auto markerTime=insertionMarker?insertionMarker():std::nullopt;
-        const auto markerGrid=markerTime?insertionGrid(*markerTime):std::nullopt;
-        if(markerGrid){
-            const auto tick=dm::styleGridTime(meter,*markerGrid);
-            const auto next=dm::styleGridTime(meter,*markerGrid+1);
-            const auto top=grid.getY()+(topPitch_-cursorPitch_)*keyHeight_+1;
-            g.setColour(juce::Colour(0x40406e94));
-            g.fillRect(x(tick),static_cast<float>(top),std::max(1.0f,x(next)-x(tick)),static_cast<float>(keyHeight_-2));
+        const auto marker = insertionMarker ? insertionMarker() : std::nullopt;
+        if (const auto snap = marker ? insertionGrid(*marker) : std::nullopt) {
+            const auto tick = dm::styleGridTime(meter, *snap);
+            const auto next = dm::styleGridTime(meter, *snap + 1);
+            const auto top = grid.y + (topPitch_ - cursorPitch_) * keyHeight_ + 1;
+            fill(x(tick), top, std::max(1.0f, x(next) - x(tick)), static_cast<float>(keyHeight_ - 2), 0x40406e94);
         }
-        if(patternCursor_){
-            g.setColour(juce::Colour(0xffbc2424));
-            g.drawVerticalLine(juce::roundToInt(x(*patternCursor_)),
-                static_cast<float>(grid.getY()),static_cast<float>(grid.getBottom()));
-        }
-        if(stylePlaybackPosition_){
-            g.setColour(juce::Colour(0xffdc3333));
-            g.drawVerticalLine(juce::roundToInt(x(*stylePlaybackPosition_)),
-                static_cast<float>(grid.getY()),static_cast<float>(grid.getBottom()));
-        }
-    }
-    if(motifTimeline_){
-        g.setColour(juce::Colours::black);
-        g.drawRect(getLocalBounds(),1);
-        g.drawVerticalLine(grid.getRight(),0,static_cast<float>(grid.getBottom()));
+        if (patternCursor_) fill(std::round(x(*patternCursor_)), grid.y, 1, grid.height, 0xffbc2424);
+        if (stylePlaybackPosition_) fill(std::round(x(*stylePlaybackPosition_)), grid.y, 1, grid.height, 0xffdc3333);
+    });
+    if (motifTimeline_) {
+        painter.outline(rect(local), 0xff000000);
+        fill(grid.right(), 0, 1, grid.bottom(), 0xff000000);
     }
 }
-void PatternRoll::mouseDown(const juce::MouseEvent& event) {
-    if(!part_||!gridBounds().toFloat().contains(event.position))return;
-    grabKeyboardFocus();
-    cursorPitch_=pitchAt(event.position.y);
-    if(stylePatternEditing_)patternCursor_=time(event.position.x);
-    if(moveTimelineCursor)moveTimelineCursor(time(event.position.x));
-    const bool extend=event.mods.isShiftDown()||event.mods.isCommandDown()||event.mods.isCtrlDown();
-    anchor_=event.position;anchorNote_=hit(event.position);
+bool PatternRoll::beginGesture(Point position,bool extend,bool context) {
+    if(!part_||!gridBounds().contains(position))return false;
+    cursorPitch_=pitchAt(position.y);
+    if(stylePatternEditing_)patternCursor_=time(position.x);
+    if(moveTimelineCursor)moveTimelineCursor(time(position.x));
+    anchor_=position;anchorNote_=hit(position);
     gesture_=Gesture::none;originalNotes_.clear();preview_.clear();
     if(anchorNote_) {
         const auto index=*anchorNote_;
-        if(event.mods.isPopupMenu()) {
+        if(context) {
             if(!selected_.contains(index))selectOnly(index);
-            contextMenu(event.getScreenPosition());return;
+            return true;
         }
-        if(extend&&selected_.contains(index)){selected_.erase(index);notify();return;}
+        if(extend&&selected_.contains(index)){selected_.erase(index);notify();return false;}
         if(!extend&&!selected_.contains(index))selected_.clear();
         selected_.insert(index);
-        gesture_=noteGesture(index,event.position.x);
+        gesture_=noteGesture(index,position.x);
         for(const auto id:selected_)originalNotes_.emplace(id,DrawNote{part_->notes[id],*pitches_[id]});
         notify(index);
     }else {
         if(!extend)selected_.clear();
-        if(event.mods.isPopupMenu()){notify();contextMenu(event.getScreenPosition());return;}
-        originalSelection_=selected_;lasso_={anchor_,anchor_};gesture_=Gesture::lasso;
+        if(context){notify();return true;}
+        originalSelection_=selected_;lasso_={anchor_.x,anchor_.y,0,0};gesture_=Gesture::lasso;
         notify();
     }
+    return true;
 }
-void PatternRoll::mouseDoubleClick(const juce::MouseEvent& event) {
-    if(!part_||!gridBounds().toFloat().contains(event.position)||event.mods.isPopupMenu())return;
+void PatternRoll::doubleClickAt(Point position) {
+    if(!part_||!gridBounds().contains(position))return;
     gesture_=Gesture::none;preview_.clear();
-    if(const auto index=hit(event.position)) {
+    if(const auto index=hit(position)) {
         selectOnly(*index);
         if(openProperties)openProperties();
         return;
     }
-    insertNoteAt(time(event.position.x),pitchAt(event.position.y));
+    insertNoteAt(time(position.x),pitchAt(position.y));
 }
 void PatternRoll::insertAtCursor(Tick tick){
     if(part_&&timelineGutter_&&!motifTimeline_&&timelineEnd_&&tick>=*timelineEnd_&&insertionGrid(tick))
@@ -562,8 +689,15 @@ bool PatternRoll::canInsertAtPatternCursor() const {
 }
 void PatternRoll::insertAtPatternCursor() {
     if(!canInsertAtPatternCursor())return;
-    grabKeyboardFocus();
+    focusInput();
     insertAtCursor(*patternCursor_);
+}
+void PatternRoll::focusInput() {
+    if (face_) face_->focusInput();
+    else if (embeddedInput_) embeddedInput_->focus();
+}
+bool PatternRoll::hasInputFocus() const {
+    return face_ ? face_->hasInputFocus() : embeddedInput_ && embeddedInput_->focused();
 }
 std::optional<std::int32_t> PatternRoll::insertionGrid(Tick at) const {
     if(!part_||!mask_)return {};
@@ -611,30 +745,31 @@ void PatternRoll::insertNoteAt(Tick at,int pitch) {
     note.musicValue=*value;
     if(insert){
         insert(note);
-        if(timelineGutter_)updateNoteCursor(getMouseXYRelative().toFloat());
     }
 }
-void PatternRoll::mouseDrag(const juce::MouseEvent& event) {
+void PatternRoll::dragGesture(Point position,bool moved,bool fine) {
     if(!part_)return;
     if(gesture_==Gesture::lasso) {
-        lasso_=juce::Rectangle<float>(anchor_,event.position).getIntersection(gridBounds().toFloat());
+        const Rect area{std::min(anchor_.x, position.x), std::min(anchor_.y, position.y),
+            std::abs(anchor_.x - position.x), std::abs(anchor_.y - position.y)};
+        lasso_ = area.intersect(gridBounds());
         selected_=originalSelection_;
         for(std::size_t i=0;i<pitches_.size();++i)
-            if(visible(i)&&bounds({part_->notes[i],*pitches_[i]}).intersects(lasso_))selected_.insert(i);
+            if(visible(i)&&!bounds({part_->notes[i],*pitches_[i]}).intersect(lasso_).empty())selected_.insert(i);
         notify();return;
     }
-    if(!anchorNote_||originalNotes_.empty()||event.getDistanceFromDragStart()<3)return;
+    if(!anchorNote_||originalNotes_.empty()||!moved)return;
     const bool resizeStart=gesture_==Gesture::resizeStart;
     if(gesture_!=Gesture::move&&gesture_!=Gesture::resizeEnd&&!resizeStart)return;
     const auto meter=part_->meter;
-    const auto timeDelta=time(event.position.x)-time(anchor_.x);
+    const auto timeDelta=time(position.x)-time(anchor_.x);
     const auto& anchor=originalNotes_.at(*anchorNote_);
     const auto gridAt=dm::styleGridTime(meter,anchor.value.grid);
     const auto nextGrid=dm::nearestStyleGrid(meter,gridAt+timeDelta);
     auto shift=nextGrid-static_cast<Tick>(anchor.value.grid);
     const auto gridShift=dm::styleGridTime(meter,nextGrid)-gridAt;
-    auto durationShift=event.mods.isAltDown()?timeDelta:gridShift;
-    int pitchDelta=static_cast<int>(std::lround((anchor_.y-event.position.y)/keyHeight_));
+    auto durationShift=fine?timeDelta:gridShift;
+    int pitchDelta=static_cast<int>(std::lround((anchor_.y-position.y)/keyHeight_));
     int low=127,high=0;
     Tick earliest=INT64_MIN,latest=INT64_MAX,shortest=INT64_MIN,longest=INT64_MAX;
     Tick firstStartShift=INT64_MIN,lastStartShift=INT64_MAX;
@@ -679,7 +814,7 @@ void PatternRoll::mouseDrag(const juce::MouseEvent& event) {
     }
     repaint();
 }
-void PatternRoll::mouseUp(const juce::MouseEvent&) {
+void PatternRoll::finishGesture() {
     if(!part_)return;
     const auto prior=gesture_;gesture_=Gesture::none;
     const bool resized=prior==Gesture::resizeStart||prior==Gesture::resizeEnd;
@@ -698,48 +833,93 @@ void PatternRoll::mouseUp(const juce::MouseEvent&) {
     }
     repaint();
 }
-void PatternRoll::mouseMove(const juce::MouseEvent& event) {
-    updateNoteCursor(event.position);
-}
-void PatternRoll::mouseWheelMove(const juce::MouseEvent& event,const juce::MouseWheelDetails& wheel) {
-    if(event.mods.isShiftDown()||std::abs(wheel.deltaX)>std::abs(wheel.deltaY)){
-        if(timelineGutter_){juce::Component::mouseWheelMove(event,wheel);return;}
-        const auto delta=wheel.deltaX!=0?wheel.deltaX:wheel.deltaY;
+bool PatternRoll::scroll(float x,float y,bool shift) {
+    if(shift||std::abs(x)>std::abs(y)){
+        if(timelineGutter_)return false;
+        const auto delta=x!=0?x:y;
         left_-=static_cast<Tick>(std::lround(delta*1200/zoom_));
-    }else topPitch_=std::clamp(topPitch_+static_cast<int>(std::lround(wheel.deltaY*18)),0,127);
+    }else topPitch_=std::clamp(topPitch_+static_cast<int>(std::lround(y*18)),0,127);
     sync();
+    return true;
 }
-bool PatternRoll::keyPressed(const juce::KeyPress& key) {
-    if(key.getKeyCode()==juce::KeyPress::escapeKey&&gesture_!=Gesture::none){
-        if(gesture_==Gesture::lasso)selected_=originalSelection_;
-        gesture_=Gesture::none;preview_.clear();notify();return true;
-    }
-    if(stylePatternEditing_&&(key==juce::KeyPress::insertKey||
-        key==juce::KeyPress(juce::KeyPress::returnKey,juce::ModifierKeys::altModifier,0))){
+bool PatternRoll::cancelGesture() {
+    if(gesture_==Gesture::none)return false;
+    if(gesture_==Gesture::lasso)selected_=originalSelection_;
+    gesture_=Gesture::none;preview_.clear();notify();
+    return true;
+}
+
+bool PatternRoll::handleKey(Key key, bool option) {
+    if (key == Key::escape) return cancelGesture();
+    if (stylePatternEditing_ && (key == Key::insert || (key == Key::enter && option))) {
         insertAtPatternCursor();
         return true;
     }
-    if(key.getKeyCode()==juce::KeyPress::returnKey&&!selected_.empty()){if(openProperties)openProperties();return true;}
-    if(timelineGutter_&&(key.getKeyCode()==juce::KeyPress::deleteKey||key.getKeyCode()==juce::KeyPress::backspaceKey)
-        &&!selected_.empty()&&deleteSelected){
+    if (key == Key::enter && !selected_.empty()) {
+        if (openProperties) openProperties();
+        return true;
+    }
+    if (key == Key::remove && timelineGutter_ && !selected_.empty() && deleteSelected) {
         deleteSelected();
         return true;
     }
     return false;
 }
-void PatternRoll::contextMenu(juce::Point<int> point) {
+void PatternRoll::contextMenu(Point point) {
     if(showTimelineMenu){showTimelineMenu(point);return;}
-    juce::PopupMenu menu;
+    desktop::MenuModel menu;
     if(openProperties)menu.addItem(1,TRANS("Note Properties"),!selected_.empty());
     if(stylePatternEditing_)menu.addItem(4,TRANS("Insert Note"),canInsertAtPatternCursor());
     menu.addItem(2,TRANS("Select All"),part_&&!pitches_.empty());
     menu.addItem(3,TRANS("Delete"),!selected_.empty());
-    menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this),
-        [safe=juce::Component::SafePointer<PatternRoll>(this)](int selected){
-            if(!safe)return;
-            if(selected==1&&safe->openProperties)safe->openProperties();
-            if(selected==2)safe->selectAll();
-            if(selected==3&&safe->deleteSelected)safe->deleteSelected();
-            if(selected==4)safe->insertAtPatternCursor();
-        });
+    using Reference = juce::WeakReference<PatternRoll>;
+    const auto perform = [safe = Reference(this)](int selected) {
+        if (!safe) return;
+        if (selected == 1 && safe->openProperties) safe->openProperties();
+        if (selected == 2) safe->selectAll();
+        if (selected == 3 && safe->deleteSelected) safe->deleteSelected();
+        if (selected == 4) safe->insertAtPatternCursor();
+    };
+    auto* host = face_ ? face_->host() : nullptr;
+    if (!host) return;
+    if (!contextMenu_) contextMenu_ = std::make_unique<desktop::ClassicContextMenu>();
+    contextMenu_->openNative(host, frame_, menu, "Pattern Roll menu", "PRODUCER_PATTERN_POPUP_SURFACE_FAILURE",
+        {.fontHeight = 12}, [safe = Reference(this)] { return safe && safe->isShowing(); }, perform);
+}
+
+void PatternRoll::present(void* host, Rect clip) {
+    if (face_) face_->present(host, clip);
+}
+
+void PatternRoll::setBounds(int x, int y, int width, int height) {
+    const Rect frame{static_cast<float>(x), static_cast<float>(y), static_cast<float>(std::max(0, width)),
+        static_cast<float>(std::max(0, height))};
+    if (frame_ == frame) return;
+    frame_ = frame;
+    sync();
+}
+
+void PatternRoll::setVisible(bool visible) {
+    if (visible_ == visible) return;
+    visible_ = visible;
+    if (!visible) dismissContextMenu();
+    if (face_) face_->refresh();
+}
+
+bool PatternRoll::isShowing() const { return face_ && face_->isShowing(); }
+
+void PatternRoll::appendIndependentKeyViews(std::vector<void*>& views) const {
+    if (face_) face_->appendKeyViews(views);
+}
+
+void PatternRoll::placeEmbeddedInput(void* host, Rect frame, Rect clip) {
+    if (embeddedInput_) embeddedInput_->present(host, frame, clip);
+}
+
+void PatternRoll::dismissContextMenu() {
+    if(contextMenu_)contextMenu_->close();
+}
+
+bool PatternRoll::snapshotContextMenu(const juce::File& file) const {
+    return contextMenu_ && contextMenu_->snapshot(file);
 }

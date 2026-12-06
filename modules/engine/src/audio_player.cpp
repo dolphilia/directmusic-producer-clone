@@ -44,6 +44,7 @@ public:
     std::atomic<bool> outputReady{false};
     AudioOutputCapture* capture = nullptr; // Guarded by the JUCE device callback lock.
     PerformanceMidiSink* midiPerformance = nullptr;
+    std::mutex instrumentRackMutex;
     std::shared_ptr<InstrumentRack> instruments;
     std::atomic<bool> routePreviewInstruments{true},instrumentPanic{false},instrumentStop{false};
 
@@ -466,9 +467,55 @@ std::optional<FileOutputLayout> AudioPlayer::playingFileOutput() const {
     return impl_->renderer.currentFileOutput();
 }
 void AudioPlayer::setInstrumentRack(std::shared_ptr<InstrumentRack> rack){
-    const juce::ScopedLock lock(impl_->callbackLock());
-    if(rack)rack->prepare(impl_->rate.load(),std::max(1u,impl_->blockFrames.load()));
-    impl_->instruments=std::move(rack);
+    const std::lock_guard update(impl_->instrumentRackMutex);
+    std::shared_ptr<InstrumentRack> previous;
+    std::uint64_t originalGeneration;
+    {
+        const juce::ScopedLock lock(impl_->callbackLock());
+        previous = std::move(impl_->instruments);
+        originalGeneration = impl_->outputGeneration.load();
+    }
+
+    struct OutputConfiguration {
+        double sampleRate;
+        unsigned blockFrames;
+        std::uint64_t generation;
+        bool operator==(const OutputConfiguration&) const = default;
+    };
+    const auto configuration = [&] {
+        return OutputConfiguration{impl_->rate.load(), std::max(1u, impl_->blockFrames.load()),
+                                   impl_->outputGeneration.load()};
+    };
+    const auto install = [&](std::shared_ptr<InstrumentRack> next) {
+        auto generation = originalGeneration;
+        while (next) {
+            const auto output = [&] {
+                const juce::ScopedLock lock(impl_->callbackLock());
+                return configuration();
+            }();
+            if (output.generation != generation)
+                next->outputStopped();
+            generation = output.generation;
+
+            // The previous rack may share instruments with its replacement. Keep both out of
+            // the callback during preparation, which can query Core Audio's device workgroups.
+            next->prepare(output.sampleRate, output.blockFrames);
+            const juce::ScopedLock lock(impl_->callbackLock());
+            if (output == configuration())
+                impl_->instruments = std::move(next);
+        }
+    };
+    try {
+        install(std::move(rack));
+    } catch (...) {
+        try {
+            install(std::move(previous));
+        } catch (const std::exception& failure) {
+            const std::lock_guard lock(impl_->statusMutex);
+            impl_->error = failure.what();
+        }
+        throw;
+    }
 }
 void AudioPlayer::withAudioPaused(const std::function<void()>& action){
     const juce::ScopedLock lock(impl_->callbackLock());

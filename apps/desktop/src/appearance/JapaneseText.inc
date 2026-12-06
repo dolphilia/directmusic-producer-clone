@@ -43,6 +43,7 @@ countries: jp
 "MIDI File as Segment..." = "MIDIファイルをセグメントとして読み込み..."
 "Wave File as Wave Document..." = "WAVファイルをウェーブ文書として読み込み..."
 "Import MIDI File..." = "MIDIファイルを読み込み..."
+"Import Standard MIDI File" = "標準MIDIファイルを読み込み"
 "Import Wave File..." = "WAVファイルを読み込み..."
 "Export MIDI File..." = "MIDIファイルを書き出し..."
 "Export Audio..." = "オーディオを書き出し..."

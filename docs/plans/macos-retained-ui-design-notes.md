@@ -4,7 +4,7 @@
 
 ## 結論
 
-**保持型UIのCコアは、部品の寿命・表示状態・入力先・フォーカス・メニュー階層を管理し、同じ確定フレームから描画、ヒット判定、アクセシビリティを組み立てる。** Clayは配置を計算し、Reskiaは描画する。ネイティブ窓とOS由来の入力はプラットフォームアダプターを通し、Producerは文書とコマンドを所有する。UIのCコアはまず内部ライブラリとして、行メニューで必要な境界を固める。窓・入力を独立Cライブラリにする工程は別の計画で扱う。 [現行試作の構成](../../apps/retained-ui-prototype/README.md) · [二窓とAXの試験結果](../development/post-juce-preparation-2026-12-05.md) · [OS機能の切り出し計画](macos-native-services-extraction-plan.md)
+**保持型UIのCコアは、部品の寿命・表示状態・入力先・フォーカス・メニュー階層を管理し、同じ確定フレームから描画、ヒット判定、アクセシビリティを組み立てる。** Clayは配置を計算し、Reskiaは描画する。ネイティブ窓とOS由来の入力はプラットフォームアダプターを通し、Producerは文書とコマンドを所有する。製品で共用するコアは `uicomponents::core` に置き、現行の独立試作を使って行メニューに必要な境界を固める。窓・入力を独立Cライブラリにする工程は別の計画で扱う。 [製品導入の方針](macos-post-juce-integration-plan.md#51-レイアウト描画osとの接点) · [現行試作の構成](../../apps/retained-ui-prototype/README.md) · [OS機能の切り出し計画](macos-native-services-extraction-plan.md)
 
 現行試作は、親子メニューの重ね順と入力先、Clayによる再配置、Reskiaの1×／2×、ドック・浮動の移動、AppKitのAXからの項目実行を確認済み。製品導入までの主な差は、長い日本語ラベルの文字計測、実メニューとVoiceOver、窓をまたぐ座標とフォーカス、初回描画やリサイズ失敗時のフレーム整合、動的な項目の寿命にある。現在の `UiFrame` は毎回組み立てられ、文字列はツリーから借用する。試作の固定上限は96ノード・ポップアップ4階層で、ノードIDは削除後も同じコンテキスト中に再利用しない。長時間の開閉・項目の作り直しを製品規模で試す必要がある。 [試作のC API](../../apps/retained-ui-prototype/ui.h) · [保持型UIの試作記録](../development/retained-ui-prototype-2026-12-04.md)
 

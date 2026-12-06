@@ -51,7 +51,7 @@ public:
     bool changeDocumentGuid(Document&,const formats::Guid&);
     bool undo(Document&);
     bool redo(Document&);
-    void saveDocument(Document&,const std::filesystem::path&);
+    void saveDocument(Document&,const std::filesystem::path&,Document::FilePublisher = formats::writeFileAtomic);
     std::shared_ptr<Document> saveSegmentCopy(Document&,const std::filesystem::path&,bool replaceExisting=false);
     bool reloadReplacedSegment(Document&);
     bool openSegmentIdentity(Document&);

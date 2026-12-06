@@ -4,6 +4,7 @@
 #include "ClassicComboPaint.h"
 #include "ClassicDialogControls_mac.h"
 #include "NativeAppKitWindow.h"
+#include "RetainedMenuLayout.h"
 #include "ScrollbarPaint.h"
 #include "../sequence/SequenceView.h"
 
@@ -18,6 +19,7 @@
     std::function<bool(NSEvent*)> onEvent;
     std::function<bool(NSEvent*)> onShortcut;
     std::function<NSString*(NSPoint)> tooltip;
+    std::function<id(NSPoint)> accessibilityItemAt;
     std::function<void()> focusChanged;
     std::optional<desktop::sequence::Rect> contentClip;
 }
@@ -38,6 +40,13 @@
     return [super hitTest:point];
 }
 - (BOOL)acceptsFirstResponder { return static_cast<bool>(onEvent); }
+- (id)accessibilityHitTest:(NSPoint)screenPoint {
+    if (accessibilityItemAt && self.window) {
+        const auto point = [self convertPoint:[self.window convertPointFromScreen:screenPoint] fromView:nil];
+        if (id item = accessibilityItemAt(point)) return item;
+    }
+    return [super accessibilityHitTest:screenPoint];
+}
 - (BOOL)becomeFirstResponder {
     const auto accepted = [super becomeFirstResponder];
     if (accepted && focusChanged) focusChanged();
@@ -91,7 +100,9 @@
     std::function<void()> choose;
     std::string checkedTitle;
     std::optional<bool> checkedCell;
+    BOOL menuChecked;
     BOOL expanded;
+    int menuRow;
 }
 @end
 
@@ -101,6 +112,19 @@
     return checkedTitle.empty() ? nil : [NSString stringWithUTF8String:checkedTitle.c_str()];
 }
 - (BOOL)isAccessibilityExpanded { return expanded; }
+
+// AppKit has no protocol property for the native menu mark attribute.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+- (NSArray<NSAccessibilityAttributeName>*)accessibilityAttributeNames {
+    auto* names = [super accessibilityAttributeNames];
+    return menuChecked ? [names arrayByAddingObject:(NSString*)kAXMenuItemMarkCharAttribute] : names;
+}
+- (id)accessibilityAttributeValue:(NSAccessibilityAttributeName)attribute {
+    if ([attribute isEqualToString:(NSString*)kAXMenuItemMarkCharAttribute]) return menuChecked ? @"✓" : nil;
+    return [super accessibilityAttributeValue:attribute];
+}
+#pragma clang diagnostic pop
 
 - (BOOL)accessibilityPerformPress {
     if (!choose) return NO;
@@ -137,6 +161,54 @@ namespace desktop {
 
 static NSNotificationName const classicMenusDismissNotification = @"ProducerClassicMenusDismiss";
 
+namespace {
+
+// The AppKit panels share one logical coordinate system, with y growing down from the screen top.
+UicRect menuRect(NSRect rect, NSRect screen) {
+    return {static_cast<float>(NSMinX(rect) - NSMinX(screen)),
+        static_cast<float>(NSMaxY(screen) - NSMaxY(rect)),
+        static_cast<float>(NSWidth(rect)), static_cast<float>(NSHeight(rect))};
+}
+
+struct RetainedMenuPanel {
+    std::shared_ptr<UicContext> ui;
+    NSRect screen = NSZeroRect;
+    UicRect frame{};
+    UicId panel = UIC_NONE;
+    UicId column = UIC_NONE;
+    std::vector<UicId> items;
+
+    ~RetainedMenuPanel() { if (panel) uic_remove(ui.get(), panel); }
+
+    std::optional<UicEntry> entry(UicId id) const {
+        UicEntry result{};
+        if (uic_inspect(ui.get(), id, &result)) return result;
+        return std::nullopt;
+    }
+
+    sequence::Rect local(UicRect rect) const {
+        return {rect.x - frame.x, rect.y - frame.y, rect.width, rect.height};
+    }
+
+    bool containsScreenPoint(NSPoint point) const {
+        const auto placement = entry(panel);
+        return placement && uic_contains(placement->clip, static_cast<float>(point.x - NSMinX(screen)),
+            static_cast<float>(NSMaxY(screen) - point.y));
+    }
+
+    int rowAt(NSPoint point) const {
+        const auto id = uic_hit(ui.get(), frame.x + static_cast<float>(point.x), frame.y + static_cast<float>(point.y));
+        const auto row = std::ranges::find(items, id);
+        return row == items.end() ? -1 : static_cast<int>(row - items.begin());
+    }
+};
+
+// Host commands run after validation returns, since a command can destroy the menu and its context.
+const UicBehavior menuItemBehavior{
+    [](UicContext*, UicId, UicAction action, void*) { return action == UIC_ACTION_ACTIVATE; }, nullptr};
+
+}
+
 struct ClassicChoicePopup::Window {
     Window(const ClassicPopupOptions& options, std::vector<ClassicPopupItem> items, std::function<void(int)> onClose,
            Window* parent = nullptr)
@@ -164,6 +236,9 @@ struct ClassicChoicePopup::Window {
     void close() {
         rowGesture.reset();
         submenu.reset();
+        if (std::exchange(accessibilityMenuOpen, false))
+            NSAccessibilityPostNotification(host, (NSString*)kAXMenuClosedNotification);
+        retained.reset();
         stopScrollRepeat();
         setMenuEdgeScroll(0);
         if (monitor) [NSEvent removeMonitor:std::exchange(monitor, nil)];
@@ -176,6 +251,7 @@ struct ClassicChoicePopup::Window {
             host->onEvent = {};
             host->onShortcut = {};
             host->tooltip = {};
+            host->accessibilityItemAt = {};
             host->focusChanged = {};
         }
         if (panel) {
@@ -193,6 +269,7 @@ struct ClassicChoicePopup::Window {
         size = {0, 0, frame.width, frame.height};
         visibleRows = viewportHeight() / rowHeight;
         ensureSelectedVisible();
+        updateRetainedList();
         host = [[ProducerClassicPopupView alloc] initWithFrame:NSMakeRect(frame.x, frame.y, frame.width, frame.height)];
         host->contentClip = listClip;
         host->onEvent = [this](NSEvent* event) { return handleListEvent(event); };
@@ -228,6 +305,7 @@ struct ClassicChoicePopup::Window {
         size = {0, 0, frame.width, frame.height};
         visibleRows = viewportHeight() / rowHeight;
         scrollOffset = std::min(scrollOffset, maximumOffset());
+        updateRetainedList();
         host.frame = NSMakeRect(frame.x, frame.y, frame.width, frame.height);
         surface.attach(host, size);
         updateAccessibility();
@@ -255,6 +333,7 @@ struct ClassicChoicePopup::Window {
         scrollOffset = std::min(scrollOffset, maximumOffset());
         if (host) {
             if (revealSelection) ensureSelectedVisible();
+            updateRetainedList();
             surface.invalidate(size);
             updateAccessibility();
             publishListScroll(previous);
@@ -388,6 +467,13 @@ struct ClassicChoicePopup::Window {
         if (!options.accessibilityLabel.empty())
             [host setAccessibilityLabel:[NSString stringWithUTF8String:options.accessibilityLabel.c_str()]];
         activationEnabled = !canActivate || canActivate();
+        if (options.retainedMenu) {
+            retained = makeRetainedPanel(screen.frame, frame, popupFrame, options.accessibilityLabel.c_str());
+            if (parentMenu && !retained) return false;
+            if (retained) host->accessibilityItemAt = [this](NSPoint point) -> id {
+                return menuEdgeAt(point) == 0 ? accessibilityItem(rowAt(point)) : nil;
+            };
+        }
         surface.attach(host, size);
         updateAccessibility();
 
@@ -401,7 +487,7 @@ struct ClassicChoicePopup::Window {
                 object:nil queue:nil usingBlock:^(NSNotification*) { owner->dismiss(-1); }];
             dismissMenus = [[NSNotificationCenter defaultCenter] addObserverForName:classicMenusDismissNotification
                 object:nil queue:nil usingBlock:^(NSNotification*) { owner->dismiss(-1); }];
-            if (!panel || std::ranges::any_of(rows, [](const auto& row) { return !row.submenu.empty(); }))
+            if (retained || !panel || std::ranges::any_of(rows, [](const auto& row) { return !row.submenu.empty(); }))
                 parentClosing = [[NSNotificationCenter defaultCenter] addObserverForName:NSWindowWillCloseNotification
                     object:parentWindow queue:nil usingBlock:^(NSNotification*) { owner->dismiss(-1); }];
         }
@@ -410,6 +496,115 @@ struct ClassicChoicePopup::Window {
     }
 
     int count() const { return static_cast<int>(rows.size()); }
+
+    void announceMenuOpened() {
+        if (!retained) return;
+        accessibilityMenuOpen = true;
+        NSAccessibilityPostNotification(host, (NSString*)kAXMenuOpenedNotification);
+        announceMenuFocus();
+    }
+
+    id accessibilityFocusedItem() const {
+        if (!retained || !host) return nil;
+        if (submenu)
+            if (id child = submenu->accessibilityFocusedItem()) return child;
+        if (id item = accessibilityItem(selected)) return item;
+        return [host accessibilityChildren].firstObject;
+    }
+
+    id accessibilityItem(int row) const {
+        if (row >= 0)
+            for (ProducerClassicPopupItem* item in [host accessibilityChildren])
+                if (item->menuRow == row) return item;
+        return nil;
+    }
+
+    void announceMenuFocus() const {
+        if (!accessibilityMenuOpen) return;
+        if (id item = accessibilityFocusedItem()) {
+            NSAccessibilityPostNotification(item, NSAccessibilityFocusedUIElementChangedNotification);
+            if (selected >= 0) NSAccessibilityPostNotification(item, (NSString*)kAXMenuItemSelectedNotification);
+        }
+    }
+
+    std::unique_ptr<RetainedMenuPanel> makeRetainedPanel(NSRect screen, NSRect anchor, NSRect popup, const char* label) {
+        auto result = std::make_unique<RetainedMenuPanel>();
+        UicId owner = UIC_NONE;
+        if (parentMenu) {
+            const auto& parent = *parentMenu->retained;
+            result->ui = parent.ui;
+            result->screen = parent.screen;
+            owner = parent.items[static_cast<std::size_t>(parentMenu->selected)];
+        } else {
+            result->screen = screen;
+            result->ui = std::shared_ptr<UicContext>(uic_create(static_cast<float>(NSWidth(screen)),
+                static_cast<float>(NSHeight(screen))), uic_destroy);
+            if (!result->ui) return nullptr;
+            owner = uic_add(result->ui.get(), {.bounds = menuRect(anchor, screen)});
+        }
+        if (!owner) return nullptr;
+        result->frame = menuRect(popup, result->screen);
+        if (!placeRetainedRows(*result, label, owner)) return nullptr;
+        return result;
+    }
+
+    void updateRetainedList() {
+        if (!inlineStyle->retainedRows) return;
+        auto result = std::make_unique<RetainedMenuPanel>();
+        result->ui = std::shared_ptr<UicContext>(uic_create(size.width, size.height), uic_destroy);
+        result->frame = {0, 0, size.width, size.height};
+        if (result->ui && placeRetainedRows(*result, inlineStyle->label.c_str(), UIC_NONE))
+            retained = std::move(result);
+        else
+            retained.reset();
+    }
+
+    bool placeRetainedRows(RetainedMenuPanel& layout, const char* label, UicId owner) {
+        auto* ui = layout.ui.get();
+        layout.panel = uic_add(ui, {.bounds = layout.frame, .label = label, .clip_children = true});
+        if (!layout.panel) return false;
+        if (owner) uic_set_visible(ui, layout.panel, false);
+        const auto viewport = rowViewport();
+        if (viewport.empty()) return false;
+        const auto clip = uic_add(ui, {.parent = layout.panel,
+            .bounds = {viewport.x, viewport.y, viewport.width, viewport.height}, .clip_children = true});
+        if (!clip) return false;
+
+        const auto totalHeight = static_cast<float>(offsetForRow(count()));
+        layout.column = uic_add(ui, {.parent = clip,
+            .bounds = {0, -static_cast<float>(scrollOffset), viewport.width, totalHeight}});
+        if (!layout.column) return false;
+        std::vector<float> heights(rows.size());
+        std::vector<UicRect> positions(rows.size());
+        for (int row = 0; row < count(); ++row)
+            heights[static_cast<std::size_t>(row)] = static_cast<float>(offsetForRow(row + 1) - offsetForRow(row));
+        if (!producer_layout_menu_rows(viewport.width, heights.data(), heights.size(), positions.data())) return false;
+
+        layout.items.reserve(rows.size());
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            const auto& row = rows[i];
+            const auto node = uic_add(ui, {.parent = layout.column, .bounds = positions[i], .label = row.caption.c_str(),
+                .behavior = row.separator || row.heading ? nullptr : &menuItemBehavior});
+            if (!node) return false;
+            layout.items.push_back(node);
+            uic_set_enabled(ui, node, activationEnabled && row.enabled);
+        }
+        if (owner && !uic_open_popup(ui, owner, layout.panel)) return false;
+        uic_set_focus(ui, selected >= 0 ? layout.items[static_cast<std::size_t>(selected)] : UIC_NONE);
+        return true;
+    }
+
+    void updateRetainedScroll() {
+        if (!retained) return;
+        const auto viewport = rowViewport();
+        uic_set_bounds(retained->ui.get(), retained->column, {0, -static_cast<float>(scrollOffset),
+            viewport.width, static_cast<float>(offsetForRow(count()))});
+    }
+
+    std::optional<UicEntry> retainedRow(int row) const {
+        return retained->entry(retained->items[static_cast<std::size_t>(row)]);
+    }
+
     int offsetForRow(int row) const {
         return rowOffsets.empty() ? row * rowHeight : rowOffsets[static_cast<std::size_t>(row)];
     }
@@ -430,7 +625,11 @@ struct ClassicChoicePopup::Window {
     bool hasScrollbar() const { return list && (!inlineStyle || inlineStyle->showScrollbar) && maximumOffset() > 0; }
     bool isEnabled(int row) const { return activationEnabled && rows[static_cast<std::size_t>(row)].enabled; }
     bool multipleSelection() const { return inlineStyle && inlineStyle->multipleSelection; }
-    bool isSelected(int row) const { return multipleSelection() ? selection.contains(row) : row == selected; }
+    bool isSelected(int row) const {
+        if (multipleSelection()) return selection.contains(row);
+        // VoiceOver can visit disabled commands without highlighting them as a selection.
+        return row == selected && (!retained || list || rows[static_cast<std::size_t>(row)].enabled);
+    }
 
     void ensureSelectedVisible() {
         if (selected < 0) return;
@@ -482,6 +681,10 @@ struct ClassicChoicePopup::Window {
     }
 
     sequence::Rect rowBounds(int row) const {
+        if (retained) {
+            if (const auto entry = retainedRow(row)) return retained->local(entry->bounds);
+            return {};
+        }
         const auto viewport = rowViewport();
         return {viewport.x, static_cast<float>(padding + offsetForRow(row) - scrollOffset),
                 viewport.width, static_cast<float>(offsetForRow(row + 1) - offsetForRow(row))};
@@ -509,6 +712,7 @@ struct ClassicChoicePopup::Window {
     }
 
     void updateAccessibility() {
+        NSArray* previousItems = retained && !list ? [host accessibilityChildren] : nil;
         clearAccessibilityActions();
         if (inlineStyle) [host removeAllToolTips];
         NSMutableArray* children = [NSMutableArray arrayWithCapacity:static_cast<NSUInteger>(visibleRows)];
@@ -516,20 +720,27 @@ struct ClassicChoicePopup::Window {
         for (int row = firstVisibleRow(); row < pastVisibleRow(); ++row) {
             const auto& item = rows[static_cast<std::size_t>(row)];
             if (item.separator) continue;
-            auto area = rowBounds(row).intersect(rowViewport());
+            const auto entry = retained ? retainedRow(row) : std::nullopt;
+            auto area = retained ? (entry ? retained->local(entry->clip) : sequence::Rect{})
+                : rowBounds(row).intersect(rowViewport());
             if (listClip) area = area.intersect(*listClip);
             if (area.empty()) continue;
-            auto* child = [[[ProducerClassicPopupItem alloc] init] autorelease];
+            ProducerClassicPopupItem* child = nil;
+            for (ProducerClassicPopupItem* previous in previousItems)
+                if (previous->menuRow == row) { child = previous; break; }
+            if (!child) child = [[[ProducerClassicPopupItem alloc] init] autorelease];
+            child->menuRow = row;
             [child setAccessibilityParent:host];
             [child setAccessibilityRole:list ? NSAccessibilityRowRole : NSAccessibilityMenuItemRole];
             child->boundsInHost = NSMakeRect(area.x, area.y, area.width, area.height);
-            [child setAccessibilityLabel:[NSString stringWithUTF8String:item.caption.c_str()]];
-            [child setAccessibilityEnabled:inlineStyle || isEnabled(row)];
+            [child setAccessibilityLabel:[NSString stringWithUTF8String:entry ? entry->label : item.caption.c_str()]];
+            [child setAccessibilityEnabled:inlineStyle || (entry ? entry->enabled : isEnabled(row))];
             [child setAccessibilitySelected:isSelected(row)];
             if (isSelected(row)) [selectedChildren addObject:child];
             child->expanded = submenu && row == selected;
             if (child->expanded) [child setAccessibilityLinkedUIElements:@[submenu->host]];
-            if (item.checked || (showCheckedValue && row == selectedOnOpen)) child->checkedTitle = checkedTitle;
+            child->menuChecked = retained && !list && item.checked;
+            child->checkedTitle = item.checked || (showCheckedValue && row == selectedOnOpen) ? checkedTitle : std::string{};
             if (inlineStyle) {
                 [child setAccessibilityTitle:[NSString stringWithUTF8String:item.caption.c_str()]];
                 if (inlineStyle->accessibleCells) {
@@ -741,9 +952,10 @@ struct ClassicChoicePopup::Window {
         if (callback) callback(choice);
     }
 
-    void closeSubmenu() {
+    void closeSubmenu(bool restoreFocus = true) {
         submenu.reset();
         updateAccessibility();
+        if (restoreFocus) announceMenuFocus();
     }
 
     bool showSubmenu(int row, bool keyboard) {
@@ -763,16 +975,19 @@ struct ClassicChoicePopup::Window {
             options.menuPadding = submenuPadding;
             options.submenuPadding = submenuPadding;
             options.muteParentHighlight = muteParentHighlight;
+            options.retainedMenu = retained != nullptr;
             auto child = std::make_unique<Window>(options, item.submenu, nullptr, this);
             if (!child->open(host, options, screenBounds(rowBounds(row)))) return true;
             submenu = std::move(child);
             updateAccessibility();
+            submenu->announceMenuOpened();
         }
         if (keyboard && submenu->selected < 0) submenu->navigate(1);
         return true;
     }
 
     void activate(int row, bool keyboard) {
+        if (retained && row >= 0 && !uic_activate(retained->ui.get(), retained->items[static_cast<std::size_t>(row)])) return;
         if (!showSubmenu(row, keyboard)) dismiss(row);
     }
 
@@ -788,7 +1003,7 @@ struct ClassicChoicePopup::Window {
         }
         const auto previous = selected;
         const auto oldOffset = scrollOffset;
-        if (submenu) closeSubmenu();
+        if (submenu) closeSubmenu(false);
         selected = row;
         const auto firstWhole = (scrollOffset + rowHeight - 1) / rowHeight;
         const auto lastWhole = (scrollOffset + viewportHeight() - 1) / rowHeight;
@@ -798,6 +1013,10 @@ struct ClassicChoicePopup::Window {
             scrollOffset = std::min(selected * rowHeight, maximumOffset());
         else
             ensureSelectedVisible();
+        if (retained) {
+            if (oldOffset != scrollOffset) updateRetainedScroll();
+            uic_set_focus(retained->ui.get(), selected >= 0 ? retained->items[static_cast<std::size_t>(selected)] : UIC_NONE);
+        }
         if (oldOffset != scrollOffset) {
             surface.invalidate(size);
             updateAccessibility();
@@ -811,10 +1030,11 @@ struct ClassicChoicePopup::Window {
                 if (previous >= firstVisibleRow() && previous < pastVisibleRow())
                     [children[static_cast<NSUInteger>(previous - firstVisibleRow())] setAccessibilitySelected:NO];
                 if (selected >= firstVisibleRow() && selected < pastVisibleRow())
-                    [children[static_cast<NSUInteger>(selected - firstVisibleRow())] setAccessibilitySelected:YES];
+                    [children[static_cast<NSUInteger>(selected - firstVisibleRow())] setAccessibilitySelected:isSelected(selected)];
             }
             NSAccessibilityPostNotification(host, NSAccessibilitySelectedChildrenChangedNotification);
         }
+        if (selected >= 0) announceMenuFocus();
         if (listSelection) listSelection(row);
         else if (row >= 0 && isEnabled(row)) {
             // Updating the owner can also close this popup.
@@ -851,6 +1071,7 @@ struct ClassicChoicePopup::Window {
     void publishListSelection() {
         const auto previous = scrollOffset;
         ensureSelectedVisible();
+        if (previous != scrollOffset) updateRetainedScroll();
         surface.invalidate(size);
         updateAccessibility();
         NSAccessibilityPostNotification(host, NSAccessibilitySelectedChildrenChangedNotification);
@@ -858,16 +1079,25 @@ struct ClassicChoicePopup::Window {
         if (listSelection) listSelection(selected);
     }
 
+    bool voiceOverMenu() const { return retained && !list && NSWorkspace.sharedWorkspace.voiceOverEnabled; }
+
+    bool isMenuCommand(int row) const {
+        if (row < 0 || row >= count()) return false;
+        const auto& item = rows[static_cast<std::size_t>(row)];
+        return !item.separator && !item.heading;
+    }
+
     void navigate(int step) {
         if (list) {
             setSelected(std::clamp(selected + step, 0, count() - 1));
             return;
         }
+        const auto includeDisabled = voiceOverMenu();
         auto row = selected;
         if (row < 0) row = step > 0 ? firstVisibleRow() - 1 : pastVisibleRow();
         for (int visited = 0; visited < count(); ++visited) {
             row = (row + step + count()) % count();
-            if (rows[static_cast<std::size_t>(row)].enabled) {
+            if (rows[static_cast<std::size_t>(row)].enabled || (includeDisabled && isMenuCommand(row))) {
                 setSelected(row);
                 return;
             }
@@ -876,6 +1106,7 @@ struct ClassicChoicePopup::Window {
 
     int rowAt(NSPoint p) const {
         if (listClip && !contains(*listClip, p)) return -1;
+        if (retained) return retained->rowAt(p);
         if (!contains(rowViewport(), p)) return -1;
         return rowAtOffset(static_cast<int>(p.y - padding + scrollOffset));
     }
@@ -938,8 +1169,13 @@ struct ClassicChoicePopup::Window {
         const auto next = std::clamp(offset, 0, maximumOffset());
         if (next == scrollOffset) return;
         const auto previous = scrollOffset;
+        if (retained && submenu) closeSubmenu();
         scrollOffset = next;
         if (!list) selected = -1;
+        if (retained) {
+            updateRetainedScroll();
+            uic_set_focus(retained->ui.get(), UIC_NONE);
+        }
         surface.invalidate(size);
         updateAccessibility();
         if (notify) publishListScroll(previous);
@@ -968,6 +1204,11 @@ struct ClassicChoicePopup::Window {
         const auto enabled = !canActivate || canActivate();
         if (enabled == activationEnabled) return;
         activationEnabled = enabled;
+        if (retained) {
+            if (!enabled && submenu) closeSubmenu();
+            for (std::size_t row = 0; row < rows.size(); ++row)
+                uic_set_enabled(retained->ui.get(), retained->items[row], enabled && rows[row].enabled);
+        }
         surface.invalidate(rowViewport());
         updateAccessibility();
     }
@@ -1187,7 +1428,8 @@ struct ClassicChoicePopup::Window {
     Window* menuAt(NSPoint point) {
         if (submenu)
             if (auto* child = submenu->menuAt(point)) return child;
-        return NSPointInRect(point, screenBounds(size)) ? this : nullptr;
+        const bool inside = retained ? retained->containsScreenPoint(point) : NSPointInRect(point, screenBounds(size));
+        return inside ? this : nullptr;
     }
 
     NSEvent* routeEvent(NSEvent* event) {
@@ -1284,7 +1526,12 @@ struct ClassicChoicePopup::Window {
                 const bool trackSelection = inside || mouseWasInMenu;
                 mouseWasInMenu = inside;
                 if (trackSelection && (inside || !submenu)) {
-                    if (!showSubmenu(row, false)) setSelected(row);
+                    auto focusRow = row;
+                    if (focusRow < 0 && menuEdgeAt(local) == 0 && voiceOverMenu()) {
+                        const auto hovered = rowAt(local);
+                        if (isMenuCommand(hovered)) focusRow = hovered;
+                    }
+                    if (!showSubmenu(focusRow, false)) setSelected(focusRow);
                 }
             }
             return event;
@@ -1328,6 +1575,7 @@ struct ClassicChoicePopup::Window {
     bool escapeClosesMenu = false;
     ClassicMenuBarNavigation menuBarNavigation;
     std::unique_ptr<Window> submenu;
+    std::unique_ptr<RetainedMenuPanel> retained;
     sequence::View surface;
     std::optional<sequence::Rect> listClip;
     sequence::Rect size;
@@ -1370,6 +1618,7 @@ struct ClassicChoicePopup::Window {
     bool commitOnSelectionChange = false;
     bool keepSelectionOnEscape = false;
     bool activationEnabled = true;
+    bool accessibilityMenuOpen = false;
     bool mouseWasInMenu = false;
     ScrollControl scrollHover = ScrollControl::none;
     ScrollControl scrollPress = ScrollControl::none;
@@ -1390,11 +1639,13 @@ bool ClassicChoicePopup::open(void* parentView, ClassicPopupOptions options, std
     auto next = std::make_unique<Window>(options, std::move(items), std::move(onClose));
     if (!next->open(static_cast<NSView*>(parentView), options)) return false;
     window = std::move(next);
+    window->announceMenuOpened();
     return true;
 }
 
 bool ClassicChoicePopup::visible() const { return window && window->host; }
 bool ClassicChoicePopup::embedded() const { return visible() && !window->panel; }
+void* ClassicChoicePopup::accessibilityFocusedItem() const { return visible() ? window->accessibilityFocusedItem() : nil; }
 bool ClassicChoicePopup::writePNG(const char* path) const {
     if (!visible()) return false;
     auto* level = window.get();

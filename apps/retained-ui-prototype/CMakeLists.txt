@@ -28,7 +28,7 @@ if(BUILD_TESTING)
 endif()
 
 option(RETAINED_UI_MACOS_DEMO "Build the standalone AppKit/Reskia demo" OFF)
-option(RETAINED_UI_EXTERNAL_LIBRARIES "Use installed windowhost and uicomponents prototype packages" OFF)
+option(RETAINED_UI_EXTERNAL_LIBRARIES "Build the shared windowhost and uicomponents libraries" ON)
 set(RETAINED_UI_TEST_SCRATCH "" CACHE PATH "Existing scratch directory for the separate-process settings test")
 if(RETAINED_UI_MACOS_DEMO)
     if(NOT APPLE)
@@ -48,11 +48,9 @@ if(RETAINED_UI_MACOS_DEMO)
         CXX_STANDARD 20 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO
         OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED YES OBJCXX_EXTENSIONS NO)
     if(RETAINED_UI_EXTERNAL_LIBRARIES)
-        find_package(windowhost 0.1 CONFIG REQUIRED)
-        find_package(uicomponents 0.1 CONFIG REQUIRED)
-        if(NOT TARGET uicomponents::classic)
-            message(FATAL_ERROR "Install the pinned libuicomponents package with uicomponents::classic. See the retained UI prototype README.")
-        endif()
+        include("${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/ProducerLocalLibraries.cmake")
+        producer_add_local_library(libwindowhost windowhost::windowhost)
+        producer_add_local_library(libuicomponents uicomponents::classic)
         target_sources(retained_ui_demo PRIVATE classic_control.mm
             ../desktop/src/appearance/ClassicButtonPaint.cpp
             ../desktop/src/appearance/PropertyFrame.cpp)

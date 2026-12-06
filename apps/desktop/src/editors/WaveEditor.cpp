@@ -766,10 +766,10 @@ void WaveEditor::exportPcm() {
             TRANS("Choose a file with an allowed extension.").toStdString()
         };
         chooser_ = std::make_unique<desktop::AppKitFilePanel>(desktop::AppKitFilePanel::Mode::save, options,
-            [safe, write = std::move(write)](const auto& paths) {
+            [safe, write = std::move(write)](const auto& selection) {
                 if (!safe) return;
                 safe->chooser_.reset();
-                if (!paths.empty()) write(juce::File(paths.front().string()));
+                if (!selection.paths.empty()) write(juce::File(selection.paths.front().string()));
             });
     } catch (const std::exception& error) {
         if (failure) failure(error.what());

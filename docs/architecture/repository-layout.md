@@ -17,6 +17,7 @@
 | `legacy/windows/` | 独立した旧Windows再構築環境 |
 | `build/` | Git対象外の生成物 |
 | `local/` | Git対象外の取得物、録音、調査・実験データ |
+| `local/integration-libraries/` | 退役後の統合で編集し、静的リンクする自作Cライブラリの作業用コピー。[統合手順](../plans/macos-post-juce-integration-plan.md#7-自作cライブラリの統合作業) |
 
 ## 依存方向
 

@@ -1,8 +1,11 @@
 #pragma once
 
+#include <filedialogbridge/filedialogbridge.h>
+
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -21,7 +24,12 @@ public:
         std::string accessoryLabel{};
     };
 
-    using Completion = std::function<void(std::vector<std::filesystem::path>)>;
+    struct Selection {
+        std::vector<std::filesystem::path> paths;
+        bool replacesExistingFile = false;
+    };
+
+    using Completion = std::function<void(Selection)>;
 
     AppKitFilePanel(Mode mode, const Options& options, Completion completed);
     ~AppKitFilePanel();
@@ -32,6 +40,21 @@ public:
 private:
     struct State;
     std::shared_ptr<State> state_;
+};
+
+class AppKitOpenFileSheet {
+public:
+    using Completion = std::function<void(filedialogbridge_status, filedialogbridge_error, std::filesystem::path)>;
+
+    AppKitOpenFileSheet(void* parentView, const std::string& title,
+                       std::span<const char* const> extensions, Completion completed);
+    ~AppKitOpenFileSheet();
+
+    filedialogbridge_error startError() const;
+
+private:
+    struct State;
+    std::unique_ptr<State> state_;
 };
 
 } // namespace desktop

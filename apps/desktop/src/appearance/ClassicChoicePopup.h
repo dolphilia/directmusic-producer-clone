@@ -71,6 +71,7 @@ struct ClassicPopupOptions {
     bool muteParentHighlight = false;
     bool escapeClosesMenu = false;
     ClassicMenuBarNavigation menuBarNavigation{};
+    bool retainedMenu = false;
 };
 
 class ClassicChoicePopup {
@@ -84,6 +85,7 @@ public:
     bool visible() const;
     bool embedded() const;
     bool writePNG(const char* path) const;
+    void* accessibilityFocusedItem() const;
     void close();
     static void dismissOpenMenus();
 
@@ -150,6 +152,7 @@ public:
         std::function<void(const RowDrag&)> onRowDrag{};
         std::string availableTooltip{};
         std::function<bool(float x, float y, bool shift)> onWheel{};
+        bool retainedRows = false;
     };
 
     ClassicChoiceList(Style, std::function<void(int)> onSelection);

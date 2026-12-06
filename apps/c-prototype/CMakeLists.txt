@@ -44,12 +44,9 @@ FetchContent_Declare(producer_glfw
     URL https://codeload.github.com/glfw/glfw/tar.gz/a74efa0d5628b74adc0426af4c5710e287fa7c2c
     URL_HASH SHA256=7e85e39ade1efdda00734d323a0230b5c938074e9fb2ddbe453bdbb281064d2c
     TLS_VERIFY TRUE)
-FetchContent_Declare(producer_clay
-    URL https://codeload.github.com/nicbarker/clay/tar.gz/b25a31c1a152915cd7dd6796e6592273e5a10aac
-    URL_HASH SHA256=1cba69296adf4efb57dbabc46076f0d50912319ed703d372c655e6a45c47129d
-    TLS_VERIFY TRUE
-    SOURCE_SUBDIR header-only)
-FetchContent_MakeAvailable(producer_glfw producer_clay)
+FetchContent_MakeAvailable(producer_glfw)
+include("${PROJECT_SOURCE_DIR}/cmake/ProducerClay.cmake")
+producer_require_clay(producer_clay_SOURCE_DIR)
 
 include("${PROJECT_SOURCE_DIR}/cmake/GeneralUserGS.cmake")
 producer_generaluser_gs_assets(producer_soundfont producer_soundfont_license)

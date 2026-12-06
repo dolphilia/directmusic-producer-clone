@@ -2,12 +2,17 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 #include "AppKitFilePanel.h"
+#include <filedialogbridge/macos.h>
+#include <optional>
+#include <sys/stat.h>
 #include <utility>
 
 @interface ProducerFilePanelFilter : NSObject <NSOpenSavePanelDelegate> {
 @public
     NSSet<NSString*>* allowedExtensions;
     NSString* invalidExtensionMessage;
+    NSString* existingSavePath;
+    bool inspectSaveDestination;
 }
 - (BOOL)acceptsURL:(NSURL*)url;
 @end
@@ -21,8 +26,17 @@
 }
 
 - (BOOL)panel:(id)sender validateURL:(NSURL*)url error:(NSError**)error {
-    if ([self acceptsURL:url])
+    if ([self acceptsURL:url]) {
+        if (inspectSaveDestination) {
+            // Capture the destination while AppKit validates the save choice.
+            [existingSavePath release];
+            existingSavePath = nil;
+            struct stat info {};
+            if (const auto* path = url.fileSystemRepresentation; path && lstat(path, &info) == 0)
+                existingSavePath = [url.path copy];
+        }
         return YES;
+    }
     if (error)
         *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteInvalidFileNameError
                                 userInfo:@{NSLocalizedDescriptionKey:invalidExtensionMessage}];
@@ -32,6 +46,7 @@
 - (void)dealloc {
     [allowedExtensions release];
     [invalidExtensionMessage release];
+    [existingSavePath release];
     [super dealloc];
 }
 @end
@@ -39,9 +54,8 @@
 namespace desktop {
 namespace {
 
-NSInteger runFilePanel(NSSavePanel* panel) {
+NSMenu* filePanelMenu(NSMenu* original) {
     // Use the normal first-responder menu actions while the file panel owns keyboard focus.
-    auto* original = [NSApp.mainMenu retain];
     auto* menu = [[[NSMenu alloc] initWithTitle:@""] autorelease];
     if (auto* applicationItem = original.itemArray.firstObject)
         [menu addItem:[[applicationItem copy] autorelease]];
@@ -56,11 +70,29 @@ NSInteger runFilePanel(NSSavePanel* panel) {
     [edit addItemWithTitle:NSLocalizedString(@"Select All", nil) action:@selector(selectAll:) keyEquivalent:@"a"];
     auto* editItem = [menu addItemWithTitle:edit.title action:nil keyEquivalent:@""];
     [menu setSubmenu:edit forItem:editItem];
-    NSApp.mainMenu = menu;
-    const auto response = [panel runModal];
-    NSApp.mainMenu = original;
-    [original release];
-    return response;
+    return menu;
+}
+
+class FilePanelMenu {
+public:
+    FilePanelMenu() { NSApp.mainMenu = menu_; }
+    ~FilePanelMenu() {
+        if (NSApp.mainMenu == menu_) NSApp.mainMenu = original_;
+        [menu_ release];
+        [original_ release];
+    }
+
+    FilePanelMenu(const FilePanelMenu&) = delete;
+    FilePanelMenu& operator=(const FilePanelMenu&) = delete;
+
+private:
+    NSMenu* original_ = [NSApp.mainMenu retain];
+    NSMenu* menu_ = [filePanelMenu(original_) retain];
+};
+
+NSInteger runFilePanel(NSSavePanel* panel) {
+    const FilePanelMenu menu;
+    return [panel runModal];
 }
 
 } // namespace
@@ -124,6 +156,7 @@ AppKitFilePanel::AppKitFilePanel(Mode mode, const Options& options, Completion c
     }
     state_->filter->allowedExtensions = [suffixes copy];
     state_->filter->invalidExtensionMessage = [[NSString alloc] initWithUTF8String:options.invalidExtensionMessage.c_str()];
+    state_->filter->inspectSaveDestination = mode == Mode::save;
     panel.delegate = state_->filter;
 
     const std::weak_ptr<State> weak = state_;
@@ -138,7 +171,7 @@ AppKitFilePanel::AppKitFilePanel(Mode mode, const Options& options, Completion c
         const auto result = runFilePanel(native);
         state->running = false;
 
-        std::vector<std::filesystem::path> selected;
+        Selection selected;
         if (result == NSModalResponseOK) {
             NSArray<NSURL*>* urls = @[];
             if (mode == Mode::open)
@@ -148,11 +181,13 @@ AppKitFilePanel::AppKitFilePanel(Mode mode, const Options& options, Completion c
             for (NSURL* url in urls) {
                 const auto* filename = url.fileSystemRepresentation;
                 if (!filename || ![state->filter acceptsURL:url]) {
-                    selected.clear();
+                    selected.paths.clear();
                     break;
                 }
-                selected.emplace_back(filename);
+                selected.paths.emplace_back(filename);
             }
+            if (mode == Mode::save && !selected.paths.empty())
+                selected.replacesExistingFile = [state->filter->existingSavePath isEqualToString:native.URL.path];
         }
         [native orderOut:nil];
         if (auto completion = std::move(state->completed))
@@ -165,5 +200,41 @@ AppKitFilePanel::~AppKitFilePanel() {
     if (state_->running)
         [state_->panel cancel:nil];
 }
+
+struct AppKitOpenFileSheet::State {
+    Completion completed;
+    filedialogbridge_request* request = nullptr;
+    filedialogbridge_error error = FILEDIALOGBRIDGE_OK;
+    std::optional<FilePanelMenu> menu;
+
+    ~State() { filedialogbridge_destroy(request); }
+
+    static void finish(filedialogbridge_request*, const filedialogbridge_result* result, void* data) {
+        auto& state = *static_cast<State*>(data);
+        auto completed = std::move(state.completed);
+        std::filesystem::path path;
+        if (result->status == FILEDIALOGBRIDGE_SELECTED) path = result->paths[0];
+        state.menu.reset();
+        completed(result->status, result->error, std::move(path));
+    }
+};
+
+AppKitOpenFileSheet::AppKitOpenFileSheet(void* parentView, const std::string& title,
+                                       std::span<const char* const> extensions, Completion completed)
+    : state_(std::make_unique<State>()) {
+    state_->completed = std::move(completed);
+    filedialogbridge_options options{};
+    options.kind = FILEDIALOGBRIDGE_OPEN;
+    options.title = title.c_str();
+    options.extensions = extensions.data();
+    options.extension_count = extensions.size();
+    state_->error = filedialogbridge_macos_start([static_cast<NSView*>(parentView) window], &options,
+                                                 State::finish, state_.get(), &state_->request);
+    if (state_->error == FILEDIALOGBRIDGE_OK) state_->menu.emplace();
+}
+
+AppKitOpenFileSheet::~AppKitOpenFileSheet() = default;
+
+filedialogbridge_error AppKitOpenFileSheet::startError() const { return state_->error; }
 
 } // namespace desktop

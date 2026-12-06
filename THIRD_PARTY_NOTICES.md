@@ -27,7 +27,7 @@ The plug-in host uses the VST 3 SDK distributed in the fixed JUCE submodule. The
 
 ## Clay
 
-The C prototype GUI uses Clay [v0.14](https://github.com/nicbarker/clay/releases/tag/v0.14) at commit `b25a31c1a152915cd7dd6796e6592273e5a10aac`. CMake verifies the upstream source archive against SHA-256 `1cba69296adf4efb57dbabc46076f0d50912319ed703d372c655e6a45c47129d`. The [zlib/libpng license](https://github.com/nicbarker/clay/blob/b25a31c1a152915cd7dd6796e6592273e5a10aac/LICENSE.md), copyright 2024 Nic Barker, is included under `Contents/Resources/Clay/`.
+The macOS desktop application and the C prototype GUI use Clay [v0.14](https://github.com/nicbarker/clay/releases/tag/v0.14) at commit `b25a31c1a152915cd7dd6796e6592273e5a10aac`. CMake verifies the upstream source archive against SHA-256 `1cba69296adf4efb57dbabc46076f0d50912319ed703d372c655e6a45c47129d`. The [zlib/libpng license](https://github.com/nicbarker/clay/blob/b25a31c1a152915cd7dd6796e6592273e5a10aac/LICENSE.md), copyright 2024 Nic Barker, is included under `Contents/Resources/Clay/`.
 
 ## Reskia
 

@@ -42,6 +42,7 @@ public:
         bool muteParentHighlight = false;
         bool escapeClosesMenu = false;
         std::string_view (*iconForItem)(int) = nullptr;
+        bool retained = false;
     };
 
     void openOnScreen(void* host, sequence::Rect anchor, const MenuModel& model, const char* name,
@@ -86,6 +87,7 @@ public:
     }
 
     bool visible() const { return popup_.visible(); }
+    void* accessibilityFocusedItem() const { return popup_.accessibilityFocusedItem(); }
     void close() { popup_.close(); }
 
 private:
@@ -111,6 +113,7 @@ private:
         options.muteParentHighlight = style.muteParentHighlight;
         options.escapeClosesMenu = style.escapeClosesMenu;
         options.menuBarNavigation = std::move(menuBarNavigation);
+        options.retainedMenu = style.retained;
         popup_.open(host, options, std::move(rows), std::move(perform));
     }
 

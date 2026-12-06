@@ -41,6 +41,9 @@ float classicDialogCaptionHeight(std::string_view, float latinHeight = 11, float
 @interface ProducerClassicDialogCheckBox : ProducerClassicDialogButton
 @end
 
+@interface ProducerRetainedClassicCheckBox : ProducerClassicDialogCheckBox
+@end
+
 @interface ProducerClassicExactButton : ProducerClassicDialogButton
 @end
 

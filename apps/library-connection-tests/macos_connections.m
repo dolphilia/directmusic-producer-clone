@@ -54,7 +54,7 @@ static void check_dialog_parent(wh_context *host)
     const char *extensions[] = {"sgp"};
     filedialogbridge_options options = {.kind = FILEDIALOGBRIDGE_OPEN,
         .title = "Open Segment", .extensions = extensions, .extension_count = 1};
-    DialogCompletion open = {0}, save = {0};
+    DialogCompletion open = {0}, save = {0}, discarded = {0};
 
     CHECK(filedialogbridge_macos_start(parent, &options, complete_dialog, &open, &open.request)
         == FILEDIALOGBRIDGE_INVALID_PARENT);
@@ -71,6 +71,13 @@ static void check_dialog_parent(wh_context *host)
     drain_main_queue();
     CHECK(open.calls == 1 && open.request == NULL && parent.attachedSheet == nil);
 
+    CHECK(filedialogbridge_macos_start(parent, &options, complete_dialog, &discarded, &discarded.request)
+        == FILEDIALOGBRIDGE_OK);
+    CHECK(filedialogbridge_destroy(discarded.request) == FILEDIALOGBRIDGE_OK);
+    discarded.request = NULL;
+    drain_main_queue();
+    CHECK(discarded.calls == 0 && parent.attachedSheet == nil);
+
     options.kind = FILEDIALOGBRIDGE_SAVE;
     options.title = "Save Segment";
     options.default_filename = "テスト Segment.sgp";
@@ -82,7 +89,7 @@ static void check_dialog_parent(wh_context *host)
     drain_main_queue();
     CHECK(save.calls == 1 && save.request == NULL && parent.attachedSheet == nil);
     CHECK(wh_window_destroy(window) == WH_OK);
-    puts("Dialog: hidden-parent rejection, busy, cancelled open and owner-closed save passed.");
+    puts("Dialog: hidden parent, busy request, cancellation, destruction and owner close passed.");
 }
 
 @interface ConnectionEditor : NSView
@@ -204,7 +211,15 @@ static void check_ime_host(wh_context *host, bool activate)
         CHECK(wh_window_set_shown(window, true) == WH_OK);
         [NSApp activate];
         CHECK(wh_window_request_focus(window) == WH_OK);
-        drain_main_queue();
+        NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:15];
+        while (!native.isKeyWindow && deadline.timeIntervalSinceNow > 0) {
+            NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny untilDate:deadline
+                                                  inMode:NSDefaultRunLoopMode dequeue:YES];
+            if (event) [NSApp sendEvent:event];
+        }
+        if (!native.isKeyWindow)
+            fprintf(stderr, "IME window did not become key (application active=%d, window visible=%d, accepts key=%d)\n",
+                    NSApp.isActive, native.isVisible, native.canBecomeKeyWindow);
         CHECK(native.isKeyWindow && [native makeFirstResponder:editor]);
         CHECK(NSEqualRanges(bridge.selectedRange, NSMakeRange(1, 2)));
         [bridge setMarkedText:@"にほん" selectedRange:NSMakeRange(3, 0) replacementRange:missing];
@@ -216,6 +231,13 @@ static void check_ime_host(wh_context *host, bool activate)
         CHECK(ime_context_notify_layout_changed(context) == IME_OK);
         const NSRect after = [bridge firstRectForCharacterRange:NSMakeRange(2, 0) actualRange:NULL];
         CHECK(NSHeight(after) == 18 && NSMinX(after) - NSMinX(before) == 20 && NSMinY(after) - NSMinY(before) == 10);
+
+        CHECK(ime_context_reset(context) == IME_OK);
+        CHECK(!bridge.hasMarkedText && !buffer.marked && buffer.revision == 1 && strcmp(buffer.text, "A😀B") == 0);
+        CHECK(NSEqualRanges(bridge.selectedRange, NSMakeRange(1, 2)));
+
+        [bridge setMarkedText:@"にほん" selectedRange:NSMakeRange(3, 0) replacementRange:missing];
+        CHECK(bridge.hasMarkedText && buffer.marked && buffer.revision == 1);
         [bridge insertText:@"日本" replacementRange:missing];
         CHECK(!bridge.hasMarkedText && !buffer.marked && buffer.revision == 2 && strcmp(buffer.text, "A日本B") == 0);
     }
@@ -225,7 +247,7 @@ static void check_ime_host(wh_context *host, bool activate)
     CHECK(ime_surface_destroy(surface) == IME_OK);
     CHECK(ime_runtime_destroy(runtime) == IME_OK);
     CHECK(wh_window_destroy(window) == WH_OK);
-    puts(activate ? "IME: Japanese preedit, screen geometry and commit passed."
+    puts(activate ? "IME: Japanese preedit, screen geometry, cancellation and retry passed."
         : "IME: AppKit binding, inactive-window isolation and teardown passed.");
 }
 
@@ -256,7 +278,11 @@ int main(int argc, char **argv)
             } else {
                 const bool activate = strcmp(argv[1], "--ime-key-window") == 0;
                 CHECK(activate || strcmp(argv[1], "--ime-host") == 0);
-                if (activate) CHECK([NSApp setActivationPolicy:NSApplicationActivationPolicyRegular]);
+                if (activate) {
+                    CHECK(NSApp.activationPolicy == NSApplicationActivationPolicyRegular
+                        || [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular]);
+                    [NSApp finishLaunching];
+                }
                 check_ime_host(host, activate);
             }
             CHECK(wh_context_destroy(host) == WH_OK);

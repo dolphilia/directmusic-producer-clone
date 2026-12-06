@@ -29,6 +29,7 @@ public:
         bool auxiliary, resizable, shadow;
         std::optional<Backdrop> backdrop;
         bool layoutUnderlay = false;
+        void* managedParentView = nullptr;
     };
 
     struct Status {

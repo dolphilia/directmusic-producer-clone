@@ -7,6 +7,7 @@
 #include "ClassicComboPaint.h"
 #include "ClassicDialogControls_mac.h"
 #include "PropertyFrame.h"
+#include "RetainedClassicCheckbox.h"
 #include "../sequence/SequenceView.h"
 
 #include <algorithm>
@@ -126,7 +127,7 @@ struct NativeSettingsWindow::Impl {
               .paintRow = [this](auto& painter, auto area, int row, bool selected) {
                   paintShortcutRow(painter, area, row, selected);
               }, .accessibleCells = [this](int row, Rect area) { return shortcutCells(row, area); },
-              .singleSelectionKeyboard = true}, {}),
+              .singleSelectionKeyboard = true, .retainedRows = true}, {}),
           horizontal_("Keyboard shortcuts horizontal scroll", [this](int offset) {
               shortcutX_ = offset;
               shortcuts_.refreshPresentation();
@@ -178,7 +179,7 @@ struct NativeSettingsWindow::Impl {
         setupCombo(playback, experimental, {356, 54, 155, 24}, "Initial playback display:",
             {tr("Keyboard Follow"), tr("Page Turn")});
         playbackHint_ = label(experimental, {206, 78, 384, 30}, "Applies when a Segment first opens in Vertical mode.");
-        check(experimental, {189, 120, 401, 24}, "Enable Workspace Toolbar", &ApplicationSettings::workspaceToolbarEnabled);
+        check(experimental, {189, 120, 401, 24}, "Enable Workspace Toolbar", &ApplicationSettings::workspaceToolbarEnabled, true);
         check(experimental, {189, 144, 401, 24}, "Enable Sequence Toolbar", &ApplicationSettings::sequenceToolbarEnabled);
 
         label(keyboardShortcuts, {189, 198, 401, 26}, "Current assignments are shown here.");
@@ -218,6 +219,7 @@ struct NativeSettingsWindow::Impl {
         surface_.attach(root_, content);
         keyMonitor_ = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent*(NSEvent* event) {
             if (event.window != window_ || popup_.visible() || shortcutMenu_.visible()) return event;
+            if (page_ == experimental && event.keyCode == 48 && advanceExperimentalFocus(event)) return nil;
             const bool close = event.keyCode == 53 || ((event.modifierFlags & NSEventModifierFlagCommand) &&
                 [event.charactersIgnoringModifiers.lowercaseString isEqualToString:@"w"]);
             if (!close) return event;
@@ -298,7 +300,14 @@ struct NativeSettingsWindow::Impl {
 
 private:
     struct Label { Page page; Rect area; NSTextField* view; std::string caption; };
-    struct Button { Page page; Rect area; ProducerClassicDialogButton* view; std::string caption; bool checkBox; };
+    struct Button {
+        Page page;
+        Rect area;
+        ProducerClassicDialogButton* view;
+        std::string caption;
+        bool checkBox;
+        std::unique_ptr<RetainedClassicCheckbox> retained{};
+    };
     struct Choice { Page page; Rect area; ProducerClassicDialogChoice* view; std::vector<std::string> labels; };
 
     std::string tr(std::string_view label) const { return localize_(label); }
@@ -331,17 +340,39 @@ private:
         buttons_.push_back({page, area, view, std::move(caption), false});
     }
 
-    void check(Page page, Rect area, const char* key, bool ApplicationSettings::*member) {
-        auto* view = [ProducerClassicDialogCheckBox new];
+    void check(Page page, Rect area, const char* key, bool ApplicationSettings::*member, bool useRetained = false) {
+        auto* view = useRetained ? [ProducerRetainedClassicCheckBox new] : [ProducerClassicDialogCheckBox new];
         auto caption = tr(key);
-        configure(view, area, caption, [this, view, member] {
-            values_.*member = !(values_.*member);
+        auto retained = useRetained ? std::make_unique<RetainedClassicCheckbox>(area, caption.c_str(), values_.*member) : nullptr;
+        configure(view, area, caption, [this, view, member, adapter = retained.get()] {
+            if (adapter && (!window_.isVisible || view.hidden || !view.enabled)) return;
+            const auto checked = adapter && adapter->available() ? adapter->toggle() : std::optional{!(values_.*member)};
+            if (!checked) return;
+            values_.*member = *checked;
             view.state = values_.*member ? NSControlStateValueOn : NSControlStateValueOff;
             updatePlaybackEnabled();
             settingsChanged();
         });
         view.state = values_.*member ? NSControlStateValueOn : NSControlStateValueOff;
-        buttons_.push_back({page, area, view, std::move(caption), true});
+        buttons_.push_back({page, area, view, std::move(caption), true, std::move(retained)});
+    }
+
+    bool advanceExperimentalFocus(NSEvent* event) {
+        const auto modifiers = event.modifierFlags & (NSEventModifierFlagShift | NSEventModifierFlagControl |
+            NSEventModifierFlagOption | NSEventModifierFlagCommand);
+        if (modifiers && modifiers != NSEventModifierFlagShift) return false;
+        std::vector<NSView*> order;
+        for (const auto& item : buttons_)
+            if (!item.view.hidden && item.view.enabled) order.push_back(item.view);
+        const auto& playbackChoice = choices_[playback];
+        if (playbackChoice.view.enabled) order.push_back(playbackChoice.view);
+        std::ranges::sort(order, {}, [](NSView* view) { return NSMinY(view.frame); });
+        order.insert(order.begin(), static_cast<NSView*>(categories_.nativeView()));
+        const auto current = std::ranges::find(order, window_.firstResponder);
+        const auto backward = modifiers == NSEventModifierFlagShift;
+        const auto next = backward ? (current == order.begin() ? order.end() - 1 : current - 1)
+                                   : (current == order.end() || current + 1 == order.end() ? order.begin() : current + 1);
+        return [window_ makeFirstResponder:*next];
     }
 
     void setupCombo(Combo type, Page page, Rect area, const char* title, std::vector<std::string> labels) {
@@ -406,7 +437,11 @@ private:
         shortcutMenu_.close();
         page_ = static_cast<Page>(page);
         for (const auto& value : labels_) value.view.hidden = value.page != page_;
-        for (const auto& value : buttons_) value.view.hidden = value.page != page_ && value.page != allPages;
+        for (const auto& value : buttons_) {
+            const bool visible = value.page == page_ || value.page == allPages;
+            value.view.hidden = !visible;
+            if (value.retained) value.retained->setVisible(visible);
+        }
         for (const auto& value : choices_) value.view.hidden = value.page != page_;
         [static_cast<NSView*>(shortcuts_.nativeView()) setHidden:page_ != keyboardShortcuts];
         header_.hidden = page_ != keyboardShortcuts;
@@ -504,6 +539,7 @@ private:
                 options.escapeClosesMenu = true;
                 options.accessibilityLabel = "Settings shortcut header menu";
                 options.surfaceName = "Settings shortcut header menu";
+                options.retainedMenu = true;
                 // The shortcut list's columns have no content-based automatic width.
                 shortcutMenu_.open(root_, options, std::move(items), [this](int) {
                     headerPressed_ = -1;
@@ -530,6 +566,7 @@ private:
             if (item.page != page_ && item.page != allPages) continue;
             const auto height = japanese_ ? classicDialogCaptionHeight(item.caption, 11, 9) : 11.f;
             const bool focused = window_.firstResponder == item.view;
+            if (item.retained && item.retained->paint(painter, height, item.view.enabled, item.view->pressed, focused)) continue;
             if (item.checkBox)
                 paintPropertyCheck(painter, item.area, item.caption, height, item.view.enabled,
                     item.view.state == NSControlStateValueOn, item.view->pressed, focused);

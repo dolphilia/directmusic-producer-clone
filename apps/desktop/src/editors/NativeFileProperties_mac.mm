@@ -1,4 +1,5 @@
 #include "NativeFileProperties.h"
+#include "../appearance/RetainedClassicCheckbox.h"
 
 #include "../appearance/ClassicDialogControls_mac.h"
 #include "../appearance/ClassicTextInput.h"
@@ -55,6 +56,7 @@ struct NativeFileProperties::Impl {
     std::array<Region, 3> tabFrames{};
     std::vector<Label> labels;
     ProducerClassicDialogCheckBox* keep = nil;
+    std::optional<RetainedClassicCheckbox> retainedKeep;
     id keyboard = nil;
     Region bodyFrame{};
     std::array<std::unique_ptr<ClassicTextInput>, 2> readouts;
@@ -89,8 +91,11 @@ struct NativeFileProperties::Impl {
             x += width;
         }
         if (pages[cachePage]) {
-            keep = addButton([ProducerClassicDialogCheckBox new], pages[cachePage], {}, state.keepLabel, [this] {
-                state.keep = !state.keep;
+            keep = addButton([ProducerRetainedClassicCheckBox new], pages[cachePage], {}, state.keepLabel, [this] {
+                if (page != cachePage || !root.window) return;
+                const auto checked = retainedKeep && retainedKeep->available() ? retainedKeep->toggle() : std::optional{!state.keep};
+                if (!checked) return;
+                state.keep = *checked;
                 keep.state = state.keep ? NSControlStateValueOn : NSControlStateValueOff;
                 repaint();
                 if (changeKeep) changeKeep(state.keep);
@@ -195,7 +200,13 @@ struct NativeFileProperties::Impl {
         for (auto* view : pages) view.frame = bounds(bodyFrame);
         for (const auto& label : labels)
             if (label.view) label.view.frame = bounds(area(label));
-        keep.frame = bounds({8, 8, std::max(0.0f, bodyFrame.width - 16), 28});
+        if (keep) {
+            const auto frame = Region{8, 8, std::max(0.0f, bodyFrame.width - 16), 28};
+            keep.frame = bounds(frame);
+            if (retainedKeep) retainedKeep->setBounds(frame);
+            else retainedKeep.emplace(frame, state.keepLabel.c_str(), state.keep);
+            retainedKeep->setVisible(page == cachePage);
+        }
         std::vector<NSView*> order{tabs.begin(), tabs.begin() + static_cast<std::ptrdiff_t>(tabCount)};
         for (std::size_t i = 0; i < readouts.size(); ++i) {
             auto& readout = readouts[i];
@@ -296,8 +307,10 @@ struct NativeFileProperties::Impl {
         }
         if (page == cachePage) {
             const auto frame = Region{8, 8, bodyFrame.width - 16, 28};
-            paintPropertyCheck(painter, frame, state.keepLabel, classicDialogCaptionHeight(state.keepLabel, 12, 10),
-                true, state.keep, keep->pressed == YES, root.window.firstResponder == keep);
+            const auto height = classicDialogCaptionHeight(state.keepLabel, 12, 10);
+            const bool focused = root.window.firstResponder == keep;
+            if (!retainedKeep || !retainedKeep->paint(painter, height, true, keep->pressed, focused))
+                paintPropertyCheck(painter, frame, state.keepLabel, height, true, state.keep, keep->pressed, focused);
         }
     }
 };

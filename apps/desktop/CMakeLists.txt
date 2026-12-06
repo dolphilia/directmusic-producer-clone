@@ -1,3 +1,5 @@
+cmake_minimum_required(VERSION 3.24)
+
 set(producer_desktop_name "DirectMusic Producer")
 set(producer_desktop_bundle_id "org.producer-reconstruction.desktop")
 
@@ -46,6 +48,11 @@ endif()
 set(PRODUCER_DESKTOP_RESKIA_ROOT "${default_reskia_source}" CACHE PATH "Fixed Reskia checkout")
 set(PRODUCER_DESKTOP_RESKIA_LIBRARY "${default_reskia_library}" CACHE FILEPATH "Built Reskia shared library")
 include("${PROJECT_SOURCE_DIR}/cmake/ProducerReskia.cmake")
+include("${PROJECT_SOURCE_DIR}/cmake/ProducerClay.cmake")
+producer_require_clay(producer_desktop_clay)
+set(producer_desktop_clay_license "${producer_desktop_clay}/LICENSE.md")
+set_source_files_properties("${producer_desktop_clay_license}" PROPERTIES MACOSX_PACKAGE_LOCATION "Resources/Clay")
+target_sources(producer_desktop PRIVATE "${producer_desktop_clay_license}")
 producer_import_reskia(producer_desktop_reskia "${PRODUCER_DESKTOP_RESKIA_ROOT}" "${PRODUCER_DESKTOP_RESKIA_LIBRARY}")
 producer_verify_reskia_checkout("${PRODUCER_DESKTOP_RESKIA_ROOT}")
 find_library(producer_sequence_core_graphics CoreGraphics REQUIRED)
@@ -60,6 +67,7 @@ add_library(producer_sequence_raster STATIC
     src/appearance/ChoiceListPaint.cpp src/appearance/ClassicButtonPaint.cpp src/appearance/ClassicWarningPaint.cpp
     src/appearance/ContainerFilesPaint.cpp src/appearance/PChannelFormPaint.cpp
     src/appearance/ClassicComboPaint.cpp src/appearance/ClassicChoicePopup_mac.mm src/appearance/BeatDivisionPaint.cpp
+    src/appearance/RetainedMenuLayout.c src/appearance/RetainedClassicCheckbox.cpp
     src/appearance/NativeSettingsWindow_mac.mm src/editors/ContainerFilesWindow_mac.mm
     src/appearance/NativePluginAssignmentsWindow_mac.mm src/appearance/NativePluginParameterWindow_mac.mm
     src/appearance/ClassicVerticalScrollArea_mac.mm src/appearance/NativeHelpArticle_mac.mm
@@ -183,6 +191,16 @@ set_source_files_properties("${producer_soundfont}" "${producer_soundfont_licens
 target_sources(producer_desktop PRIVATE "${producer_soundfont}" "${producer_soundfont_license}")
 
 target_sources(producer_desktop PRIVATE src/editors/ProjectFiles_mac.mm src/appearance/HelpPrint_mac.mm)
+include("${PROJECT_SOURCE_DIR}/cmake/ProducerLocalLibraries.cmake")
+producer_add_local_library(libfileclipboard fileclipboard::fileclipboard)
+producer_add_local_library(libfiledialogbridge filedialogbridge::filedialogbridge)
+producer_add_local_library(libatomicwrite atomicwrite::atomicwrite)
+producer_add_local_library(libwindowhost windowhost::windowhost)
+producer_add_local_library(libuicomponents uicomponents::classic)
+target_link_libraries(producer_desktop PRIVATE
+    fileclipboard::fileclipboard filedialogbridge::filedialogbridge atomicwrite::atomicwrite)
+target_include_directories(producer_sequence_raster SYSTEM PRIVATE "${producer_desktop_clay}")
+target_link_libraries(producer_sequence_raster PRIVATE windowhost::windowhost uicomponents::core uicomponents::classic)
 find_library(producer_core_audio_kit CoreAudioKit REQUIRED)
 target_link_libraries(producer_desktop PRIVATE "${producer_core_audio_kit}")
 

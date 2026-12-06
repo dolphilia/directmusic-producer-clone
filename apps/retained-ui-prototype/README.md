@@ -32,7 +32,7 @@ Producerの主ビルドから独立したCMakeプロジェクト。製品で確�
 ```sh
 volume=/Volumes/RTL9210B-CG
 work="$volume/directmusic-producer-clone"
-build="$work/build/retained-ui-prototype-workspace-2026-12-04"
+build="$work/build/post-juce-local-libraries-2026-12-06"
 clay="$work/build/c-prototype-producer-cpu-only-release/_deps/producer_clay-src"
 source=apps/retained-ui-prototype
 df -P "$work/build"
@@ -43,7 +43,7 @@ cmake --build "$build/core"
 ctest --test-dir "$build/core" --output-on-failure --no-tests=error
 ```
 
-macOSのデモには、Producerと同じ固定Reskiaのヘッダーと対応するdylibを指定する。下記は調査時のチェックアウトとCPUビルドを使う例。
+macOSのデモには、Producerと同じ固定Reskiaのヘッダーと対応するdylibを指定する。標準構成は製品と同じ確定コミットの `libwindowhost` と `libuicomponents` を静的リンクする。下記は調査時のReskiaチェックアウトとCPUビルドを使う例。 [コピー元と復元手順](../../docs/plans/macos-post-juce-integration-plan.md#7-自作cライブラリの統合作業)
 
 ```sh
 cmake -S "$source" -B "$build/appkit" -DCMAKE_BUILD_TYPE=Release \
@@ -67,33 +67,12 @@ open "$app"
 
 ### 別リポジトリのライブラリを接続する
 
-外部の `libwindowhost` と `libuicomponents` をCMakeで別々にビルド・インストールする。`libuicomponents` は固定コミットから展開したソースをビルドする。たとえば上と同じ `work` と専用の `build` を使う場合は、次の手順でパッケージを用意する。
+`RETAINED_UI_EXTERNAL_LIBRARIES=ON`（既定値）では確定コミットのソースをCMakeで直接ビルドする。作業用コピーの試験には `PRODUCER_LOCAL_LIBRARIES_DIR` を指定する。旧試作との比較では `-DRETAINED_UI_EXTERNAL_LIBRARIES=OFF` を指定すると、同梱の窓ホストで行メニューを試せる。
 
-```sh
-revision=879210d7ca1afee7ed56f204c4bf31a8fdd02868
-uic_source="$work/scratch/libuicomponents-$revision"
-uic_build="$build/libuicomponents-$revision"
-uic_package="$uic_build/install"
-mkdir -p "$uic_source"
-git -C ../libuicomponents archive --output="$uic_source.tar" "$revision" &&
-  tar -xf "$uic_source.tar" -C "$uic_source" &&
-  cmake -S "$uic_source" -B "$uic_build" -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_INSTALL_PREFIX="$uic_package" &&
-  cmake --build "$uic_build" &&
-  ctest --test-dir "$uic_build" --output-on-failure --no-tests=error &&
-  cmake --install "$uic_build"
-```
+主窓と浮動窓を `windowhost::windowhost` で管理し、**Dock Tree** の操作を `uicomponents::widgets` から、描画命令を `uicomponents::classic` から受け取る。描画先は製品のReskiaアダプターを使う。二窓試験では、現行製品の `ClassicButtonPaint` と1×／2×の画素を比較し、マウス・Space・AXによるドック復帰も照合する。親子メニューとフレーム切替は独立試作のCコアを使う。 [固定版の受入記録](../../docs/development/retained-ui-uicomponents-classic-acceptance-2026-12-05.md)
 
-`windowhost_package` に `libwindowhost` 単独のインストール先を入れ、macOSデモの構成に次の引数を追加する。依頼0003の受入ではローカルチェックアウトの固定コミットを使用した。
-
-```sh
--DRETAINED_UI_EXTERNAL_LIBRARIES=ON -DCMAKE_PREFIX_PATH="$uic_package;$windowhost_package"
-```
-
-外部構成では主窓と浮動窓を `windowhost::windowhost` で管理し、**Dock Tree** の操作を `uicomponents::widgets` から、描画命令を `uicomponents::classic` から受け取る。描画先は製品のReskiaアダプターを使う。二窓試験では、現行製品の `ClassicButtonPaint` と1×／2×の画素を比較し、マウス・Space・AXによるドック復帰も照合する。親子メニューとフレーム切替は独立試作のCコアを使う。 [固定版の受入記録](../../docs/development/retained-ui-uicomponents-classic-acceptance-2026-12-05.md)
-
-**View → Test Settings…** の **Enable Workspace Toolbar** は、同じ外部構成で使える二値チェックボックスの試作。設定値はデモの実行中に保持する。`retained_ui_classic_checkbox`（`--checkbox-smoke-test`）で、`paintPropertyCheck` との1×／2×の画素比較、外部設定時の通知0回、マウス・Space・AXでの通知各1回、押下取消しを確認する。 [チェックボックスの受入記録](../../docs/development/retained-ui-uicomponents-checkbox-acceptance-2026-12-05.md)
+**View → Test Settings…** の **Enable Workspace Toolbar** は、同じ構成で使える二値チェックボックスの試作。設定値はデモの実行中に保持する。`retained_ui_classic_checkbox`（`--checkbox-smoke-test`）で、`paintPropertyCheck` との1×／2×の画素比較、外部設定時の通知0回、マウス・Space・AXでの通知各1回、押下取消しを確認する。 [チェックボックスの受入記録](../../docs/development/retained-ui-uicomponents-checkbox-acceptance-2026-12-05.md)
 
 **View → Test Metronome…** の **Record Only／All Playback** は、編集中の選択と実行中の確定値を持つラジオグループの試作。OKで確定し、EscまたはCancelで閉じる。`retained_ui_classic_radio`（`--radio-smoke-test`）で、`paintPropertyRadioButton` との1×／2×の画素比較、排他選択と通知回数、Esc後とOK後の開き直しを確認する。 [ラジオグループの受入記録](../../docs/development/retained-ui-uicomponents-radio-acceptance-2026-12-05.md)
 
-設定の別プロセス復元も実行する場合は、外部構成に `-DRETAINED_UI_TEST_SCRATCH=<外部ディスク上の既存scratchディレクトリ>` を追加する。`retained_ui_settings_restart` が試験専用のplistを作り、書き込みと読み込みを別々のアプリプロセスで実行し、終了後にそのファイルを削除する。書き込み時にチェックボックスを有効にして **All Playback** を確定し、次の編集をEscで取り消す。読み込み時は両方の復元値と通知0回を照合する。
+設定の別プロセス復元も実行する場合は、作業用コピーを使う構成に `-DRETAINED_UI_TEST_SCRATCH=<外部ディスク上の既存scratchディレクトリ>` を追加する。`retained_ui_settings_restart` が試験専用のplistを作り、書き込みと読み込みを別々のアプリプロセスで実行し、終了後にそのファイルを削除する。書き込み時にチェックボックスを有効にして **All Playback** を確定し、次の編集をEscで取り消す。読み込み時は両方の復元値と通知0回を照合する。

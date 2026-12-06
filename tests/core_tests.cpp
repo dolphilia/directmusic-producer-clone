@@ -773,6 +773,14 @@ void projectSaveAsClose() {
         "Failed Save As changed path, data or history");
 
     const auto newPath=destination/"Owner Copy.sgp";
+    const auto peerBeforeFailedPublish=peer->bytes();
+    const auto savedSerial=owner->saveSerial();
+    rejects([&]{session.saveDocument(*owner,newPath,[](const std::filesystem::path&,ByteView){
+        throw std::runtime_error("Publication failed");
+    });},"Save As ignored a publisher failure");
+    require(!std::filesystem::exists(newPath)&&owner->path()==original&&owner->bytes()==before&&owner->dirty()
+        &&owner->saveSerial()==savedSerial&&owner->redoLabel()=="second"&&peer->bytes()==peerBeforeFailedPublish,
+        "Failed publication changed the document or linked peer");
     session.saveDocument(*owner,newPath);
     require(owner->path()==newPath&&!owner->dirty()&&session.dirty()&&readFile(original)==originalBytes,
         "Save As changed the original or lost its Project update");

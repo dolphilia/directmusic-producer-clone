@@ -64,7 +64,7 @@ namespace desktop {
 FloatingStatusWindow::FloatingStatusWindow(void* ownerView, const juce::String& title,
         Point dropPoint, int toolbarWidth, std::function<int(int)> heightForWidth,
         Point dropGrip, std::optional<ResizeLimits> resize, NativeContent content,
-        NativeContentLayout layout)
+        NativeContentLayout layout, bool useWindowHost)
     : heightForWidth_(std::move(heightForWidth)) {
     const auto bounds = fittedBounds({dropPoint.x - dropGrip.x, dropPoint.y - dropGrip.y}, toolbarWidth);
     const ResizeLimits defaults{{116, contentOrigin().y + classicFrameInset + 1}, {32768, 32768}};
@@ -82,7 +82,8 @@ FloatingStatusWindow::FloatingStatusWindow(void* ownerView, const juce::String& 
             .dropped = [this](auto screen, int grip, int centre) {
                 if (titleDrop) titleDrop(screen, grip, centre);
             },
-            .placeContent = std::move(content), .fullContent = layout == NativeContentLayout::full});
+            .placeContent = std::move(content), .fullContent = layout == NativeContentLayout::full,
+            .useWindowHost = useWindowHost});
     native_->show(true);
 }
 

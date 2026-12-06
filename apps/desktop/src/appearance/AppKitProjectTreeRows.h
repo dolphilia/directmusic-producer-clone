@@ -36,6 +36,7 @@ public:
         std::function<bool()> focused;
         std::function<bool(Key)> key;
         std::function<void()> focusChanged;
+        std::function<void*()> menuAccessibilityFocus;
     };
 
     explicit AppKitProjectTreeRows(Actions);

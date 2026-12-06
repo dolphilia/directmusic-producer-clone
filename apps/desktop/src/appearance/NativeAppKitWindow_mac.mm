@@ -4,6 +4,8 @@
 
 #import <AppKit/AppKit.h>
 
+#include <windowhost/macos.h>
+
 #include <algorithm>
 #include <cmath>
 #include <utility>
@@ -195,6 +197,8 @@ struct NativeAppKitWindow::Impl {
     std::unique_ptr<sequence::View> backdrop;
     ProducerWindowLayoutAnchor* layoutAnchor = nil;
     ProducerWindowLayoutAnchor* layoutUnderlay = nil;
+    std::unique_ptr<wh_context, decltype(&wh_context_destroy)> hostContext{nullptr, wh_context_destroy};
+    std::unique_ptr<wh_window, decltype(&wh_window_destroy)> hostedWindow{nullptr, wh_window_destroy};
 
     ProducerWindowLayoutAnchor* addLayoutView() {
         auto* client = window.contentView;
@@ -258,13 +262,27 @@ NativeAppKitWindow::NativeAppKitWindow(Options options, std::function<void()> re
     impl_->delegate->geometryChanged = std::move(geometryChanged);
     impl_->delegate->presentationChanged = std::move(presentationChanged);
     window.delegate = impl_->delegate;
+    if (auto* owner = static_cast<NSView*>(options.managedParentView).window) {
+        wh_context* context = nullptr;
+        if (wh_context_create(&context) == WH_OK) {
+            impl_->hostContext.reset(context);
+            const wh_window_options hostedOptions{.title = "", .width = options.bounds.width,
+                .height = options.bounds.height, .owner = nullptr, .handler = nullptr, .userdata = nullptr};
+            wh_window* hosted = nullptr;
+            if (wh_macos_attach_child(context, owner, window, &hostedOptions, &hosted) == WH_OK) {
+                impl_->hostedWindow.reset(hosted);
+                NSLog(@"AppKit auxiliary window: libwindowhost");
+            }
+        }
+    }
 }
 
 NativeAppKitWindow::~NativeAppKitWindow() {
     prepareToClose();
     impl_->backdrop.reset();
     [impl_->moveCorner release];
-    [impl_->window close];
+    if (impl_->hostedWindow) impl_->hostedWindow.reset();
+    else [impl_->window close];
     [impl_->delegate release];
     [impl_->window release];
 }
@@ -298,6 +316,10 @@ void NativeAppKitWindow::setTitle(std::string_view title) {
 }
 
 void NativeAppKitWindow::setShown(bool shown) {
+    if (impl_->hostedWindow) {
+        wh_window_set_shown(impl_->hostedWindow.get(), shown);
+        return;
+    }
     auto* window = impl_->window;
     if (shown) [window orderFront:nil];
     else {
@@ -307,6 +329,7 @@ void NativeAppKitWindow::setShown(bool shown) {
 }
 
 void NativeAppKitWindow::attachToOwner(void* ownerView) {
+    if (impl_->hostedWindow) return;
     auto* parent = static_cast<NSView*>(ownerView).window;
     auto* window = impl_->window;
     if (parent && parent != window.parentWindow) [parent addChildWindow:window ordered:NSWindowAbove];
@@ -328,7 +351,10 @@ void NativeAppKitWindow::placeContentMoveCorner() {
     corner.frame = NSMakeRect(NSMaxX(bounds) - 10, flipped ? NSMaxY(bounds) - 10 : NSMinY(bounds), 10, 10);
 }
 
-void NativeAppKitWindow::focus() { [impl_->window makeKeyAndOrderFront:nil]; }
+void NativeAppKitWindow::focus() {
+    if (impl_->hostedWindow) wh_window_request_focus(impl_->hostedWindow.get());
+    else [impl_->window makeKeyAndOrderFront:nil];
+}
 
 NativeAppKitWindow::FocusReturn NativeAppKitWindow::captureFocus() const {
     auto* window = impl_->window;
@@ -375,7 +401,7 @@ void NativeAppKitWindow::activate(void* responder) {
 void NativeAppKitWindow::prepareToClose() {
     auto* window = impl_->window;
     window.delegate = nil;
-    [window.parentWindow removeChildWindow:window];
+    if (!impl_->hostedWindow) [window.parentWindow removeChildWindow:window];
 }
 
 bool NativeAppKitWindow::isVisible() const { return impl_->window.isVisible; }

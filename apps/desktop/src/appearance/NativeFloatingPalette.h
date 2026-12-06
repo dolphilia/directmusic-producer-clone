@@ -13,6 +13,7 @@ public:
         std::function<void(sequence::Point screen, int gripX, int centreOffset)> dragged, dropped;
         std::function<void(void* host, sequence::Rect bounds)> placeContent;
         bool fullContent = false;
+        bool useWindowHost = false;
     };
 
     NativeFloatingPalette(NativeAppKitWindow::Options, void* owner, std::string title, Actions);

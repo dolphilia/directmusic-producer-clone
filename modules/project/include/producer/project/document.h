@@ -46,9 +46,11 @@ private:
 class Document {
 public:
     enum class HistoryOnSave { retain, reset };
+    // Publish the bytes or throw before the document records the save.
+    using FilePublisher = void (*)(const std::filesystem::path&, formats::ByteView);
     explicit Document(formats::Chunk root, bool newlyCreated = false);
     static Document load(const std::filesystem::path&);
-    void save(const std::filesystem::path&);
+    void save(const std::filesystem::path&, FilePublisher = formats::writeFileAtomic);
     // An edit can extend the same command at the supplied document revision.
     bool apply(const std::string& label, const std::function<void(formats::Chunk&)>&,
         HistoryOnSave = HistoryOnSave::retain, std::optional<std::uint64_t> previousRevision = {});

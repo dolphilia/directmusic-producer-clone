@@ -30,7 +30,7 @@ public:
     FloatingStatusWindow(void* ownerView, const juce::String& title, Point dropPoint,
                          int toolbarWidth, std::function<int(int)> heightForWidth,
                          Point dropGrip, std::optional<ResizeLimits>, NativeContent,
-                         NativeContentLayout = NativeContentLayout::toolbar);
+                         NativeContentLayout = NativeContentLayout::toolbar, bool useWindowHost = false);
     virtual ~FloatingStatusWindow();
 
     FloatingStatusWindow(const FloatingStatusWindow&) = delete;

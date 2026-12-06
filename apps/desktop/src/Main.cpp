@@ -1,4 +1,5 @@
 #include <juce_audio_basics/juce_audio_basics.h>
+#include <atomicwrite/atomicwrite.h>
 #include <producer/project/document.h>
 #include <producer/formats/project.h>
 #include <producer/formats/midi_segment.h>
@@ -76,6 +77,7 @@
 #include "editors/ObjectGraphEditor.h"
 #include "editors/ToolGraphEditor.h"
 #include "editors/ProjectTreeDrag.h"
+#include "editors/ProjectFiles.h"
 #include "editors/ScriptEditor.h"
 #include "editors/ScriptMessageWindow.h"
 #include "appearance/HelpWindow.h"
@@ -107,17 +109,12 @@
 #include <optional>
 #include <map>
 #include <span>
+#include <system_error>
 
 namespace dm = producer::formats::directmusic;
 namespace engine = producer::engine;
 namespace project = producer::project;
 using ProducerDocument = producer::project::Document;
-
-namespace desktop {
-juce::Array<juce::File> clipboardProjectFiles();
-juce::int64 projectClipboardChangeCount();
-void trashProjectFiles(const juce::Array<juce::File>&);
-}
 
 namespace {
 using desktop::sequence::IntPoint;
@@ -278,6 +275,7 @@ public:
     void setIndentSize(int size) { indent_ = size; invalidateRows(); }
     int getIndentSize() const { return indent_; }
     ProjectTreeItem* getSelectedItem(int index) const { return index == 0 ? selected_ : nullptr; }
+    std::uint64_t selectionRevision() const { return selectionRevision_; }
     std::unique_ptr<juce::XmlElement> getOpennessState(bool includeScroll) const;
     void restoreOpennessState(const juce::XmlElement&, bool restoreSelection);
     void scrollToKeepItemVisible(const ProjectTreeItem*);
@@ -297,7 +295,7 @@ public:
     IntRect treeAreaOnScreen(IntRect) const;
     bool startRowDrag(ProjectItem&, const juce::var& description, IntPoint screen);
     void paintDockPreview(desktop::sequence::Painter&);
-    void openContextMenu(IntRect anchor,const desktop::MenuModel& model,int width);
+    void openContextMenu(const ProjectItem& item, IntRect anchor, const desktop::MenuModel& model, int width);
     bool snapshotContextMenu(const juce::File& file) const { return contextMenu_.snapshot(file); }
     std::function<bool()> requestContextHelp;
     std::function<desktop::ProjectTreeDropHit(desktop::sequence::Point, const juce::var&)> editorDropAt;
@@ -328,6 +326,7 @@ private:
     };
     ProjectTreeItem* root_ = nullptr;
     ProjectTreeItem* selected_ = nullptr;
+    std::uint64_t selectionRevision_ = 0;
     bool rootVisible_ = true;
     bool layoutDirty_ = false;
     bool layingOut_ = false;
@@ -379,6 +378,7 @@ private:
         "Project Tree rows", std::nullopt, true}};
     desktop::ProjectTreeRowDrag rowDrag_;
     desktop::ClassicContextMenu contextMenu_;
+    const ProjectItem* contextMenuItem_ = nullptr;
     std::unique_ptr<desktop::ClassicTextInput> nativeRename_;
     std::uint64_t renameGeneration_ = 0;
     bool beginNativeRename(IntRect, const juce::String&);
@@ -505,7 +505,7 @@ public:
                               IntPoint dropGrip)
         : FloatingStatusWindow(ownerView, title, palettePoint(dropPoint), treeWidth, std::move(heightForWidth), palettePoint(dropGrip),
             std::nullopt, [&tree](void* host, const auto& frame) { tree.placeInFloatingWindow(host, frame); },
-            NativeContentLayout::full) {}
+            NativeContentLayout::full, true) {}
 };
 
 class ProjectTreeDragControl {
@@ -862,7 +862,7 @@ public:
         if(menu.getNumItems()==0||getOwnerView()==nullptr)return false;
         auto* tree=dynamic_cast<ProjectTree*>(getOwnerView());
         if(!tree)return false;
-        tree->openContextMenu(anchor,menu,producerPopupWidth);
+        tree->openContextMenu(*this,anchor,menu,producerPopupWidth);
         return true;
     }
     void addOpenItem(desktop::MenuModel& menu) const {
@@ -1054,7 +1054,8 @@ ProjectTree::ProjectTree()
         [this](auto id) { auto* item = itemForRow(id); return item && item->showContextMenuForRow(); },
         [this] { return treeHasFocus(); },
         [this](auto key) { return handleTreeKey(key); },
-        [this] { triggerAsyncUpdate(); }}) {
+        [this] { triggerAsyncUpdate(); },
+        [this] { return contextMenu_.accessibilityFocusedItem(); }}) {
     rows_.placeInput = [this](void* host, auto frame) { placeRowControls(host, frame); };
 }
 
@@ -1083,6 +1084,7 @@ void ProjectTree::placeInDockedWindow(void* host, IntRect frame) {
 }
 
 void ProjectTree::placeInFloatingWindow(void* host, desktop::sequence::Rect frame) {
+    if (!floatingTree_) contextMenu_.close();
     floatingTree_ = true;
     floatingHost_ = host;
     floatingFrame_ = roundedBounds(frame);
@@ -1099,6 +1101,7 @@ void ProjectTree::placeInFloatingWindow(void* host, desktop::sequence::Rect fram
 }
 
 void ProjectTree::leaveFloatingWindow() {
+    contextMenu_.close();
     floatingTree_ = false;
     floatingHost_ = nullptr;
     floatingFrame_ = {};
@@ -1115,21 +1118,26 @@ IntRect ProjectTree::treeAreaOnScreen(IntRect bounds) const {
     return roundedBounds(screen);
 }
 
-void ProjectTree::openContextMenu(IntRect anchor, const desktop::MenuModel& model, int width) {
+void ProjectTree::openContextMenu(const ProjectItem& item, IntRect anchor, const desktop::MenuModel& model, int width) {
     constexpr auto name = "Project Tree menu";
     constexpr auto failure = "PRODUCER_PROJECT_TREE_MENU_SURFACE_FAILURE";
-    const desktop::ClassicContextMenu::Style style{.minimumWidth=width,.padding=1,.submenuPadding=1};
+    const desktop::ClassicContextMenu::Style style{.minimumWidth=width,.padding=1,.submenuPadding=1,
+        .retained=true};
     const auto pointOnScreen = anchor.getBottomLeft() - IntPoint{0, 1};
-    if (!presentationVisible()) return;
+    if (!presentationVisible() || contextMenu_.visible()) return;
     const auto host = presentationHost();
     const auto position = desktop::NativeAppKitWindow::viewPointFromScreen(host,
         {static_cast<float>(pointOnScreen.x), static_cast<float>(pointOnScreen.y)});
     contextMenu_.openNative(host, {position.x, position.y, 1, 1}, model, name, failure, style,
         [safe = Reference(this)] { return safe && safe->presentationVisible(); });
+    contextMenuItem_ = contextMenu_.visible() ? &item : nullptr;
 }
 
 void ProjectTree::setRootItem(ProjectTreeItem* root) {
     if (root_ == root) return;
+    contextMenu_.close();
+    contextMenuItem_ = nullptr;
+    ++selectionRevision_;
     pointerRow_ = nullptr;
     openRows_.clear();
     nativeRows_.setRows({}, 0);
@@ -1152,6 +1160,7 @@ void ProjectTree::setRootItemVisible(bool visible) {
 
 void ProjectTree::setSelection(ProjectTreeItem& item, bool selected, juce::NotificationType notification) {
     if (item.selected_ == selected || (selected && !item.canBeSelected())) return;
+    ++selectionRevision_;
     if (auto* previous = std::exchange(selected_, selected ? &item : nullptr); previous && previous != &item) {
         previous->selected_ = false;
         previous->itemSelectionChanged(false);
@@ -1209,6 +1218,12 @@ void ProjectTree::layoutRows() {
                                   : IntRect{};
     contentSize_ = {root_ ? std::max(neededWidth, viewportFrame_.getWidth()) : 0, height};
     scrollPosition_ = constrainViewPosition(scrollPosition_);
+    if (contextMenu_.visible()) {
+        const auto origin = std::ranges::find(openRows_, contextMenuItem_, &OpenRow::item);
+        if (origin == openRows_.end()
+            || !viewportFrame_.intersects(rowRectangle(*origin->item, origin->level, origin->top) - scrollPosition_))
+            contextMenu_.close();
+    }
     layoutDirty_ = false;
     presentRows();
 }
@@ -1257,6 +1272,7 @@ void ProjectTree::setViewPosition(IntPoint position) {
     if (layoutDirty_) layoutRows();
     position = constrainViewPosition(position);
     if (position == scrollPosition_) return;
+    contextMenu_.close();
     scrollPosition_ = position;
     presentRows();
 }
@@ -1842,7 +1858,8 @@ public:
             .minimum={320,200},.maximum={780,900},.style=desktop::NativeAppKitWindow::Style::standard,
             .auxiliary=true,.resizable=true,.shadow=true,
             .backdrop=desktop::NativeAppKitWindow::Backdrop{propertiesWindowInk,
-                "PRODUCER_PROPERTIES_WINDOW_SURFACE_FAILURE", "Properties window background"}},
+                "PRODUCER_PROPERTIES_WINDOW_SURFACE_FAILURE", "Properties window background"},
+            .managedParentView=ownerView},
             [this]{closeButtonPressed();},[this]{notifyGeometryChanged();},{}) {
         setName(TRANS("Properties"));
         juce::Logger::writeToLog("Properties window: AppKit");
@@ -3035,6 +3052,8 @@ public:
     }
     ~Main() override {
         stopTimer();
+        cancelProjectFilePaste();
+        midiImportPanel.reset();
         if(mainWindow_){
             rememberMainWindowState(savedWindowGeometry(*mainWindow_));
             mainWindow_->setKeyWindowChangedCallback({});
@@ -4341,7 +4360,10 @@ public:
                     if(id==editCut||id==editCopy){
                         CommandDescription info(id);
                         getCommandInfo(id,info);
-                        if((info.flags&CommandDescription::isDisabled)==0)treeClipboard.reset();
+                        if((info.flags&CommandDescription::isDisabled)==0){
+                            cancelProjectFilePaste();
+                            treeClipboard.reset();
+                        }
                     }
                     if(auto* wave=dynamic_cast<WaveEditor*>(activeEditor))wave->performPcmCommand(id,clipboard);
                     else if(auto* dls=dynamic_cast<DlsEditor*>(activeEditor))dls->performPcmCommand(id,clipboard);
@@ -7090,7 +7112,8 @@ private:
         };
         bar.setHost(nullptr, bar.isVisible());
         window=std::make_unique<desktop::FloatingStatusWindow>(mainContentView(),bar.getName(),palettePoint(screen),width,
-            height,palettePoint(floatingGrip),resize,std::move(nativeContent));
+            height,palettePoint(floatingGrip),resize,std::move(nativeContent),
+            desktop::FloatingStatusWindow::NativeContentLayout::toolbar,index==synthDockIndex);
         const auto safe=Reference(this);
         const auto floating=desktop::FloatingStatusWindow::Reference(window.get());
         window->dock=[safe,floating,index]{
@@ -7333,10 +7356,19 @@ private:
         std::optional<project::DocumentSnapshot> snapshot;
         juce::var source;
         std::weak_ptr<project::Session> session;
-        juce::int64 clipboardRevision;
+        std::optional<desktop::ProjectFileClipboard::Token> clipboardRevision;
         bool cut;
     };
     std::optional<TreeClipboard> treeClipboard;
+    struct ProjectFilePaste {
+        std::weak_ptr<project::Session> session;
+        std::filesystem::path projectPath;
+        juce::File folder;
+        std::uint64_t selectionRevision;
+        desktop::ProjectFileClipboard::Token token;
+    };
+    desktop::ProjectFileClipboard projectFileClipboard;
+    std::optional<ProjectFilePaste> pendingProjectFilePaste;
     ProjectTree tree;
     ProjectTreeDivider treeDivider;
     ProjectTreeDockHandle treeDockHandle;
@@ -7735,6 +7767,7 @@ private:
     std::optional<producer::formats::Chunk> standardTransportAudioPath;
     std::optional<producer::formats::Chunk> activeTransportAudioPath;
     std::unique_ptr<desktop::AppKitFilePanel> filePanel, scriptPasteChooser;
+    std::unique_ptr<desktop::AppKitOpenFileSheet> midiImportPanel;
     desktop::NativeRangeExportToolbar rangeExportToolbar{[this] { if (exportJob) exportJob->cancel(); }};
     juce::String exportName, exportResult;
     juce::File waveCaptureFile, rangeExportFile;
@@ -8276,6 +8309,8 @@ private:
         std::erase(documents,document);
     }
     void replaceProject(std::shared_ptr<producer::project::Session> next,ProjectOpenView view=ProjectOpenView::firstDocument) {
+        cancelProjectFilePaste();
+        midiImportPanel.reset();
         const bool openEditor=view==ProjectOpenView::firstDocument;
         auto replacement=next?next:std::make_shared<project::Session>();
         for(const auto& reference:projectSession->referenceProjects())replacement->attachReferenceProject(reference);
@@ -9175,6 +9210,7 @@ private:
             tree.focusTree();
         }
         if(copied){
+            cancelProjectFilePaste();
             treeClipboard.reset();
             clipboard=std::move(*copied);
         }
@@ -9666,7 +9702,9 @@ private:
             const desktop::AppKitFilePanel::Options options{title.toStdString(),directory.getFullPathName().toStdString(),
                 {"spt","spp"},ui("Choose a file with an allowed extension.").toStdString()};
             scriptPasteChooser=std::make_unique<desktop::AppKitFilePanel>(desktop::AppKitFilePanel::Mode::open,options,
-                [chosen](const auto& paths){chosen(paths.empty()?juce::File{}:juce::File(paths.front().string()));});
+                [chosen](const auto& selection){
+                    chosen(selection.paths.empty()?juce::File{}:juce::File(selection.paths.front().string()));
+                });
             return;
         }
         paste->complete(std::move(paste->copy),paste->showTrackProperties);
@@ -13564,7 +13602,7 @@ private:
     void chooseFilePanel(desktop::AppKitFilePanel::Mode mode, const juce::String& title,
                          const juce::File& initial, const juce::String& pattern, const juce::String& invalidType,
                          bool multiple, const juce::String& accessoryLabel,
-                         std::function<void(const juce::Array<juce::File>&)> completed) {
+                         std::function<void(const juce::Array<juce::File>&, bool)> completed) {
         desktop::AppKitFilePanel::Options options{
             title.toStdString(), initial.getFullPathName().toStdString(), {}, invalidType.toStdString(),
             multiple, accessoryLabel.toStdString()
@@ -13574,13 +13612,13 @@ private:
                 options.extensions.push_back(filter.substring(2).toStdString());
         }
         filePanel = std::make_unique<desktop::AppKitFilePanel>(mode, options,
-            [safe = Reference(this), completed = std::move(completed)](const auto& paths) {
+            [safe = Reference(this), completed = std::move(completed)](const auto& selection) {
                 if (!safe) return;
                 safe->filePanel.reset();
                 juce::Array<juce::File> files;
-                for (const auto& path : paths)
+                for (const auto& path : selection.paths)
                     files.add(juce::File(path.string()));
-                completed(files);
+                completed(files, selection.replacesExistingFile);
             });
     }
     void chooseOpenFiles(const juce::String& title, const juce::File& initial,
@@ -13588,22 +13626,22 @@ private:
                          std::function<void(const juce::Array<juce::File>&)> completed,
                          const char* invalidType = "Choose a file with an allowed extension.") {
         const auto multiple = selection == OpenSelection::multiple;
-        if (filePanel) return;
+        if (filePanel || midiImportPanel) return;
         chooseFilePanel(desktop::AppKitFilePanel::Mode::open, title, initial, pattern, ui(invalidType),
-                        multiple, {}, std::move(completed));
+                        multiple, {}, [completed = std::move(completed)](const auto& files, bool) { completed(files); });
     }
     void chooseSaveFile(const juce::String& title, const juce::File& initial,
                         const juce::String& pattern, bool warnAboutOverwriting,
                         std::function<void(const juce::File&)> completed, bool showMidiType = false) {
         juce::ignoreUnused(warnAboutOverwriting);
-        if (filePanel) {
+        if (filePanel || midiImportPanel) {
             completed({});
             return;
         }
         chooseFilePanel(desktop::AppKitFilePanel::Mode::save, title, initial, pattern,
                         ui("Choose a file with an allowed extension."), false,
                         showMidiType ? ui(midiCaptureFileTypeLabel) : juce::String{},
-                        [completed = std::move(completed)](const auto& files) { completed(files.getFirst()); });
+                        [completed = std::move(completed)](const auto& files, bool) { completed(files.getFirst()); });
     }
     void chooseOpen(){
         chooseOpenFiles("Open Producer document",{},
@@ -13716,9 +13754,6 @@ private:
                 }catch(const std::exception& e){safe->error(e.what());}
             });
     }
-    static juce::int64 clipboardRevision() {
-        return desktop::projectClipboardChangeCount();
-    }
     bool treeHasEditFocus() const {
         return tree.treeHasFocus();
     }
@@ -13771,15 +13806,18 @@ private:
         return {};
     }
     bool hasTreeClipboard() const {
-        return treeClipboard&&treeClipboard->clipboardRevision==clipboardRevision();
+        return treeClipboard&&treeClipboard->clipboardRevision==projectFileClipboard.changeToken();
     }
-    bool canPasteTreePath(const juce::File& folder) const {
+    bool canPasteTreePath(const juce::File& folder) {
         if(!canUseProjectFolder(folder))return false;
-        if(!hasTreeClipboard())return !projectClipboardFiles().isEmpty();
+        if(!hasTreeClipboard()){
+            const auto token=projectFileClipboard.changeToken();
+            return token&&!filterProjectClipboardFiles(projectFileClipboard.files(*token)).isEmpty();
+        }
         return treeClipboard->snapshot||
             (treeClipboard->session.lock()==projectSession&&canTransferTreePath(treeClipboard->source,folder,!treeClipboard->cut));
     }
-    bool canEditTree(int command) const {
+    bool canEditTree(int command) {
         const auto* item=selectedProjectTreeItem();
         if(!item)return false;
         if(item->motifOwner)return canEditTreeMotif(command,item->motifIndex);
@@ -13794,10 +13832,13 @@ private:
     }
     void editTree(int command) {
         const auto* item=selectedProjectTreeItem();
-        if(!item||!canEditTree(command))return;
-        if(item->motifOwner)editTreeMotif(command,item->motifOwner,item->motifIndex);
-        else if(command==editPaste)pasteTreePath(*treePasteFolder(*item));
-        else copyTreePath(item->dragDescription,command==editCut);
+        if(!item)return;
+        if(command==editPaste&&!item->motifOwner){
+            if(const auto folder=treePasteFolder(*item))pasteTreePath(*folder);
+        }else if(canEditTree(command)){
+            if(item->motifOwner)editTreeMotif(command,item->motifOwner,item->motifIndex);
+            else copyTreePath(item->dragDescription,command==editCut);
+        }
     }
     void copyTreePath(juce::var source,bool cut) {
         if(cut&&!canCutTreePath(source))return;
@@ -13805,7 +13846,8 @@ private:
         std::optional<project::DocumentSnapshot> snapshot;
         if(!cut)if(const auto document=treePathDocument(source))snapshot=document->snapshot();
         if(!snapshot&&!canCutTreePath(source))return;
-        treeClipboard=TreeClipboard{std::move(snapshot),std::move(source),projectSession,clipboardRevision(),cut};
+        cancelProjectFilePaste();
+        treeClipboard=TreeClipboard{std::move(snapshot),std::move(source),projectSession,projectFileClipboard.changeToken(),cut};
         clipboard={};
         commands.commandStatusChanged();
     }
@@ -13814,11 +13856,17 @@ private:
             projectMenuAction([folder](Main& main){main.pasteTreePath(folder);}));
     }
     void pasteTreePath(const juce::File& folder) {
-        if(!canPasteTreePath(folder))return;
+        if(!canUseProjectFolder(folder))return;
         if(!hasTreeClipboard()){
-            insertProjectPaths(projectClipboardFiles(),folder);
+            if(const auto token=projectFileClipboard.changeToken()){
+                projectFileClipboard.files(*token);
+                pendingProjectFilePaste=ProjectFilePaste{projectSession,projectSession->project().path(),
+                    folder,tree.selectionRevision(),*token};
+            }
             return;
         }
+        if(!canPasteTreePath(folder))return;
+        cancelProjectFilePaste();
         const auto item=*treeClipboard;
         if(transferTreePath(item.source,folder,!item.cut,item.snapshot)&&item.cut)treeClipboard.reset();
         commands.commandStatusChanged();
@@ -13976,11 +14024,33 @@ private:
             });
     }
     static constexpr const char* insertProjectFilter="*.sgp;*.sgt;*.stp;*.sty;*.bnp;*.bnd;*.dlp;*.dls;*.wvp;*.cdp;*.cdm;*.aup;*.spp;*.cop;*.tgp";
-    juce::Array<juce::File> projectClipboardFiles() const {
+    static juce::Array<juce::File> filterProjectClipboardFiles(const juce::Array<juce::File>* offered) {
         juce::Array<juce::File> files;
-        for(const auto& file:desktop::clipboardProjectFiles())
-            if(file.existsAsFile()&&juce::WildcardFileFilter(insertProjectFilter,{},{}).isFileSuitable(file))files.add(file);
+        if(offered){
+            const juce::WildcardFileFilter filter(insertProjectFilter,{},{});
+            for(const auto& file:*offered)
+                if(file.existsAsFile()&&filter.isFileSuitable(file))files.add(file);
+        }
         return files;
+    }
+    void cancelProjectFilePaste() {
+        pendingProjectFilePaste.reset();
+        projectFileClipboard.cancel();
+    }
+    void pollProjectFilePaste() {
+        if(projectFileClipboard.poll())commands.commandStatusChanged();
+        if(!pendingProjectFilePaste)return;
+        const auto& paste=*pendingProjectFilePaste;
+        if(paste.session.lock()!=projectSession||paste.projectPath!=projectSession->project().path()||
+            paste.selectionRevision!=tree.selectionRevision()||!canUseProjectFolder(paste.folder)||
+            projectFileClipboard.changeToken()!=paste.token||hasTreeClipboard()){
+            cancelProjectFilePaste();
+            return;
+        }
+        if(projectFileClipboard.pending())return;
+        const auto request=std::exchange(pendingProjectFilePaste,std::nullopt);
+        const auto files=filterProjectClipboardFiles(projectFileClipboard.readyFiles(request->token));
+        if(projectFileClipboard.changeToken()==request->token)insertProjectPaths(files,request->folder);
     }
     void insertProjectPaths(const juce::Array<juce::File>& files,const juce::File& folder={}) {
         if(!projectOpen||files.isEmpty())return;
@@ -14010,12 +14080,47 @@ private:
             });
     }
     void chooseMediaImport(bool midi){
-        chooseOpenFiles(midi?"Import Standard MIDI File":"Import Wave File",{},
-            midi?"*.mid;*.midi":"*.wav",OpenSelection::one,
+        if(midi){chooseMidiImport();return;}
+        chooseOpenFiles("Import Wave File",{},"*.wav",OpenSelection::one,
             [safe=Reference(this)](const auto& files){
                 const auto file=files.getFirst();
                 if(safe&&file.existsAsFile())safe->openPath(file);
             });
+    }
+    void chooseMidiImport(){
+        if(filePanel||midiImportPanel||confirmationPending)return;
+        auto* const parent=mainContentView();
+        if(!parent)return;
+        auto* const editor=workspace.getActiveDocument();
+        constexpr std::array extensions{"mid","midi"};
+        midiImportPanel=std::make_unique<desktop::AppKitOpenFileSheet>(
+            parent,ui("Import Standard MIDI File").toStdString(),extensions,
+            [safe=Reference(this),session=std::weak_ptr(projectSession),parent,
+             editorRef=desktop::Workspace::DocumentReference(editor),hadEditor=editor!=nullptr,
+             restore=focusBeforeMenu()](filedialogbridge_status status,filedialogbridge_error reason,
+                                        const std::filesystem::path& path){
+                if(!safe)return;
+                safe->midiImportPanel.reset();
+                if(session.lock()!=safe->projectSession||parent!=safe->mainContentView()||
+                   (hadEditor&&!editorRef)||
+                   static_cast<desktop::Workspace::Document*>(editorRef)!=safe->workspace.getActiveDocument())return;
+                if(status==FILEDIALOGBRIDGE_SELECTED){
+                    const juce::File file{juce::String(path.string())};
+                    if(file.hasFileExtension("mid;midi")&&file.existsAsFile()){
+                        safe->openPath(file);
+                        return;
+                    }
+                    safe->error(safe->ui("Choose a file with an allowed extension.").toStdString());
+                }else if(status==FILEDIALOGBRIDGE_FAILED){
+                    safe->error(filedialogbridge_error_message(reason));
+                }else{
+                    restoreMenuFocus(restore);
+                }
+            });
+        if(const auto reason=midiImportPanel->startError();reason!=FILEDIALOGBRIDGE_OK){
+            midiImportPanel.reset();
+            if(reason!=FILEDIALOGBRIDGE_PARENT_BUSY)error(filedialogbridge_error_message(reason));
+        }
     }
     enum class ProjectImport { midi, wave, variations };
     void chooseProjectImport(ProjectImport mode,const juce::File& folder) {
@@ -14490,20 +14595,55 @@ private:
         exportJob.reset();resized();
         completeQuitAfterExports();
     }
+    static void publishSingleFile(const std::filesystem::path& path, producer::formats::ByteView bytes,
+                                  atomicwrite_mode mode, std::string_view description) {
+        const auto check=[&](atomicwrite_result result,const char* operation){
+            if(result.status==ATOMICWRITE_OK)return;
+            if(result.status==ATOMICWRITE_CONFLICT)
+                throw std::runtime_error("The MIDI destination already exists. Choose it again to confirm replacement.");
+            if(result.status==ATOMICWRITE_EXCLUSIVE_UNSUPPORTED)
+                throw std::runtime_error("The destination volume does not support exclusive MIDI file creation.");
+            const auto message=std::string(operation)+" "+std::string(description)+" "+path.filename().string();
+            if(result.os_error)throw std::system_error(result.os_error,std::generic_category(),message);
+            throw std::runtime_error(message);
+        };
+        atomicwrite_handle* raw=nullptr;
+        check(atomicwrite_begin(path.c_str(),mode,&raw),"Prepare");
+        const std::unique_ptr<atomicwrite_handle,decltype(&atomicwrite_free)> handle(raw,atomicwrite_free);
+        check(atomicwrite_append(handle.get(),bytes.data(),bytes.size()),"Write");
+        const auto result=atomicwrite_commit(handle.get());
+        if(result.status==ATOMICWRITE_PUBLISHED_CLEANUP_FAILED){
+            if(!std::ranges::equal(producer::formats::readFile(path),bytes))
+                throw std::runtime_error(std::string(description)+" was published but the destination could not be verified.");
+            juce::Logger::writeToLog(juce::String(std::string(description))+" published with a temporary file cleanup error.");
+            return;
+        }
+        check(result,"Publish");
+    }
     void chooseMidiExport(){
-        const auto document=target();if(!document||document->kind()!=dm::Kind::segment)return;
+        const auto document=target();
+        if(!document||document->kind()!=dm::Kind::segment||filePanel||midiImportPanel)return;
         try {
-            auto output=std::make_shared<producer::formats::MidiExport>(producer::formats::exportMidi(document->root()));
+            auto output=producer::formats::exportMidi(document->root());
             const auto folder=document->path().empty()?juce::File::getSpecialLocation(juce::File::userDocumentsDirectory):juce::File(document->path().string()).getParentDirectory();
-            chooseSaveFile("Export Standard MIDI File",folder.getChildFile(document->name()+".mid"),"*.mid",true,
-                [safe=Reference(this),output](const juce::File& file){if(!safe||file==juce::File{})return;try{
-                    const auto path=file.getFullPathName().toStdString();
-                    if((safe->midiCapture&&sameOutputPath(path,safe->midiCaptureFile.getFullPathName().toStdString()))||
-                        safe->waveCaptureUses(path))
-                        throw std::runtime_error("A performance capture is already using this destination");
-                    producer::formats::writeFileAtomic(path,output->bytes);
-                    if(!output->notices.empty()){juce::String message;for(const auto& line:output->notices)message+=juce::String(line)+"\n";safe->showNotice(desktop::MessageBoxIcon::information,"MIDI Export",message);}
-                }catch(const std::exception& e){safe->error(e.what());}});
+            chooseFilePanel(desktop::AppKitFilePanel::Mode::save,"Export Standard MIDI File",
+                folder.getChildFile(document->name()+".mid"),"*.mid",ui("Choose a file with an allowed extension."),false,{},
+                [safe=Reference(this),output=std::move(output)](const auto& files,bool replacesExistingFile){
+                    if(!safe||files.isEmpty())return;
+                    try {
+                        const auto path=files.getFirst().getFullPathName().toStdString();
+                        if((safe->midiCapture&&sameOutputPath(path,safe->midiCaptureFile.getFullPathName().toStdString()))||
+                            safe->waveCaptureUses(path))
+                            throw std::runtime_error("A performance capture is already using this destination");
+                        const auto mode=replacesExistingFile?ATOMICWRITE_REPLACE:ATOMICWRITE_CREATE_NEW;
+                        publishSingleFile(path,output.bytes,mode,"MIDI export");
+                        if(!output.notices.empty()){
+                            juce::String message;
+                            for(const auto& line:output.notices)message+=juce::String(line)+"\n";
+                            safe->showNotice(desktop::MessageBoxIcon::information,"MIDI Export",message);
+                        }
+                    }catch(const std::exception& e){safe->error(e.what());}
+                });
         }catch(const std::exception& e){error(e.what());}
     }
     void save(bool as){
@@ -14576,7 +14716,10 @@ private:
                 }else {
                     safe->migrateWavePartVisibility(document);
                     safe->synchronizeWaveLoopDesign(*document);
-                    session->saveDocument(*document,file.getFullPathName().toStdString());
+                    session->saveDocument(*document,file.getFullPathName().toStdString(),
+                        [](const std::filesystem::path& path, producer::formats::ByteView bytes){
+                            publishSingleFile(path,bytes,ATOMICWRITE_REPLACE,"Producer document");
+                        });
                 }
                 safe->rememberEditorViews();safe->refresh();saved=true;
                 if(copy&&replacing)safe->openDocument(copy);
@@ -14684,6 +14827,7 @@ private:
         if(workspaceTools.contentWidth()!=previousWidth)resized();
     }
     void timerCallback() override {
+        pollProjectFilePaste();
         if(pluginInstruments)pluginInstruments->poll();
         commitLoopComposition();
         updateWaveAudition();

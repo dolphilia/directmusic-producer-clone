@@ -1,6 +1,6 @@
 # OS機能を独立Cライブラリへ切り出す計画
 
-対象はProducer macOS C++版で使うファイルサービス、ネイティブ窓・入力とその周辺機能。共通の動作をC APIで公開し、AppKit・Win32などの実装を独立したCMakeプロジェクトのバックエンドに置く。Producerは固定コミットを依存として取り込み、製品内の入口を一つずつ置き換える。本書は退役後の導入計画を補足する。 [退役後の導入計画](macos-post-juce-integration-plan.md) · [保持型UIの設計補足](macos-retained-ui-design-notes.md)
+対象はProducer macOS C++版で使うファイルサービス、ネイティブ窓・入力とその周辺機能。共通の動作をC APIで公開し、AppKit・Win32などの実装を独立したCMakeプロジェクトのバックエンドに置く。Producerは統合作業用にコピーしたソースを静的リンクし、製品内の入口を一つずつ置き換える。統合完了後に各元リポジトリへ変更を反映する。本書は退役後の導入計画を補足する。 [退役後の導入計画](macos-post-juce-integration-plan.md) · [保持型UIの設計補足](macos-retained-ui-design-notes.md)
 
 ## 1. 切り出し工程の位置
 
@@ -9,12 +9,12 @@
 | 時期 | 独立ライブラリの作業 | Producer側の作業と区切り |
 | --- | --- | --- |
 | 退役中 | OS呼び出しを機能単位で棚卸しする。`windowhost` のC APIとAppKitバックエンドを二窓デモで照合し、macOSの試験版を別リポジトリの独立CMakeプロジェクトにする。第2バックエンドの準備と既存ライブラリの接続試験も進める。 | 接続点と比較手順を準備する。検証は `apps/window-host-prototype`、`apps/library-connection-tests`、`apps/retained-ui-prototype` または別リポジトリで行う。 |
-| 退役完了直後・段階0〜1 | `libfileclipboard`、`libfiledialogbridge`、`libatomicwrite` の固定版を既存の独立ビルドで照合する。 | 署名済み展開候補を比較基準にして、Finder貼り付け、単純なOpenパネル、単一ファイル書き出しの順に切り替える。最初のファイルダイアログには既存のAppKit窓を親として渡せる。 |
+| 退役完了直後・段階0〜1 | `libfileclipboard`、`libfiledialogbridge`、`libatomicwrite` の作業用コピーを独立接続試験で照合する。 | 署名済み展開候補を比較基準にして、Finder貼り付け、単純なOpenパネル、単一ファイル書き出しの順に切り替える。最初のファイルダイアログには既存のAppKit窓を親として渡せる。 |
 | 段階2・ネイティブ窓 | 独立した `windowhost` のmacOSバックエンドと外部consumer試験で、浮動窓に必要な境界を固定する。第2バックエンドはWin32を第一候補にする。 | 浮動のSynth Status 1種類で、窓の作成・表示・親子関係・閉鎖・内容サイズ・フォーカスを移す。既存コンテンツと同じ操作で比較し、通過した範囲を浮動Propertiesと浮動Treeへ広げる。 |
 | 段階3〜4・IMEと保持型UI | カスタム文字欄で `libimebridge` を接続するための編集・候補位置の契約を検証する。窓に付随する入力の取り出しを、行メニューと二窓で試す。 | ドックの行メニューは既存ホストでも導入を始められる。浮動側で `windowhost` との接続を照合する。規定の入力やAXが揃った画面から拡大する。 |
 | 段階5以降 | カーソル、ファイルのドラッグ＆ドロップ、OSメニューなど、複数画面で共用できる機能を順次切り出す。 | 主窓・Timeline・プラグインを含む接点の変更は、それぞれの既存の受入ケースで比較する。 |
 
-`windowhost` の独立版は、単独ビルドと二窓のmacOS試験が通った段階で固定コミットから利用できる。macOSでの製品試行とWin32の検証は並行できる。共通API／ABIの初回安定版は、第2バックエンドで同じ動作契約を実機確認してから判断する。第2バックエンドが揃うまでの対応状況はmacOS試験版と記録する。 [既存の窓試作と実績](../development/window-host-prototype-2026-12-04.md) · [独立接続試験の実績](../development/post-juce-preparation-2026-12-05.md)
+`libwindowhost` の作業用コピーは、単独ビルドと二窓のmacOS試験を通してから製品へ接続する。macOSでの製品試行とWin32の検証は並行できる。共通API／ABIの初回安定版は、第2バックエンドで同じ動作契約を実機確認してから判断する。第2バックエンドが揃うまでの対応状況はmacOS試験版と記録する。 [既存の窓試作と実績](../development/window-host-prototype-2026-12-04.md) · [独立接続試験の実績](../development/post-juce-preparation-2026-12-05.md)
 
 ## 2. 機能ごとの切り出し方
 
@@ -32,12 +32,12 @@
 
 AppKitはmacOSバックエンドで引き続き使う。既存のAppKitコンテンツや外部プラグインをつなぐため、型付きの借用ハンドルはmacOS専用ヘッダーに置く。製品アダプターに置くネイティブ接続は、呼び出す理由と所有者を記録する。
 
-## 3. 最初の別リポジトリで行うこと
+## 3. 窓管理ライブラリの工程
 
-1. **現行試作を起点にする。** メイン窓と親付き補助窓のCデモ、代替バックエンドの状態遷移テスト、AppKitの実窓テストを移す。OSのイベントループはホストが所有し、ライブラリはそのループに接続する。作成した窓を閉じる処理と、ホストが所有する内容ビューや入力欄の切離しの順序を明記する。 [現行試作のビルドとデモ](../../apps/window-host-prototype/README.md)
+1. **独立版の作業用コピーを起点にする。** 別リポジトリへ移したメイン窓と親付き補助窓のCデモ、状態遷移テスト、AppKitの実窓テストを使う。OSのイベントループはホストが所有し、ライブラリはそのループに接続する。作成した窓を閉じる処理と、ホストが所有する内容ビューや入力欄の切離しの順序を明記する。 [現行試作のビルドとデモ](../../apps/window-host-prototype/README.md)
 2. **C APIの契約を決める。** 共通ヘッダーは不透明ハンドルとCの値型で構成し、macOSなどの拡張ヘッダーでネイティブハンドルを借用できるようにする。フォーカス要求とOSが通知した実状態、論理サイズと実ピクセル数、閉鎖要求のIDと決定済み状態を分ける。UIスレッド、コールバック中に可能な操作、破棄後に通知が届いた場合の扱いも試験する。
 3. **環境の差をAPI上で扱う。** 絶対位置、前面化、所有関係、ウィンドウモーダル、倍率通知などは、共通の最低限と照会可能な追加機能に分ける。Win32では `WM_CLOSE` と `WM_DPICHANGED` を使い、閉鎖の保留とDPI移動を実窓で照合する。Linux／Waylandは次の候補として `xdg-shell` の親子・ポップアップ・サイズ通知を確認し、同じ契約で提供できる範囲を決める。 [Win32の閉鎖要求](https://learn.microsoft.com/en-us/windows/win32/winmsg/wm-close) · [Win32の倍率変更](https://learn.microsoft.com/en-us/windows/win32/hidpi/wm-dpichanged) · [xdg-shellプロトコル仕様のミラー](https://chromium.googlesource.com/external/anongit.freedesktop.org/git/wayland/wayland-protocols/%2B/e8f7d4ebbd3d85b174e965ad601d806a49238696/stable/xdg-shell/xdg-shell.xml)
 4. **単独のconsumerで配布を試す。** ライブラリ単体の構成・ビルド・CTest、ヘッダーとCMakeターゲットの導入とエクスポート、別の最小CMake consumerからの `find_package` を確認する。READMEにバックエンド別の実装範囲とビルド・実行結果を記載する。テスト用バックエンドの結果と、実際のmacOS／Windowsでの結果を分ける。
-5. **Producerで一箇所だけ使う。** 退役完了後、固定コミットを一つの取得経路から取り込み、既存の浮動Synth Statusを扱うC++アダプターで包む。ドックからの分離、親の最小化・復元、閉鎖と再表示、フォーカス、位置とサイズの保存・別起動を比較する。次にファイルダイアログとIMEが同じ窓・内容ビューを参照できることを独立接続試験で確かめる。 [Synth Statusの既存受入](../development/macos-juce-retirement-native-synth-palette-2026-12-04.md) · [接続試験の構成](../../apps/library-connection-tests/README.md)
+5. **Producerで一箇所だけ使う。** 退役完了後、作業用コピーからビルドした静的ライブラリを接続し、既存の浮動Synth Statusを扱うC++アダプターで包む。ドックからの分離、親の最小化・復元、閉鎖と再表示、フォーカス、位置とサイズの保存・別起動を比較する。次にファイルダイアログとIMEが同じ窓・内容ビューを参照できることを独立接続試験で確かめる。 [Synth Statusの既存受入](../development/macos-juce-retirement-native-synth-palette-2026-12-04.md) · [接続試験の構成](../../apps/library-connection-tests/README.md)
 
-後続のライブラリにも同じ区切りを適用する。まず既存ライブラリで要件を満たせるかを、このリポジトリの代表操作で照合する。自作する場合は、Producerをリンクせずに機能を再現できるCデモ、成功・取消し・失敗の試験、固定コミットからの最小consumerを用意する。**次の独立作業は `windowhost` 用の機能棚卸しと、二窓デモをそのまま持ち出せるCMakeパッケージの準備**とする。
+後続のライブラリにも同じ区切りを適用する。まず既存ライブラリで要件を満たせるかを、このリポジトリの代表操作で照合する。自作する場合は、Producerをリンクせずに機能を再現できるCデモ、成功・取消し・失敗の試験、最小consumerを用意する。次の独立作業は `libwindowhost` の作業用コピーで、浮動Synth Statusに必要な機能を二窓デモと照合する。 [作業用コピーと完了後の反映](macos-post-juce-integration-plan.md#7-自作cライブラリの統合作業)

@@ -440,11 +440,11 @@ struct PerformanceOptionsWindow::Impl {
         if (filePanel) return;
         filePanel = std::make_unique<AppKitFilePanel>(AppKitFilePanel::Mode::open, AppKitFilePanel::Options{
             translateLabel("Choose a SoundFont"), soundFont, {"sf2"}, translateLabel("Choose a file with an allowed extension.")},
-            [this](const auto& paths) {
+            [this](const auto& selection) {
                 filePanel.reset();
                 std::error_code error;
-                if (!paths.empty() && std::filesystem::is_regular_file(paths.front(), error)) {
-                    soundFont = paths.front().string();
+                if (!selection.paths.empty() && std::filesystem::is_regular_file(selection.paths.front(), error)) {
+                    soundFont = selection.paths.front().string();
                     refresh();
                 }
                 focus(browse);

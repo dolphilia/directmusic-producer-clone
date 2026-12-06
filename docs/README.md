@@ -15,6 +15,7 @@
 | [macOSクリーンインストール後の開発再開](development/macos-clean-install.md) | チェックアウトの復元、macOS版の新規ビルド、CrossOverとUTMの退避・復旧 |
 | [後続の近代化計画](plans/macos-development-plan.md) | 先行版の後で見直すM0〜M5の構想 |
 | [リポジトリ構成](architecture/repository-layout.md) | 現在の配置、責務、依存方向 |
+| [macOS版のネイティブサービスと保持型UI](architecture/macos-native-services-and-retained-ui.md) | ファイルサービス、浮動窓、行配置とアクセシビリティの接続 |
 | [技術スタックの採用](decisions/0001-technology-stack.md) | C++20＋JUCE 9＋CMakeを採用した判断 |
 | [C版の技術基盤と試作の受入条件](decisions/0006-c-technology-foundation.md) | 描画・IME・音声・文書処理の採用理由と試作条件。[C版の実装計画](plans/c-prototype-implementation-plan.md) · [Reskiaの採用版](plans/c-prototype-implementation-plan.md#3-reskiaの採用版とangle-metal接続) |
 | [構成案の採用](decisions/0002-repository-layout.md) | 新旧環境の分離と配置の判断 |
@@ -48,6 +49,6 @@
 | [構成提案書](proposals/repository-structure-proposal-2026-11-10.md) | 今回採用した構成の背景と到達形 |
 | [Windows資料索引](reference/windows-recovery.md) | 旧ソース・契約・検証記録への案内 |
 | [計画書索引](plans/README.md) | 現在の実施計画への入口 |
-| [別リポジトリへの作業依頼](issues/README.md) | 保持型UIに関わるライブラリへの実装依頼とProducerでの受入状況 |
+| [別リポジトリへの作業依頼の履歴](issues/README.md) | クラシック外観の初期実装とProducerでの受入記録 |
 
 現行設計は`architecture/`、採用理由は`decisions/`、操作・検証手順は`development/`へ置く。旧資料内の「次の作業」は、現在の実施指示ではない。

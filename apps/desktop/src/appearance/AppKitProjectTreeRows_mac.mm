@@ -164,6 +164,8 @@ std::optional<desktop::AppKitProjectTreeRows::Key> treeKey(NSEvent* event) {
     return @[];
 }
 - (id)accessibilityFocusedUIElement {
+    if (actions.menuAccessibilityFocus)
+        if (auto* menuItem = actions.menuAccessibilityFocus()) return static_cast<id>(menuItem);
     return actions.focused && actions.focused() ? self.accessibilitySelectedRows.firstObject : nil;
 }
 - (ProducerProjectTreeRowElement*)entryAtIndex:(NSInteger)index {

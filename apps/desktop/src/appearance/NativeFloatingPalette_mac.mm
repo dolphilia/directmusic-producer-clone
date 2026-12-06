@@ -4,7 +4,10 @@
 #include "FloatingPalettePaint.h"
 #include "../sequence/SequenceView.h"
 
+#include <windowhost/macos.h>
+
 #include <cmath>
+#include <cstdio>
 #include <utility>
 
 namespace {
@@ -20,6 +23,125 @@ desktop::sequence::Point screenPoint(NSEvent* event) {
     return {static_cast<float>(std::round(point.x)),
         static_cast<float>(std::round(NSMaxY(NSScreen.screens.firstObject.frame) - point.y))};
 }
+
+class FloatingPaletteHost {
+public:
+    using Window = desktop::NativeAppKitWindow;
+    using Rect = desktop::sequence::Rect;
+
+    FloatingPaletteHost(Window::Options options, NSView* parent, const std::string& title,
+                        std::function<void()> close, std::function<void()> layout, bool useWindowHost)
+        : parent_(parent) {
+        if (useWindowHost && createHosted(options.bounds, title, close, layout)) {
+            std::fprintf(stderr, "%s palette: libwindowhost\n", title.c_str());
+        } else {
+            if (useWindowHost) std::fprintf(stderr, "%s palette: libwindowhost creation failed\n", title.c_str());
+            appKit_.emplace(options, std::move(close), std::move(layout), std::function<void()>{});
+            appKit_->setTitle(title);
+        }
+    }
+
+    NSView* contentView() const {
+        return appKit_ ? static_cast<NSView*>(appKit_->contentView()) : wh_macos_content_view(window_.get());
+    }
+
+    Rect contentBounds() const {
+        if (appKit_) return appKit_->contentBounds();
+        auto* window = wh_macos_window(window_.get());
+        if (!window) return {};
+        const auto content = [window contentRectForFrameRect:window.frame];
+        return {static_cast<float>(NSMinX(content)), static_cast<float>(screenTop() - NSMaxY(content)),
+                static_cast<float>(NSWidth(content)), static_cast<float>(NSHeight(content))};
+    }
+
+    void setContentBounds(Rect bounds) {
+        if (appKit_) {
+            appKit_->setContentBounds(bounds);
+            return;
+        }
+        const auto old = contentBounds();
+        if (old.width != bounds.width || old.height != bounds.height)
+            wh_window_set_content_size(window_.get(), bounds.width, bounds.height);
+        wh_macos_set_content_origin(window_.get(), bounds.x, screenTop() - bounds.y - bounds.height);
+    }
+
+    void setKeyWindowChangedCallback(std::function<void(bool)> callback) {
+        if (appKit_) appKit_->setKeyWindowChangedCallback(std::move(callback));
+        else events_->keyChanged = std::move(callback);
+    }
+
+    void setShown(bool shown) {
+        if (appKit_) {
+            appKit_->setShown(shown);
+            if (shown) appKit_->attachToOwner(parent_);
+        } else {
+            wh_window_set_shown(window_.get(), shown);
+        }
+    }
+
+    bool isVisible() const { return appKit_ ? appKit_->isVisible() : wh_macos_window(window_.get()).visible; }
+
+    void activate(NSView* view) {
+        if (appKit_) appKit_->activate(view);
+        else if (wh_window_request_focus(window_.get()) == WH_OK)
+            [wh_macos_window(window_.get()) makeFirstResponder:view];
+    }
+
+    void prepareToClose() {
+        if (appKit_) appKit_->prepareToClose();
+        else {
+            events_->close = {};
+            window_.reset();
+        }
+    }
+
+private:
+    struct Events : std::enable_shared_from_this<Events> {
+        std::function<void()> close, layout;
+        std::function<void(bool)> keyChanged;
+        bool key = false;
+
+        static void receive(wh_window* window, const wh_event* event, void* userdata) {
+            auto& self = *static_cast<Events*>(userdata);
+            if (event->kind == WH_METRICS_CHANGED) self.layout();
+            else if (event->kind == WH_STATE_CHANGED && self.key != event->state.focused) {
+                self.key = event->state.focused;
+                if (self.keyChanged) self.keyChanged(self.key);
+            } else if (event->kind == WH_CLOSE_REQUESTED) {
+                wh_window_resolve_close(window, event->state.pending_close, WH_CLOSE_CANCEL);
+                const auto weak = self.weak_from_this();
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (const auto live = weak.lock(); live && live->close) live->close();
+                });
+            }
+        }
+    };
+
+    bool createHosted(Rect bounds, const std::string& title, const std::function<void()>& close,
+                      const std::function<void()>& layout) {
+        wh_context* context = nullptr;
+        if (wh_context_create(&context) != WH_OK) return false;
+        context_.reset(context);
+        events_ = std::make_shared<Events>();
+        events_->close = close;
+        events_->layout = layout;
+        const wh_window_options options{.title = title.c_str(), .width = bounds.width, .height = bounds.height,
+            .owner = nullptr, .handler = Events::receive, .userdata = events_.get()};
+        wh_window* window = nullptr;
+        if (wh_macos_palette_create(context_.get(), parent_.window, &options, &window) != WH_OK) return false;
+        window_.reset(window);
+        setContentBounds(bounds);
+        return true;
+    }
+
+    static CGFloat screenTop() { return NSMaxY(NSScreen.screens.firstObject.frame); }
+
+    NSView* parent_;
+    std::optional<Window> appKit_;
+    std::shared_ptr<Events> events_;
+    std::unique_ptr<wh_context, decltype(&wh_context_destroy)> context_{nullptr, wh_context_destroy};
+    std::unique_ptr<wh_window, decltype(&wh_window_destroy)> window_{nullptr, wh_window_destroy};
+};
 
 }
 
@@ -66,7 +188,6 @@ desktop::sequence::Point screenPoint(NSEvent* event) {
 namespace desktop {
 
 struct NativeFloatingPalette::Impl {
-    NSView* owner;
     const std::string title;
     Actions actions;
     struct Drag {
@@ -82,14 +203,13 @@ struct NativeFloatingPalette::Impl {
     sequence::View surface{[this](auto& painter) { paint(painter); }, {
         .failureVariable = "PRODUCER_FLOATING_PALETTE_SURFACE_FAILURE",
         .surfaceName = "Floating palette frame", .stackBelowSubviews = true}};
-    NativeAppKitWindow window;
+    FloatingPaletteHost window;
 
     Impl(NativeAppKitWindow::Options options, NSView* parent, std::string caption, Actions callbacks)
-        : owner(parent), title(std::move(caption)), actions(std::move(callbacks)),
-          window(options, [this] { actions.close(); }, [this] { layout(); }, {}) {
-        window.setTitle(title);
+        : title(std::move(caption)), actions(std::move(callbacks)),
+          window(options, parent, title, [this] { actions.close(); }, [this] { layout(); }, actions.useWindowHost) {
         window.setKeyWindowChangedCallback([this](bool) { surface.invalidate(bounds()); });
-        auto* host = static_cast<NSView*>(window.contentView());
+        auto* host = window.contentView();
         root.frame = host.bounds;
         root.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
         root->isCaption = [this](NSPoint point) { return NSPointInRect(point, cocoaRect(captionBounds())); };
@@ -180,7 +300,7 @@ struct NativeFloatingPalette::Impl {
         const auto bar = barBounds();
         paintFloatingPaletteFrame(painter, bounds(), caption,
             {caption.x + 4, caption.y, button.x - 3 - caption.x - 4, caption.height},
-            title, window.hasKeyWindow(root));
+            title, NativeAppKitWindow::hasKeyWindow(root));
         paintFloatingPaletteClose(painter, button, closeIcon, close->pressed == YES, close.window.firstResponder == close);
         painter.fill(bar, 0xffeeeeee);
         painter.fill({bar.x, bar.y, bar.width, 1}, 0xfffafafa);
@@ -245,10 +365,7 @@ void NativeFloatingPalette::show(bool visible) {
         impl_->actions.placeContent(nullptr, {});
     }
     impl_->window.setShown(visible);
-    if (visible) {
-        impl_->window.attachToOwner(impl_->owner);
-        impl_->layout();
-    }
+    if (visible) impl_->layout();
 }
 void NativeFloatingPalette::activate() { impl_->window.activate(impl_->root); }
 void NativeFloatingPalette::refreshContent() { if (visible()) impl_->layout(); }

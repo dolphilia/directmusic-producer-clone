@@ -208,7 +208,11 @@ NSCursor* systemMovementCursor(desktop::AppKitEditorPointer::Cursor kind) {
     const auto press = [self convertPoint:origin fromView:nil];
     const auto location = event.locationInWindow;
     const auto travel = std::max(pressTravel, std::hypot(location.x - origin.x, location.y - origin.y));
-    return {point, {screen.x, screen.y}, contextDown, additive || shift, dragged, static_cast<int>(event.clickCount),
+    constexpr auto clickEvents = NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp | NSEventMaskLeftMouseDragged |
+        NSEventMaskRightMouseDown | NSEventMaskRightMouseUp | NSEventMaskRightMouseDragged |
+        NSEventMaskOtherMouseDown | NSEventMaskOtherMouseUp | NSEventMaskOtherMouseDragged;
+    const auto clicks = (NSEventMaskFromType(event.type) & clickEvents) != 0 ? static_cast<int>(event.clickCount) : 0;
+    return {point, {screen.x, screen.y}, contextDown, additive || shift, dragged, clicks,
         (modifiers & NSEventModifierFlagOption) != 0, shift, additive, rightDown,
         {static_cast<float>(press.x), static_cast<float>(press.y)}, command, control, static_cast<float>(travel),
         event.timestamp - pressTime};

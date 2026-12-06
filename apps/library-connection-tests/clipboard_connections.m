@@ -1,7 +1,7 @@
 #include "fixtures.h"
 #include "paste_policy.h"
 #include <fileclipboard/fileclipboard.h>
-#include "macos.h"  // The pinned library's named-pasteboard fixture entry point.
+#include "macos.h"  // The library's named-pasteboard fixture entry point.
 
 typedef struct {
     fileclipboard_change_token token;

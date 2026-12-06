@@ -244,6 +244,14 @@ bool desktop::snapshotClassicDialogView(NSView* view, const char* path) {
 - (id)accessibilityValue { return @(self.state == NSControlStateValueOn); }
 @end
 
+@implementation ProducerRetainedClassicCheckBox
+- (BOOL)accessibilityPerformPress {
+    if (!self.enabled || self.hiddenOrHasHiddenAncestor || !self.window.isVisible) return NO;
+    [self invoke:nil];
+    return YES;
+}
+@end
+
 @implementation ProducerClassicExactButton
 - (NSRect)accessibilityFrame {
     return [self.window convertRectToScreen:[self convertRect:self.bounds toView:nil]];

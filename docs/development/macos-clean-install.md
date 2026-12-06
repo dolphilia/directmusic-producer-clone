@@ -31,8 +31,8 @@ tools/original-runtime-macos.sh backup "${backup}-updated" "$backup/UTM-5.0.8.dm
 ## macOS版を新規ビルドする
 
 1. Apple SiliconのネイティブTerminalを開き、`xcode-select --install` でCommand Line Toolsを入れる。フルXcodeを使う場合は初回設定を済ませ、`xcode-select -p` と `xcrun --sdk macosx --show-sdk-version` で有効な開発環境を確認する。今回の構成ではmacOS 15.6.1、Xcode 26.2（17C52）、macOS SDK 26.2を使った。[AppleのCommand Line Tools手順](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools)
-2. Homebrewを導入し、インストーラーが案内する `brew shellenv` を適用する。 `brew install cmake ninja` を実行する。必要なCMakeは3.22以上。今回使用した版はCMake 4.0.1とNinja 1.13.1。[Homebrew](https://brew.sh/)
-3. バックアップからチェックアウトを戻す。GitHubからコミット済みの状態を取り直す場合は `git clone https://github.com/dolphilia/directmusic-producer-clone.git` を使い、手元で進めていた変更と未追跡の資料をバックアップから戻す。GitHubの認証が必要なら新しいmacOSで設定する。
+2. Homebrewを導入し、インストーラーが案内する `brew shellenv` を適用する。 `brew install cmake ninja` を実行する。デスクトップ版にはCMake 3.24以上が必要。[Homebrew](https://brew.sh/)
+3. バックアップからチェックアウトを戻す。GitHubからコミット済みの状態を取り直す場合は `git clone https://github.com/dolphilia/directmusic-producer-clone.git` を使い、手元で進めていた変更と未追跡の資料をバックアップから戻す。GitHubの認証が必要なら新しいmacOSで設定する。標準の製品構成で使うCライブラリのGitリポジトリをProducerと同じ親ディレクトリに用意し、確定コミットを復元する。 [確定コミットとGit bundle](../plans/macos-post-juce-integration-plan.md#7-自作cライブラリの統合作業)
 4. 新しいビルド先を選び、下記を実行する。スクリプトが固定JUCE submoduleを取得し、プリセットで構成してコンパイルとCTestを行う。初回構成ではGeneralUser GSも固定コミットから取得してSHA-256を検証する。途中で止まったビルド先はログ確認に使い、最初から再検証するときは新しいパスを指定する。[通常のビルド手順](building.md)
 
 ```bash

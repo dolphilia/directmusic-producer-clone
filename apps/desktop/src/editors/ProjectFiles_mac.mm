@@ -1,22 +1,68 @@
 #import <AppKit/AppKit.h>
 
-#include <juce_core/juce_core.h>
+#include "ProjectFiles.h"
+
 #include <stdexcept>
 
 namespace desktop {
-juce::int64 projectClipboardChangeCount() {
-    @autoreleasepool { return [[NSPasteboard generalPasteboard] changeCount]; }
+ProjectFileClipboard::ProjectFileClipboard() {
+    fileclipboard_context* context = nullptr;
+    if (fileclipboard_create(&context) == FILECLIPBOARD_OK)
+        context_.reset(context);
 }
 
-juce::Array<juce::File> clipboardProjectFiles() {
-    @autoreleasepool {
-        juce::Array<juce::File> files;
-        NSArray* urls = [[NSPasteboard generalPasteboard] readObjectsForClasses:@[[NSURL class]]
-            options:@{NSPasteboardURLReadingFileURLsOnlyKey: @YES}];
-        for (NSURL* url in urls)
-            if (const auto* path = url.fileSystemRepresentation) files.add(juce::File(path));
-        return files;
+ProjectFileClipboard::~ProjectFileClipboard() { cancel(); }
+
+std::optional<ProjectFileClipboard::Token> ProjectFileClipboard::changeToken() const {
+    Token token;
+    if (fileclipboard_get_change_token(context_.get(), &token) == FILECLIPBOARD_OK) return token;
+    return {};
+}
+
+const juce::Array<juce::File>* ProjectFileClipboard::files(Token token) {
+    if (changeToken() != token) return nullptr;
+    if (token_ != token) {
+        cancel();
+        if (fileclipboard_probe(context_.get()) == FILECLIPBOARD_PRESENCE_NO ||
+            fileclipboard_read_start(context_.get()) != FILECLIPBOARD_OK) return nullptr;
+        token_ = token;
+        reading_ = true;
+        poll();
     }
+    return readyFiles(token);
+}
+
+const juce::Array<juce::File>* ProjectFileClipboard::readyFiles(Token token) const {
+    return token_ == token && !reading_ ? &files_ : nullptr;
+}
+
+bool ProjectFileClipboard::poll() {
+    if (!reading_) return false;
+    fileclipboard_result* raw = nullptr;
+    const auto status = fileclipboard_read_take(context_.get(), &raw);
+    if (status == FILECLIPBOARD_PENDING) return false;
+
+    reading_ = false;
+    const std::unique_ptr<fileclipboard_result, decltype(&fileclipboard_result_free)> result(raw, fileclipboard_result_free);
+    if (status != FILECLIPBOARD_OK || changeToken() != token_) {
+        token_.reset();
+        return true;
+    }
+    for (std::size_t i = 0; i < fileclipboard_result_count(result.get()); ++i)
+        files_.add(juce::File(juce::String::fromUTF8(fileclipboard_result_path(result.get(), i))));
+    return true;
+}
+
+void ProjectFileClipboard::cancel() {
+    if (reading_) {
+        fileclipboard_read_cancel(context_.get());
+        fileclipboard_result* result = nullptr;
+        fileclipboard_read_take(context_.get(), &result);
+        fileclipboard_result_free(result);
+    }
+    reading_ = false;
+    token_.reset();
+    files_.clear();
 }
 
 void trashProjectFiles(const juce::Array<juce::File>& files) {

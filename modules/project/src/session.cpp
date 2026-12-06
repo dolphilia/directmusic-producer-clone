@@ -1278,7 +1278,7 @@ std::optional<Document> Session::synchronizedTriggerReferences(const Document& d
     }
     return updated;
 }
-void Session::saveDocument(Document& document,const std::filesystem::path& destination) {
+void Session::saveDocument(Document& document,const std::filesystem::path& destination,Document::FilePublisher publish) {
     const auto owns=[&](const auto& entry){return entry.document.get()==&document;};
     const auto entry=std::find_if(entries_.begin(),entries_.end(),owns);
     if(entry==entries_.end())throw std::runtime_error("The document is no longer in this Project");
@@ -1286,7 +1286,7 @@ void Session::saveDocument(Document& document,const std::filesystem::path& desti
     if(sameFile(project_.path(),destination)||std::any_of(entries_.begin(),entries_.end(),[&](const auto& entry){
         return entry.document&&!owns(entry)&&sameFile(entry.document->path(),destination);
     }))throw std::runtime_error("The destination belongs to another file in this Project");
-    if(document.path().empty()){document.save(destination);return;}
+    if(document.path().empty()){document.save(destination,publish);return;}
     const auto from=std::filesystem::weakly_canonical(document.path());
     const auto absolute=std::filesystem::absolute(destination).lexically_normal();
     const auto to=std::filesystem::weakly_canonical(absolute.parent_path())/absolute.filename();
@@ -1299,9 +1299,9 @@ void Session::saveDocument(Document& document,const std::filesystem::path& desti
         auto next=synchronizedTriggerReferences(document);
         if(auto distinct=distinctSegmentIdentity(*entry,next?*next:document))next=std::move(distinct);
         if(next){
-            next->save(destination);
+            next->save(destination,publish);
             document=std::move(*next);
-        }else document.save(destination);
+        }else document.save(destination,publish);
         entry->segmentReplacement.reset();
         entry->inPlaceSavePending=inPlace;
         entry->waveSavePending=pendingWave;
@@ -1343,7 +1343,7 @@ void Session::saveDocument(Document& document,const std::filesystem::path& desti
     auto next=document;
     next.rewriteReferenceFiles([&](const auto& ref,const auto& stored){return rewrite(document,ref,stored);});
     if(auto synchronized=synchronizedTriggerReferences(next))next=std::move(*synchronized);
-    next.save(destination);
+    next.save(destination,publish);
     document=std::move(next);
     entry->inPlaceSavePending=false;
     entry->waveSavePending=false;

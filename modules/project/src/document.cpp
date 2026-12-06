@@ -159,7 +159,7 @@ Document Document::load(const std::filesystem::path& path) {
     result.path_ = std::filesystem::absolute(path);
     return result;
 }
-void Document::save(const std::filesystem::path& path) {
+void Document::save(const std::filesystem::path& path, FilePublisher publish) {
     auto destination=std::filesystem::absolute(path).lexically_normal();
     std::optional<Document> next;
     if(!path_.empty()&&path_.parent_path()!=destination.parent_path()){
@@ -173,7 +173,7 @@ void Document::save(const std::filesystem::path& path) {
     if(auto normalized=(next?*next:*this).normalizedForSave())next=std::move(normalized);
     auto& saved=next?*next:*this;
     auto output=saved.bytes();
-    formats::writeFileAtomic(destination, output);
+    publish(destination, output);
     saved.recordSave(std::move(destination),std::move(output));
     if(next)*this=std::move(*next);
 }

@@ -32,3 +32,7 @@ The macOS desktop application and the C prototype GUI use Clay [v0.14](https://g
 ## Reskia
 
 The C prototype and the macOS C++ desktop use Reskia at commit `b7e15639ead362c657bc63224b20539c536ae0b5`. The C++ desktop bundles the library in `Contents/Frameworks/` and the BSD 3-Clause license for the Reskia-specific and Skia-derived code in `Contents/Resources/Reskia/`. [Pinned source license](https://github.com/dolphilia/reskia/blob/b7e15639ead362c657bc63224b20539c536ae0b5/LICENSE)
+
+## libcocoa
+
+The macOS desktop uses libcocoa through the C libraries that provide native file and window services. The build uses the commit recorded in `ProducerLocalLibraries.cmake` and includes the MIT license, copyright 2025 dolphilia, in `Contents/Resources/libcocoa/LICENSE`. [Source acquisition and migration record](docs/plans/macos-libcocoa-adoption-plan.md)

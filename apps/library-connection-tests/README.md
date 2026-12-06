@@ -27,6 +27,8 @@ ctest --test-dir "$build" --output-on-failure --no-tests=error
 | `connection_dialog_transfer_selected` | AppKitの選択応答を試験入力として、`libfiledialogbridge` からOpenのパスを受け取り、Saveのパスへ `libatomicwrite` で公開し、全バイトを照合する。 |
 | `connection_dialog_transfer_cancel` | Saveの取消しと親窓の閉鎖を発生させ、試験ディレクトリに入力以外のファイルが現れないことを確認する。 |
 | `connection_ime_host` | `windowhost` の内容ビューの子にAppKit用IMEクライアントを取り付け、非アクティブ時の入力遮断と、コンテキスト・サーフェス・窓の破棄順を照合する。 |
+| `connection_windowhost_native_reference` | `libcocoa` 移行版ではAppKitを独立に参照し、補助窓の種別・座標、借用窓の既存デリゲート、閉鎖後に残ったデリゲートへの遅延通知を照合する。 |
+| `connection_filedialogbridge_native_*` | `libcocoa` 移行版ではAppKitの応答を制御し、選択結果と型フィルター、取消しと遅延応答の競合、コールバック内からの再開始、親窓の閉鎖を6ケースで照合する。 |
 
 自動試験はテスト専用の一時ディレクトリを `scratch` に作る。成功時は自分のファイルを削除する。ウィンドウは非表示または透明のまま動作する。一般クリップボードへのアクセスは形式と変更トークンの照会に限る。
 

@@ -197,6 +197,13 @@ producer_add_local_library(libfiledialogbridge filedialogbridge::filedialogbridg
 producer_add_local_library(libatomicwrite atomicwrite::atomicwrite)
 producer_add_local_library(libwindowhost windowhost::windowhost)
 producer_add_local_library(libuicomponents uicomponents::classic)
+if(TARGET libcocoa::libcocoa)
+    get_target_property(libcocoa_source_dir libcocoa::libcocoa SOURCE_DIR)
+    get_filename_component(libcocoa_license "${libcocoa_source_dir}/../LICENSE" ABSOLUTE)
+    set_source_files_properties("${libcocoa_license}" PROPERTIES
+        HEADER_FILE_ONLY TRUE MACOSX_PACKAGE_LOCATION "Resources/libcocoa")
+    target_sources(producer_desktop PRIVATE "${libcocoa_license}")
+endif()
 target_link_libraries(producer_desktop PRIVATE
     fileclipboard::fileclipboard filedialogbridge::filedialogbridge atomicwrite::atomicwrite)
 target_include_directories(producer_sequence_raster SYSTEM PRIVATE "${producer_desktop_clay}")

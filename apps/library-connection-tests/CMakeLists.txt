@@ -56,6 +56,22 @@ add_test(NAME connection_dialog_parent COMMAND macos_connections --dialog-parent
 add_test(NAME connection_dialog_transfer_cancel COMMAND macos_connections --dialog-transfer-cancel "${CONNECTION_TEST_SCRATCH}")
 add_test(NAME connection_dialog_transfer_selected COMMAND macos_connections --dialog-transfer-selected "${CONNECTION_TEST_SCRATCH}")
 add_test(NAME connection_ime_host COMMAND macos_connections --ime-host)
+if(TARGET libcocoa::libcocoa)
+    add_executable(windowhost_native_reference windowhost_native_reference.m)
+    target_compile_options(windowhost_native_reference PRIVATE -fobjc-arc)
+    target_link_libraries(windowhost_native_reference PRIVATE windowhost::windowhost "$<LINK_LIBRARY:FRAMEWORK,AppKit>")
+    add_test(NAME connection_windowhost_native_reference COMMAND windowhost_native_reference)
+    set_tests_properties(connection_windowhost_native_reference PROPERTIES TIMEOUT 15)
+
+    add_executable(filedialogbridge_native_reference filedialogbridge_native_reference.m)
+    target_compile_options(filedialogbridge_native_reference PRIVATE -fobjc-arc)
+    target_link_libraries(filedialogbridge_native_reference PRIVATE filedialogbridge::filedialogbridge
+        "$<LINK_LIBRARY:FRAMEWORK,AppKit>" "$<LINK_LIBRARY:FRAMEWORK,UniformTypeIdentifiers>")
+    foreach(case IN ITEMS rejection results cancel-race late-response restart parent-close)
+        add_test(NAME "connection_filedialogbridge_native_${case}" COMMAND filedialogbridge_native_reference "${case}")
+        set_tests_properties("connection_filedialogbridge_native_${case}" PROPERTIES RESOURCE_LOCK windowserver TIMEOUT 20)
+    endforeach()
+endif()
 set_tests_properties(connection_atomic_save connection_clipboard connection_clipboard_transfer connection_clipboard_policy connection_dialog_parent
     connection_dialog_transfer_cancel connection_dialog_transfer_selected connection_ime_host
     PROPERTIES TIMEOUT 15)

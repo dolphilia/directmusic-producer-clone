@@ -1,3 +1,5 @@
+#import <AppKit/NSPasteboard.h>
+
 #include "fixtures.h"
 #include "paste_policy.h"
 #include <fileclipboard/fileclipboard.h>

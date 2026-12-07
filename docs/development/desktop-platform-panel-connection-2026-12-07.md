@@ -119,3 +119,16 @@ VoiceOverを起動した状態でも、固定版で外部AXの行開閉、親子
 CTestがバンドル内の実行ファイルを直接起動すると、浮動パネルが表示されてもAppKitがキーフォーカスを与えない状態を再現した。起動後にタイマーで待つ試作でも同じ状態だった。短時間の一時コピーへアドホック署名し、LaunchServicesで通常のアプリとして起動すると、ネイティブツリーとAccessKitの両経路で、再表示、最小化と復元、閉鎖・再表示後のフォーカス復帰まで通過した。 [比較ログ](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/macos-panel-focus-launch.qtURd5/>) · [AppKitのアクティブ化の契約](https://developer.apple.com/documentation/appkit/nsapplication/activate%28%29)
 
 CTestの浮動パネル2件をこの起動手順へ切り替えた。Cの試験が終了処理まで通過したときのログを確認し、意図的に失敗して終了するアプリが合格にならないことも照合した。固定版の独立接続CTest 17件が通過した。 [採用版のCTestログ](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/macos-panel-focus-launch.qtURd5/final-ctest-detail.log>)
+
+## Timelineの画素転送の時間
+
+標準の固定版Releaseを英語2×で起動し、横Timelineのスクロールとズーム、離れた再生線、スクロールと再生線が重なる操作をそれぞれ2回測った。`PRODUCER_NATIVE_SEQUENCE_PROFILE=1` のログで、保持画像を更新する `uisurface_update` と、提示用画像の作成とCore Graphicsへの描画を行う `libcocoa_drawing_rgba8` の呼び出し時間を分けた。両方を足すと、2回の画素コピーにかかる時間の上限になる。比率の分母は描画コールバックの開始から提示処理が戻るまで。再生線を初めて設定したときの全面更新2回は、再生線だけを動かす集計から外した。 [計測スクリプトと判定用の生データ](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/timeline-copy-profile.XPEhfp/>)
+
+| 操作 | フレーム数 | Reskia描画の中央値 | 保持画像更新の中央値 | Core Graphics提示呼び出しの中央値 | コピーの比率上限の中央値／最大 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| スクロール | 48 | 5.15 ms | 0.72 ms | 0.75 ms | 22.2％／32.2％ |
+| ズーム | 28 | 5.06 ms | 0.70 ms | 0.76 ms | 22.4％／24.1％ |
+| 離れた再生線 | 46 | 2.69 ms | 0.60 ms | 0.84 ms | 34.5％／40.2％ |
+| スクロールと再生線 | 16 | 5.25 ms | 0.73 ms | 0.79 ms | 22.5％／26.9％ |
+
+全140操作に対応する提示を検出し、途中と終了時の画像は計測追加前の採用版とバイト一致した。内容の比較に用いたProjectの入力も一致し、ReleaseのCTest 160件が通過した。集計対象の138フレームでは、コピーを含む2呼び出しの割合はどれも半分未満で、描画時間の中央値は各操作ともReskia描画が最大だった。この条件では、画素の所有権を維持する現行のCPU提示を採用する。 [集計JSONと画面](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/timeline-copy-profile.XPEhfp/measurement/>)

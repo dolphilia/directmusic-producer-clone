@@ -66,8 +66,13 @@ struct RetainedSurfaceDeleter {
 
 using RetainedSurface = std::unique_ptr<uisurface, RetainedSurfaceDeleter>;
 
+struct RetainedPresentationTiming {
+    std::uint64_t updateTicks = 0;
+    std::uint64_t drawingTicks = 0;
+};
+
 bool presentRetained(uisurface* surface, const Raster& raster, SequenceRect dirty, bool updated,
-                     std::size_t& retainedBytes, std::size_t& presentedBytes) {
+                     std::size_t& retainedBytes, std::size_t& presentedBytes, RetainedPresentationTiming* timing) {
     const auto bounds = raster.bounds();
     const auto scale = raster.scale();
     auto metrics = uisurface_get_metrics(surface);
@@ -84,10 +89,12 @@ bool presentRetained(uisurface* surface, const Raster& raster, SequenceRect dirt
     if (resized || (updated && tile.width && tile.height)) {
         const auto source = raster.pixels();
         const auto offset = resized ? 0 : static_cast<std::size_t>(tile.y) * source.stride + tile.x * std::size_t{4};
-        if (offset >= source.rgba.size() ||
-            uisurface_update(surface, metrics.generation, resized ? nullptr : &damage, source.rgba.data() + offset,
-                             source.stride, source.rgba.size() - offset) != UISURFACE_OK)
-            return false;
+        if (offset >= source.rgba.size()) return false;
+        const auto updateStart = timing ? mach_absolute_time() : 0;
+        const auto result = uisurface_update(surface, metrics.generation, resized ? nullptr : &damage,
+                                             source.rgba.data() + offset, source.stride, source.rgba.size() - offset);
+        if (timing) timing->updateTicks = mach_absolute_time() - updateStart;
+        if (result != UISURFACE_OK) return false;
         retainedBytes = resized ? source.rgba.size() : static_cast<std::size_t>(tile.width) * tile.height * 4;
     }
     if (!tile.width || !tile.height)
@@ -97,8 +104,10 @@ bool presentRetained(uisurface* surface, const Raster& raster, SequenceRect dirt
         return false;
     const auto* bytes = image.rgba + static_cast<std::size_t>(tile.y) * image.stride + tile.x * std::size_t{4};
     const libcocoa_drawing_rect destination{tile.x / scale, tile.y / scale, tile.width / scale, tile.height / scale};
-    if (!libcocoa_drawing_rgba8(libcocoa_drawing_current(), destination, bytes, image.stride, tile.width, tile.height))
-        return false;
+    const auto drawStart = timing ? mach_absolute_time() : 0;
+    const bool drawn = libcocoa_drawing_rgba8(libcocoa_drawing_current(), destination, bytes, image.stride, tile.width, tile.height);
+    if (timing) timing->drawingTicks = mach_absolute_time() - drawStart;
+    if (!drawn) return false;
     presentedBytes = static_cast<std::size_t>(tile.width) * tile.height * 4;
     return true;
 }
@@ -198,11 +207,12 @@ double millisecondsSince(std::chrono::steady_clock::time_point start) {
     const auto region = alignToPixels(toRect(dirtyRect), raster.scale()).intersect(raster.bounds());
     bool usedRetainedSurface = false;
     std::size_t retainedBytes = 0, presentedBytes = 0;
+    RetainedPresentationTiming retainedTiming;
     if (!region.empty()) {
         if (options.retainedPresentation) {
             if (!retained) retained.reset(uisurface_create());
             usedRetainedSurface = retained && presentRetained(retained.get(), raster, region, updated,
-                                                               retainedBytes, presentedBytes);
+                                                               retainedBytes, presentedBytes, profile ? &retainedTiming : nullptr);
             if (!usedRetainedSurface) retained.reset();
         }
         if (!usedRetainedSurface) {
@@ -263,6 +273,11 @@ double millisecondsSince(std::chrono::steady_clock::time_point start) {
         if (requests.count != 0)
             std::fprintf(stderr, "Native display damage rects=%ld draw_begin=%llu surface=%s\n",
                          static_cast<long>(dirtyCount), static_cast<unsigned long long>(begin), options.surfaceName);
+        if (usedRetainedSurface)
+            std::fprintf(stderr, "Native retained presentation update_ticks=%llu drawing_ticks=%llu draw_begin=%llu surface=%s\n",
+                         static_cast<unsigned long long>(retainedTiming.updateTicks),
+                         static_cast<unsigned long long>(retainedTiming.drawingTicks),
+                         static_cast<unsigned long long>(begin), options.surfaceName);
     }
 }
 

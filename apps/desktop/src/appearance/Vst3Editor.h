@@ -18,6 +18,7 @@ public:
     static std::unique_ptr<Vst3Editor> open(juce::AudioPluginInstance&, void* ownerView,
                                            const std::string& title, std::function<void()> closed);
     ~Vst3Editor();
+    bool isVisible() const;
     bool raiseIfVisible() const;
 
 private:

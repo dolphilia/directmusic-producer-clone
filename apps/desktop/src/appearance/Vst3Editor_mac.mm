@@ -258,10 +258,11 @@ Vst3Editor::~Vst3Editor() {
     [window release];
 }
 
+bool Vst3Editor::isVisible() const { return impl_->window.visible; }
+
 bool Vst3Editor::raiseIfVisible() const {
-    auto* window = impl_->window;
-    if (!window.visible) return false;
-    [window makeKeyAndOrderFront:nil];
+    if (!isVisible()) return false;
+    [impl_->window makeKeyAndOrderFront:nil];
     return true;
 }
 

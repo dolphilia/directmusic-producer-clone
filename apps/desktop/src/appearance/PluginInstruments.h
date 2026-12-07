@@ -14,12 +14,16 @@ class PluginInstruments {
 public:
     using ExportReady=std::function<void(std::shared_ptr<producer::engine::InstrumentRack>,std::string)>;
     PluginInstruments(void* owner,producer::engine::AudioPlayer&,std::function<bool()> canEdit,
-        std::function<void(producer::formats::Bytes)> save,std::function<void(std::string)> report);
+        std::function<void(producer::formats::Bytes)> save,std::function<void(std::string)> report,
+        std::function<void()> defaultEditorChanged);
     ~PluginInstruments();
     void show();
     void restore(producer::formats::ByteView,std::optional<HalionProduct> defaultProduct={});
     void selectDefault(std::optional<HalionProduct>,bool projectOpen,std::function<bool()> commit);
     std::optional<HalionProduct> defaultHalion() const noexcept;
+    bool defaultEditorVisible() const;
+    bool canToggleDefaultEditor() const;
+    bool toggleDefaultEditor();
     std::uint64_t rackRevision() const noexcept;
     bool canChooseHalionProgram(std::uint32_t pchannel) const;
     bool prepareBandPrograms(const producer::formats::directmusic::SegmentView&,

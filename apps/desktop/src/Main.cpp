@@ -2113,7 +2113,7 @@ enum Command { newFile=100,openFile,saveFile,saveAs,undo,redo,play,fromStart,sto
     playSecondary,stopSecondary,transition,composeSegmentChords,showStylePlayer,assignAudioPath,defaultAudioPath,
     standardToolbar,bookmarksToolbar,statusBar,transportControls,transportOptions,outputStatus,secondaryToolbar,
     synthStatus,exportToolbar,dlsConditions,tileVertically,minimiseChild,resizeChild,stopBoundary,showScriptMessages,helpContents,insertProjectFiles,runtimeSaveAs,importWaveFile,workspaceToolbar,sequenceToolbar,showPluginInstruments,
-    closeChild,nextChild,openSettings,helpContext,toggleMainFullScreen };
+    closeChild,nextChild,openSettings,helpContext,toggleMainFullScreen,toggleDefaultSynthesizerEditor };
 constexpr int firstSecondaryShortcut=250;
 bool isSecondaryShortcut(int id) {
     return id>=firstSecondaryShortcut&&id<firstSecondaryShortcut+desktop::SecondaryToolbar::shortcutRows;
@@ -4132,6 +4132,7 @@ public:
                 if(!viewFeatureEnabled(view.id))continue;
                 if(view.id==showPropertySheet)result.addSeparator();
                 add(view.id);
+                if(view.id==synthStatus)add(toggleDefaultSynthesizerEditor);
             }
             result.addSeparator();
             add(toggleMainFullScreen);
@@ -4222,6 +4223,7 @@ public:
         list.add(runtimeSaveAs);
         list.add(openSettings);
         list.add(toggleMainFullScreen);
+        list.add(toggleDefaultSynthesizerEditor);
         for(const auto& view : viewCommands)list.add(view.id);
         for(int row=0;row<desktop::SecondaryToolbar::shortcutRows;++row)list.add(firstSecondaryShortcut+row);
     }
@@ -4261,6 +4263,15 @@ public:
             info.setTicked(id==showPropertySheet?propertiesVisible():viewVisible(*view));
             if(id==showPropertySheet)addShortcut(shortcuts::f11,0);
             if(id==treeToggle)addShortcut(shortcuts::f11,shortcuts::shift);
+            return;
+        }
+        if(id==toggleDefaultSynthesizerEditor){
+            const auto product=projectOpen&&pluginInstruments?pluginInstruments->defaultHalion():std::nullopt;
+            const auto label=ui(!product?"Default Synthesizer Editor":
+                *product==desktop::HalionProduct::sonic?"HALion Sonic 7 Editor":"HALion 7 Editor");
+            info.setInfo(label,label,"View",0);
+            info.setActive(product&&pluginInstruments->canToggleDefaultEditor());
+            info.setTicked(product&&pluginInstruments->defaultEditorVisible());
             return;
         }
         const auto d = target();
@@ -4442,6 +4453,8 @@ public:
     }
     bool perform(const InvocationInfo& invocation)
     {
+        if(invocation.commandID==toggleDefaultSynthesizerEditor)
+            return projectOpen&&pluginInstruments&&pluginInstruments->toggleDefaultEditor();
         if(invocation.commandID==openSettings){
             showApplicationSettings();
             return true;
@@ -13217,7 +13230,7 @@ private:
                 projectPluginState=std::move(state);
                 commands.commandStatusChanged();
                 juce::MessageManager::callAsync([safe=Reference(this)]{if(safe)safe->refresh(false);});
-            },[this](auto why){performanceNotice=juce::String(why);});
+            },[this](auto why){performanceNotice=juce::String(why);},[this]{commands.commandStatusChanged();});
         return *pluginInstruments;
     }
     void restoreProjectInstruments(bool force=false){

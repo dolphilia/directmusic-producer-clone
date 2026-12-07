@@ -586,6 +586,7 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
     std::function<bool()> canEdit;
     std::function<void(formats::Bytes)> save;
     std::function<void(std::string)> report;
+    std::function<void()> defaultEditorChanged;
     Formats factory=makePluginFormats();
     Specs assignments;
     PluginRack::Voices voices;
@@ -611,8 +612,9 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
     juce::String status;
 
     Impl(void* parent,engine::AudioPlayer& player,std::function<bool()> editable,
-        std::function<void(formats::Bytes)> store,std::function<void(std::string)> notice)
-        :owner(parent),audio(player),canEdit(std::move(editable)),save(std::move(store)),report(std::move(notice)){}
+        std::function<void(formats::Bytes)> store,std::function<void(std::string)> notice,std::function<void()> editorChanged)
+        :owner(parent),audio(player),canEdit(std::move(editable)),save(std::move(store)),report(std::move(notice)),
+         defaultEditorChanged(std::move(editorChanged)){}
     ~Impl(){
         audioUnitEditors.clear();
         vst3Editors.clear();
@@ -1230,6 +1232,31 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
             }catch(const std::exception& e){self->notice(e.what());}
         });
     }
+    bool defaultEditorVisible() const {
+        if(const auto editor=vst3Editors.find(defaultPluginKey);editor!=vst3Editors.end())
+            return editor->second->isVisible();
+        const auto editor=editors.find(defaultPluginKey);
+        return editor!=editors.end()&&editor->second->isVisible();
+    }
+    bool canToggleDefaultEditor() const {
+        return defaultEditorVisible()||(!loading&&!editing&&voices.contains(defaultPluginKey));
+    }
+    void editorClosed(std::uint32_t channel){
+        try{store();}catch(const std::exception& e){notice(e.what());}
+        if(dialog)dialog->focusEditorButton();
+        if(channel==defaultPluginKey)defaultEditorChanged();
+    }
+    bool toggleDefaultEditor(){
+        if(defaultEditorVisible()){
+            vst3Editors.erase(defaultPluginKey);
+            editors.erase(defaultPluginKey);
+            editorClosed(defaultPluginKey);
+            return true;
+        }
+        if(!canToggleDefaultEditor())return false;
+        edit(defaultPluginKey);
+        return defaultEditorVisible();
+    }
     void edit(std::uint32_t channel){
         if (const auto current = audioUnitEditors.find(channel); current != audioUnitEditors.end()) {
             if (current->second->raiseIfVisible()) return;
@@ -1251,10 +1278,7 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
             auto& processor=found->second->processor();
             const auto& description=assignments.at(channel).description;
             const auto& name=description.name;
-            auto closed=[this]{
-                try{store();}catch(const std::exception& e){notice(e.what());}
-                if(dialog)dialog->focusEditorButton();
-            };
+            auto closed=[this,channel]{editorClosed(channel);};
             if (description.pluginFormatName == "AudioUnit") {
                 auto fallback = [weak = weak_from_this(), channel, revision = project, closed] {
                     const auto self = weak.lock();
@@ -1277,11 +1301,10 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
                 fallback();
                 return;
             }
-            if (auto native = Vst3Editor::open(processor, owner, name.toStdString(), closed)) {
+            if (auto native = Vst3Editor::open(processor, owner, name.toStdString(), closed))
                 vst3Editors[channel] = std::move(native);
-                return;
-            }
-            editors[channel] = std::make_unique<EditorWindow>(owner, processor, name, std::move(closed));
+            else editors[channel] = std::make_unique<EditorWindow>(owner, processor, name, std::move(closed));
+            if(channel==defaultPluginKey)defaultEditorChanged();
         }catch(const std::exception& e){notice(e.what());}
     }
     struct OfflineLoad : std::enable_shared_from_this<OfflineLoad>{
@@ -1390,8 +1413,9 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
 };
 
 PluginInstruments::PluginInstruments(void* owner,engine::AudioPlayer& audio,std::function<bool()> canEdit,
-    std::function<void(formats::Bytes)> save,std::function<void(std::string)> report)
-    :impl_(std::make_shared<Impl>(owner,audio,std::move(canEdit),std::move(save),std::move(report))){}
+    std::function<void(formats::Bytes)> save,std::function<void(std::string)> report,std::function<void()> defaultEditorChanged)
+    :impl_(std::make_shared<Impl>(owner,audio,std::move(canEdit),std::move(save),std::move(report),
+                                std::move(defaultEditorChanged))){}
 PluginInstruments::~PluginInstruments()=default;
 void PluginInstruments::show(){impl_->show();}
 void PluginInstruments::restore(formats::ByteView bytes,std::optional<HalionProduct> product){impl_->restore(bytes,product);}
@@ -1403,6 +1427,9 @@ std::optional<HalionProduct> PluginInstruments::defaultHalion() const noexcept {
     if(entry==impl_->assignments.end())return {};
     return supportsSonicGmSounds(entry->second.description)?HalionProduct::sonic:HalionProduct::full;
 }
+bool PluginInstruments::defaultEditorVisible() const{return impl_->defaultEditorVisible();}
+bool PluginInstruments::canToggleDefaultEditor() const{return impl_->canToggleDefaultEditor();}
+bool PluginInstruments::toggleDefaultEditor(){return impl_->toggleDefaultEditor();}
 std::uint64_t PluginInstruments::rackRevision() const noexcept{return impl_->rackRevision;}
 bool PluginInstruments::canChooseHalionProgram(std::uint32_t pchannel) const {
     return pchannel<16&&defaultHalion()&&defaultPluginChannels(impl_->assignments)[pchannel].has_value();

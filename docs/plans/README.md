@@ -4,6 +4,8 @@
 
 [JUCE描画退役後のCライブラリ導入と保持型UI移行計画](macos-post-juce-integration-plan.md)は、退役完了候補を基準に、OSサービス、ウィンドウ管理、IME、保持型UIを製品へ接続する順序と受入条件を扱う。
 
+[macOS版でHALion 7を標準音源として使う計画](macos-halion-default-synthesizer-plan.md)は、1台の共有ラック、Band・Sequenceの音色選択、先読み、内蔵エフェクト操作を接続する順序と実機の受入条件を扱う。
+
 **Windows追加調査の反映は[Windows追加調査をmacOS版に反映する計画（9ceedcdd）](macos-windows-gui-followup-9ceedcdd-plan.md)に従う。** 新しいチャットからは[継続用プロンプト](macos-windows-gui-followup-9ceedcdd-prompt.md)を使う。[前回の5a6974aa計画](macos-windows-gui-followup-5a6974aa-plan.md)はWGUI-06-01で統合受入を終え、その候補と記録を今回の基準にする。
 
 [Rust版再構築計画](rust-reconstruction-plan.md)は、[完了した試作とCPAL検証](rust-prototype-cpal-validation-plan.md#7-最終判定)を引き継ぐ。現行Mac版との比較、Windowsクラシックスタイルの適用、2文書の共通画面から統合受入までの順序を扱う。[継続用プロンプト](rust-reconstruction-prompt.md)

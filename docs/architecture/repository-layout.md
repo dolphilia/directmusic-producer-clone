@@ -35,6 +35,8 @@ macOS版のAppKit／Reskia構成は `apps/desktop/src/appearance/` と各エデ�
 
 macOS標準構成のプラグイン列挙・音声処理・保存状態は `apps/desktop/src/playback/PluginRack.cpp` でJUCEの音声専用ホストを使う。汎用パラメーター画面は製品のReskia部品が描き、プラグインが提供する専用ビューは `apps/desktop/src/appearance/` のAppKit窓が提示する。VST3のAppKit接続は固定JUCEが保持する同一インスタンスの `IPlugView` をSDK経由で受け取り、既存Projectの状態形式を引き継ぐ。[プラグインホストの実装と試験](../development/macos-juce-retirement-plugin-probe-2026-11-30.md)
 
+HALionの既定音源設定と準備は `apps/desktop/src/appearance/PluginInstruments.cpp` が持つ。MediaBayの参照とVST3ラックは `apps/desktop/src/playback/` に置き、BandとSequenceの共通ブラウザーは `apps/desktop/src/editors/` に置く。`modules/formats` はBandの音色参照を保存し、`modules/engine` はMIDI配信と途中再生の状態復元を担う。VST3 SDKとHALion固有の操作はデスクトップ側で完結する。[HALion共有ラックの採用判断](../decisions/0011-halion-default-instrument.md)
+
 ## 新旧の境界
 
 [Mac先行再構築計画](../plans/directmusic-producer-macos-reconstruction-plan.md)と[原版GUIへの近似計画](../plans/macos-original-gui-refinement-plan.md)は同じ配置を使う。`project`にProducer文書session、`formats`に互換RIFF、`music`に音楽モデル、`engine`にMacの演奏処理を置く。互換文書の保持したRIFFと既知fieldを編集の正本とし、新JSONへの全面変換を前提にしない。Mac固有の設定はsidecar等へ分ける。

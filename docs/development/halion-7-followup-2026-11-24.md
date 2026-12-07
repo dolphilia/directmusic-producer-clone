@@ -31,3 +31,5 @@ HALionのProgram TableにNovel PianoとFairy Tale Pianoを登録した。Fairy T
 ## 再現資料
 
 `/Volumes/RTL9210B-CG/directmusic-producer-clone/scratch/halion-7-followup-2026-11-24/`の`src/`に試験ソース、`results/`に状態・JSON・WAVを保存した。ビルドは同ディスクの`build/halion-7-followup-2026-11-24/`。`run_followup.py`で条件を実行し、`verify-followup.py`で切り替え・保持・オートメーション・バス振り分け・本体WAVを照合した。`results/verified-followup.json`に測定値がある。製品ソースへの変更は行っていない。実際の音響録音・聴取は今回の検証に含まない。
+
+2026-12-07の追加試験では、MediaBay索引の名前と識別子、LuaからのProgram Table登録、ホストのMIDI CCと名前付きオートメーションによる選択を検証した。[HALion Sonic 7とHALion 7の音色一覧・スロット選択](halion-preset-interfaces-2026-12-07.md)

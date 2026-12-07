@@ -118,4 +118,6 @@ macOSの浮動パネル試験を、署名済みの一時コピーをLaunchServic
 
 Timelineの保持画像更新とCore Graphicsへの提示処理を別々に計測した。英語2×で集計した138フレームでは、2回のコピーにかかる時間の上限は描画コールバックの最大40.2％だった。この結果に基づき、CPUの保持画像を使う現行経路を採用する。計測追加前と画素が一致し、固定版ReleaseのCTest 160件が通過した。 [画素転送の時間と採用判断](../development/desktop-platform-panel-connection-2026-12-07.md#timelineの画素転送の時間)
 
-同じ固定Releaseの製品Project Treeで、子メニューからのサイズ順変更と、実行後およびEscで閉じた後のProject行へのフォーカス復帰を通常のキーボード操作で再確認した。行のクリップとスクロール時のヒット判定、VoiceOver専用キーと読み上げは引き続き確認する。 [固定ReleaseのProject Treeのキー操作](../development/desktop-platform-panel-connection-2026-12-07.md#固定releaseのproject-treeのキー操作)
+同じ固定Releaseの製品Project Treeで、子メニューからのサイズ順変更と、実行後およびEscで閉じた後のProject行へのフォーカス復帰を通常のキーボード操作で再確認した。 [固定ReleaseのProject Treeのキー操作](../development/desktop-platform-panel-connection-2026-12-07.md#固定releaseのproject-treeのキー操作)
+
+Project Treeと同じ保持型ポップアップで79行を表示し、スクロール矢印に重なる行のAX矩形を、その行をクリックできる範囲に合わせた。上下端と途中のクリップ、スクロール後のAXヒット判定、見えなくなった行への遅延押下の拒否、末尾選択時のAXフォーカスの追従を確認した。修正前後で表示画素は一致し、固定ReleaseのCTest 160件が通過した。VoiceOver専用キーと読み上げは引き続き確認する。 [スクロールする行メニューの検証](../development/desktop-platform-panel-connection-2026-12-07.md#スクロールする行メニューの公開範囲)

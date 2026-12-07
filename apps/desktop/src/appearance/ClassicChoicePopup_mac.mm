@@ -726,8 +726,11 @@ struct ClassicChoicePopup::Window {
 
     sequence::Rect accessibleRowBounds(int row) const {
         const auto entry = retained ? retainedRow(row) : std::nullopt;
-        const auto area = retained ? (entry ? retained->local(entry->clip) : sequence::Rect{})
+        auto area = retained ? (entry ? retained->local(entry->clip) : sequence::Rect{})
             : rowBounds(row).intersect(rowViewport());
+        // The scroll controls cover these parts of the row and take their pointer input.
+        if (const auto edge = menuEdgeBounds(-1); !edge.empty()) area.removeFromTop(edge.bottom() - area.y);
+        if (const auto edge = menuEdgeBounds(1); !edge.empty()) area.removeFromBottom(area.bottom() - edge.y);
         return listClip ? area.intersect(*listClip) : area;
     }
 

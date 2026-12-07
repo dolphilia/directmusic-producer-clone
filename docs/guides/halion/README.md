@@ -1,0 +1,33 @@
+# ProducerでHALionを使いこなす
+
+macOS版DirectMusic Producerで、HALion 7やHALion Sonic 7を1台の標準音源に設定し、最大16パートで曲を作るためのガイドです。ピアノとドラムから始め、別の音色、曲中のBand切替、音量・パン、内蔵リバーブの順に加えます。
+
+初めて使うときは [初期設定](setup.md) → [最初の1曲](first-song.md) の順に進みます。すでに音が鳴る場合は、目的の章から始められます。
+
+| やりたいこと | 手順 |
+| --- | --- |
+| 既定のSoundFontからHALionに切り替える。エディターを開く | [初期設定](setup.md) |
+| 新規Projectでピアノとドラムを鳴らして保存する | [最初の1曲](first-song.md) |
+| BandとSequenceから音色を検索する。単体ProgramとMultiを扱う | [音色の選び方](sounds.md) |
+| 曲中で音色を切り替える。準備時間と保持音を調整する | [編曲と再生](arrange.md) |
+| 音量・パン・Expressionを演奏に合わせて変える | [ミックスと演奏表現](mix.md) |
+| パートごとにリバーブを送る。曲中で共有エフェクトを動かす | [内蔵エフェクト](effects.md) |
+| SonicをGM Modeで使い、独自の音色名を選ぶ | [HALion Sonic 7の設定](sonic.md) |
+| 別起動・別のMacで編集を続ける。WAVやMIDIに書き出す | [保存・移行・書き出し](save-export.md) |
+| 鳴らない、違う音が鳴る、途中から始めると音が変わる | [症状別の復旧](troubleshooting.md) |
+
+## HALion 7とHALion Sonic 7
+
+| Producerから使う機能 | HALion 7 | HALion Sonic 7 |
+| --- | --- | --- |
+| Projectの標準VST3音源 | 1台でPChannel 1〜16 | 1台でPChannel 1〜16 |
+| GMピアノ・ドラム | HALionの工場Programを選択 | GM ModeのMultiとGM名の登録を使用 |
+| 工場コンテンツからGM外の音色を選択 | Producerで検索・分類・ライブラリを使って選択 | Sonic側でGM番号を割り当てて名前を登録するか、単体Programを用意 |
+| 曲中の音色変更 | 先読みしたSlotへ切替。条件を満たせば休符中にも読み込み | GM番号ごとに切替。単体Programは同一Segment・同一パートで共通 |
+| エディターとラック全体のMulti | 表示メニューから開閉。プラグイン音源画面からMultiの読み書き | 同じ |
+| パート別ミックス | CC7・10・11とAUX Send。ProducerのWAVで実測 | 同じ工場MIDI割り当て。確認範囲はSonicの章を参照 |
+| 名前で公開VST3パラメーターを登録 | HALion Automation… を使用 | Sonic側のMIDI割り当てを使用 |
+
+工場音色の検索と内蔵パラメーターの操作をProducerから行いたい場合はHALion 7から始めます。Sonic 7で使い慣れたGM Multiがある場合は、用意済みの音色番号と名前を活用できます。[両製品の統合検証](../../development/halion-integrated-release-2026-12-08.md)
+
+このガイドは2026-12-08のmacOS版Releaseと、HALion 7／HALion Sonic 7のVST3 7.5.10.1206で照合しました。製品画面の操作、Core AudioとWAVの測定、取扱説明書を根拠とした手順は検証記録から確認できます。[利用ガイドの検証](../../development/halion-guide-verification-2026-12-08.md)

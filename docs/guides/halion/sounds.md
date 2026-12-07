@@ -1,0 +1,33 @@
+# 音色の選び方
+
+**Program** は1つのSlotに割り当てる演奏用の音色です。**Multi** はSlotの構成と音色、ミキサー、エフェクトなどラック全体の状態です。
+
+## 同じパートをBandとSequenceから編集する
+
+- **Bandから**。SegmentのBands行で該当Bandをダブルクリックします。Bandの一覧でPChannelを選び、右クリック → **HALion Programs…** を選びます。楽器欄の **Choose Instrument** メニューからも開けます。
+- **Sequenceから**。編集したい小節へカーソルを移動します。該当Sequence Partの楽器欄 **音色を選択**（Choose Instrument）→ **HALion Programs…** を選びます。編集位置で有効な、トラックグループとPChannelが一致するBandに反映されます。再生中は画面に表示されている演奏位置が使われるため、目的のBandを選びやすいように停止して編集します。
+
+| Sequenceの編集位置 | 例のPChannel 1に反映する先 |
+| --- | --- |
+| 第1小節。グループ1 | 曲頭のBand |
+| 第3小節。グループ1に次のBandがある | 第3小節のBand |
+| 第3小節。別グループにだけ次のBandがある | グループ1で引き続き有効なBand |
+
+迷ったらSequence PartのBand操作メニューで **Open Band Editor** または **Locate Band** を使います。音色を選び、**Choose** を押して確定します。鍵盤で試聴するか、該当小節を再生します。閉じる前に **Cancel** を押せば選択を取り消せます。確定後は **編集 → 元に戻す／やり直す** でBandの変更を戻せます。[Band子窓の操作](../../development/reconstruction-gui-band-editor-2026-11-12.md) · [HALionブラウザーの確認](../../development/halion-band-program-browser-2026-12-07.md)
+
+## HALion 7の工場音色を探す
+
+| やりたいこと | 検索や絞り込み |
+| --- | --- |
+| GMピアノを探す | **GM** を選び、検索語 **[GM 001]** と **Category → Piano**、**Sub Category → A. Piano** を組み合わせる |
+| ドラムを探す | PChannel 10で **[GM 129] Stereo GM Kit** を検索する |
+| GM外のオルガンを探す | **Programs** で **All Bars** を検索し、**Library** 列の **Model C** を確認する |
+| 曲調で探す | **Style → Electronica/Dance** と **Sub Style → Funky House** を選び、例えば **Bounce House 01** を検索する |
+| 同名の音色を区別する | **Big Hybrid String** のように複数行ある場合は **Library** 列を見て、使いたい方を選ぶ |
+
+工場音色はライブラリとMediaBayの識別子を含めて保存されます。表示名が同じProgramでも、ライブラリが違えば別の音色として扱われます。Sonicのブラウザーは登録されたGM音色と互換の単体Programを扱います。[Sonicの設定](sonic.md)
+
+## 単体ProgramとMulti
+
+- 単体の音色を使うときは、音色ブラウザーの **Open Preset File…** から、使う製品で保存した単体の **.vstpreset** を選びます。対応製品とProgram用のデータが揃ったファイルが必要です。移動や改名後に **Missing** が出た場合も、同じ操作で新しい場所を選び直します。
+- 全体を読み書きするときは、停止中に **アドイン → プラグイン音源… → Default** を選び、**Load Multi…** または **Save Multi As…** を使います。Band参照を多用するHALion 7の曲では、曲のMultiを読み込んだ後にB1のProducer用ローダーが残っていることを確認します。[保存・移行・書き出し](save-export.md)

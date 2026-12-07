@@ -4,6 +4,7 @@
 
 | 文書 | 内容 |
 | --- | --- |
+| [ProducerでHALionを使いこなす](guides/halion/README.md) | HALion 7／Sonic 7を標準音源に設定し、最初の1曲、音色、編曲、ミックス、内蔵エフェクト、WAV書き出しと復旧までを行う利用ガイド |
 | [Windows追加調査をmacOS版に反映する計画（9ceedcdd）](plans/macos-windows-gui-followup-9ceedcdd-plan.md) | 現在の実施順序、ケース別の資料と受入条件。[継続用プロンプト](plans/macos-windows-gui-followup-9ceedcdd-prompt.md) |
 | [Windows重点調査をmacOS版に反映する計画（5a6974aa）](plans/macos-windows-gui-followup-5a6974aa-plan.md) | WGUI-06-01で統合受入済み。今回の比較と回帰に使う。[統合受入の記録](development/wgui-06-01-2026-11-20.md) |
 | [macOS版の外観と操作を原版に近づける計画](plans/macos-original-gui-refinement-plan.md) | 旧UIFの比較・回帰記録、統合試験、再開点 |

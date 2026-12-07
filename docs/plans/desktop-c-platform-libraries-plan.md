@@ -94,6 +94,8 @@ GitHub Desktopで9本の `origin` を取得してブランチ一覧を照合し�
 
 Win32の独立デモは同じCの画面モデルを使い、所有窓、GDI、UI Automationを接続した。x64向け実行ファイルと移設したUI AutomationパッケージをCのみの利用側からリンクした。以後のWindows 11検証にはUTMの `packer-vm-1735447014` を使う。同VMのWindows 11ビルド26100.1742で、ARM64とx64エミュレーションのGDI・所有窓を確認し、x64で外部UI Automationと独立デモも検証した。 [Win32独立デモの記録](../development/desktop-platform-panel-connection-2026-12-07.md#win32の独立デモとui-automationの追加)
 
+固定版の外部UI Automationと独立デモを、同VMでARM64ネイティブとx64エミュレーションの両方から再検証した。96 DPIでは部分無効化、クライアント領域と描画バッファの実寸、リサイズ後の更新、TreeItem・無効状態・チェック変更を照合した。ゲストは800 × 600の1モードで通常の倍率変更が無効だったため、120 DPIを継続確認とする。 [ARM64と描画寸法の検証記録](../development/desktop-platform-panel-connection-2026-12-07.md#arm64ネイティブのui-automationと描画寸法)
+
 横・縦Timelineの提示とProject Treeの行メニューにCライブラリを接続した。Producer Release 160件、接続前後の横Timelineの画素、描画先作成失敗からの復旧、横・縦の実操作を確認した。英語2×の横Timelineを同一Releaseで比較し、152回のスクロールとズームで提示を確認した。終了時の画面は一致し、更新要求から提示完了までの中央値は1 ms未満の増加だった。製品のVoiceOverで子メニューから並べ替えし、元のProject行への復帰を確認した。読み上げ文言、修正後の製品と独立デモでのVoiceOverの確認を継続する。 [製品接続の記録](../development/desktop-platform-panel-connection-2026-12-07.md#producerのtimelineとproject-tree)
 
 ## LinuxのWaylandとAT-SPI

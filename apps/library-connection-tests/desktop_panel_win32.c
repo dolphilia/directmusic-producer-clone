@@ -3,6 +3,7 @@
 #include <windowsx.h>
 #include <commctrl.h>
 #include <objbase.h>
+#include <math.h>
 #include <string.h>
 
 #include <accessibilitybridge/win32.h>
@@ -202,18 +203,35 @@ static void flush_messages(void)
     }
 }
 
+static uisurface_metrics check_panel_geometry(const connection *app, HWND panel)
+{
+    const UINT dpi = GetDpiForWindow(panel);
+    RECT client;
+    CHECK(dpi && GetClientRect(panel, &client));
+    wh_metrics host;
+    CHECK(wh_window_get_metrics(app->panel, &host) == WH_OK);
+    const uisurface_metrics surface = uisurface_get_metrics(app->model.surface);
+    CHECK(host.scale == dpi / 96.0 && surface.scale == host.scale);
+    CHECK(host.pixel_width == (uint32_t)(client.right - client.left));
+    CHECK(host.pixel_height == (uint32_t)(client.bottom - client.top));
+    CHECK(surface.pixel_width == host.pixel_width && surface.pixel_height == host.pixel_height);
+    return surface;
+}
+
 static void self_test(connection *app)
 {
     const HWND panel = wh_win32_window(app->panel), parent = wh_win32_window(app->parent);
     CHECK(GetWindow(panel, GW_OWNER) == parent);
-    const uisurface_metrics metrics = uisurface_get_metrics(app->model.surface);
-    uisurface_pixels region;
-    CHECK(uisurface_project(app->model.surface, panel_swatch_rect, &region) == UISURFACE_OK);
+    const uisurface_metrics metrics = check_panel_geometry(app, panel);
+    const uisurface_rect patch = panel_swatch_rect;
+    const RECT expected = {
+        (LONG)floor(patch.x * metrics.scale), (LONG)floor(patch.y * metrics.scale),
+        (LONG)ceil((patch.x + patch.width) * metrics.scale), (LONG)ceil((patch.y + patch.height) * metrics.scale)
+    };
     UpdateWindow(panel);
     panel_model_patch(&app->model);
     RECT dirty;
-    CHECK(GetUpdateRect(panel, &dirty, FALSE) && dirty.left == (LONG)region.x && dirty.top == (LONG)region.y);
-    CHECK(dirty.right - dirty.left == (LONG)region.width && dirty.bottom - dirty.top == (LONG)region.height);
+    CHECK(GetUpdateRect(panel, &dirty, FALSE) && EqualRect(&dirty, &expected));
     UpdateWindow(panel);
     CHECK(!GetUpdateRect(panel, &dirty, FALSE));
 
@@ -228,7 +246,9 @@ static void self_test(connection *app)
     CHECK(panel_model_key(&app->model, PANEL_KEY_ESCAPE) && ab_focus(tree) == PROJECT);
 
     CHECK(wh_window_set_content_size(app->panel, metrics.width + 24, metrics.height + 8) == WH_OK);
-    CHECK(uisurface_get_metrics(app->model.surface).generation > metrics.generation);
+    const uisurface_metrics resized = check_panel_geometry(app, panel);
+    CHECK(resized.generation > metrics.generation && resized.pixel_width > metrics.pixel_width &&
+          resized.pixel_height > metrics.pixel_height);
     ShowWindow(parent, SW_MINIMIZE);
     CHECK(state(app->parent).minimized && !state(app->panel).shown && !IsWindowVisible(panel));
     ShowWindow(parent, SW_RESTORE);
@@ -242,8 +262,9 @@ static void self_test(connection *app)
     CHECK(state(app->panel).shown && ab_focus(app->model.tree) == PROJECT);
     CHECK(wh_window_request_close(app->parent, NULL) == WH_OK);
     CHECK(state(app->parent).closed && state(app->panel).closed && app->panel_closed_at < app->parent_closed_at);
-    printf("Scale %.2f: %u x %u px patch, menu state, owned window restoration and close passed\n",
-           metrics.scale, region.width, region.height);
+    printf("Scale %.2f: %ld x %ld px patch, %u x %u to %u x %u px backing, menu state and owned window passed\n",
+           metrics.scale, (long)(expected.right - expected.left), (long)(expected.bottom - expected.top),
+           metrics.pixel_width, metrics.pixel_height, resized.pixel_width, resized.pixel_height);
 }
 
 int main(int argc, char **argv)

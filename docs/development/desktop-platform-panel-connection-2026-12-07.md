@@ -37,6 +37,12 @@ CrossOver 26.3.0の再試験では、GDIの1×で16 × 12 pxの更新、保持�
 
 ARM64ネイティブとx64エミュレーションの双方で、96 DPIの16 × 12 px部分更新、`WM_PAINT`、保持画素の再表示、合成、リサイズ・着脱と、所有窓の最小化・復元、閉鎖取消し、子窓を先に閉じる順序を確認した。x64では別プロセスからTreeItem、無効状態、矩形、Toggle後のチェックを照合し、統合デモで32 × 16 px部分更新、メニュー状態、所有窓の復元と閉鎖を確認した。 [Windowsの通過ログ](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/windows-11-desktop-c-platform.R9KelT/guest.log>)
 
+### ARM64ネイティブのUI Automationと描画寸法
+
+固定版の3ライブラリからARM64とx64のReleaseをビルドした。ARM64は公式AccessKit C 0.23.0のARM64用静的COFFアーカイブを明示してLLVM-MinGWでリンクした。指定の `packer-vm-1735447014`（Windows 11ビルド26100.1742）で、SHA-256を照合したZIPを実行した。ARM64ネイティブとx64エミュレーションの両方で、別プロセスのUI AutomationからTreeItem、無効状態、96 DPIでの矩形、Toggleによるチェック変更を確認した。各アーキテクチャでGDI、所有窓、2本の共通コア試験、独立デモも通過し、バッチの終了コードは0だった。 [ゲストログと再現用ZIP](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/windows-display-metrics.l4hnbf/>)
+
+独立デモの自己試験で、Win32のクライアント領域と `libwindowhost`・`libuisurface` の報告する倍率と物理寸法を照合した。両アーキテクチャで、32 × 16 pxの部分無効化と、リサイズ前後の420 × 296 pxおよび444 × 304 pxの一致を確認した。125％も同じバッチで検証できる。今回のゲストではMicrosoft Basic Display Driverが800 × 600の1モードだけを公開し、通常の倍率・解像度プルダウンが無効だった。実際の120 DPIでの照合は継続する。 [自己試験の実装](../../apps/library-connection-tests/desktop_panel_win32.c) · [ゲストの表示設定](https://support.microsoft.com/en-gb/windows/hardware/display-graphics/change-your-screen-resolution-and-layout-in-windows)
+
 ## ProducerのTimelineとProject Tree
 
 Producerの横・縦Timelineの描画領域を `libuisurface` の保持バッファに接続した。Reskiaの更新矩形をピクセルに変換してバッファへコピーし、提示は `libcocoa` から行う。リサイズ時は新しい全面を同期する。Project Treeの行メニューと子メニューは `libaccessibilitybridge` に名前・矩形・選択・チェック・無効状態を公開し、AXからの実行要求を同じツリーで検証する。macOSへの公開は既存のAppKitメニュー要素と通知を使う。 [Timelineの接続](../../apps/desktop/src/sequence/SequenceView_mac.mm) · [行メニューの接続](../../apps/desktop/src/appearance/ClassicChoicePopup_mac.mm)

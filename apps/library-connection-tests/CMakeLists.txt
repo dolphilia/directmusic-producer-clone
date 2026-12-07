@@ -103,8 +103,11 @@ if(PRODUCER_BUILD_DESKTOP_PANEL_DEMO)
         uisurface::uisurface accessibilitybridge::macos)
     set_target_properties(desktop_panel_connection PROPERTIES
         MACOSX_BUNDLE_GUI_IDENTIFIER org.producer-reconstruction.desktop-panel-connection)
-    add_test(NAME connection_desktop_panel COMMAND desktop_panel_connection --self-test)
-    add_test(NAME connection_desktop_panel_accesskit COMMAND desktop_panel_connection --self-test --accesskit)
+    set(panel_test_launcher "${CMAKE_CURRENT_SOURCE_DIR}/run_macos_panel_test.sh")
+    add_test(NAME connection_desktop_panel
+        COMMAND /bin/sh "${panel_test_launcher}" "$<TARGET_BUNDLE_DIR:desktop_panel_connection>")
+    add_test(NAME connection_desktop_panel_accesskit
+        COMMAND /bin/sh "${panel_test_launcher}" "$<TARGET_BUNDLE_DIR:desktop_panel_connection>" --accesskit)
     set_tests_properties(connection_desktop_panel connection_desktop_panel_accesskit
         PROPERTIES RESOURCE_LOCK windowserver TIMEOUT 30)
 endif()

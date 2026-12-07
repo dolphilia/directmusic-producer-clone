@@ -111,3 +111,9 @@ VoiceOverを起動した状態でも、固定版で外部AXの行開閉、親子
 採用版を2回実行し、途中と終了の両方で外接矩形の比較画像とバイト一致した。初回の描画先作成失敗を注入した実行でも表示が復旧し、両時点の保持画像が一致した。Producer ReleaseのCTest 160件が通過した。 [採用版の計測と復旧ログ](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/timeline-playhead-damage.Wwohnu/>)
 
 従来の横スクロールとズームの計測も再実行した。4回の実行で152操作すべてに対応する提示があり、終了時の4枚の画面画像がバイト一致した。 [再実行の集計と画面](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/timeline-playhead-damage.Wwohnu/scroll-zoom/>)
+
+## macOS浮動パネル試験の起動とフォーカス
+
+CTestがバンドル内の実行ファイルを直接起動すると、浮動パネルが表示されてもAppKitがキーフォーカスを与えない状態を再現した。起動後にタイマーで待つ試作でも同じ状態だった。短時間の一時コピーへアドホック署名し、LaunchServicesで通常のアプリとして起動すると、ネイティブツリーとAccessKitの両経路で、再表示、最小化と復元、閉鎖・再表示後のフォーカス復帰まで通過した。 [比較ログ](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/macos-panel-focus-launch.qtURd5/>) · [AppKitのアクティブ化の契約](https://developer.apple.com/documentation/appkit/nsapplication/activate%28%29)
+
+CTestの浮動パネル2件をこの起動手順へ切り替えた。Cの試験が終了処理まで通過したときのログを確認し、意図的に失敗して終了するアプリが合格にならないことも照合した。固定版の独立接続CTest 17件が通過した。 [採用版のCTestログ](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/macos-panel-focus-launch.qtURd5/final-ctest-detail.log>)

@@ -111,3 +111,5 @@ macOSのAccessKit接続に、`libcocoa` 経由の親子メニューの開閉と�
 `libcocoa` のネイティブツリー接続を追加し、独立デモで行の `AXShowMenu` と書き込み可能な `AXDisclosing` を公開した。外部AXで行の開閉、再表示時の子行の同一性、親子メニュー、無効項目、チェックマーク、Esc後のフォーカスを確認した。AccessKit接続は比較用に残した。2本をGitHub Desktopから公開して `main` に一本化し、固定版のRelease 160件と独立接続17件が通過した。VoiceOver稼働中の外部AXを照合し、VoiceOver専用キーによる操作と読み上げ文言は継続確認とした。 [macOSの行メニューと開閉操作](../development/desktop-platform-panel-connection-2026-12-07.md#macosの行メニューと開閉操作)
 
 横Timelineで離れた再生線の更新と、スクロールが重なる更新を測定した。2本だけを描き直す試作では再生線のみのコピー量が約半分になった。スクロール直前の保持画像で203画素の差を確認したため、外接矩形の描画を採用し、途中と終了時の画素を照合する計測手順を追加した。 [測定結果と画素差](../development/desktop-platform-panel-connection-2026-12-07.md#timelineの離れた再生線の更新)
+
+macOSの浮動パネル試験を、署名済みの一時コピーをLaunchServicesで起動する手順に変更した。ネイティブツリーとAccessKitの両方で浮動パネルのフォーカス復帰を再確認し、固定版の独立接続CTest 17件が通過した。 [起動とフォーカスの検証](../development/desktop-platform-panel-connection-2026-12-07.md#macos浮動パネル試験の起動とフォーカス)

@@ -16,7 +16,7 @@ typedef struct {
     libcocoa_ref canvas;
     ab_macos *accessibility;
     panel_model model;
-    bool self_test, quitting, use_accesskit;
+    bool self_test, self_test_passed, quitting, use_accesskit;
     unsigned closes, panel_closed_at, parent_closed_at;
 } connection;
 
@@ -160,11 +160,17 @@ static wh_state state(wh_window *window)
     return value;
 }
 
-static void wait_focus(wh_window *window)
+static void wait_focus(wh_window *window, const char *operation)
 {
     for (unsigned retry = 0; !state(window).focused && retry < 60; ++retry)
         libcocoa_run_loop_step(0.05);
-    CHECK(state(window).focused);
+    const wh_state current = state(window);
+    if (!current.focused) {
+        libcocoa_ref native = wh_macos_window(window);
+        fprintf(stderr, "%s: shown=%d, visible=%d, key=%d\n", operation, current.shown,
+                libcocoa_window_visible(native), libcocoa_window_is_key(native));
+    }
+    CHECK(current.focused);
 }
 
 static uisurface_macos_stats presentation(connection *app, uint64_t after)
@@ -210,7 +216,7 @@ static void verify_patch(connection *app)
 static void self_test(void *opaque)
 {
     connection *app = opaque;
-    wait_focus(app->panel);
+    wait_focus(app->panel, "Focus the panel after launching the app");
     verify_patch(app);
     const uint64_t before_repaint = presentation(app, 0).presentations;
     uisurface_repaint(app->model.surface);
@@ -236,7 +242,7 @@ static void self_test(void *opaque)
 
     libcocoa_ref owner = wh_macos_window(app->parent);
     CHECK(wh_window_request_focus(app->parent) == WH_OK);
-    wait_focus(app->parent);
+    wait_focus(app->parent, "Focus the parent before minimizing");
     libcocoa_window_set_minimized(owner, true);
     for (unsigned retry = 0; !state(app->parent).minimized && retry < 60; ++retry)
         libcocoa_run_loop_step(0.05);
@@ -250,17 +256,17 @@ static void self_test(void *opaque)
     CHECK(libcocoa_window_visible(wh_macos_window(app->panel)));
 
     show_panel(app);
-    wait_focus(app->panel);
+    wait_focus(app->panel, "Focus the panel after restoring the parent");
     CHECK(wh_window_request_close(app->panel, NULL) == WH_OK);
     CHECK(state(app->panel).closed && !app->model.surface && !app->model.tree);
-    wait_focus(app->parent);
+    wait_focus(app->parent, "Return focus to the parent after closing the panel");
     show_panel(app);
-    wait_focus(app->panel);
+    wait_focus(app->panel, "Focus the reopened panel");
     CHECK(ab_focus(app->model.tree) == PROJECT && state(app->panel).shown);
     quit(app);
     CHECK(state(app->panel).closed && state(app->parent).closed);
     CHECK(app->panel_closed_at < app->parent_closed_at);
-    puts("Disabled item, checked item, submenu, focus return, resize, minimize, restore, reopen, child-first close passed");
+    app->self_test_passed = true;
     libcocoa_application_terminate(NULL);
 }
 
@@ -295,6 +301,10 @@ static void shutdown(void *opaque)
     CHECK(wh_window_destroy(app->panel) == WH_OK);
     CHECK(wh_window_destroy(app->parent) == WH_OK);
     CHECK(wh_context_destroy(app->windows) == WH_OK);
+    if (app->self_test_passed) {
+        puts("Disabled item, checked item, submenu, focus return, resize, minimize, restore, reopen, child-first close passed");
+        puts("Desktop panel self-test passed");
+    }
 }
 
 int main(int argc, char **argv)

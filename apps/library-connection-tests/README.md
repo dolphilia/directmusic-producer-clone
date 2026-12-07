@@ -64,6 +64,13 @@ macOSのCTestは試験アプリを一時ディレクトリにコピーし、ア�
 
 macOSデモの既定は `libcocoa` のツリー接続。外部AXから行の `AXDisclosing` を設定し、`AXShowMenu` で同じ行のメニューを開ける。比較用のAccessKit接続は `open -n "$build/desktop_panel_connection.app" --args --accesskit` で起動する。
 
+外部AXの検証には `desktop_panel_ax_reference` を使う。アクセシビリティアクセスが許可された端末で、起動したデモのプロセスIDと実行ファイルの絶対パスを渡す。AccessKit接続の比較では末尾に `--accesskit` を付ける。
+
+```sh
+cmake --build "$build" --target desktop_panel_ax_reference
+"$build/desktop_panel_ax_reference" "$pid" "$app/Contents/MacOS/desktop_panel_connection"
+```
+
 ### Windowsの独立デモ
 
 Win32の実装を含む作業用コピーの絶対パスを `PRODUCER_LOCAL_LIBRARIES_DIR` に指定する。下記はWindows上のPowerShellで実行する。`$AccessKitPrefix` はAccessKit C 0.23.0の展開先、`$Libraries` は作業用コピーの絶対パス、`$Build` は試験の出力先を指す。AccessKitの配布物に含まれるアーキテクチャとツールチェーンを使う。

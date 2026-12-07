@@ -41,7 +41,7 @@ ARM64ネイティブとx64エミュレーションの双方で、96 DPIの16 × 
 
 固定版の3ライブラリからARM64とx64のReleaseをビルドした。ARM64は公式AccessKit C 0.23.0のARM64用静的COFFアーカイブを明示してLLVM-MinGWでリンクした。指定の `packer-vm-1735447014`（Windows 11ビルド26100.1742）で、SHA-256を照合したZIPを実行した。ARM64ネイティブとx64エミュレーションの両方で、別プロセスのUI AutomationからTreeItem、無効状態、96 DPIでの矩形、Toggleによるチェック変更を確認した。各アーキテクチャでGDI、所有窓、2本の共通コア試験、独立デモも通過し、バッチの終了コードは0だった。 [ゲストログと再現用ZIP](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/windows-display-metrics.l4hnbf/>)
 
-独立デモの自己試験で、Win32のクライアント領域と `libwindowhost`・`libuisurface` の報告する倍率と物理寸法を照合した。両アーキテクチャで、32 × 16 pxの部分無効化と、リサイズ前後の420 × 296 pxおよび444 × 304 pxの一致を確認した。125％も同じバッチで検証できる。今回のゲストではMicrosoft Basic Display Driverが800 × 600の1モードだけを公開し、通常の倍率・解像度プルダウンが無効だった。実際の120 DPIでの照合は継続する。 [自己試験の実装](../../apps/library-connection-tests/desktop_panel_win32.c) · [ゲストの表示設定](https://support.microsoft.com/en-gb/windows/hardware/display-graphics/change-your-screen-resolution-and-layout-in-windows)
+独立デモの自己試験で、Win32のクライアント領域と `libwindowhost`・`libuisurface` の報告する倍率と物理寸法を照合した。両アーキテクチャで、32 × 16 pxの部分無効化と、リサイズ前後の420 × 296 pxおよび444 × 304 pxの一致を確認した。今回のゲストではMicrosoft Basic Display Driverが800 × 600の1モードだけを公開し、通常の倍率・解像度プルダウンが無効だった。Windowsの受入は実行済みの96 DPIを対象とし、カスタム倍率の実行試験はユーザーの指定により省略する。 [自己試験の実装](../../apps/library-connection-tests/desktop_panel_win32.c) · [ゲストの表示設定](https://support.microsoft.com/en-gb/windows/hardware/display-graphics/change-your-screen-resolution-and-layout-in-windows)
 
 ## ProducerのTimelineとProject Tree
 
@@ -87,6 +87,8 @@ VoiceOverを有効にした固定版では、`Include details` に `Control＋Op
 `libcocoa` のネイティブツリー接続を `ab_macos_attach_canvas` から利用できるようにした。ツリーの更新時は64ビットのIDでネイティブ要素を追跡し、非表示の子行を同じ要素として再公開する。操作はメインキューで配送し、配送時のツリーで利用可否を確認する。この接続をmacOSの独立デモの既定にした。`--accesskit` で同じ画面と共通モデルを使ったAccessKit接続を起動できる。 [独立デモの起動手順](../../apps/library-connection-tests/README.md#浮動project-tree)
 
 別プロセスのAXクライアントで `Demo Project` の `AXDisclosing` を書き換え、表示行が2→1→2になり `Sequence` のAX要素の同一性が保たれることを確認した。行と `Sort options` の `AXShowMenu` で親子メニューを開き、`Include details` のチェックマークと `Delete unavailable` が無効であることを照合した。AccessKit C 0.23.0では同じデモの行に `AXShowMenu` がなく、`AXDisclosing` は書き込み不可だった。 [外部AXの比較ログと試験クライアント](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/desktop-ax-outline-rows.DSZ0GA/>)
+
+Producerの独立接続に、OSのAPIで比較するCの外部AXクライアントを追加した。固定版のネイティブ接続で同じ子行の再表示と、無効項目に押下操作がないことを確認した。チェック項目を外した後に閉鎖前の同じ要素へ押下を再送し、メニューを開き直してもチェックが戻らないことを照合した。子メニューから `By name` を実行すると両メニューが閉じ、外部AXで同じProject行へのフォーカス復帰を確認した。比較用のAccessKit接続も実行し、独立接続CTest 17件が通過した。 [外部AXクライアント](../../apps/library-connection-tests/desktop_panel_ax_reference.c) · [固定版の試験ログ](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/macos-desktop-panel-ax-reference.atVuVS/>)
 
 VoiceOverを起動した状態でも、固定版で外部AXの行開閉、親子メニューとフォーカスを照合した。Escで `By name` から `Sort options`、`Demo Project` の順に戻ることを確認した。VoiceOver用の `Control＋Option＋Shift＋M` と `Control＋Option＋Space` を試したところ、メニューと実行結果は変化しなかった。VoiceOverを開始前のオフへ戻した。VoiceOverのキーだけでの無効項目の閲覧、メニュー操作、読み上げ文言の照合を継続する。 [VoiceOver稼働中の外部AXログ](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/desktop-ax-outline-rows.DSZ0GA/ax-canvas-fixed-voiceover-active.log>)
 

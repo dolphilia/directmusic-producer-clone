@@ -103,6 +103,8 @@ if(PRODUCER_BUILD_DESKTOP_PANEL_DEMO)
         uisurface::uisurface accessibilitybridge::macos)
     set_target_properties(desktop_panel_connection PROPERTIES
         MACOSX_BUNDLE_GUI_IDENTIFIER org.producer-reconstruction.desktop-panel-connection)
+    add_executable(desktop_panel_ax_reference desktop_panel_ax_reference.c)
+    target_link_libraries(desktop_panel_ax_reference PRIVATE "$<LINK_LIBRARY:FRAMEWORK,ApplicationServices>")
     set(panel_test_launcher "${CMAKE_CURRENT_SOURCE_DIR}/run_macos_panel_test.sh")
     add_test(NAME connection_desktop_panel
         COMMAND /bin/sh "${panel_test_launcher}" "$<TARGET_BUNDLE_DIR:desktop_panel_connection>")

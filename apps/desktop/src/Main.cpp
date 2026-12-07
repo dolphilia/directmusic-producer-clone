@@ -48,6 +48,7 @@
 #include "appearance/MidiExportStartWindow.h"
 #include "editors/AddParameterWindow.h"
 #include "editors/DlsInstrumentWindow.h"
+#include "editors/HalionProgramBrowser.h"
 #include "sequence/IntegerGeometry.h"
 #include "sequence/SequenceRegion.h"
 #include "appearance/ClassicButtonPaint.h"
@@ -3023,6 +3024,9 @@ public:
             return projectSession->changeDocumentGuid(document,id);
         };
         propertySheet.chooseBandDls=[this](const auto& owner,auto address,auto row){showAssignDls(owner,address,row);};
+        propertySheet.chooseBandHalion=[this](const auto& owner,auto address,auto row){showAssignHalion(owner,address,row);};
+        propertySheet.canChooseHalionProgram=[this](auto pchannel){return canChooseHalionProgram(pchannel);};
+        propertySheet.bandGmSounds=[this](auto pchannel){return bandGmSounds(pchannel);};
         propertySheet.chordMapSources=[this](const auto& owner){
             std::vector<ProducerProperties::ChordMapChoice> choices;
             for(const auto& document:documents)if(document->kind()==dm::Kind::chordMap){
@@ -3362,24 +3366,60 @@ public:
         try{
             if(!primaryDocument)throw std::runtime_error("Choose a Primary Segment for audio export");
             auto request=exportRequest(*primaryDocument,file,begin,end,rate);
+            auto segment=primaryDocument->segment();
+            auto scoreKey=desktop::playbackDocumentKey(request.source.root(),request.source.path());
+            auto tempo=scoreTempo(primaryDocument);
             auto complete=[safe=Reference(this),request=std::move(request),done=std::move(done)]
                 (auto rack,auto problem) mutable{
                 if(!safe)return;
                 try{
                     if(!problem.empty())throw std::runtime_error(problem);
                     request.instruments=std::move(rack);
-                    done(desktop::exportAudio(request));
+                    if(request.instruments){
+                        auto job=std::make_shared<desktop::AudioExportJob>(std::move(request));
+                        safe->finishCommandLineExport(std::move(job),std::move(done));
+                    }else done(desktop::exportAudio(request));
                 }catch(const std::exception& e){juce::Logger::writeToLog(e.what());safe->error(e.what());done(false);}
             };
-            if(pluginInstruments)pluginInstruments->prepareExport(rate,std::move(complete));
+            if(pluginInstruments)pluginInstruments->prepareExport(rate,std::move(complete),std::move(segment),std::move(tempo),begin,std::move(scoreKey));
             else complete(std::shared_ptr<engine::InstrumentRack>{},std::string{});
         }catch(const std::exception& e){juce::Logger::writeToLog(e.what());error(e.what());if(done)done(false);}
     }
+    void finishCommandLineExport(std::shared_ptr<desktop::AudioExportJob> job,std::function<void(bool)> done){
+        using Stage=desktop::AudioExportJob::Stage;
+        switch(job->stage()){
+            case Stage::succeeded:done(true);return;
+            case Stage::failed:
+                try{job->rethrowFailure();}
+                catch(const std::exception& failure){juce::Logger::writeToLog(failure.what());error(failure.what());}
+                done(false);
+                return;
+            case Stage::cancelled:done(false);return;
+            default:break;
+        }
+        juce::Timer::callAfterDelay(25,[safe=Reference(this),job=std::move(job),done=std::move(done)]() mutable{
+            if(safe)safe->finishCommandLineExport(std::move(job),std::move(done));
+        });
+    }
     bool projectInstrumentsReady() const noexcept {return !pluginInstruments||pluginInstruments->ready();}
     bool playMusic(bool report = true,bool beginning = false,std::optional<std::uint64_t> recording={}) {
+        if(waitingForInstrumentPlay()){stopMusic(false,false);return false;}
         if(!projectInstrumentsReady()){
+            if(!recording&&halionPrimary()&&!audio.primaryClockRunning()){
+                queuedInstrumentPlay=InstrumentPlay{primaryDocument,primaryDocument->revision(),
+                    halionStartPosition(primaryDocument,beginning),report,beginning};
+                commands.commandStatusChanged();
+                updateTransportDisplay();
+                return true;
+            }
             if(report)error("Project instruments are loading.");
             return false;
+        }
+        if(pluginInstruments){
+            if(const auto why=pluginInstruments->defaultError();!why.empty()){
+                if(report)error(why);
+                return false;
+            }
         }
         if(primaryStyle&&!recording)return playPrimaryStyle(report);
         if(!primaryDocument)return false;
@@ -3415,32 +3455,96 @@ public:
             auto at=beginning?std::nullopt:std::optional(cursorFor(primaryDocument));
             // Clocktime Length uses the beginning. Clock Time Looping uses its reference Start.
             if(beginning&&!segment.clockLoop&&segment.referenceLength.value_or(0)>0)at=0;
-            if(!audio.start(at,recording,beginning)){
-                if(recomposed||afterLoop)audioRevision=UINT64_MAX;
-                pendingLoopComposition.reset();
-                if(report){const auto why=audio.stats().error;error(why.empty()?"No audio output device":why);}
-                return false;
-            }
-            transitionPosition.reset();
-            if(beginning){
-                const auto start=at.value_or(segmentStart(segment));
-                rememberCursor(primaryDocument,start);
-                if(auto* view=viewFor(primaryDocument))view->revealStart(start);
-            }
-            rememberWaveStart(*primaryDocument,wave);
-            keepActiveWaveSelection(wave.selection);
-            if(auditionPatternDisplays&&activePatternAudition)
-                patternAuditionHistory.insert_or_assign(primaryDocument.get(),activePatternAudition->history);
-            if(recomposed&&primaryDocument->apply("Recompose on Play",[&](auto& root){root=recomposed->root();})){
-                if(pendingLoopComposition)pendingLoopComposition->revision=primaryDocument->revision();
-                refreshComposedPlayback(*primaryDocument);
-            }
+            const auto source=primaryDocument;
+            const auto start=halionStartPosition(source,beginning);
+            const auto gmDelay=[safe=Reference(this),source,start,recording]{
+                return safe&&!recording&&safe->pluginInstruments
+                    ?safe->pluginInstruments->primeGmSounds(source->segment().bands,start):0;
+            };
+            auto launch=[safe=Reference(this),source,at,start,report,beginning,recording,auditionPatternDisplays,
+                         wave=std::move(wave),recomposed=std::move(recomposed),afterLoop=std::move(afterLoop)]() mutable {
+                if(!safe)return false;
+                try{
+                    if(!safe->audio.start(at,recording,beginning)){
+                        if(recomposed||afterLoop)safe->audioRevision=UINT64_MAX;
+                        safe->pendingLoopComposition.reset();
+                        if(report){const auto why=safe->audio.stats().error;safe->error(why.empty()?"No audio output device":why);}
+                        return false;
+                    }
+                    safe->transitionPosition.reset();
+                    if(beginning){
+                        safe->rememberCursor(source,start);
+                        if(auto* view=safe->viewFor(source))view->revealStart(start);
+                    }
+                    safe->rememberWaveStart(*source,wave);
+                    safe->keepActiveWaveSelection(wave.selection);
+                    if(auditionPatternDisplays&&safe->activePatternAudition)
+                        safe->patternAuditionHistory.insert_or_assign(source.get(),safe->activePatternAudition->history);
+                    if(recomposed&&source->apply("Recompose on Play",[&](auto& root){root=recomposed->root();})){
+                        if(safe->pendingLoopComposition)safe->pendingLoopComposition->revision=source->revision();
+                        safe->refreshComposedPlayback(*source);
+                    }
+                    return true;
+                }catch(const std::exception& e){if(report)safe->error(e.what());return false;}
+            };
+            const auto request=gmStartRequest+1;
+            const auto revision=source->revision();
+            auto launchPrepared=[safe=Reference(this),source,revision,start,beginning,request,report,launch](std::string problem) mutable {
+                if(!safe||safe->gmStartRequest!=request)return;
+                safe->pendingGmStart=false;
+                safe->performanceNotice.clear();
+                safe->commands.commandStatusChanged();
+                if(!problem.empty()){
+                    if(report)safe->error(problem);
+                    return;
+                }
+                if(safe->primaryDocument==source&&source->revision()==revision&&!safe->audio.primaryClockRunning()&&
+                    safe->halionStartPosition(source,beginning)==start)launch();
+            };
+            const auto& tempo=scoreTempo(source);
+            const auto startSeconds=beginning&&segment.clockLoop?segment.referenceStart/10000000.0:tempo.seconds(start);
+            const bool preparingHalion=pluginInstruments&&pluginInstruments->prepareBandPrograms(segment,tempo,startSeconds,
+                desktop::playbackDocumentKey(source->root(),source->path()),
+                [safe=Reference(this),request,gmDelay,launchPrepared](std::string problem) mutable {
+                    if(!safe||safe->gmStartRequest!=request)return;
+                    const auto wait=problem.empty()?gmDelay():0;
+                    if(wait>0)
+                        juce::Timer::callAfterDelay(wait,
+                            [launchPrepared=std::move(launchPrepared)]() mutable{launchPrepared({});});
+                    else launchPrepared(std::move(problem));
+                });
+            const auto delay=preparingHalion?0:gmDelay();
+            if(preparingHalion){lastHalionPreload.reset();halionPreloadError.clear();}
+            if(!preparingHalion&&!delay)return launch();
+            pendingGmStart=true;
+            gmStartRequest=request;
+            performanceNotice=preparingHalion?"Loading HALion Programs…":"Loading HALion Sonic sounds…";
+            commands.commandStatusChanged();
+            if(!preparingHalion)
+                juce::Timer::callAfterDelay(delay,[launchPrepared=std::move(launchPrepared)]() mutable{launchPrepared({});});
             return true;
         }catch(const std::exception& e){if(report)error(e.what());return false;}
+    }
+    void probeStartTick(producer::music::Tick tick){rememberCursor(primaryDocument,tick);}
+    bool probeHalionKeyboard(std::uint32_t channel,producer::music::Tick tick){
+        if(!halionPrimary()||!projectInstrumentsReady()||!lastHalionPreload||lastHalionPreload->position!=tick||
+            halionPreloadError.isNotEmpty())return false;
+        constexpr std::array<std::uint8_t,1> note{60};
+        auditionSegmentPitches(*primaryDocument,channel,UINT32_MAX,note,tick);
+        return true;
     }
     void transportDiagnostics(juce::DynamicObject& output) const {
         const auto timing=audio.transportPosition();
         output.setProperty("transportActive",timing.active());
+        output.setProperty("projectInstrumentsReady",projectInstrumentsReady());
+        if(pluginInstruments){
+            if(const auto product=pluginInstruments->defaultHalion())
+                output.setProperty("projectDefaultInstrument",desktop::halionPluginName(*product));
+            const auto problem=pluginInstruments->defaultError();
+            if(!problem.empty())output.setProperty("projectInstrumentError",juce::String(problem));
+        }
+        output.setProperty("waitingForInstrumentPlay",waitingForInstrumentPlay());
+        output.setProperty("halionPreloading",halionPreloading);
         output.setProperty("countingIn",timing.phase==engine::TransportPhase::countingIn);
         output.setProperty("recording",bool(recordTake));
         output.setProperty("transportRun",static_cast<juce::int64>(timing.run));
@@ -4319,7 +4423,7 @@ public:
         }
         if(id==play||id==fromStart)info.setActive((hasPlayableTransportTarget()||
             (id==play&&audio.playing())||(id==fromStart&&showClosedProjectStop))&&!text);
-        if(id==stop)info.setActive(audio.playing()||audio.auditioning()||hasSecondaries()||pendingScriptPrimary.has_value());
+        if(id==stop)info.setActive(waitingForInstrumentPlay()||audio.playing()||audio.auditioning()||hasSecondaries()||pendingScriptPrimary.has_value());
         if(id==stopBoundary)info.setActive(audio.primaryClockRunning()||waveTransportAuditioning());
         if(id==stopBeat||id==stopMeasure)info.setActive(audio.primaryClockRunning());
         if(id==panic)info.setActive(!text);
@@ -7761,6 +7865,7 @@ private:
     desktop::AppKitContentSheet<desktop::ExportRangeContent, desktop::ExportRangeContent::Range> exportRangeSheet_;
     std::unique_ptr<desktop::AddParameterWindow> addParameterDialog;
     std::unique_ptr<desktop::DlsInstrumentWindow> dlsInstrumentDialog;
+    std::unique_ptr<desktop::HalionProgramBrowser> halionProgramBrowser;
     std::unique_ptr<desktop::ApplicationWarningWindow> applicationWarning;
     std::unique_ptr<desktop::AlternateTempoWindow> alternateTempoWindow;
     std::unique_ptr<desktop::MetronomeOptionsDialog> metronomeOptionsWindow;
@@ -7778,6 +7883,23 @@ private:
     std::optional<std::pair<std::size_t,std::size_t>> propertyDlsRegion;
     std::shared_ptr<producer::project::Session> projectSession=std::make_shared<producer::project::Session>();
     bool projectOpen=false;
+    bool pendingGmStart=false;
+    std::uint64_t gmStartRequest=0;
+    struct InstrumentPlay {
+        std::shared_ptr<ProducerDocument> document;
+        std::uint64_t revision;
+        producer::music::Tick position;
+        bool report,beginning;
+    };
+    struct HalionPreload {
+        std::weak_ptr<ProducerDocument> document;
+        std::uint64_t revision,rack;
+        producer::music::Tick position;
+    };
+    std::optional<InstrumentPlay> queuedInstrumentPlay;
+    std::optional<HalionPreload> lastHalionPreload;
+    juce::String halionPreloadError;
+    bool halionPreloading=false;
     bool projectWasClosed=false;
     bool showClosedProjectStop=false;
     juce::String closedProjectTempo;
@@ -7899,6 +8021,53 @@ private:
         updatePrimaryCaption();
         commands.commandStatusChanged();
     }
+    bool waitingForInstrumentPlay() const noexcept {return pendingGmStart||queuedInstrumentPlay.has_value();}
+    bool halionPrimary() const {
+        return pluginInstruments&&pluginInstruments->defaultHalion()&&primaryDocument&&!primaryStyle&&
+            waveTransport.document.expired()&&chordMapTransport.expired();
+    }
+    producer::music::Tick halionStartPosition(const std::shared_ptr<ProducerDocument>& document,bool beginning) const {
+        if(!beginning)return cursorFor(document);
+        const auto& segment=document->segment();
+        if(!segment.clockLoop&&segment.referenceLength.value_or(0)>0)return 0;
+        return segmentStart(segment);
+    }
+    void pollHalionPreload() {
+        if(queuedInstrumentPlay){
+            const auto& request=*queuedInstrumentPlay;
+            const bool current=halionPrimary()&&primaryDocument==request.document&&
+                request.document->revision()==request.revision&&
+                halionStartPosition(request.document,request.beginning)==request.position;
+            if(current&&!projectInstrumentsReady())return;
+            const auto next=std::move(*queuedInstrumentPlay);
+            queuedInstrumentPlay.reset();
+            commands.commandStatusChanged();
+            if(current&&!audio.primaryClockRunning())playMusic(next.report,next.beginning);
+            return;
+        }
+        if(!halionPrimary()||!projectInstrumentsReady()||!canChangePerformanceAudio()||audio.primaryClockRunning()||
+            !pluginInstruments->defaultError().empty())return;
+        const auto source=primaryDocument;
+        const auto revision=source->revision();
+        const auto rack=pluginInstruments->rackRevision();
+        const auto position=halionStartPosition(source,false);
+        if(lastHalionPreload&&lastHalionPreload->document.lock()==source&&lastHalionPreload->revision==revision&&
+            lastHalionPreload->rack==rack&&lastHalionPreload->position==position)return;
+        lastHalionPreload=HalionPreload{source,revision,rack,position};
+        halionPreloadError.clear();
+        try{
+            const auto& tempo=scoreTempo(source);
+            halionPreloading=pluginInstruments->prepareBandPrograms(source->segment(),tempo,tempo.seconds(position),
+                desktop::playbackDocumentKey(source->root(),source->path()),
+                [safe=Reference(this)](std::string problem){
+                    if(!safe)return;
+                    safe->halionPreloading=false;
+                    safe->halionPreloadError=std::move(problem);
+                });
+            if(pluginInstruments->defaultHalion()==desktop::HalionProduct::sonic)
+                pluginInstruments->primeGmSounds(source->segment().bands,position);
+        }catch(const std::exception& e){halionPreloadError=e.what();}
+    }
     bool hasPlayableTransportTarget() const {
         return primaryStyle||!waveTransport.document.expired()||(primaryDocument&&chordMapTransport.expired());
     }
@@ -7942,6 +8111,13 @@ private:
         transportControls.setPrimarySelection(id,placeholder.toStdString());
     }
     void stopMusic(bool panic=false,bool followers=true) {
+        if(waitingForInstrumentPlay()){
+            queuedInstrumentPlay.reset();
+            ++gmStartRequest;
+            pendingGmStart=false;
+            performanceNotice.clear();
+            commands.commandStatusChanged();
+        }
         waveAudition.reset();
         pollTransition();
         audio.stop(panic,followers);
@@ -8330,6 +8506,10 @@ private:
         std::erase(documents,document);
     }
     void replaceProject(std::shared_ptr<producer::project::Session> next,ProjectOpenView view=ProjectOpenView::firstDocument) {
+        if(waitingForInstrumentPlay())stopMusic(false,false);
+        lastHalionPreload.reset();
+        halionPreloadError.clear();
+        halionPreloading=false;
         cancelProjectFilePaste();
         midiImportPanel.reset();
         const bool openEditor=view==ProjectOpenView::firstDocument;
@@ -8552,6 +8732,11 @@ private:
             if(projectOpen&&projectSession->setPChannelName(channel,name.toStdString()))refresh();
         };
         view->dlsPatchDisplay=[this,document](const auto& instrument){return bandDlsPatchDisplay(*document,instrument);};
+        view->bandGmSounds=[this](auto pchannel){return bandGmSounds(pchannel);};
+        view->canChooseHalionProgram=[this](auto pchannel){return canChooseHalionProgram(pchannel);};
+        view->chooseHalionProgram=[this](const auto& instrument,auto selected){
+            chooseHalionProgram(instrument,std::move(selected));
+        };
         view->refreshPChannelNames();
         view->changed=[this]{refresh();};view->selectionChanged=[this,document,view]{
             if(cancelledCountInSource.lock()==document)cancelledCountInSource.reset();
@@ -9832,12 +10017,17 @@ private:
             auto* view=new BandEditor(document,address);
             view->pchannelName=[this](auto pchannel){return outputTools.channelName(pchannel);};
             view->dlsPatchName=[this,document](const auto& instrument){return bandDlsPatchDisplay(*document,instrument).name;};
+            view->gmPatchName=[this](const auto& instrument){return desktop::bandGmSoundName(instrument,bandGmSounds(instrument.pchannel));};
+            view->canChooseHalionProgram=[this](auto pchannel){return canChooseHalionProgram(pchannel);};
             view->refreshDocument();
             view->returnTo=source;
             if(channel)view->selectPChannel(*channel);
             view->changed=[this]{refresh();};view->failure=[this](const auto& message){error(message);};
             view->selectionChanged=[this,document,safe=BandEditor::Reference(view)]{if(!safe)return;setPropertyDocument(document);propertyBand=safe->address;propertyInstrument=safe->selectedInstrument();refreshProperties();commands.commandStatusChanged();};
             view->assignDls=[this,document,safe=BandEditor::Reference(view)]{if(safe)showAssignDls(document,safe->address,safe->selectedInstrument());};
+            view->assignHalion=[this,document,safe=BandEditor::Reference(view)]{
+                if(safe)showAssignHalion(document,safe->address,safe->selectedInstrument());
+            };
             view->requestProperties=[this,view]{
                 if(view->selectionChanged)view->selectionChanged();
                 propertySheet.showPChannelPage();
@@ -9846,6 +10036,12 @@ private:
             view->insertInPrimary=[this](const auto& band){if(!primaryDocument){error("Choose a Primary Segment first.");return;}const auto at=std::clamp<producer::music::Tick>(cursorFor(primaryDocument),0,INT32_MAX);primaryDocument->apply("Insert Band",[&](auto& root){const auto s=dm::inspectSegment(root);std::size_t track=SIZE_MAX;for(const auto& t:s.tracks)if(t.classId==0xd2ac2894){track=t.index;break;}if(track==SIZE_MAX)track=dm::addTrack(root,dm::TrackType::bands);auto copy=band;const auto id=dm::newGuid();if(auto* guid=copy.find("guid"))guid->data.assign(id.begin(),id.end());else copy.children.push_back(producer::formats::leaf("guid",producer::formats::Bytes(id.begin(),id.end())));dm::setBandEvent(root,track,{},at,at,copy);});refresh();};
             workspace.addDocument(view,editorWindowColour,true);workspace.fitWindows();workspace.setActiveDocument(view);activeChanged();
         }catch(const std::exception& e){error(e.what());}
+    }
+    desktop::BandSoundNames bandGmSounds(std::uint32_t pchannel) const {
+        return pluginInstruments?pluginInstruments->gmSounds(pchannel):desktop::BandSoundNames{};
+    }
+    bool canChooseHalionProgram(std::uint32_t pchannel) const {
+        return pluginInstruments&&pluginInstruments->canChooseHalionProgram(pchannel);
     }
     desktop::BandDlsPatchDisplay bandDlsPatchDisplay(const ProducerDocument& owner,const dm::BandInstrument& instrument) const {
         desktop::BandDlsPatchDisplay display;
@@ -10636,6 +10832,47 @@ private:
                 }
             }
             else openWaveTrack(owner,inserted.track,inserted);
+        }catch(const std::exception& e){error(e.what());}
+    }
+    void chooseHalionProgram(const dm::BandInstrument& instrument,desktop::HalionProgramSelected selected){
+        if(!canChooseHalionProgram(instrument.pchannel)||(halionProgramBrowser&&halionProgramBrowser->active()))return;
+        try{
+            std::vector<dm::HalionProgramReference> registered;
+            const auto collect=[&](auto&& visit,const producer::formats::Chunk& node)->void{
+                if(dm::kind(node)==dm::Kind::band){
+                    for(const auto& entry:dm::inspectBand(node).instruments)
+                        if(entry.halionProgram&&std::ranges::find(registered,*entry.halionProgram)==registered.end())
+                            registered.push_back(*entry.halionProgram);
+                    return;
+                }
+                for(const auto& child:node.children)if(!child.children.empty())visit(visit,child);
+            };
+            for(const auto& document:documents)collect(collect,document->root());
+            auto* owner=propertiesHasFocus()?propertiesWindow->contentView():mainContentView();
+            halionProgramBrowser=std::make_unique<desktop::HalionProgramBrowser>();
+            const auto product=*pluginInstruments->defaultHalion();
+            if(!halionProgramBrowser->show(owner,instrument.pchannel,product,pluginInstruments->gmSounds(instrument.pchannel),
+                instrument.halionProgram,std::move(registered),
+                [safe=Reference(this),session=std::weak_ptr(projectSession),selected=std::move(selected)](auto reference,int gmNumber){
+                    if(!safe||session.lock()!=safe->projectSession)return;
+                    try{selected(std::move(reference),gmNumber);}
+                    catch(const std::exception& e){safe->error(e.what());}
+                }))halionProgramBrowser.reset();
+        }catch(const std::exception& e){error(e.what());}
+    }
+    void showAssignHalion(const std::shared_ptr<ProducerDocument>& owner,dm::BandAddress address,std::size_t row){
+        try{
+            const auto current=dm::inspectBand(dm::bandAt(owner->root(),address)).instruments.at(row);
+            chooseHalionProgram(current,[this,owner,address,row,revision=owner->revision()](auto reference,int gmNumber){
+                if(owner->revision()!=revision)throw std::runtime_error("The Band changed. Reopen the instrument menu.");
+                owner->apply("Choose HALion Program",[&](auto& root){
+                    auto& band=dm::bandAt(root,address);
+                    auto value=dm::inspectBand(band).instruments.at(row);
+                    desktop::setHalionBandProgram(value,std::move(reference),gmNumber);
+                    dm::changeBandInstrument(band,row,value);
+                });
+                refresh();
+            });
         }catch(const std::exception& e){error(e.what());}
     }
     void showAssignDls(const std::shared_ptr<ProducerDocument>& owner,dm::BandAddress address,std::size_t row){
@@ -12823,7 +13060,8 @@ private:
                 try{playback.soundFont=loadPerformanceSoundFont(performanceOptions);}
                 catch(const std::exception& fallback){performanceNotice+=" "+juce::String(fallback.what());}
             }
-            if(!playback.soundFont)performanceOptions.synthesizer=Synth::builtIn;
+            if(!playback.soundFont&&!halionProduct(performanceOptions.synthesizer))
+                performanceOptions.synthesizer=Synth::builtIn;
         }
         if(performanceOptions.rate||performanceOptions.buffer||!performanceOptions.audioDevice.empty()){
             const auto prior=audio.stats();
@@ -12878,7 +13116,7 @@ private:
         return midi.enabled&&midi.inputConnected;
     }
     bool canChangePerformanceAudio() const {
-        return !audio.playing()&&!audio.auditioning()&&!audio.motifAuditionPosition().active()&&
+        return !pendingGmStart&&!audio.playing()&&!audio.auditioning()&&!audio.motifAuditionPosition().active()&&
             !hasSecondaries()&&transitionRequests.empty()&&
             !pendingScriptPrimary&&!recordTake&&!waveCapture&&!midiCapture;
     }
@@ -12904,7 +13142,7 @@ private:
         const auto bank=executable.getParentDirectory().getParentDirectory().getChildFile("Resources/SoundFonts/GeneralUser-GS.sf2");
         return desktop::loadSoundFont(bank.getFullPathName().toStdString());
     }
-    void applyPerformanceOptions(const desktop::PerformanceOptions& next){
+    bool commitPerformanceOptions(const desktop::PerformanceOptions& next){
         const auto old=performanceOptions;
         const bool audioChanged=old.rate!=next.rate||old.buffer!=next.buffer||old.audioDevice!=next.audioDevice;
         const bool voiceChanged=old.voices!=next.voices;
@@ -12933,13 +13171,40 @@ private:
                 playback.soundFont=previousSoundFont;
                 audio.midi().configure(old.midi,true);
                 if(audioChanged)restoreAudioDevice(prior);
-                return;
+                return false;
             }
         }
         performanceOptions=next;
         performanceNotice.clear();
         desktop::savePerformanceOptions(*viewSettings,next);
         commands.commandStatusChanged();
+        return true;
+    }
+    static std::optional<desktop::HalionProduct> halionProduct(desktop::PerformanceOptions::Synthesizer synth){
+        using Synth=desktop::PerformanceOptions::Synthesizer;
+        if(synth==Synth::halion7)return desktop::HalionProduct::full;
+        if(synth==Synth::halionSonic)return desktop::HalionProduct::sonic;
+        return {};
+    }
+    desktop::PerformanceOptions::Synthesizer displayedSynthesizer() const {
+        using Synth=desktop::PerformanceOptions::Synthesizer;
+        if(const auto product=pluginInstruments?pluginInstruments->defaultHalion():std::nullopt)
+            return *product==desktop::HalionProduct::sonic?Synth::halionSonic:Synth::halion7;
+        return performanceOptions.synthesizer;
+    }
+    void applyPerformanceOptions(desktop::PerformanceOptions next){
+        const auto current=pluginInstruments?pluginInstruments->defaultHalion():std::nullopt;
+        const auto selected=halionProduct(next.synthesizer);
+        const bool retry=selected&&current&&!pluginInstruments->defaultError().empty();
+        if(retry||(next.synthesizer!=displayedSynthesizer()&&(selected||current))){
+            projectPluginInstruments().selectDefault(selected,projectOpen,
+                [safe=Reference(this),next=std::move(next)]{
+                    return safe&&safe->commitPerformanceOptions(next);
+                });
+            return;
+        }
+        if(current)next.synthesizer=performanceOptions.synthesizer;
+        commitPerformanceOptions(next);
     }
     producer::formats::Bytes projectPluginState;
     bool preparingPluginExport=false;
@@ -12951,6 +13216,7 @@ private:
                 projectSession->setPluginInstrumentState(state);
                 projectPluginState=std::move(state);
                 commands.commandStatusChanged();
+                juce::MessageManager::callAsync([safe=Reference(this)]{if(safe)safe->refresh(false);});
             },[this](auto why){performanceNotice=juce::String(why);});
         return *pluginInstruments;
     }
@@ -12959,7 +13225,9 @@ private:
         const auto state=chunk?chunk->data:producer::formats::Bytes{};
         if(!force&&state==projectPluginState)return;
         projectPluginState=state;
-        if(pluginInstruments||!state.empty())projectPluginInstruments().restore(projectPluginState);
+        const auto product=projectOpen?halionProduct(performanceOptions.synthesizer):std::nullopt;
+        if(pluginInstruments||!state.empty()||product)
+            projectPluginInstruments().restore(projectPluginState,product);
     }
     bool storePluginInstruments(){
         try{if(pluginInstruments)pluginInstruments->store();return true;}
@@ -12973,7 +13241,9 @@ private:
         if(!path)path=playbackDefaultAudioPath();
         const auto name=path?juce::String(dm::documentName(*path)):
             juce::String(noDefaultAudioPath()?transportAudioPathNames.front():"Standard Stereo");
-        performanceOptionsWindow=desktop::performanceOptionsDialog(owner,performanceOptions,audio.midi().inputs(),audio.midi().outputs(),
+        auto displayed=performanceOptions;
+        displayed.synthesizer=displayedSynthesizer();
+        performanceOptionsWindow=desktop::performanceOptionsDialog(owner,displayed,audio.midi().inputs(),audio.midi().outputs(),
             audio.audioOutputs(),audio.stats(),name,canChangePerformanceAudio(),[safe=Reference(this)](const auto& next){
                 if(safe)safe->applyPerformanceOptions(next);
             },[safe=Reference(this)](const std::string& message){
@@ -14568,6 +14838,10 @@ private:
     }
     void startRangeExport(desktop::AudioExportRequest request,const juce::File& file){
         const auto rate=request.sampleRate;
+        const auto begin=request.begin;
+        auto source=dm::inspectSegment(request.source.root());
+        auto scoreKey=desktop::playbackDocumentKey(request.source.root(),request.source.path());
+        auto tempo=producer::music::TempoMap(std::move(source.tempos));
         preparingPluginExport=true;
         commands.commandStatusChanged();
         auto complete=[safe=Reference(this),session=projectSession,request=std::move(request),file]
@@ -14587,7 +14861,7 @@ private:
             }catch(const std::exception& e){safe->error(e.what());}
             safe->commands.commandStatusChanged();
         };
-        if(pluginInstruments)pluginInstruments->prepareExport(rate,std::move(complete));
+        if(pluginInstruments)pluginInstruments->prepareExport(rate,std::move(complete),std::move(source),std::move(tempo),begin,std::move(scoreKey));
         else complete(std::shared_ptr<engine::InstrumentRack>{},std::string{});
     }
     void updateRangeExportToolbar(double fraction, const juce::String& status, bool cancellable) {
@@ -14827,7 +15101,7 @@ private:
         // Keep their command and accessibility states disabled without a target.
         const bool closedProject=projectWasClosed&&!projectOpen;
         const bool wavePlaying=waveTransportAuditioning();
-        const bool showStop=playing||wavePlaying||showClosedProjectStop;
+        const bool showStop=playing||wavePlaying||showClosedProjectStop||waitingForInstrumentPlay();
         const auto startTitle=ui(showStop?"Stop Immediately":"Play From Start");
         const auto startTooltip=ui(playing?"Stop Immediately. Ctrl+click to stop Primary only.":
             showStop?"Stop Immediately":"Play From Start");
@@ -14841,7 +15115,7 @@ private:
             showStop?"stop-at-boundary":"play",playEnabled,true,false,closedProject});
         transportControls.setControl(TransportControl::transition,{"Transition",{},
             ui("Transition. Right-click or Shift+F10 to set options.").toStdString(),"transition",canConfigureTransition(),canTransition()});
-        const bool auxiliary=!playing&&!wavePlaying&&(audio.auditioning()||hasSecondaries()||pendingScriptPrimary.has_value());
+        const bool auxiliary=!playing&&!wavePlaying&&(waitingForInstrumentPlay()||audio.auditioning()||hasSecondaries()||pendingScriptPrimary.has_value());
         const auto previousWidth=workspaceTools.contentWidth();
         showAuxiliaryStop=auxiliary;
         updateWorkspaceToolbar(playing);
@@ -14850,6 +15124,7 @@ private:
     void timerCallback() override {
         pollProjectFilePaste();
         if(pluginInstruments)pluginInstruments->poll();
+        pollHalionPreload();
         commitLoopComposition();
         updateWaveAudition();
         pollExport();
@@ -15002,6 +15277,10 @@ private:
         auto tooltip=audioNotice;
         for(const auto& notice:sequenceAuditionNotices)tooltip+=notice+"\n";
         if(performanceNotice.isNotEmpty())tooltip+=performanceNotice.toStdString()+"\n";
+        if(queuedInstrumentPlay)tooltip+="Waiting for HALion before playback.\n";
+        else if(halionPreloading)tooltip+="Preparing HALion Programs…\n";
+        if(halionPreloadError.isNotEmpty()&&halionPrimary())tooltip+=halionPreloadError.toStdString()+"\n";
+        if(pluginInstruments&&!pluginInstruments->bandNotice().empty())tooltip+=pluginInstruments->bandNotice()+"\n";
         for(std::size_t i=0;i<secondarySlots.size();++i){
             auto& slot=secondarySlots[i];
             if(!slot.occupied())continue;
@@ -15158,7 +15437,7 @@ public:
         if(const auto file=argument("--open");file.isNotEmpty()){
             if(!window->content->openPath(juce::File(file),!args.contains("--quiet-import"),Main::ProjectOpenView::firstDocument))setApplicationReturnValue(1);
         } else {
-            constexpr const char* independentRuns[]{"--smoke-test","--audio-probe","--performance-probe",
+            constexpr const char* independentRuns[]{"--smoke-test","--audio-probe","--performance-probe","--halion-start-probe","--halion-audition-probe",
                 "--dls-audition-probe","--wave-audition-probe","--document-audio-probe","--export-audio"};
             if(std::none_of(std::begin(independentRuns),std::end(independentRuns),[&](const auto flag){return args.contains(flag);}))
                 window->content->restoreLastProject();
@@ -15632,6 +15911,16 @@ public:
         else if(const auto probe=argument("--dls-audition-probe");probe.isNotEmpty()){audioProbe(juce::File(probe),false,true,1);}
         else if(const auto probe=argument("--wave-audition-probe");probe.isNotEmpty()){audioProbe(juce::File(probe),false,true,2,true);}
         else if(const auto probe=argument("--audio-probe");probe.isNotEmpty()){audioProbe(juce::File(probe),true);}
+        else if(const auto probe=argument("--halion-start-probe");probe.isNotEmpty()){
+            const auto tick=argument("--at-tick");
+            halionStartProbe(juce::File(probe),args.contains("--cancel-play"),args.contains("--save-prepared"),
+                std::clamp(argument("--seconds").getDoubleValue(),0.0,60.0),
+                tick.isEmpty()?std::nullopt:std::optional<producer::music::Tick>{tick.getLargeIntValue()});
+        }
+        else if(const auto probe=argument("--halion-audition-probe");probe.isNotEmpty()){
+            const auto pchannel=std::clamp(argument("--pchannel").getIntValue(),1,16);
+            halionAuditionProbe(juce::File(probe),static_cast<std::uint32_t>(pchannel-1),argument("--at-tick").getLargeIntValue());
+        }
         else if(const auto probe=argument("--monitor-probe");probe.isNotEmpty()){monitorProbe(juce::File(probe));}
         else if(const auto probe=argument("--document-audio-probe");probe.isNotEmpty()){audioProbe(juce::File(probe),false,false,(args.contains("--require-dls")?1u:0u)|(args.contains("--require-waves")?2u:0u)|(args.contains("--require-pcm")?4u:0u));}
         else if(args.contains("--smoke-test"))juce::Timer::callAfterDelay(2500,[this]{quit();});
@@ -15769,6 +16058,101 @@ private:
             object->setProperty("midiSent",static_cast<juce::int64>(midi.sent));
             object->setProperty("midiOutputOffsetMs",midi.latencyAdjustmentMs);
             object->setProperty("primaryName",window->content->diagnosticPrimaryName());object->setProperty("currentTempo",window->content->audio.currentTempo());object->setProperty("controlSecondary",window->content->audio.controlSecondary());if(const auto lyric=window->content->audio.latestLyric()){object->setProperty("primaryLyric",juce::String::fromUTF8(lyric->text.c_str()));object->setProperty("primaryLyricTick",static_cast<juce::int64>(lyric->time));}object->setProperty("secondaryPlaying",static_cast<int>(audio.secondaryPlaying));object->setProperty("secondaryWaiting",static_cast<int>(audio.secondaryWaiting));object->setProperty("secondarySampleFrames",static_cast<juce::int64>(audio.secondarySampleFrames));const auto transition=window->content->audio.transitionStatus();object->setProperty("transitionPhase",static_cast<int>(transition.phase));object->setProperty("transitionToken",static_cast<juce::int64>(transition.token));object->setProperty("positionTicks",static_cast<juce::int64>(window->content->audio.position()));const auto position=window->content->audio.musicalPosition();object->setProperty("positionMeasure",static_cast<juce::int64>(position.measure));object->setProperty("positionBeat",position.beat);object->setProperty("positionBeatTick",static_cast<juce::int64>(position.tick));object->setProperty("inputId",juce::String(midi.inputId));object->setProperty("inputPort",static_cast<int>(midi.inputPort));object->setProperty("inputConnected",midi.inputConnected);object->setProperty("echo",midi.echo);object->setProperty("received",static_cast<juce::int64>(midi.received));object->setProperty("inputDrops",static_cast<juce::int64>(midi.inputDrops));object->setProperty("captureDrops",static_cast<juce::int64>(midi.captureDrops));object->setProperty("disconnects",static_cast<juce::int64>(midi.disconnects));object->setProperty("error",juce::String(audio.error)+juce::String(midi.error));object->setProperty("scope","Diagnostic snapshots from the actual desktop Core Audio/MIDI session. No acoustic recording.");if(!destination.replaceWithText(juce::JSON::toString(result,true))){setApplicationReturnValue(1);quit();}};loadTimer->action();loadTimer->startTimer(200);
+    }
+    void halionStartProbe(const juce::File& destination,bool cancel,bool savePrepared,double observeSeconds,
+            std::optional<producer::music::Tick> tick){
+        auto& main=*window->content;
+        if(tick)main.probeStartTick(*tick);
+        const bool beginning=!tick;
+        const auto initial=main.audio.stats();
+        const auto initialRun=main.audio.transportPosition().run;
+        const auto began=juce::Time::getMillisecondCounterHiRes();
+        const bool playImmediately=cancel||observeSeconds==0;
+        bool accepted=playImmediately&&main.playMusic(false,beginning);
+        juce::DynamicObject request;
+        main.transportDiagnostics(request);
+        const bool queued=request.getProperty("waitingForInstrumentPlay");
+        if(cancel)juce::Timer::callAfterDelay(80,[this]{
+            if(window)window->content->perform(desktop::NativeApplicationCommands::Invocation(stop));
+        });
+        loadTimer=std::make_unique<ProbeTimer>();
+        loadTimer->action=[this,destination,cancel,savePrepared,observeSeconds,accepted,queued,initial,initialRun,began,beginning,tick,attempted=playImmediately,
+            ready=-1.0,started=-1.0,firstPcm=-1.0,nextSample=0.0,samples=juce::Array<juce::var>{}]() mutable {
+            const auto elapsed=juce::Time::getMillisecondCounterHiRes()-began;
+            auto& main=*window->content;
+            const auto stats=main.audio.stats();
+            const auto timing=main.audio.transportPosition();
+            if(ready<0&&main.projectInstrumentsReady())ready=elapsed;
+            if(!attempted&&ready>=0){
+                attempted=true;
+                accepted=main.playMusic(false,beginning);
+            }
+            if(started<0&&timing.run!=initialRun)started=elapsed;
+            if(firstPcm<0&&stats.nonzeroFrames>initial.nonzeroFrames)firstPcm=elapsed;
+            if(observeSeconds>0&&started>=0&&elapsed>=nextSample){
+                auto* entry=new juce::DynamicObject;
+                entry->setProperty("positionSeconds",timing.offset);
+                entry->setProperty("peak",stats.lastBlockPeak);
+                samples.add(juce::var(entry));
+                nextSample=elapsed+50;
+            }
+            const bool complete=cancel?ready>=0&&elapsed>=ready+350:
+                firstPcm>=0&&(observeSeconds==0||timing.offset>=observeSeconds);
+            if(elapsed<90000+observeSeconds*1000&&!complete)return;
+            loadTimer->stopTimer();
+            const bool passed=accepted&&(queued||observeSeconds>0)&&complete&&stats.error.empty()&&
+                (cancel?started<0&&firstPcm<0:started>=0&&firstPcm>=started&&stats.sampleFrames==0&&stats.dlsFrames==0);
+            if(passed&&savePrepared)main.perform(desktop::NativeApplicationCommands::Invocation(saveProject));
+            auto* object=new juce::DynamicObject;
+            juce::var result(object);
+            object->setProperty("passed",passed);
+            object->setProperty("accepted",accepted);
+            object->setProperty("queued",queued);
+            if(tick)object->setProperty("requestedStartTick",static_cast<juce::int64>(*tick));
+            object->setProperty("cancelRequested",cancel);
+            object->setProperty("instrumentsReadyMs",ready);
+            object->setProperty("transportStartMs",started);
+            object->setProperty("firstCallbackPcmMs",firstPcm);
+            object->setProperty("sampleRate",stats.sampleRate);
+            object->setProperty("peak",stats.peak);
+            if(observeSeconds>0)object->setProperty("callbackSamples",juce::var(std::move(samples)));
+            object->setProperty("error",juce::String(stats.error));
+            const bool written=destination.getParentDirectory().createDirectory()&&
+                destination.replaceWithText(juce::JSON::toString(result,true));
+            setApplicationReturnValue(passed&&written?0:1);
+            quit();
+        };
+        loadTimer->startTimer(5);
+    }
+    void halionAuditionProbe(const juce::File& destination,std::uint32_t channel,producer::music::Tick tick){
+        auto& main=*window->content;
+        main.probeStartTick(tick);
+        const auto started=std::chrono::steady_clock::now();
+        const auto initial=main.audio.stats();
+        loadTimer=std::make_unique<ProbeTimer>();
+        loadTimer->action=[this,destination,channel,tick,started,initial,attempted=false]() mutable {
+            auto& main=*window->content;
+            if(!attempted)attempted=main.probeHalionKeyboard(channel,tick);
+            const auto stats=main.audio.stats();
+            const auto frames=stats.nonzeroFrames-initial.nonzeroFrames;
+            if(frames<256&&std::chrono::steady_clock::now()-started<std::chrono::seconds(30))return;
+            loadTimer->stopTimer();
+            const bool passed=attempted&&frames>=256&&stats.error.empty()&&stats.sampleFrames==initial.sampleFrames&&
+                stats.dlsFrames==initial.dlsFrames&&!main.audio.primaryClockRunning();
+            auto* result=new juce::DynamicObject;
+            juce::var object(result);
+            result->setProperty("passed",passed);
+            result->setProperty("pchannel",static_cast<int>(channel)+1);
+            result->setProperty("tick",static_cast<juce::int64>(tick));
+            result->setProperty("sampleRate",stats.sampleRate);
+            result->setProperty("soundingFrames",static_cast<juce::int64>(frames));
+            result->setProperty("peak",stats.peak);
+            result->setProperty("error",juce::String(stats.error));
+            const bool written=destination.getParentDirectory().createDirectory()&&destination.replaceWithText(juce::JSON::toString(object));
+            setApplicationReturnValue(passed&&written?0:1);
+            quit();
+        };
+        loadTimer->startTimer(10);
     }
     void audioProbe(const juce::File& destination,bool demo,bool audition=false,unsigned requiredPcm=0,bool waveAudition=false,unsigned waited=0){
         if(!audition&&!window->content->projectInstrumentsReady()&&waited<40){

@@ -70,6 +70,9 @@ public:
     std::function<bool(producer::project::Document&,const producer::formats::Guid&)> changeGuid;
     std::function<void(const std::shared_ptr<producer::project::Document>&)> containerFiles;
     std::function<void(const std::shared_ptr<producer::project::Document>&,producer::formats::directmusic::BandAddress,std::size_t)> chooseBandDls;
+    std::function<void(const std::shared_ptr<producer::project::Document>&,producer::formats::directmusic::BandAddress,std::size_t)> chooseBandHalion;
+    std::function<bool(std::uint32_t)> canChooseHalionProgram;
+    std::function<std::map<std::uint8_t,juce::String>(std::uint32_t)> bandGmSounds;
     using ChordMapChoice=std::pair<producer::formats::directmusic::StylePlayerSource,juce::String>;
     std::function<std::vector<ChordMapChoice>(const producer::project::Document&)> chordMapSources;
     using StyleChoice=std::pair<producer::formats::directmusic::StylePlayerSource,juce::String>;

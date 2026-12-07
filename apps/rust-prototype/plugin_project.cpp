@@ -116,7 +116,7 @@ void PrototypePluginProject::poll(producer::project::Session& session) {
         nextVoices.insert_or_assign(channel, std::move(result->second));
         apply(session, std::move(next), std::move(nextVoices), channel);
     } else {
-        auto next = complete->voices.empty() ? nullptr : std::make_shared<desktop::PluginRack>(complete->voices);
+        auto next = complete->voices.empty() ? nullptr : std::make_shared<desktop::PluginRack>(complete->voices, complete->specs);
         audio.setInstrumentRack(next);
         rack = std::move(next);
         voices = std::move(complete->voices);
@@ -148,7 +148,7 @@ void PrototypePluginProject::store(producer::project::Session& session) {
 void PrototypePluginProject::apply(producer::project::Session& session, desktop::PluginAssignments next,
                                   desktop::PluginRack::Voices nextVoices, std::uint32_t channel) {
     auto data = desktop::encodePluginAssignments(next);
-    auto nextRack = nextVoices.empty() ? nullptr : std::make_shared<desktop::PluginRack>(nextVoices);
+    auto nextRack = nextVoices.empty() ? nullptr : std::make_shared<desktop::PluginRack>(nextVoices, next);
     audio.setInstrumentRack(nextRack);
     try {
         session.setPluginInstrumentState(std::move(data));
@@ -179,7 +179,7 @@ void PrototypePluginProject::assign(std::uint32_t channel, std::size_t instrumen
     if (assignments.size() >= desktop::maximumPluginAssignments && !assignments.contains(channel))
         throw std::runtime_error("This Project already has 64 plug-in instruments");
     desktop::PluginAssignments requested;
-    requested.emplace(channel, desktop::PluginAssignment{channel, installed[instrument], {}});
+    requested.emplace(channel, desktop::PluginAssignment{channel, installed[instrument], {}, {}, {}});
     const auto current = audio.stats();
     auto request = std::make_shared<Load>(formats, std::move(requested), current.sampleRate > 0 ? current.sampleRate : 48000,
                                           static_cast<int>(std::max(1u, current.bufferFrames)), false, synchronous, channel);
@@ -231,7 +231,7 @@ std::shared_ptr<desktop::PluginRack> PrototypePluginProject::offlineRack(Load& l
         const auto& [channel, reason] = *load.failures.begin();
         throw std::runtime_error(load.specs.at(channel).description.name.toStdString() + ": " + reason);
     }
-    auto result = std::make_shared<desktop::PluginRack>(std::move(load.voices));
+    auto result = std::make_shared<desktop::PluginRack>(load.voices, load.specs);
     result->prepare(load.rate, load.block);
     return result;
 }

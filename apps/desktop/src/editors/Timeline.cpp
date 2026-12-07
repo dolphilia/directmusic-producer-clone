@@ -2550,6 +2550,14 @@ public:
         const auto dlsPatch=[&](const dm::BandInstrument& instrument){
             return instrument.collection&&editor.dlsPatchDisplay?editor.dlsPatchDisplay(instrument):desktop::BandDlsPatchDisplay{};
         };
+        const auto displayName=[&](const dm::BandInstrument& instrument,const desktop::BandDlsPatchDisplay& dls){
+            if(dls.name.isNotEmpty())return dls.name;
+            if(editor.bandGmSounds){
+                const auto name=desktop::bandGmSoundName(instrument,editor.bandGmSounds(instrument.pchannel));
+                if(name.isNotEmpty())return name;
+            }
+            return desktop::bandPatchName(instrument);
+        };
         PartInstrumentChanges changes;
         for(const auto& [key,row]:parts){
             const auto* instrument=instrumentAt(row->info.groups,key.second);
@@ -2561,7 +2569,7 @@ public:
                     row->dlsPatch=dlsPatch(*instrument);
                     row->displayedInstrument=instrument;
                 }
-                name=row->dlsPatch.name.isNotEmpty()?row->dlsPatch.name:desktop::bandPatchName(*instrument);
+                name=displayName(*instrument,row->dlsPatch);
                 percussion=(instrument->patch&0x80000000u)!=0;
             }else{
                 changes.pianoKeys|=row->displayedInstrument!=nullptr;
@@ -2570,7 +2578,8 @@ public:
             }
             row->percussion=percussion;
             changes.sequenceNames|=row->controls.instrument.getButtonText()!=name;
-            row->controls.showInstrument(TRANS("Choose Instrument")+", PChannel "+juce::String(key.second+1),name,instrument!=nullptr);
+            row->controls.showInstrument(TRANS("Choose Instrument")+", PChannel "+juce::String(key.second+1),name,
+                instrument||(editor.canChooseHalionProgram&&editor.canChooseHalionProgram(key.second)));
         }
         for(auto& [key,lane]:patternLanes){
             const auto* instrument=lane->part?instrumentAt(lane->groups,lane->channel):nullptr;
@@ -2578,13 +2587,12 @@ public:
                 changes.pianoKeys=true;
                 lane->displayedInstrument=instrument;
                 lane->dlsPatch=instrument?dlsPatch(*instrument):desktop::BandDlsPatchDisplay{};
-                lane->instrumentName=instrument
-                    ?(lane->dlsPatch.name.isNotEmpty()?lane->dlsPatch.name:desktop::bandPatchName(*instrument))
-                    :juce::String{};
+                lane->instrumentName=instrument?displayName(*instrument,lane->dlsPatch):juce::String{};
                 lane->percussion=instrument?(instrument->patch&0x80000000u)!=0:lane->channel%16==9;
             }
             lane->controls.showInstrument(TRANS("Choose Pattern Instrument")+", PChannel "+juce::String(lane->channel+1),
-                instrument?lane->instrumentName:TRANS("No Instrument"),instrument!=nullptr);
+                instrument?lane->instrumentName:TRANS("No Instrument"),
+                lane->part&&(instrument||(editor.canChooseHalionProgram&&editor.canChooseHalionProgram(lane->channel))));
         }
         return changes;
     }
@@ -2618,12 +2626,16 @@ public:
         const auto revision=editor.document->revision();
         const auto* band=dm::activeBand(editor.document->segment().bands,at,target->groups,channel);
         const bool defaultPercussion=channel%16==9;
-        const auto patch=band?std::ranges::find(band->band.instruments,channel,&dm::BandInstrument::pchannel)->patch
-            :defaultPercussion?0x80000000u:0u;
+        auto current=dm::BandInstrument{};
+        current.patch=defaultPercussion?0x80000000u:0u;
+        current.pchannel=channel;
+        if(band)current=*std::ranges::find(band->band.instruments,channel,&dm::BandInstrument::pchannel);
+        const auto patch=current.patch;
         const bool percussion=(patch&0x80000000u)!=0;
         auto& instrument=target->controls.instrument;
         std::vector<std::uint32_t> patches;
-        auto menu=desktop::bandPatchMenu(percussion,patches);
+        auto menu=desktop::bandPatchMenu(percussion,patches,editor.bandGmSounds?editor.bandGmSounds(channel):desktop::BandSoundNames{},
+            editor.canChooseHalionProgram&&editor.canChooseHalionProgram(channel));
         const auto apply=[safe=Reference(this),key,at,revision](const char* label,
                 const auto& assign){
             if(!safe)return;
@@ -2636,11 +2648,21 @@ public:
                 safe->editPartInstrument(target->groups,target->channel,at,label,assign);
             });
         };
-        const auto perform=[safe=Reference(this),apply,patch,patches=std::move(patches)](int id){
+        const auto perform=[safe=Reference(this),apply,current=std::move(current),patches=std::move(patches)](int id){
             if(!safe||id<=0)return;
+            if(id==desktop::bandHalionProgram){
+                if(safe->editor.chooseHalionProgram)safe->editor.chooseHalionProgram(current,[apply](auto reference,int gmNumber){
+                    apply("Choose HALion Program",[&](auto& target,std::size_t row){
+                        auto value=dm::inspectBand(target).instruments.at(row);
+                        desktop::setHalionBandProgram(value,std::move(reference),gmNumber);
+                        dm::changeBandInstrument(target,row,value);
+                    });
+                });
+                return;
+            }
             if(id==desktop::bandOtherDls){
                 if(safe->editor.chooseDlsInstrument)safe->safely([&]{
-                    safe->editor.chooseDlsInstrument(patch,[apply](const auto& collection,std::size_t instrument){
+                    safe->editor.chooseDlsInstrument(current.patch,[apply](const auto& collection,std::size_t instrument){
                         apply("Assign DLS Instrument",[&](auto& target,std::size_t row){
                             dm::assignBandCollection(target,row,collection,instrument);
                         });

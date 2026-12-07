@@ -151,6 +151,8 @@ target_link_libraries(producer_sequence_raster PRIVATE
     producer_warnings)
 target_link_libraries(producer_desktop PRIVATE producer_sequence_raster
     juce::juce_audio_processors_headless juce::juce_data_structures)
+include("${PROJECT_SOURCE_DIR}/cmake/ProducerVst3MidiPorts.cmake")
+producer_vst3_midi_ports()
 find_library(producer_uniform_types UniformTypeIdentifiers REQUIRED)
 target_link_libraries(producer_desktop PRIVATE "${producer_uniform_types}")
 target_sources(producer_desktop PRIVATE src/appearance/AppKitApplication_mac.mm src/appearance/AppKitMainMenu_mac.mm
@@ -183,7 +185,18 @@ add_custom_command(TARGET producer_desktop POST_BUILD
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "$<TARGET_FILE:producer_desktop_reskia>" "${reskia_bundle_dir}/libreskia.dylib"
     VERBATIM)
 
-target_sources(producer_desktop PRIVATE src/playback/SoundFontPlayback.cpp src/playback/PluginRack.cpp src/appearance/PluginInstruments.cpp)
+target_sources(producer_desktop PRIVATE src/playback/SoundFontPlayback.cpp src/playback/PluginRack.cpp
+  src/playback/HalionPresetCatalog.cpp src/appearance/PluginInstruments.cpp src/editors/HalionProgramBrowser_mac.mm)
+find_package(SQLite3 REQUIRED)
+if(TARGET SQLite3::SQLite3)
+  target_link_libraries(producer_desktop PRIVATE SQLite3::SQLite3)
+else()
+  target_link_libraries(producer_desktop PRIVATE SQLite::SQLite3)
+endif()
+set(producer_halion_loader "${CMAKE_CURRENT_SOURCE_DIR}/assets/HalionLoader.vstpreset")
+set_source_files_properties("${producer_halion_loader}"
+  PROPERTIES HEADER_FILE_ONLY TRUE MACOSX_PACKAGE_LOCATION "Resources/Instruments")
+target_sources(producer_desktop PRIVATE "${producer_halion_loader}")
 include(${PROJECT_SOURCE_DIR}/cmake/GeneralUserGS.cmake)
 producer_generaluser_gs_assets(producer_soundfont producer_soundfont_license)
 set_source_files_properties("${producer_soundfont}" "${producer_soundfont_license}"

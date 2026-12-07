@@ -127,7 +127,9 @@ void BandEditor::refreshDocument() {
     instrumentLabels_.clear();
     for(const auto& instrument:band_.instruments){
         auto name=instrument.collection&&dlsPatchName?dlsPatchName(instrument):juce::String{};
-        instrumentLabels_.push_back(name.isEmpty()?desktop::bandPatchName(instrument):name+" (DLS)");
+        if(name.isNotEmpty())name+=" (DLS)";
+        if(name.isEmpty()&&gmPatchName)name=gmPatchName(instrument);
+        instrumentLabels_.push_back(name.isEmpty()?desktop::bandPatchName(instrument):name);
     }
     const bool hasChannel=valid_&&!band_.instruments.empty();
     list_->updateContent();
@@ -206,11 +208,15 @@ void BandEditor::showChannelMenu(MenuPoint screenPosition){
     menu.addItem(3,TRANS("Delete PChannel(s)"),valid_&&channelCount()>0);
     menu.addSeparator();
     menu.addItem(4,TRANS("Properties"),valid_&&channelCount()>0);
+    if(valid_&&selected_<band_.instruments.size()&&canChooseHalionProgram&&
+        canChooseHalionProgram(band_.instruments[selected_].pchannel))
+        menu.addItem(5,"HALion Programs…");
     const auto perform = [safe = Reference(this)](int action) {
         if (!safe) return;
         if (action == 1 || action == 2) safe->showChannels();
         else if (action == 3) safe->deleteChannelRow(static_cast<int>(safe->selected_));
         else if (action == 4) safe->activateChannelRow(static_cast<int>(safe->selected_));
+        else if (action == 5&&safe->assignHalion) safe->assignHalion();
     };
     if (!channelMenu_) channelMenu_ = std::make_unique<desktop::ClassicContextMenu>();
     channelMenu_->openOnScreen(directEditorView(), {static_cast<float>(screenPosition.x), static_cast<float>(screenPosition.y), 1, 1},

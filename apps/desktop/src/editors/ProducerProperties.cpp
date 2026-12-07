@@ -3712,7 +3712,8 @@ desktop::NativeBandInstrumentProperties::State ProducerProperties::nativeBandIns
         std::string(type)+" ("+std::to_string((instrument.patch>>16)&127u)+", "+std::to_string((instrument.patch>>8)&127u)
             +", "+std::to_string(instrument.patch&127u)+")",
         std::to_string(bend/12),bend%12==2?"+Ma2":std::to_string(bend%12),noteName(high),noteName(low)};
-    state.instrument=desktop::bandPatchName(instrument).toStdString();
+    const auto gmName=bandGmSounds?desktop::bandGmSoundName(instrument,bandGmSounds(instrument.pchannel)):juce::String{};
+    state.instrument=(gmName.isNotEmpty()?gmName:desktop::bandPatchName(instrument)).toStdString();
     return state;
 }catch(const std::exception&){
     return {};
@@ -5418,7 +5419,8 @@ void ProducerProperties::showBandPatchMenu([[maybe_unused]] void* owner,[[maybe_
         if(!(i.flags&1u))return;
         const bool percussion=(i.patch&0x80000000u)!=0;
         std::vector<std::uint32_t> patches;
-        auto menu=desktop::bandPatchMenu(percussion,patches);
+        auto menu=desktop::bandPatchMenu(percussion,patches,bandGmSounds?bandGmSounds(i.pchannel):desktop::BandSoundNames{},
+            canChooseHalionProgram&&canChooseHalionProgram(i.pchannel));
         const auto perform=[safe=Reference(this),doc,address,index,
                             channel=i.pchannel,patches=std::move(patches)](int id){
             if(!safe||id<=0||safe->document_!=doc||safe->bandAddress_!=address||safe->bandInstrument_!=index)return;
@@ -5426,6 +5428,7 @@ void ProducerProperties::showBandPatchMenu([[maybe_unused]] void* owner,[[maybe_
                 const auto current=dm::inspectBand(dm::bandAt(doc->root(),address)).instruments.at(index);
                 if(current.pchannel!=channel||!(current.flags&1u))return;
                 if(id==desktop::bandOtherDls){if(safe->chooseBandDls)safe->chooseBandDls(doc,address,index);return;}
+                if(id==desktop::bandHalionProgram){if(safe->chooseBandHalion)safe->chooseBandHalion(doc,address,index);return;}
                 if(static_cast<std::size_t>(id)>patches.size())return;
                 const auto patch=patches[static_cast<std::size_t>(id-1)];
                 safe->editDocument("Choose Band Instrument",[&](auto& root){

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <producer/engine/midi_sink.h>
+#include <string_view>
 
 namespace producer::engine {
 class OutputStatus;
@@ -8,11 +9,19 @@ class OutputStatus;
 // The host owns all instruments and prepares them before the device starts.
 class InstrumentRack : public PerformanceMidiSink {
 public:
+    virtual bool needsRealtimeExport() const noexcept {return false;}
     static constexpr unsigned liveLayer=UINT32_MAX;
     virtual bool assigned(std::uint32_t pchannel) const noexcept=0;
+    virtual bool overridesAuthoredInstrument(std::uint32_t pchannel) const noexcept {return assigned(pchannel);}
+    void sampledNote(PerformanceMidiSource source,std::uint64_t frame,music::MidiMessage midi,
+                     std::size_t id) noexcept override {
+        if(overridesAuthoredInstrument(midi.channel))message(source,frame,midi,false,id);
+    }
     virtual void prepare(double sampleRate,int maximumFrames)=0;
     virtual void mix(float* left,float* right,int frames,std::uint64_t firstFrame,OutputStatus*) noexcept=0;
     virtual bool failed() const noexcept=0;
+    virtual std::string_view failureReason() const noexcept {return {};}
+    virtual void scorePosition(std::string_view,double,bool) noexcept {}
     virtual void silenceIdle() noexcept {}
 };
 
@@ -26,6 +35,11 @@ public:
         std::size_t id) noexcept override {
         if(capture_)capture_->message(source,frame,midi,initial,id);
         if(rack_&&routeNotes_)rack_->message(source,frame,midi,initial,id);
+    }
+    void sampledNote(PerformanceMidiSource source,std::uint64_t frame,music::MidiMessage midi,
+                     std::size_t id) noexcept override {
+        if(capture_)capture_->sampledNote(source,frame,midi,id);
+        if(rack_&&routeNotes_)rack_->sampledNote(source,frame,midi,id);
     }
     void reset(PerformanceMidiSource source,std::uint64_t frame) noexcept override {
         if(capture_)capture_->reset(source,frame);

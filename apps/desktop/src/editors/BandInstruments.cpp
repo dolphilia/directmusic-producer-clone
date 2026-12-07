@@ -1,4 +1,5 @@
 #include "BandInstruments.h"
+#include "../playback/HalionPresetCatalog.h"
 #include "../appearance/ClassicContextMenu.h"
 #include <array>
 #include <cstdlib>
@@ -79,6 +80,7 @@ const char* patchName(std::uint32_t patch) {
 juce::String bandPatchName(const producer::formats::directmusic::BandInstrument& instrument) {
     const auto patch=instrument.patch;
     if(instrument.collection)return "DLS ("+juce::String(patch&127u)+")";
+    if(instrument.halionProgram)return juce::String::fromUTF8(instrument.halionProgram->name.c_str());
     if(const auto* name=patchName(patch))return name;
     return (patch&0x80000000u?"Drum ":"Program ")+juce::String((patch&127u)+1);
 }
@@ -94,14 +96,40 @@ void setStandardBandPatch(producer::formats::directmusic::BandInstrument& value,
     }
     value.patch=patch;
     value.collection.reset();
+    value.halionProgram.reset();
     value.flags=(value.flags&~0x1700u)|0x1003u|((patch&0x007f7f00u)?0x200u:0x100u);
 }
-MenuModel bandPatchMenu(bool percussion, std::vector<std::uint32_t>& choices) {
+void setHalionBandProgram(producer::formats::directmusic::BandInstrument& value,
+    producer::formats::directmusic::HalionProgramReference reference,int gmNumber){
+    const auto gm=halionGmMidiProgram(gmNumber);
+    const auto kit=gmNumber>=129&&gmNumber<=135;
+    const auto fallback=kit?0x80000000u:gm?static_cast<std::uint32_t>(*gm):value.collection?0u:value.patch;
+    setStandardBandPatch(value,fallback);
+    value.halionProgram=std::move(reference);
+}
+juce::String bandGmSoundName(const producer::formats::directmusic::BandInstrument& instrument,const BandSoundNames& names){
+    if(instrument.collection||instrument.halionProgram||instrument.patch>=128)return {};
+    const auto found=names.find(static_cast<std::uint8_t>(instrument.patch));
+    return found==names.end()?juce::String{}:found->second;
+}
+
+MenuModel bandPatchMenu(bool percussion, std::vector<std::uint32_t>& choices,const BandSoundNames& gmSounds,
+                        bool halionPrograms) {
     MenuModel menu;
     const auto add=[&](MenuModel& target,std::uint32_t patch,const char* name){
         choices.push_back(patch);
         target.addItem(static_cast<int>(choices.size()),name);
     };
+    if(halionPrograms){
+        menu.addItem(bandHalionProgram,"HALion Programs…");
+        menu.addSeparator();
+    }
+    if(!percussion&&!gmSounds.empty()){
+        MenuModel names;
+        for(const auto& [program,name]:gmSounds)add(names,program,name.toRawUTF8());
+        menu.addSubMenu("HALion Sonic",names);
+        menu.addSeparator();
+    }
     if(percussion){
         for(const auto& kit:drumKits)add(menu,kit.code,kit.name);
     }else for(unsigned family=0;family<std::size(families);++family){

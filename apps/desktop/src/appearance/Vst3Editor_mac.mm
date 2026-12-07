@@ -131,6 +131,33 @@ private:
 
 namespace desktop {
 
+bool loadVst3SlotProgram(juce::AudioPluginInstance& processor,unsigned midiChannel,std::span<const std::uint8_t> bytes) {
+    using namespace Steinberg::Vst;
+    auto* plugin=dynamic_cast<juce::VST3PluginInstanceHeadless*>(&processor);
+    if(!plugin||midiChannel>=16||bytes.empty())return false;
+    juce::VSTComSmartPtr<IUnitInfo> units;
+    juce::VSTComSmartPtr<IProgramListData> programs;
+    if(!units.loadFrom(plugin->getEditControllerPtr())||!programs.loadFrom(plugin->getIComponentPtr()))return false;
+    UnitID selected{};
+    if(units->getUnitByBus(kEvent,kInput,0,static_cast<Steinberg::int32>(midiChannel),selected)!=Steinberg::kResultOk)
+        return false;
+    juce::MemoryBlock data(bytes.data(),bytes.size());
+    juce::VSTComSmartPtr stream{new Steinberg::MemoryStream(data.getData(),static_cast<Steinberg::TSize>(data.getSize())),
+        juce::IncrementRef::no};
+    PresetFile file(stream.get());
+    ProgramListID list{};
+    if(!file.readChunkList()||!file.getUnitProgramListID(list)||programs->programDataSupported(list)!=Steinberg::kResultOk)
+        return false;
+    const auto* entry=file.getEntry(kProgramData);
+    if(!entry||entry->size<=4)return false;
+    juce::VSTComSmartPtr program{new ReadOnlyBStream(stream.get(),entry->offset+4,entry->size-4),juce::IncrementRef::no};
+    const auto previous=units->getSelectedUnit();
+    if(units->selectUnit(selected)!=Steinberg::kResultOk)return false;
+    const auto loaded=programs->setProgramData(list,0,program.get());
+    units->selectUnit(previous);
+    return loaded==Steinberg::kResultOk;
+}
+
 bool vst3ParameterUsesList(const juce::AudioProcessorParameter& parameter) noexcept {
     const auto* vst = dynamic_cast<const juce::VST3PluginInstanceHeadless::VST3Parameter*>(&parameter);
     return vst != nullptr && (vst->getParameterInfo().flags & Steinberg::Vst::ParameterInfo::kIsList) != 0;

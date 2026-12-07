@@ -69,7 +69,9 @@ PerformanceOptions loadPerformanceOptions(const juce::PropertiesFile& settings){
         options.audioDevice=xml->getStringAttribute("audioDevice").toStdString();
         const auto synth=xml->getIntAttribute("synthesizer",static_cast<int>(options.synthesizer));
         if(synth==static_cast<int>(PerformanceOptions::Synthesizer::builtIn)||
-            synth==static_cast<int>(PerformanceOptions::Synthesizer::custom))
+            synth==static_cast<int>(PerformanceOptions::Synthesizer::custom)||
+            synth==static_cast<int>(PerformanceOptions::Synthesizer::halion7)||
+            synth==static_cast<int>(PerformanceOptions::Synthesizer::halionSonic))
             options.synthesizer=static_cast<PerformanceOptions::Synthesizer>(synth);
         options.soundFontPath=xml->getStringAttribute("soundFontPath").toStdString();
         options.rate=xml->getIntAttribute("sampleRate");

@@ -182,7 +182,7 @@ struct PerformanceOptionsWindow::Impl {
         menus[monitoring].selected = original.echoMode;
         for (const auto* name : {"Producer PCM and built-in tones", "Microsoft GS Wavetable Synth (Windows only)",
             "Microsoft MIDI Mapper (Windows only)", "Microsoft Synthesizer (Windows only)", "GeneralUser GS (SoundFont)",
-            "SoundFont file…"}) menus[synth].add(name);
+            "SoundFont file…", "HALion 7 (VST3)", "HALion Sonic 7 (VST3)"}) menus[synth].add(name);
         for (int index = 1; index <= 3; ++index) menus[synth].items[static_cast<std::size_t>(index)].enabled = false;
         menus[synth].selected = static_cast<int>(original.synthesizer);
         selectedRate = static_cast<std::size_t>(std::ranges::find(sampleRates, original.rate) - sampleRates.begin());

@@ -1,0 +1,162 @@
+--- a/juce_VST3Common.h
++++ b/juce_VST3Common.h
+@@ -1088,10 +1088,10 @@
+ class StoredMidiMapping
+ {
+ public:
+-    StoredMidiMapping()
++    explicit StoredMidiMapping (Steinberg::int32 eventBus = 0) : bus (eventBus)
+     {
+         for (auto& channel : channels)
+-            channel.resize (Steinberg::Vst::kCountCtrlNumber);
++            channel.resize (Steinberg::Vst::kCountCtrlNumber, Steinberg::Vst::kNoParamId);
+     }
+ 
+     void storeMappings (Steinberg::Vst::IMidiMapping& mapping)
+@@ -1114,18 +1114,18 @@
+     // Each channel may have a different CC mapping
+     using Channels = std::array<Controllers, 16>;
+ 
+-    static void storeControllers (Steinberg::Vst::IMidiMapping& mapping, Controllers& channel, size_t channelIndex)
++    void storeControllers (Steinberg::Vst::IMidiMapping& mapping, Controllers& channel, size_t channelIndex) const
+     {
+         for (size_t controllerIndex = 0; controllerIndex < channel.size(); ++controllerIndex)
+             channel[controllerIndex] = getSingleMapping (mapping, channelIndex, controllerIndex);
+     }
+ 
+-    static Steinberg::Vst::ParamID getSingleMapping (Steinberg::Vst::IMidiMapping& mapping,
+-                                                     size_t channelIndex,
+-                                                     size_t controllerIndex)
++    Steinberg::Vst::ParamID getSingleMapping (Steinberg::Vst::IMidiMapping& mapping,
++                                            size_t channelIndex,
++                                            size_t controllerIndex) const
+     {
+         Steinberg::Vst::ParamID result{};
+-        const auto returnCode = mapping.getMidiControllerAssignment (0,
++        const auto returnCode = mapping.getMidiControllerAssignment (bus,
+                                                                      (int16) channelIndex,
+                                                                      (Steinberg::Vst::CtrlNumber) controllerIndex,
+                                                                      result);
+@@ -1133,6 +1133,7 @@
+         return returnCode == Steinberg::kResultTrue ? result : Steinberg::Vst::kNoParamId;
+     }
+ 
++    Steinberg::int32 bus;
+     Channels channels;
+ };
+ 
+@@ -1201,12 +1202,31 @@
+         toEventList (result, midiBuffer, &mapping, callback);
+     }
+ 
++    template <typename Callback>
++    static void hostToPluginEventList (Steinberg::Vst::IEventList& result,
++                                       const MidiBuffer& portA, const MidiBuffer& portB,
++                                       StoredMidiMapping& mappingA, StoredMidiMapping& mappingB,
++                                       Callback&& callback)
++    {
++        auto a = portA.begin();
++        auto b = portB.begin();
++        for (int count = 0; count < maxNumEvents && (a != portA.end() || b != portB.end()); ++count)
++        {
++            if (b == portB.end() || (a != portA.end() && (*a).samplePosition <= (*b).samplePosition))
++                processMidiMessage (result, *a++, &mappingA, callback);
++            else
++                processMidiMessage (result, *b++, &mappingB, callback, 1);
++        }
++    }
++
+     static void pluginToHostEventList (Steinberg::Vst::IEventList& result, MidiBuffer& midiBuffer)
+     {
+         toEventList (result, midiBuffer, nullptr, [] (auto&&...) {});
+     }
+ 
+ private:
++    static constexpr int maxNumEvents = 2048; // Limit used by Steinberg’s Host Checker.
++
+     enum class EventConversionKind
+     {
+         // Hosted plugins don't expect to receive LegacyMIDICCEvents messages from the host,
+@@ -1245,7 +1265,7 @@
+     static void processMidiMessage (Steinberg::Vst::IEventList& result,
+                                     const MidiMessageMetadata metadata,
+                                     StoredMidiMapping* midiMapping,
+-                                    Callback&& callback)
++                                    Callback&& callback, Steinberg::int32 bus = 0)
+     {
+         const auto msg = metadata.getMessage();
+ 
+@@ -1260,7 +1280,7 @@
+         if (! maybeEvent.hasValue())
+             return;
+ 
+-        maybeEvent->busIndex = 0;
++        maybeEvent->busIndex = bus;
+         maybeEvent->sampleOffset = metadata.samplePosition;
+         result.addEvent (*maybeEvent);
+     }
+@@ -1274,7 +1294,6 @@
+                              StoredMidiMapping* midiMapping,
+                              Callback&& callback)
+     {
+-        enum { maxNumEvents = 2048 }; // Steinberg's Host Checker states that no more than 2048 events are allowed at once
+         int numEvents = 0;
+ 
+         for (const auto metadata : midiBuffer)
+--- a/juce_VST3PluginFormatImpl.h
++++ b/juce_VST3PluginFormatImpl.h
+@@ -2097,5 +2097,8 @@
+         String getName (int /*maximumStringLength*/) const override
+         {
++            if (desktop::readCurrentVst3ParameterTitles)
++                return toString (fetchParameterInfo().title);
++
+             return toString (cachedInfo.title);
+         }
+ 
+@@ -2259,6 +2262,8 @@
+     {
+         return holder->component.get();
+     }
++
++    Vst::IEditController* getEditControllerPtr() const noexcept { return editController.get(); }
+ 
+    #ifdef JUCE_INTERNAL_HAS_ARA
+           AudioPluginExtensions::ARAClient* getARAClient()       override { return this; }
+@@ -2277,7 +2282,11 @@
+         const SpinLock::ScopedLockType processLock (processMutex);
+ 
+         if (midiMapping != nullptr)
++        {
+             storedMidiMapping.storeMappings (*midiMapping);
++            if (holder->component->getBusCount (Vst::kEvent, Vst::kInput) > 1)
++                storedMidiMappingPortB.storeMappings (*midiMapping);
++        }
+     }
+ 
+     //==============================================================================
+@@ -3012,6 +3019,7 @@
+     std::map<Vst::ParamID, VST3Parameter*> idToParamMap;
+     EditControllerParameterDispatcher parameterDispatcher;
+     StoredMidiMapping storedMidiMapping;
++    StoredMidiMapping storedMidiMappingPortB { 1 };
+     HostToClientParamQueue::NodeStorage hostToClientParamQueueStorage;
+ 
+     /*  The plugin may request a restart during playback, which may in turn
+@@ -3343,10 +3351,12 @@
+                 }
+             };
+ 
+-            MidiEventList::hostToPluginEventList (*midiInputs,
+-                                                  midiBuffer,
+-                                                  storedMidiMapping,
+-                                                  midiMessageCallback);
++            const auto& ports = desktop::vst3PortBInput;
++            if (ports.portA == &midiBuffer && ports.portB != nullptr)
++                MidiEventList::hostToPluginEventList (*midiInputs, midiBuffer, *ports.portB,
++                                                     storedMidiMapping, storedMidiMappingPortB, midiMessageCallback);
++            else
++                MidiEventList::hostToPluginEventList (*midiInputs, midiBuffer, storedMidiMapping, midiMessageCallback);
+         }
+ 
+         destination.inputEvents = midiInputs.get();

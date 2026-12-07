@@ -19,6 +19,14 @@ struct BandAddress {
     static BandAddress motifBand(std::size_t pattern){return {pattern,0,BandScope::motif};}
     bool operator==(const BandAddress&) const=default;
 };
+enum class HalionProgramSource : std::uint32_t { factory, localFile };
+struct HalionProgramReference {
+    HalionProgramSource source=HalionProgramSource::factory;
+    std::string name;
+    std::string library;
+    std::string location; // MediaBay URI (including the volume ID), or the selected file path
+    bool operator==(const HalionProgramReference&) const=default;
+};
 struct BandInstrument {
     std::uint32_t patch=0,pchannel=0,flags=0x1100;
     std::array<std::uint32_t,4> keys{UINT32_MAX,UINT32_MAX,UINT32_MAX,UINT32_MAX};
@@ -27,6 +35,7 @@ struct BandInstrument {
     std::optional<std::int16_t> transpose;
     std::optional<std::uint32_t> priority;
     std::optional<std::int16_t> pitchBendRange;
+    std::optional<HalionProgramReference> halionProgram;
 };
 struct BandView {std::string name;std::vector<BandInstrument> instruments;};
 struct BandEvent {
@@ -51,6 +60,7 @@ std::size_t setBandEvent(Chunk& segment,std::size_t track,std::optional<std::siz
     music::Tick logical,music::Tick physical,const Chunk& band);
 void deleteBandEvent(Chunk& segment,BandAddress);
 std::vector<music::TimedMidi> bandMidi(const std::vector<BandEvent>&);
+std::uint64_t bandProgramKey(const BandInstrument&) noexcept;
 std::vector<music::ChannelChange> bandChannels(const std::vector<BandEvent>&);
 struct CollectionReference {std::optional<Guid> identity;std::string filename;};
 CollectionReference bandCollection(const Chunk& descriptor);

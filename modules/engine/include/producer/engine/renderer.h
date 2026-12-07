@@ -336,8 +336,20 @@ struct Voice {
     double delay=0,hold=0;
     float left=1,right=1;
     SampleFilter filter;
+    std::uint64_t instrumentProgram=0;
 };
-struct Channel {float volume=1,expression=1,left=0.70710678f,right=0.70710678f;double bend=1;bool sustain=false;int program=-1,msb=-1,lsb=-1,transpose=0;std::optional<bool> percussion;};
+inline constexpr unsigned firstEffectSendController=91;
+struct Channel {
+    float volume=1,expression=1,left=0.70710678f,right=0.70710678f;
+    double bend=1;
+    bool sustain=false;
+    int program=-1,msb=-1,lsb=-1,transpose=0;
+    std::optional<bool> percussion;
+    std::uint64_t instrumentProgram=0;
+    std::array<std::optional<std::uint8_t>,4> effectSends{};
+    std::array<std::uint8_t,music::lastAssignableController-music::firstAssignableController+1> assignableControllers{};
+    std::uint32_t authoredAssignableControllers=0;
+};
 struct SynthState {
     std::array<Voice,maximumSynthVoices> voices{};
     std::array<Channel,128> channels{};
@@ -931,15 +943,19 @@ private:
     void alignTransport(LaunchBoundaries*) noexcept;
     std::int64_t primaryEndFrame() const noexcept;
     void stopTransport(LaunchBoundaries*,bool panic=false,bool keepTriggers=false) noexcept;
-    void wire(const Event&) noexcept;
-    void sendMidi(music::MidiMessage,bool initialization=false,std::size_t note=SIZE_MAX,bool capture=true) noexcept;
+    void wire(const Event&,bool sampledNote=false) noexcept;
+    void sendMidi(music::MidiMessage,bool initialization=false,std::size_t note=SIZE_MAX,bool capture=true,
+                  bool sampledNote=false) noexcept;
+    void sendPerformanceMidi(unsigned layer,music::MidiMessage,bool initialization,std::size_t note,
+                             bool sampledNote) noexcept;
     void rememberWire(std::size_t,music::MidiMessage) noexcept;
     void forgetWire(std::size_t) noexcept;
     void resetMidi() noexcept;
     void observePerformanceMidi(bool counting,double bpm,double sharedTempo,const TriggerState*) noexcept;
     void resetNestedMidi(unsigned layer) noexcept;
     void chaseNestedMidi(unsigned layer,const RenderPlan&,const detail::SynthState&) noexcept;
-    void captureNestedEvent(unsigned layer,const Event&,const RenderPlan&,const detail::SynthState&) noexcept;
+    void captureNestedEvent(unsigned layer,const Event&,const RenderPlan&,const detail::SynthState&,
+                            bool sampledNote=false) noexcept;
     void preparePublication(Publication&);
     static detail::AudioPathMixer* pathMixer(const Publication&,const AudioPathPlan*) noexcept;
     void resetAudioPaths() noexcept;

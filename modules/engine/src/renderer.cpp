@@ -461,11 +461,17 @@ std::uint32_t channelId(const RenderPlan& plan,const detail::SynthState& state,s
     return index<plan.channels.size()?plan.channels[index]:state.additionalChannels[index-plan.channels.size()];
 }
 template<class Send>
-void eventMidi(const Event& event,std::uint32_t channel,Send send) noexcept {
-    if(event.midi){send(*event.midi);return;}
+void eventMidi(const Event& event,std::uint32_t channel,const detail::SynthState& state,Send send) noexcept {
+    const auto program=state.channels[event.channel].instrumentProgram;
+    if(event.midi){
+        auto message=*event.midi;
+        if(noteOn(message))message.instrumentProgram=program;
+        send(message);
+        return;
+    }
     if(!event.control){
         send({channel,static_cast<std::uint8_t>(event.on?0x90:0x80),
-            event.note.pitch,event.on?event.note.velocity:event.note.releaseVelocity});
+            event.note.pitch,event.on?event.note.velocity:event.note.releaseVelocity,event.on?program:0});
         return;
     }
     const auto c=event.control->controller;
@@ -482,7 +488,7 @@ void chaseMidiState(const RenderPlan& plan,const detail::SynthState& state,Send 
         const auto& c=state.channels[i];
         const auto channel=channelId(plan,state,i);
         const auto emit=[&](unsigned status,unsigned a,unsigned b=0){
-            send({channel,static_cast<std::uint8_t>(status),static_cast<std::uint8_t>(a),static_cast<std::uint8_t>(b)},true,SIZE_MAX);
+            send({channel,static_cast<std::uint8_t>(status),static_cast<std::uint8_t>(a),static_cast<std::uint8_t>(b)},true,SIZE_MAX,false);
         };
         if(c.msb>=0)emit(0xb0,0,unsigned(c.msb));
         if(c.lsb>=0)emit(0xb0,32,unsigned(c.lsb));
@@ -491,6 +497,12 @@ void chaseMidiState(const RenderPlan& plan,const detail::SynthState& state,Send 
         emit(0xb0,11,static_cast<unsigned>(std::lround(c.expression*127)));
         emit(0xb0,10,static_cast<unsigned>(std::lround(std::atan2(c.right,c.left)*127*2/std::numbers::pi)));
         emit(0xb0,64,c.sustain?127:0);
+        for(unsigned send=0;send<c.effectSends.size();++send)
+            if(const auto value=c.effectSends[send])emit(0xb0,detail::firstEffectSendController+send,*value);
+        for(auto remaining=c.authoredAssignableControllers;remaining;remaining&=remaining-1){
+            const auto control=static_cast<unsigned>(std::countr_zero(remaining));
+            emit(0xb0,music::firstAssignableController+control,c.assignableControllers[control]);
+        }
         const auto bend=std::clamp(static_cast<int>(std::lround(std::log2(c.bend)*12/2*8192))+8192,0,16383);
         emit(0xe0,unsigned(bend&127),unsigned(bend>>7));
     }
@@ -502,8 +514,8 @@ void chaseMidiState(const RenderPlan& plan,const detail::SynthState& state,Send 
         });
         if(duplicate)continue;
         const auto channel=channelId(plan,state,voice.channel);
-        send({channel,0x90,voice.pitch,voice.velocity},false,voice.id);
-        if(!voice.keyDown)send({channel,0x80,voice.pitch,0},false,voice.id);
+        send({channel,0x90,voice.pitch,voice.velocity,voice.instrumentProgram},false,voice.id,voice.sample!=SIZE_MAX&&!voice.soundFont);
+        if(!voice.keyDown)send({channel,0x80,voice.pitch,0},false,voice.id,false);
     }
 }
 std::optional<std::uint16_t> synthChannel(const RenderPlan& plan,detail::SynthState& state,std::uint32_t pchannel) noexcept {
@@ -653,27 +665,29 @@ void advance(detail::SynthState& state,const RenderPlan& plan,std::int64_t frame
     }
 }
 struct SamplerMoment {const RenderPlan* bands=nullptr;std::int64_t frame=0;};
-void dispatch(detail::SynthState& state,const RenderPlan& plan,const Event& event,std::int64_t elapsed=0,SamplerMoment sampler={}) noexcept {
-    if(event.silent)return;auto& channel=state.channels[event.channel];
-    if(event.transpose){channel.transpose=*event.transpose;return;}
+// Report Note Ons claimed by the authored sampler, even outside a region's key range.
+bool dispatch(detail::SynthState& state,const RenderPlan& plan,const Event& event,std::int64_t elapsed=0,SamplerMoment sampler={}) noexcept {
+    if(event.silent)return false;auto& channel=state.channels[event.channel];
+    if(event.transpose){channel.transpose=*event.transpose;return false;}
     if(event.wave){
-        if(!event.on){for(auto& v:state.voices)if(v.active&&v.wave!=SIZE_MAX&&v.id==event.id)v.active=false;return;}
+        if(!event.on){for(auto& v:state.voices)if(v.active&&v.wave!=SIZE_MAX&&v.id==event.id)v.active=false;return false;}
         const auto& w=plan.waves[*event.wave];
         const auto phase=wavePhase(w,w.startPhase+w.step*elapsed);
-        if(phase>=w.frames())return;
+        if(phase>=w.frames())return false;
         const auto end=state.voices.begin()+plan.settings.voiceLimit;
         auto found=std::find_if(state.voices.begin(),end,[](const auto& v){return !v.active;});
         if(found==end)found=std::min_element(state.voices.begin(),end,[](const auto& a,const auto& b){return a.envelope<b.envelope;});
-        *found={};auto& v=*found;v.active=true;v.id=event.id;v.channel=event.channel;v.wave=*event.wave;v.phase=phase;v.step=v.baseStep=w.step;v.gain=static_cast<float>(w.gain);v.shape={0,0,1,.015};v.envelope=1;return;
+        *found={};auto& v=*found;v.active=true;v.id=event.id;v.channel=event.channel;v.wave=*event.wave;v.phase=phase;v.step=v.baseStep=w.step;v.gain=static_cast<float>(w.gain);v.shape={0,0,1,.015};v.envelope=1;return false;
     }
     if(event.midi){const auto m=*event.midi;
         if(m.status==0xc0){
             channel.program=m.data1;
+            if(event.source.bandPatch||m.instrumentProgram)channel.instrumentProgram=m.instrumentProgram;
             if(event.percussion)channel.percussion=event.percussion;
         }
         else if(m.status==0xb0||m.status==0xe0){Event translated=event;translated.midi.reset();translated.control=m.status==0xb0?ControlEvent{{4,m.data1,0},m.data2}:ControlEvent{{3,0,0},m.data1+(m.data2<<7)-8192};dispatch(state,plan,translated);}
         else if(m.status==0x80||(m.status==0x90&&!m.data2)){auto* oldest=static_cast<detail::Voice*>(nullptr);for(auto& v:state.voices)if(v.active&&v.wave==SIZE_MAX&&v.keyDown&&v.channel==event.channel&&v.pitch==m.data1&&(!oldest||v.id<oldest->id))oldest=&v;if(oldest){const auto id=oldest->id;for(auto& v:state.voices)if(v.active&&v.channel==event.channel&&v.id==id){v.keyDown=false;if(!channel.sustain)releaseVoice(v);}}}
-        return;
+        return false;
     }
     if(event.control) {
         const auto c=event.control->controller;const auto value=event.control->value;
@@ -683,16 +697,23 @@ void dispatch(detail::SynthState& state,const RenderPlan& plan,const Event& even
             if(c.data==7)channel.volume=value/127.0f;
             if(c.data==11)channel.expression=value/127.0f;
             if(c.data==10){channel.left=static_cast<float>(std::cos(value/127.0*std::numbers::pi/2));channel.right=static_cast<float>(std::sin(value/127.0*std::numbers::pi/2));}
+            if(c.data>=detail::firstEffectSendController&&c.data<detail::firstEffectSendController+channel.effectSends.size())
+                channel.effectSends[c.data-detail::firstEffectSendController]=static_cast<std::uint8_t>(std::clamp(value,0,127));
+            if(c.data>=music::firstAssignableController&&c.data<=music::lastAssignableController){
+                const auto control=c.data-music::firstAssignableController;
+                channel.assignableControllers[control]=static_cast<std::uint8_t>(std::clamp(value,0,127));
+                channel.authoredAssignableControllers|=std::uint32_t{1}<<control;
+            }
             if(c.data==64){channel.sustain=value>=64;if(!channel.sustain)for(auto& v:state.voices)if(v.active&&v.channel==event.channel&&!v.keyDown)releaseVoice(v);}
             if(c.data==120)for(auto& v:state.voices)if(v.channel==event.channel)v.active=false;
             if(c.data==123)for(auto& v:state.voices)if(v.active&&v.channel==event.channel){v.keyDown=false;if(!channel.sustain)releaseVoice(v);}
             if(c.data==121){channel.expression=1;channel.bend=1;channel.sustain=false;for(auto& v:state.voices)if(v.active&&v.channel==event.channel){v.step=v.baseStep;if(!v.keyDown)releaseVoice(v);}}
         }
-        return;
+        return false;
     }
     if(!event.on) {
         for(auto& v:state.voices)if(v.active&&v.wave==SIZE_MAX&&v.id==event.id){v.keyDown=false;if(!state.channels[v.channel].sustain)releaseVoice(v);}
-        return;
+        return false;
     }
     const auto& sounds=sampler.bands?*sampler.bands:plan;
     const auto at=sampler.bands?sampler.frame:event.frame;
@@ -711,7 +732,7 @@ void dispatch(detail::SynthState& state,const RenderPlan& plan,const Event& even
         auto found=std::find_if(state.voices.begin(),end,[](const auto& v){return !v.active;});
         if(found==end)found=std::min_element(state.voices.begin(),end,[&](const auto& a,const auto& b){return (a.id==event.id?2:a.envelope)<(b.id==event.id?2:b.envelope);});
         if(found->active&&found->id==event.id)return;
-        *found={};auto& v=*found;v.active=true;v.id=event.id;v.channel=event.channel;v.pitch=event.note.pitch;v.velocity=event.note.velocity;v.gain=event.note.velocity/127.0f*0.3f;v.sample=index;
+        *found={};auto& v=*found;v.active=true;v.id=event.id;v.channel=event.channel;v.pitch=event.note.pitch;v.velocity=event.note.velocity;v.gain=event.note.velocity/127.0f*0.3f;v.sample=index;v.instrumentProgram=channel.instrumentProgram;
         if(sample){
             const auto& s=*sample;
             v.shape=s.envelope;v.keyGroup=static_cast<std::uint16_t>(s.keyGroup);
@@ -735,7 +756,7 @@ void dispatch(detail::SynthState& state,const RenderPlan& plan,const Event& even
         if((sample.bank&&*sample.bank!=bank)||(sample.program&&*sample.program!=static_cast<std::uint32_t>(std::max(0,channel.program))))continue;
         if(matches(sample)){spawn(i,&sample);played=true;}
     }
-    if(played||assigned)return;
+    if(played||assigned)return true;
     if(const auto& sf=sounds.settings.soundFont){
         const auto program=static_cast<unsigned>(std::max(0,channel.program));
         const auto msb=static_cast<unsigned>(std::max(0,channel.msb));
@@ -750,10 +771,11 @@ void dispatch(detail::SynthState& state,const RenderPlan& plan,const Event& even
                 const auto& region=sf->regions[i];
                 if(matches(region.sample))spawn(i,&region.sample,&region,patch->first);
             }
-            return;
+            return false;
         }
     }
     spawn(SIZE_MAX,nullptr);
+    return false;
 }
 bool waveNeedsChase(const WaveClip& wave) noexcept {
     return wave.patternVariations||wave.sequentialVariations.mask||wave.ignoreSegmentLoops||wave.noInvalidate;
@@ -1758,7 +1780,7 @@ void Renderer::advanceContinuedScore(ContinuedScore& score,double sharedTempo) n
         if(e->control&&e->control->curveBegin<score.cut){
             if(const auto routed=routeEvent(*e,plan,score.synth,{},score.frame)){
                 dispatch(score.synth,plan,*routed);
-                eventMidi(*routed,channelId(plan,score.synth,routed->channel),[&](music::MidiMessage message){
+                eventMidi(*routed,channelId(plan,score.synth,routed->channel),score.synth,[&](music::MidiMessage message){
                     if(sink_)sink_->send(message,outputOffset_);
                     if(performanceMidi_)performanceMidi_->message(source,stamp,message,false);
                 });
@@ -2088,10 +2110,10 @@ void Renderer::advanceTransitionPickup(const TriggerState* controller,double sha
 void Renderer::dispatchTransitionPickup(const Event& event) noexcept {
     auto& pickup=transitionPickup_;
     const auto& target=queued_->plan;
-    dispatch(pickup.synth,target,event,0,{&target,0});
-    captureNestedEvent(pickup.midiLayer,event,target,pickup.synth);
+    const auto sampled=dispatch(pickup.synth,target,event,0,{&target,0});
+    captureNestedEvent(pickup.midiLayer,event,target,pickup.synth,sampled);
     if(!sink_||event.silent||event.transpose||(!event.midi&&event.id>=queued_->wireNotes.size()))return;
-    eventMidi(event,channelId(target,pickup.synth,event.channel),[&](music::MidiMessage message){
+    eventMidi(event,channelId(target,pickup.synth,event.channel),pickup.synth,[&](music::MidiMessage message){
         if(event.midi){
             if(!rootHolds(message.channel)&&!continuationHolds(message.channel))sink_->send(message,outputOffset_);
             return;
@@ -2962,8 +2984,8 @@ void Renderer::advanceRetiredStyle(std::size_t slot,double sharedTempo) noexcept
         const bool release=event.midi?noteOff(*event.midi):!event.on&&!event.wave&&!event.control&&!event.transpose;
         if((activeCurve||release)&&style.includes(event)){
             if(const auto routed=routeEvent(event,phrase,style.synth,{},event.frame,&owner,at)){
-                dispatch(style.synth,phrase,*routed);
-                captureNestedEvent(styleMidiLayer(slot),*routed,phrase,style.synth);
+                const auto sampled=dispatch(style.synth,phrase,*routed);
+                captureNestedEvent(styleMidiLayer(slot),*routed,phrase,style.synth,sampled);
             }else if(event.midi&&release)captureNestedEvent(styleMidiLayer(slot),event,phrase,style.synth);
         }
         style.nextEventFrame=style.event==phrase.events.size()?INT64_MAX:
@@ -3240,8 +3262,8 @@ void Renderer::renderStyles(const RenderPlan& owner,std::int64_t frame,std::size
                 followVariationChord(event,due);
                 if(!state.includes(event)||(event.control&&event.control->curveBegin<state.curveCutBefore))continue;
                 if(const auto routed=routeEvent(event,*state.phrase,state.synth,parameters,event.frame,&owner,frame)){
-                    dispatch(state.synth,*state.phrase,*routed,0,{state.bands,due});
-                    captureNestedEvent(midiLayer,*routed,*state.phrase,state.synth);
+                    const auto sampled=dispatch(state.synth,*state.phrase,*routed,0,{state.bands,due});
+                    captureNestedEvent(midiLayer,*routed,*state.phrase,state.synth,sampled);
                     if(performanceMidi_&&event.id<state.phrase->styleNoteEnds.size()&&
                         (event.midi?noteOn(*event.midi):event.on&&!event.control&&!event.transpose)){
                         const auto end=styleEventFrame(owner,*state.phrase,state.phraseOrigin,state.phrase->styleNoteEnds[event.id]);
@@ -3489,10 +3511,18 @@ std::optional<Event> Renderer::routeEvent(const Event& event,const RenderPlan& p
     }
     return result;
 }
-void Renderer::sendMidi(music::MidiMessage message,bool initialization,std::size_t note,bool capture) noexcept {
+void Renderer::sendPerformanceMidi(unsigned layer,music::MidiMessage message,bool initialization,std::size_t note,
+        bool sampled) noexcept {
+    if(!performanceMidi_)return;
+    const PerformanceMidiSource source{performanceMidiSource_,layer};
+    const auto frame=performanceMidiBase_+outputOffset_;
+    if(sampled)performanceMidi_->sampledNote(source,frame,message,note);
+    else performanceMidi_->message(source,frame,message,initialization,note);
+}
+void Renderer::sendMidi(music::MidiMessage message,bool initialization,std::size_t note,bool capture,bool sampled) noexcept {
     if(sink_&&!(noteOff(message)&&continuationHolds(message.channel,message.data1))&&
         !(initialization&&continuationHolds(message.channel)))sink_->send(message,outputOffset_);
-    if(capture&&performanceMidi_)performanceMidi_->message({performanceMidiSource_,rootMidiLayer_},performanceMidiBase_+outputOffset_,message,initialization,note);
+    if(capture)sendPerformanceMidi(rootMidiLayer_,message,initialization,note,sampled);
 }
 void Renderer::resetMidi() noexcept {
     if(sink_){
@@ -3511,19 +3541,17 @@ void Renderer::resetNestedMidi(unsigned layer) noexcept {
 }
 void Renderer::chaseNestedMidi(unsigned layer,const RenderPlan& plan,const detail::SynthState& state) noexcept {
     if(!performanceMidi_)return;
-    chaseMidiState(plan,state,[&](music::MidiMessage message,bool initialization,std::size_t note){
-        if(permitOutputNote(message))
-            performanceMidi_->message({performanceMidiSource_,layer},performanceMidiBase_+outputOffset_,message,initialization,note);
+    chaseMidiState(plan,state,[&](music::MidiMessage message,bool initialization,std::size_t note,bool sampled){
+        if(permitOutputNote(message))sendPerformanceMidi(layer,message,initialization,note,sampled);
     });
 }
-void Renderer::captureNestedEvent(unsigned layer,const Event& event,const RenderPlan& plan,const detail::SynthState& state) noexcept {
+void Renderer::captureNestedEvent(unsigned layer,const Event& event,const RenderPlan& plan,const detail::SynthState& state,
+        bool sampled) noexcept {
     if(!performanceMidi_||event.wave||event.transpose)return;
     const bool tracked=event.midi?event.id<plan.wireNoteCount&&(noteOn(*event.midi)||noteOff(*event.midi)):!event.control;
     if(event.silent&&!(tracked&&event.midi&&noteOff(*event.midi)))return;
-    eventMidi(event,channelId(plan,state,event.channel),[&](music::MidiMessage message){
-        if(permitOutputNote(message))
-            performanceMidi_->message({performanceMidiSource_,layer},performanceMidiBase_+outputOffset_,message,false,
-                tracked?event.id:SIZE_MAX);
+    eventMidi(event,channelId(plan,state,event.channel),state,[&](music::MidiMessage message){
+        if(permitOutputNote(message))sendPerformanceMidi(layer,message,false,tracked?event.id:SIZE_MAX,sampled);
     });
 }
 void Renderer::observePerformanceMidi(bool counting,double bpm,double sharedTempo,const TriggerState* control) noexcept {
@@ -3578,7 +3606,7 @@ void Renderer::forgetWire(std::size_t id) noexcept {
     current_->wireNotes[last].slot=held.slot;
     held.pass=0;
 }
-void Renderer::wire(const Event& e) noexcept {
+void Renderer::wire(const Event& e,bool sampled) noexcept {
     if((!sink_&&!performanceMidi_)||e.wave||e.transpose)return;
     const bool tracked=e.source.pchannel!=music::mutedChannel&&e.id<current_->wireNotes.size()&&
         (e.midi?noteOn(*e.midi)||noteOff(*e.midi):!e.control);
@@ -3595,17 +3623,17 @@ void Renderer::wire(const Event& e) noexcept {
         }
     }
     if(e.silent)return;
-    eventMidi(e,channelId(*plan_,state_,e.channel),[this,&e,tracked](music::MidiMessage message){
+    eventMidi(e,channelId(*plan_,state_,e.channel),state_,[this,&e,tracked,sampled](music::MidiMessage message){
         if(!permitOutputNote(message))return;
         if(tracked&&noteOn(message))rememberWire(e.id,message);
-        sendMidi(message,false,tracked?e.id:SIZE_MAX);
+        sendMidi(message,false,tracked?e.id:SIZE_MAX,true,sampled);
     });
 }
 void Renderer::chaseWire(bool capture) noexcept {
     chaseNeeded_=false;if(!sink_&&!performanceMidi_)return;
-    chaseMidiState(*plan_,state_,[this,capture](music::MidiMessage message,bool initialization,std::size_t note){
+    chaseMidiState(*plan_,state_,[this,capture](music::MidiMessage message,bool initialization,std::size_t note,bool sampled){
         if(!permitOutputNote(message))return;
-        sendMidi(message,initialization,note,capture);
+        sendMidi(message,initialization,note,capture,sampled);
         if(note>=current_->wireNotes.size())return;
         if(noteOn(message))rememberWire(note,message);
         else if(noteOff(message))forgetWire(note);
@@ -3680,11 +3708,17 @@ void Renderer::liveMessage(music::MidiMessage m) noexcept {
     if(m.status==0x90&&m.data2){auto key=std::find_if(liveKeys_.begin(),liveKeys_.end(),[](const auto& k){return !k.active;});if(key==liveKeys_.end()){monitorDrops_.fetch_add(1,std::memory_order_relaxed);clearLive();return;}*key={true,m.channel,m.data1,++liveId_};const auto pitch=int(m.data1)+live_.channels[event.channel].transpose;if(pitch<0||pitch>127)return;event.on=true;event.id=key->id;event.note.pitch=static_cast<std::uint8_t>(pitch);event.note.velocity=m.data2;}
     else if(m.status==0x80||(m.status==0x90&&!m.data2)){LiveKey* key=nullptr;for(auto& k:liveKeys_)if(k.active&&k.channel==m.channel&&k.pitch==m.data1&&(!key||k.id<key->id))key=&k;if(!key)return;event.id=key->id;key->active=false;}
     else event.midi=m;
-    dispatch(live_,*plan_,event);
+    const auto sampled=dispatch(live_,*plan_,event);
     if(instruments_&&instruments_->assigned(m.channel)){
-        if(event.on)m.data1=event.note.pitch;
-        instruments_->message({performanceMidiSource_,InstrumentRack::liveLayer},performanceMidiBase_+outputOffset_,
-            m,false,event.midi?SIZE_MAX:event.id);
+        if(event.on){
+            m.data1=event.note.pitch;
+            m.instrumentProgram=live_.channels[event.channel].instrumentProgram;
+        }
+        const PerformanceMidiSource source{performanceMidiSource_,InstrumentRack::liveLayer};
+        const auto frame=performanceMidiBase_+outputOffset_;
+        const auto id=event.midi?SIZE_MAX:event.id;
+        if(sampled)instruments_->sampledNote(source,frame,m,id);
+        else instruments_->message(source,frame,m,false,id);
     }
 }
 
@@ -4172,7 +4206,8 @@ void Renderer::render(float* left,float* right,int count,std::span<const LiveMid
                     if(e->pickupAlreadyStarted&&pickupEvent_!=SIZE_MAX)continue;
                     if(e->control&&e->control->curveBegin<curveCutBefore_)continue;
                     if(const auto routed=routeEvent(*e,*plan_,state_,parameters,frame_)){
-                        dispatch(state_,*plan_,*routed);mirrorLive(*routed);wire(*routed);
+                        const auto sampled=dispatch(state_,*plan_,*routed);
+                        mirrorLive(*routed);wire(*routed,sampled);
                     }else if(e->midi&&noteOff(*e->midi)&&e->id<plan_->wireNoteCount)wire(*e);
                 }
                 pickupEvent_=SIZE_MAX;
@@ -4261,7 +4296,8 @@ void Renderer::render(float* left,float* right,int count,std::span<const LiveMid
                 outputStatus_->observe(pchannel);
                 v.active=false;continue;
             }
-            const bool instrument=v.wave==SIZE_MAX&&instruments_&&instruments_->assigned(pchannel);
+            const bool instrument=v.wave==SIZE_MAX&&instruments_&&
+                (v.sample!=SIZE_MAX&&!v.soundFont?instruments_->overridesAuthoredInstrument(pchannel):instruments_->assigned(pchannel));
             envelope(v,musicPlan.sampleRate,1);if(!v.active)continue;
             float sampleValue=0;
             if(v.wave!=SIZE_MAX){
@@ -4327,8 +4363,8 @@ void Renderer::render(float* left,float* right,int count,std::span<const LiveMid
                 while(const auto* e=nextPlaybackEvent(plan,child.frame,child.event,child.clock)){
                     if(e->control&&e->control->curveBegin<child.curveCutBefore)continue;
                     if(const auto routed=routeEvent(*e,plan,child.synth,parameters,child.frame,nullptr,0,slot)){
-                        dispatch(child.synth,plan,*routed);
-                        captureNestedEvent(midiLayer,*routed,plan,child.synth);
+                        const auto sampled=dispatch(child.synth,plan,*routed);
+                        captureNestedEvent(midiLayer,*routed,plan,child.synth,sampled);
                     }else if(e->midi&&noteOff(*e->midi)&&e->id<plan.wireNoteCount)
                         captureNestedEvent(midiLayer,*e,plan,child.synth);
                 }
@@ -4427,6 +4463,8 @@ void Renderer::render(float* left,float* right,int count,std::span<const LiveMid
     clockRunning_.store(running_,std::memory_order_relaxed);
     const auto tail=std::any_of(current_->audioPaths.begin(),current_->audioPaths.end(),[](const auto& mixer){return mixer.active();});
     playing_.store(running_||active||childCount_||click_.remaining>0||tail||continuedWaveCount_||continuedPathCount_||continuedScore||continuedStyle,std::memory_order_relaxed);
+    if(instruments_&&performanceMidiSource_==0)
+        instruments_->scorePosition(plan_->sourceKey,frame_*plan_->clockSpeed/plan_->sampleRate,running_&&countIn_<=0);
     performanceMidi_=nullptr;instruments_=nullptr;
     outputStatus_=nullptr;
 }

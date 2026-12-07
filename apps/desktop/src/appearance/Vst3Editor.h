@@ -1,7 +1,9 @@
 #pragma once
 
 #include <functional>
+#include <cstdint>
 #include <memory>
+#include <span>
 #include <string>
 
 namespace juce { class AudioPluginInstance; class AudioProcessorParameter; }
@@ -9,6 +11,7 @@ namespace juce { class AudioPluginInstance; class AudioProcessorParameter; }
 namespace desktop {
 
 bool vst3ParameterUsesList(const juce::AudioProcessorParameter&) noexcept;
+bool loadVst3SlotProgram(juce::AudioPluginInstance&,unsigned midiChannel,std::span<const std::uint8_t>);
 
 class Vst3Editor {
 public:

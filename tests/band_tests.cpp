@@ -23,6 +23,29 @@ void edit(){
     check(formats::read16(after.find("bins")->data,40)==7,"Band edit changed the pitch-bend range");
     project::Document document(root);const auto before=document.bytes();rejects([&]{document.apply("Duplicate",[](auto& r){auto i=dm::inspectBand(r).instruments[0];i.pchannel=1;dm::changeBandInstrument(r,0,i);});});check(document.bytes()==before&&!document.dirty(),"Rejected Band command changed the document");
     document.apply("Pan",[](auto& r){auto i=dm::inspectBand(r).instruments[0];i.pan=127;dm::changeBandInstrument(r,0,i);});check(document.undo()&&document.bytes()==before,"Band Undo lost native data");check(document.redo()&&dm::inspectBand(document.root()).instruments[0].pan==127,"Band Redo failed");
+    const auto panEdit=document.bytes();
+    const dm::HalionProgramReference program{dm::HalionProgramSource::factory,"クラシック Organ","Model C",
+        "vstsound://test-library/Program/Classic Organ.vstpreset"};
+    document.apply("Choose HALion Program",[&](auto& r){
+        auto i=dm::inspectBand(r).instruments[0];
+        i.halionProgram=program;
+        dm::changeBandInstrument(r,0,i);
+    });
+    const auto selected=document.bytes();
+    project::Document reopened(formats::Chunk::parse(selected));
+    const auto loaded=dm::inspectBand(reopened.root()).instruments[0];
+    check(loaded.halionProgram==program&&loaded.patch==instrument.patch&&loaded.pan==127,
+        "HALion reference, legacy patch or pan did not survive serialization");
+    check(document.undo()&&document.bytes()==panEdit&&document.redo()&&document.bytes()==selected,
+        "HALion selection did not participate in Band Undo and Redo");
+    reopened.apply("Choose local HALion Program",[](auto& r){
+        auto i=dm::inspectBand(r).instruments[0];
+        i.halionProgram=dm::HalionProgramReference{dm::HalionProgramSource::localFile,"Same Name","Local Presets",
+            "/Test/Presets/Same Name.vstpreset"};
+        dm::changeBandInstrument(r,0,i);
+    });
+    check(dm::inspectBand(reopened.root()).instruments[0].halionProgram->location=="/Test/Presets/Same Name.vstpreset",
+        "HALion local file reference did not survive editing");
     auto bad=root;bad.find("LIST","lbil")->children[0].find("bins")->data.resize(33);rejects([&]{dm::inspectBand(bad);});
     bad=root;bad.find("LIST","lbil")->children[0].children.push_back(formats::leaf("bins",formats::Bytes(44)));rejects([&]{dm::inspectBand(bad);});
 

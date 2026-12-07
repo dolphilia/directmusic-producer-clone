@@ -30,11 +30,46 @@ template<class C>auto& eventsAt(C& segment,std::size_t index) {
     return required(required(track,"RIFF","DMBT"),"LIST","lbdl");
 }
 std::vector<const BandEvent*> chronological(const std::vector<BandEvent>& events){std::vector<const BandEvent*> result;for(const auto& e:events)result.push_back(&e);std::stable_sort(result.begin(),result.end(),[](const auto* a,const auto* b){return a->physical<b->physical;});return result;}
+constexpr auto halionReferenceType="hpgr";
+constexpr std::size_t maximumReferenceText=16384;
+
+HalionProgramReference halionReference(const Chunk& ref){
+    const auto& header=required(ref,"hpgh").data;
+    if(header.size()!=8||read32(header,0)!=1||read32(header,4)>1)
+        throw std::runtime_error("Invalid HALion Program reference");
+    const auto string=[&](const char* id){
+        const auto& bytes=required(ref,id).data;
+        if(bytes.size()>maximumReferenceText*2||bytes.size()<2||read16(bytes,bytes.size()-2)!=0)
+            throw std::runtime_error("Invalid HALion Program reference text");
+        return decodeUtf16le(bytes);
+    };
+    return {static_cast<HalionProgramSource>(read32(header,4)),string("name"),string("libr"),string("file")};
+}
+
+Chunk writeHalionReference(const HalionProgramReference& ref){
+    Bytes header(8);
+    put32(header,0,1);
+    put32(header,4,static_cast<std::uint32_t>(ref.source));
+    return container("LIST",halionReferenceType,{leaf("hpgh",std::move(header)),
+        leaf("name",utf16le(ref.name)),leaf("libr",utf16le(ref.library)),leaf("file",utf16le(ref.location))});
+}
+
 void validate(const BandInstrument& i) {
     if(i.pchannel>=bandChannelLimit||(i.patch&~0x807f7f7fu)||i.pan>127||i.volume>127)
         throw std::runtime_error("Invalid Band instrument");
     if(i.collection&&(i.collection->id!="LIST"||i.collection->type!="DMRF"))throw std::runtime_error("Invalid collection descriptor");
     if((i.flags&0x80)&&!i.transpose)throw std::runtime_error("Band transpose is marked valid but its field is absent");
+    if(const auto& ref=i.halionProgram){
+        const auto validText=[](const std::string& value){
+            return value.size()<maximumReferenceText&&value.find('\0')==std::string::npos;
+        };
+        if(i.collection||ref->name.empty()||ref->location.empty()||
+            !validText(ref->name)||!validText(ref->library)||!validText(ref->location)||
+            (ref->source!=HalionProgramSource::factory&&ref->source!=HalionProgramSource::localFile)||
+            (ref->source==HalionProgramSource::factory&&(!ref->location.starts_with("vstsound://")||
+                ref->location.find_first_of("\r\n")!=std::string::npos)))
+            throw std::runtime_error("Invalid HALion Program reference");
+    }
 }
 void write(Chunk& item,const BandInstrument& value) {
     auto& b=required(item,"bins").data;if(b.size()<34)throw std::runtime_error("Truncated Band instrument");
@@ -46,6 +81,11 @@ void write(Chunk& item,const BandInstrument& value) {
     auto* ref=unique(item,"LIST","DMRF");
     if(value.collection){if(ref)*ref=*value.collection;else item.children.push_back(*value.collection);}
     else if(ref)item.children.erase(std::remove_if(item.children.begin(),item.children.end(),[](const auto& c){return c.id=="LIST"&&c.type=="DMRF";}),item.children.end());
+    auto* program=unique(item,"LIST",halionReferenceType);
+    if(value.halionProgram){
+        if(!program)item.children.push_back(writeHalionReference(*value.halionProgram));
+        else if(halionReference(*program)!=*value.halionProgram)*program=writeHalionReference(*value.halionProgram);
+    }else if(program)std::erase_if(item.children,[](const auto& c){return c.id=="LIST"&&c.type==halionReferenceType;});
 }
 Chunk newInstrument(const BandInstrument& value) {
     auto item=container("LIST","lbin",{leaf("bins",Bytes(44))});
@@ -78,6 +118,7 @@ BandView inspectBand(const Chunk& band) {
         if(b.size()>=40)i.priority=read32(b,36);
         if(b.size()>=42)i.pitchBendRange=readSigned16(b,40);
         for(std::size_t key=0;key<4;++key)i.keys[key]=read32(b,8+key*4);if(const auto* ref=unique(item,"LIST","DMRF"))i.collection=*ref;
+        if(const auto* ref=unique(item,"LIST",halionReferenceType))i.halionProgram=halionReference(*ref);
         validate(i);if(std::any_of(view.instruments.begin(),view.instruments.end(),[&](const auto& p){return p.pchannel==i.pchannel;}))throw std::runtime_error("Duplicate Band PChannel");
         view.instruments.push_back(std::move(i));
     }
@@ -154,10 +195,23 @@ std::size_t setBandEvent(Chunk& segment,std::size_t track,std::optional<std::siz
     Bytes h(8);put32(h,0,static_cast<std::uint32_t>(logical));put32(h,4,static_cast<std::uint32_t>(physical));list.children.push_back(container("LIST","lbnd",{leaf("bd2h",h),band}));return ordinal;
 }
 void deleteBandEvent(Chunk& segment,BandAddress at){auto& list=eventsAt(segment,at.track);auto& item=itemAt(list,"lbnd",at.event);const auto pos=&item-list.children.data();list.children.erase(list.children.begin()+pos);}
+std::uint64_t bandProgramKey(const BandInstrument& instrument) noexcept {
+    if(instrument.collection)return 0;
+    if(!instrument.halionProgram)return std::uint64_t(instrument.patch)+1;
+    std::uint64_t hash=14695981039346656037ull;
+    for(const unsigned char byte:instrument.halionProgram->location){
+        hash^=byte;
+        hash*=1099511628211ull;
+    }
+    return hash|(std::uint64_t{1}<<63);
+}
 std::vector<music::TimedMidi> bandMidi(const std::vector<BandEvent>& bands) {
     std::vector<music::TimedMidi> events;
     for(const auto* entry:chronological(bands))for(const auto& i:entry->band.instruments){const auto send=[&](std::uint8_t status,unsigned a,unsigned b=0){if(events.size()>=2000000)throw std::runtime_error("Band MIDI event capacity exceeded");events.push_back({entry->physical,{i.pchannel,status,static_cast<std::uint8_t>(a),static_cast<std::uint8_t>(b)},0,entry->groups,entry->milliseconds});
-        if(status==0xc0)events.back().percussion=bool(i.patch&0x80000000u);
+        if(status==0xc0){
+            events.back().percussion=bool(i.patch&0x80000000u);
+            events.back().message.instrumentProgram=bandProgramKey(i);
+        }
     };
         if(i.flags&2){send(0xb0,0,(i.patch>>16)&127);send(0xb0,32,(i.patch>>8)&127);}if(i.flags&1)send(0xc0,i.patch&127);
         if(i.flags&0x20)send(0xb0,10,i.pan);if(i.flags&0x40)send(0xb0,7,i.volume);
@@ -188,6 +242,6 @@ void assignBandCollection(Chunk& band,std::size_t index,const Chunk& collection,
     }
     else descriptor.children.push_back(leaf("refh",h));
     if(auto* old=unique(descriptor,"guid"))old->data=id;else descriptor.children.push_back(leaf("guid",id));
-    i.collection=std::move(descriptor);i.patch=(instrument.bank&0x80000000u)|((instrument.bank&0x7f7f)<<8)|instrument.program;i.flags=(i.flags&~(0x100u|0x200u|0x400u|0x1000u))|3;changeBandInstrument(band,index,i);
+    i.halionProgram.reset();i.collection=std::move(descriptor);i.patch=(instrument.bank&0x80000000u)|((instrument.bank&0x7f7f)<<8)|instrument.program;i.flags=(i.flags&~(0x100u|0x200u|0x400u|0x1000u))|3;changeBandInstrument(band,index,i);
 }
 }

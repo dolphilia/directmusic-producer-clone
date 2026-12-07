@@ -11,7 +11,7 @@
 namespace desktop {
 
 struct PerformanceOptions {
-    enum class Synthesizer { builtIn=1, generalUser=5, custom=6 };
+    enum class Synthesizer { builtIn=1, generalUser=5, custom=6, halion7=7, halionSonic=8 };
     producer::engine::MidiConfiguration midi;
     std::string audioDevice;
     int rate=0,buffer=0;

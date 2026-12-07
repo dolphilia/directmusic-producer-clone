@@ -35,6 +35,9 @@ public:
     std::function<juce::String(std::uint32_t)> pchannelName;
     std::function<void(std::uint32_t,const juce::String&)> renamePChannel;
     std::function<desktop::BandDlsPatchDisplay(const producer::formats::directmusic::BandInstrument&)> dlsPatchDisplay;
+    std::function<desktop::BandSoundNames(std::uint32_t)> bandGmSounds;
+    std::function<bool(std::uint32_t)> canChooseHalionProgram;
+    desktop::ChooseHalionProgram chooseHalionProgram;
     void refreshPChannelNames();
     bool snapshotNativeSequence(const juce::File& path) const;
     void refreshDirectEditorView();

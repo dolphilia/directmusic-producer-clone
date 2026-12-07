@@ -6,6 +6,7 @@
 #include <producer/project/container_resolver.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <stdexcept>
 
@@ -250,6 +251,19 @@ bool writeAudioWaveImpl(engine::RenderPlan plan, std::int64_t begin, std::int64_
         return trigger.frame<begin&&(trigger.role==engine::TriggerRole::primary||trigger.target->hasPrimaryRefs);
     }));
     const auto rate=plan.sampleRate;
+    const bool pace=instruments&&instruments->needsRealtimeExport();
+    const auto clockStart=std::chrono::steady_clock::now();
+    std::int64_t pacedFrames=0;
+    const auto waitForAudio=[&](int frames){
+        if(!pace)return;
+        pacedFrames+=frames;
+        std::this_thread::sleep_until(clockStart+std::chrono::duration<double>(static_cast<double>(pacedFrames)/rate));
+    };
+    const auto checkInstruments=[&]{
+        if(!instruments||!instruments->failed())return;
+        const auto reason=instruments->failureReason();
+        throw std::runtime_error(reason.empty()?"A plug-in failed during audio export":std::string(reason));
+    };
     formats::PcmWaveOutput file(destination,rate);
     auto renderer=std::make_unique<engine::Renderer>();
     renderer->enableScriptCalls(scripted);
@@ -264,6 +278,8 @@ bool writeAudioWaveImpl(engine::RenderPlan plan, std::int64_t begin, std::int64_
         timing.outputFrameBase=pluginFrame;timing.performanceMidi=instruments;timing.instruments=instruments;
         renderer->render(nullptr,nullptr,frames,{},nullptr,nullptr,timing);
         if(instruments)instruments->mix(nullptr,nullptr,frames,pluginFrame,nullptr);
+        checkInstruments();
+        waitForAudio(frames);
         pluginFrame+=static_cast<std::uint64_t>(frames);
         if(renderer->waveStreamMisses())throw std::runtime_error("Cannot read streaming PCM during audio export");
         if(progress&&!progress(0,total))return false;
@@ -285,11 +301,12 @@ bool writeAudioWaveImpl(engine::RenderPlan plan, std::int64_t begin, std::int64_
             if(instruments&&rendered)instruments->mix(left.data(),right.data(),rendered,pluginFrame,nullptr);
             pluginFrame+=static_cast<std::uint64_t>(rendered);
         }
-        if(instruments&&instruments->failed())throw std::runtime_error("A plug-in failed during audio export");
+        checkInstruments();
         if(renderer->waveStreamMisses())throw std::runtime_error("Cannot read streaming PCM during audio export");
         const auto first=trackRange?(range.beginOffset<0?frames:range.beginOffset):0;
         const auto last=range.endOffset<0?frames:range.endOffset;
         const auto produced=std::max(0,last-first);
+        waitForAudio(last);
         if(produced)file.append({left.data()+first,static_cast<std::size_t>(produced)},
                                {right.data()+first,static_cast<std::size_t>(produced)});
         done+=produced;

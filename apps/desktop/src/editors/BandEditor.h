@@ -19,9 +19,11 @@ public:
     const juce::String& mixStatus() const noexcept{return mixStatus_;}
     juce::WeakReference<desktop::DirectEditorPresentation> returnTo;
     using Reference = juce::WeakReference<BandEditor>;
-    std::function<void()> requestProperties,assignDls;
+    std::function<void()> requestProperties,assignDls,assignHalion;
+    std::function<bool(std::uint32_t)> canChooseHalionProgram;
     std::function<juce::String(std::uint32_t)> pchannelName;
     std::function<juce::String(const producer::formats::directmusic::BandInstrument&)> dlsPatchName;
+    std::function<juce::String(const producer::formats::directmusic::BandInstrument&)> gmPatchName;
     std::function<void(const producer::formats::Chunk&)> insertInPrimary;
     void refreshDocument() override;
     std::string title() const override;

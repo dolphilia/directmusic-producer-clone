@@ -35,12 +35,14 @@ constexpr Rect bounds{0, 0, NativePluginAssignmentsWindow::width, NativePluginAs
 constexpr Rect assignments{12, 12, 576, 157};
 constexpr Rect channelCaption{12, 181, 88, 18}, pluginCaption{100, 181, 488, 18};
 constexpr Rect channelBounds{12, 199, 72, 24}, pluginBounds{100, 199, 396, 24};
-constexpr Rect statusBounds{12, 258, 576, 54};
+constexpr Rect statusBounds{12, 295, 576, 47};
 constexpr std::array buttonBounds{Rect{504, 199, 84, 24}, Rect{12, 233, 104, 25}, Rect{124, 233, 104, 25},
-    Rect{236, 233, 104, 25}};
-constexpr std::array buttonTitles{"Scan", "Assign", "Remove", "Open Editor"};
+    Rect{236, 233, 104, 25}, Rect{348, 233, 112, 25}, Rect{468, 233, 120, 25},
+    Rect{12, 264, 104, 25}, Rect{124, 264, 128, 25}, Rect{260, 264, 150, 25}, Rect{418, 264, 170, 25}};
+constexpr std::array buttonTitles{"Scan", "Assign", "Remove", "Open Editor", "Assign 16 ch", "Edit Routes…",
+    "Load Multi…", "Save Multi As…", "GM Sound Names…", "HALion Automation…"};
 constexpr auto emptyInstrument = "Select an installed AU or VST3 instrument";
-enum Action { scan, assign, remove, edit };
+enum Action { scan, assign, remove, edit, share, routes, loadMulti, saveMulti, editGmSounds, editAutomation };
 
 NSRect cocoa(Rect area) { return NSMakeRect(area.x, area.y, area.width, area.height); }
 }
@@ -117,6 +119,7 @@ struct NativePluginAssignmentsWindow::Impl {
     }
 
     bool isVisible() const { return window_.isVisible; }
+    void* nativeView() const { return root_; }
 
     void show() {
         if (!window_) return;
@@ -144,12 +147,13 @@ struct NativePluginAssignmentsWindow::Impl {
         }
     }
 
-    void setPlugins(std::vector<std::string> values) {
+    void setPlugins(std::vector<Choice> values) {
         if (!window_) return;
         popup_.close();
         [instrument_ setChoiceExpanded:NO];
         plugins_ = std::move(values);
         plugin_ = -1;
+        refreshButtons();
         surface_.invalidate(pluginBounds);
     }
 
@@ -164,8 +168,9 @@ struct NativePluginAssignmentsWindow::Impl {
             items.push_back({0, row.caption, 13, true});
         }
         list_.setItems(std::move(items), chosen);
-        for (const auto action : {scan, assign, remove}) buttons_[action].enabled = !busy && editable;
-        buttons_[edit].enabled = !busy;
+        busy_ = busy;
+        editable_ = editable;
+        refreshButtons();
         status_ = std::move(status);
         statusLabel_.stringValue = [NSString stringWithUTF8String:status_.c_str()];
         surface_.invalidate(bounds);
@@ -194,12 +199,29 @@ private:
     }
 
     void updateChannelFromSelection() {
+        refreshButtons();
+        surface_.invalidate(bounds);
         if (const auto selected = selectedChannel()) {
             const auto value = std::to_string(std::uint64_t{*selected} + 1);
             if (channelNumber_ == value) return;
             channelNumber_ = value;
             channel_.update(channelNumber_, true, false);
         }
+    }
+
+    void refreshButtons() {
+        const auto editable = !busy_ && editable_;
+        const auto selected = selectedChannel();
+        const auto* row = selected ? &rows_[static_cast<std::size_t>(list_.selectedRow())] : nullptr;
+        buttons_[scan].enabled = editable;
+        buttons_[assign].enabled = editable && plugin_ >= 0;
+        buttons_[remove].enabled = editable && row && !row->defaultSynthesizer;
+        buttons_[edit].enabled = !busy_ && selected.has_value();
+        buttons_[share].enabled = editable && plugin_ >= 0 && plugins_[static_cast<std::size_t>(plugin_)].canShare;
+        buttons_[routes].enabled = editable && row && row->shared && !row->defaultSynthesizer;
+        for (const auto action : {loadMulti, saveMulti}) buttons_[action].enabled = editable && row && row->shared;
+        buttons_[editGmSounds].enabled = editable && row && row->sonicGmSounds;
+        buttons_[editAutomation].enabled = editable && row && row->namedAutomation;
     }
 
     PropertyNumberInput::Actions channelActions() {
@@ -219,12 +241,12 @@ private:
             case scan:
                 if (actions_.scan) actions_.scan();
                 break;
-            case assign: {
+            case assign: case share: {
                 if (!actions_.assign) break;
                 if (channel_.focused()) channel_.commit();
                 std::int64_t value = 0;
                 std::from_chars(channelNumber_.data(), channelNumber_.data() + channelNumber_.size(), value);
-                actions_.assign(value, plugin_);
+                actions_.assign(value, plugin_, action == share);
                 break;
             }
             case remove:
@@ -233,15 +255,31 @@ private:
             case edit:
                 if (const auto selected = selectedChannel(); selected && actions_.edit) actions_.edit(*selected);
                 break;
+            case routes:
+                if (const auto selected = selectedChannel(); selected && actions_.routes) actions_.routes(*selected);
+                break;
+            case loadMulti:
+                if (const auto selected = selectedChannel(); selected && actions_.loadMulti) actions_.loadMulti(*selected);
+                break;
+            case saveMulti:
+                if (const auto selected = selectedChannel(); selected && actions_.saveMulti) actions_.saveMulti(*selected);
+                break;
+            case editGmSounds:
+                if (const auto selected = selectedChannel(); selected && actions_.editGmSounds) actions_.editGmSounds(*selected);
+                break;
+            case editAutomation:
+                if (const auto selected = selectedChannel(); selected && actions_.editAutomation) actions_.editAutomation(*selected);
+                break;
         }
     }
 
-    std::string caption() const { return plugin_ < 0 ? emptyInstrument : plugins_[static_cast<std::size_t>(plugin_)]; }
+    std::string caption() const { return plugin_ < 0 ? emptyInstrument : plugins_[static_cast<std::size_t>(plugin_)].caption; }
 
     void choose(int index) {
         if (index < 0 || static_cast<std::size_t>(index) >= plugins_.size() || plugin_ == index) return;
         plugin_ = index;
-        surface_.invalidate(pluginBounds);
+        refreshButtons();
+        surface_.invalidate(bounds);
         NSAccessibilityPostNotification(instrument_, NSAccessibilityValueChangedNotification);
     }
 
@@ -250,8 +288,8 @@ private:
         int width = static_cast<int>(pluginBounds.width);
         std::vector<ClassicPopupItem> items;
         for (const auto& plugin : plugins_) {
-            width = std::max(width, static_cast<int>(std::ceil(sequence::measureText(plugin, sequence::Font::caption, 11))) + 4);
-            items.push_back({static_cast<int>(items.size() + 1), plugin, 11, true});
+            width = std::max(width, static_cast<int>(std::ceil(sequence::measureText(plugin.caption, sequence::Font::caption, 11))) + 4);
+            items.push_back({static_cast<int>(items.size() + 1), plugin.caption, 11, true});
         }
         ClassicPopupOptions options{pluginBounds, 11, width, plugin_ + 1, 0xff0066b8, "PRODUCER_COMBO_POPUP_SURFACE_FAILURE"};
         options.accessibilityLabel = "Instrument";
@@ -266,7 +304,8 @@ private:
 
     void moveFocus(bool backwards) {
         auto* list = static_cast<NSView*>(list_.nativeView());
-        const std::array<NSView*, 6> order{list, instrument_, buttons_[scan], buttons_[assign], buttons_[remove], buttons_[edit]};
+        const std::array<NSView*, 11> order{list, instrument_, buttons_[scan], buttons_[assign], buttons_[remove], buttons_[edit],
+            buttons_[share], buttons_[routes], buttons_[loadMulti], buttons_[saveMulti], buttons_[editGmSounds]};
         const auto count = static_cast<int>(order.size());
         const auto current = std::ranges::find(order, window_.firstResponder);
         const auto position = current == order.end() ? (backwards ? 0 : count - 1) : static_cast<int>(current - order.begin());
@@ -330,11 +369,12 @@ private:
     NSTextField* statusLabel_ = nil;
     ProducerClassicDialogChoice* instrument_ = nil;
     id keyMonitor_ = nil;
-    std::array<ProducerClassicExactButton*, 4> buttons_{};
+    std::array<ProducerClassicExactButton*, buttonTitles.size()> buttons_{};
     std::vector<Row> rows_;
-    std::vector<std::string> plugins_;
+    std::vector<Choice> plugins_;
     std::string status_, channelNumber_ = "1";
     int plugin_ = -1;
+    bool busy_ = false, editable_ = false;
     sequence::View surface_;
     ClassicChoiceList list_;
     ClassicChoicePopup popup_;
@@ -347,7 +387,8 @@ NativePluginAssignmentsWindow::~NativePluginAssignmentsWindow() = default;
 bool NativePluginAssignmentsWindow::isVisible() const { return impl_->isVisible(); }
 void NativePluginAssignmentsWindow::show() { impl_->show(); }
 void NativePluginAssignmentsWindow::focusEditorButton() { impl_->focusEditorButton(); }
-void NativePluginAssignmentsWindow::setPlugins(std::vector<std::string> items) { impl_->setPlugins(std::move(items)); }
+void* NativePluginAssignmentsWindow::nativeView() const { return impl_->nativeView(); }
+void NativePluginAssignmentsWindow::setPlugins(std::vector<Choice> items) { impl_->setPlugins(std::move(items)); }
 void NativePluginAssignmentsWindow::update(std::vector<Row> rows, bool busy, bool editable, std::string status) {
     impl_->update(std::move(rows), busy, editable, std::move(status));
 }

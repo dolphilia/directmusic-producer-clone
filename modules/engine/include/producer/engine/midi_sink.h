@@ -44,6 +44,10 @@ public:
     // IDs are local to a layer and are retired by reset().
     virtual void message(PerformanceMidiSource,std::uint64_t frame,music::MidiMessage,bool initialization,
                          std::size_t noteId=SIZE_MAX) noexcept=0;
+    virtual void sampledNote(PerformanceMidiSource source,std::uint64_t frame,music::MidiMessage midi,
+                             std::size_t noteId) noexcept {
+        message(source,frame,midi,false,noteId);
+    }
     virtual void reset(PerformanceMidiSource,std::uint64_t frame) noexcept=0;
     virtual void muteChannel(std::uint64_t,std::uint32_t) noexcept {}
     virtual void clock(unsigned source,std::uint64_t frame,PerformanceMidiClock) noexcept=0;

@@ -132,3 +132,9 @@ CTestの浮動パネル2件をこの起動手順へ切り替えた。Cの試験�
 | スクロールと再生線 | 16 | 5.25 ms | 0.73 ms | 0.79 ms | 22.5％／26.9％ |
 
 全140操作に対応する提示を検出し、途中と終了時の画像は計測追加前の採用版とバイト一致した。内容の比較に用いたProjectの入力も一致し、ReleaseのCTest 160件が通過した。集計対象の138フレームでは、コピーを含む2呼び出しの割合はどれも半分未満で、描画時間の中央値は各操作ともReskia描画が最大だった。この条件では、画素の所有権を維持する現行のCPU提示を採用する。 [集計JSONと画面](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/timeline-copy-profile.XPEhfp/measurement/>)
+
+## 固定ReleaseのProject Treeのキー操作
+
+標準構成の固定Releaseで、`Windows Focus Baseline.pro` と7件のSegmentを英語2×のドックに表示した。Project行をクリックしてShift＋F10から `Sort Tree` を開き、方向キーとReturnで `by File Size` を確定した。7件がファイル名順からサイズ順に変わり、AXのフォーカスは元のProject行に戻った。もう一度子メニューを開き、Escを2回送った後にも同じ行へ復帰した。終了コードは0で、独立した設定ファイルに `project-tree-sort=size` が保存され、Project一式は入力と一致した。 [観測した行順とフォーカス、設定、実行ファイルのSHA-256](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/fixed-tree-popup.HYD9mE/>)
+
+この条件では行メニューにスクロールが発生しない。行のクリップとスクロール時のヒット判定は今後の検証に残る。VoiceOver専用キーと読み上げの結果は、浮動パネルの外部AX照合に続く確認項目とする。 [先行版の画面端での親子メニュー比較](post-juce-retained-project-menu-2026-12-06.md#配置と操作)

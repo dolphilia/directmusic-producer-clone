@@ -12,7 +12,7 @@ C++20でMacアプリを構築する。編集画面と窓はAppKit／Reskia、音
 
 macOSの既定Debug／Releaseは固定版のReskiaを使う。`PRODUCER_DESKTOP_RESKIA_ROOT` にコミット `b7e15639ead362c657bc63224b20539c536ae0b5` のGit作業ツリー、`PRODUCER_DESKTOP_RESKIA_LIBRARY` に同じ版からビルドしたarm64の `libreskia.dylib` を指定する。CMakeはソースのコミットと追跡対象のビルド入力を照合する。ライブラリのビルド先は外部ディスクの `build/` を使う。[固定依存のビルド記録](c-prototype-angle-2026-11-28.md#固定依存と展開候補) · [外部ディスクの開発手順](external-storage.md)
 
-既定Debug／Releaseは、隣接するGitリポジトリから `libfileclipboard`、`libfiledialogbridge`、`libatomicwrite`、`libwindowhost`、`libuicomponents` の確定コミットをビルド先の `deps/sources/` に展開し、静的リンクする。リポジトリの親が異なる場合は `PRODUCER_C_LIBRARY_REPOSITORIES_DIR`、展開済みの作業用コピーを使う場合は `PRODUCER_LOCAL_LIBRARIES_DIR` を指定する。以前のビルドでCMakeキャッシュにソースパスが残っている場合は `-DPRODUCER_LOCAL_LIBRARIES_DIR=` で既定の取得経路に戻る。Project Treeなどの行配置に使うClayは固定版をCMakeが取得する。取得済みの同じソースを使う場合は `FETCHCONTENT_SOURCE_DIR_PRODUCER_CLAY` を指定する。coreのみの構成ではこれらの準備は不要。 [確定コミットと復元手順](../plans/macos-post-juce-integration-plan.md#7-自作cライブラリの統合作業) · [クリーンReleaseの検証](post-juce-integration-release-2026-12-06.md)
+既定Debug／Releaseは、隣接するGitリポジトリから `libcocoa`、`libfileclipboard`、`libfiledialogbridge`、`libatomicwrite`、`libwindowhost`、`libuicomponents`、`libuisurface`、`libaccessibilitybridge` の確定コミットをビルド先の `deps/sources/` に展開し、静的リンクする。独立接続試験では `libimebridge` も使う。リポジトリの親が異なる場合は `PRODUCER_C_LIBRARY_REPOSITORIES_DIR`、展開済みの作業用コピーを使う場合は `PRODUCER_LOCAL_LIBRARIES_DIR` を指定する。以前のビルドでCMakeキャッシュにソースパスが残っている場合は `-DPRODUCER_LOCAL_LIBRARIES_DIR=` で既定の取得経路に戻る。Project Treeなどの行配置に使うClayは固定版をCMakeが取得する。取得済みの同じソースを使う場合は `FETCHCONTENT_SOURCE_DIR_PRODUCER_CLAY` を指定する。coreのみの構成ではこれらの準備は不要。 [Cライブラリの固定コミット](../../cmake/ProducerLocalLibraries.cmake) · [固定版の検証](../plans/desktop-c-platform-libraries-plan.md#固定版での再検証)
 
 リポジトリのルートで、既存のReskiaソースとライブラリのパスを指定して実行する。
 

@@ -117,3 +117,5 @@ macOSの浮動パネル試験を、署名済みの一時コピーをLaunchServic
 別プロセスのCのAXクライアントを追加し、行を閉じて開いた後の子要素の同一性、無効項目とチェック状態、閉鎖済み項目への遅延操作、子メニューの選択後に同じ行へフォーカスが戻ることを固定版で確認した。 [外部AXの検証](../development/desktop-platform-panel-connection-2026-12-07.md#macosの行メニューと開閉操作)
 
 Timelineの保持画像更新とCore Graphicsへの提示処理を別々に計測した。英語2×で集計した138フレームでは、2回のコピーにかかる時間の上限は描画コールバックの最大40.2％だった。この結果に基づき、CPUの保持画像を使う現行経路を採用する。計測追加前と画素が一致し、固定版ReleaseのCTest 160件が通過した。 [画素転送の時間と採用判断](../development/desktop-platform-panel-connection-2026-12-07.md#timelineの画素転送の時間)
+
+同じ固定Releaseの製品Project Treeで、子メニューからのサイズ順変更と、実行後およびEscで閉じた後のProject行へのフォーカス復帰を通常のキーボード操作で再確認した。行のクリップとスクロール時のヒット判定、VoiceOver専用キーと読み上げは引き続き確認する。 [固定ReleaseのProject Treeのキー操作](../development/desktop-platform-panel-connection-2026-12-07.md#固定releaseのproject-treeのキー操作)

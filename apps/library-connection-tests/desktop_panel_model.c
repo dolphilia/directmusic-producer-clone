@@ -74,7 +74,7 @@ static void publish(panel_model *app)
         {DETAILS, MENU, "Include details", AB_MENU_ITEM, {22, 211, 192, 28},
             AB_CHECKABLE | (app->details ? AB_CHECKED : 0), AB_PRESS | AB_FOCUS},
         {SORT, MENU, "Sort options", AB_MENU_ITEM, {22, 245, 192, 28},
-            app->submenu_open ? AB_EXPANDED : 0, AB_PRESS | AB_FOCUS | AB_SHOW_MENU},
+            app->submenu_open ? AB_EXPANDED : 0, AB_PRESS | AB_FOCUS | AB_SHOW_MENU | AB_EXPAND | AB_COLLAPSE},
         {SORT_MENU, SORT, "Sort", AB_MENU, {227, 238, 150, 41}, app->submenu_open ? AB_EXPANDED : AB_HIDDEN, 0},
         {BY_NAME, SORT_MENU, "By name", AB_MENU_ITEM, {233, 245, 138, 28}, 0, AB_PRESS | AB_FOCUS},
     };
@@ -83,11 +83,16 @@ static void publish(panel_model *app)
     if (app->repaint_labels) app->repaint_labels(app->host);
 }
 
+static void set_submenu_open(panel_model *app, bool open)
+{
+    app->submenu_open = open;
+    app->focused = open ? BY_NAME : SORT;
+}
+
 static void dismiss_menu(panel_model *app)
 {
     if (app->submenu_open) {
-        app->submenu_open = false;
-        app->focused = SORT;
+        set_submenu_open(app, false);
     } else {
         app->menu_open = false;
         app->focused = app->menu_origin;
@@ -101,13 +106,16 @@ static bool command(void *opaque, ab_id id, ab_action action)
         case AB_SELECT: app->selected = id; app->focused = id; break;
         case AB_FOCUS: app->focused = id; break;
         case AB_EXPAND: case AB_COLLAPSE:
+            if (id == SORT) {
+                set_submenu_open(app, action == AB_EXPAND);
+                break;
+            }
             app->expanded = action == AB_EXPAND;
             if (!app->expanded) app->selected = app->focused = PROJECT;
             break;
         case AB_SHOW_MENU: case AB_PRESS:
             if (id == SORT) {
-                app->submenu_open = true;
-                app->focused = BY_NAME;
+                set_submenu_open(app, true);
             } else if (id == DETAILS || id == BY_NAME) {
                 if (id == DETAILS) app->details = !app->details;
                 app->submenu_open = false;

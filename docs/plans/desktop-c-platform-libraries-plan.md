@@ -121,3 +121,5 @@ Timelineの保持画像更新とCore Graphicsへの提示処理を別々に計�
 同じ固定Releaseの製品Project Treeで、子メニューからのサイズ順変更と、実行後およびEscで閉じた後のProject行へのフォーカス復帰を通常のキーボード操作で再確認した。 [固定ReleaseのProject Treeのキー操作](../development/desktop-platform-panel-connection-2026-12-07.md#固定releaseのproject-treeのキー操作)
 
 Project Treeと同じ保持型ポップアップで79行を表示し、スクロール矢印に重なる行のAX矩形を、その行をクリックできる範囲に合わせた。上下端と途中のクリップ、スクロール後のAXヒット判定、見えなくなった行への遅延押下の拒否、末尾選択時のAXフォーカスの追従を確認した。修正前後で表示画素は一致し、固定ReleaseのCTest 160件が通過した。VoiceOver専用キーと読み上げは引き続き確認する。 [スクロールする行メニューの検証](../development/desktop-platform-panel-connection-2026-12-07.md#スクロールする行メニューの公開範囲)
+
+独立デモの共有Cモデルに子メニューの展開・折りたたみ操作を追加した。指定Windows 11 VMのARM64とx64エミュレーションで、外部UI Automationから親子メニュー、無効項目、チェック変更、閉鎖後の遅延操作、Esc後の2段階のフォーカス復帰を確認した。macOSのネイティブツリーでも展開と折りたたみを照合し、独立接続CTest 17件が通過した。 [外部UI Automationの親子メニュー検証](../development/desktop-platform-panel-connection-2026-12-07.md#windowsの外部ui-automationからの親子メニュー操作)

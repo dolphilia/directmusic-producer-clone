@@ -15,8 +15,14 @@ if(WIN32 AND PRODUCER_BUILD_DESKTOP_PANEL_DEMO)
     target_compile_definitions(desktop_panel_connection PRIVATE _WIN32_WINNT=0x0A00)
     target_link_libraries(desktop_panel_connection PRIVATE windowhost::windowhost uisurface::uisurface
         accessibilitybridge::win32 comctl32 gdi32 ole32 user32)
+    add_executable(desktop_panel_uia_reference desktop_panel_uia_reference.c)
+    target_compile_features(desktop_panel_uia_reference PRIVATE c_std_17)
+    target_link_libraries(desktop_panel_uia_reference PRIVATE ole32 oleaut32 user32)
     add_test(NAME connection_desktop_panel COMMAND desktop_panel_connection --self-test)
-    set_tests_properties(connection_desktop_panel PROPERTIES RESOURCE_LOCK windowserver TIMEOUT 30)
+    add_test(NAME connection_desktop_panel_uia
+        COMMAND desktop_panel_uia_reference "$<TARGET_FILE:desktop_panel_connection>")
+    set_tests_properties(connection_desktop_panel connection_desktop_panel_uia
+        PROPERTIES RESOURCE_LOCK windowserver TIMEOUT 30)
     return()
 endif()
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin")

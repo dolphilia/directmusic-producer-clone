@@ -146,3 +146,11 @@ Project Treeと同じ保持型ポップアップに、区切り、無効項目�
 ポインターと同じスクロール矢印の範囲を、CツリーとAppKitが公開する行矩形から除いた。完全に覆われた行はCツリーで非表示となり、AppKitの子要素から外れる。一部が見える行は操作できる部分の矩形を返す。修正後は6時点すべてで不一致0件だった。スクロールして見えなくなった行への遅延押下は拒否され、末尾の選択では行が表示されてAXフォーカスが追従した。先頭・中間・末尾・先頭復帰のPNGは修正前後でそれぞれバイト一致し、固定ReleaseのCTest 160件が通過した。 [修正後ログ、画像、再現用コード](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/tree-menu-clip.LlZeyf/>)
 
 長いメニューは製品と同じ実装を呼ぶプロセス内の試験で、ポインターとAXの各ヒット判定、スクロール処理、AppKitの要素を照合した。VoiceOver専用キーと読み上げ文言は引き続き確認する。
+
+## Windowsの外部UI Automationからの親子メニュー操作
+
+Win32独立デモ用の外部UI AutomationクライアントをCで追加した。試験は自身が起動したデモの浮動窓を取得し、通常のボタンから親メニューを開く。初回の実行では、`Sort options` の起動に `Invoke` を要求して失敗した。AccessKitのWindows接続は、ポップアップを持つ項目を `ExpandCollapse` として扱う。共有Cモデルに子メニュー項目の展開・折りたたみ操作を追加し、試験も `ExpandCollapse` を使うよう更新した。 [試験コード](../../apps/library-connection-tests/desktop_panel_uia_reference.c) · [固定版AccessKitの操作分類](https://crates.io/crates/accesskit_consumer/0.39.0)
+
+指定UTM VM `packer-vm-1735447014` のWindows 11ビルド26100.1742で、SHA-256を照合したZIPを展開した。ARM64ネイティブとx64エミュレーションの両方で、無効項目、チェックの切り替え、閉じた項目への遅延操作、子メニューの展開と折りたたみを確認した。Escで子の `By name` から親の `Sort options`、続いて元の `Demo Project` へフォーカスが戻った。両構成を実行したバッチの終了コードは0。今回の試験ではVMの表示倍率を変更していない。 [Windowsログと再現用ZIP](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/windows-menu-contract.0U3Fwe/>)
+
+macOSではネイティブツリーを使う同じデモで、AXの展開と折りたたみ、Esc後のProject行への復帰を照合した。独立接続CTestの浮動窓2件は起動直後のフォーカス待ちで一度失敗した。変更前のデモでも同段階で失敗し、通常起動での照合を終えてから再試験すると17件すべてが通過した。VoiceOverは起動と字幕パネルの有効状態を確認した。アプリに送った専用キーでは行メニューが開かず、専用キーの動作と字幕の文言は未確認。試験終了時にVoiceOverを開始前のオフへ戻した。 [macOSの再試験ログ](</Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-07/windows-menu-contract.0U3Fwe/macos-ctest-after-interactive.log>)

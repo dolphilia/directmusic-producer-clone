@@ -79,11 +79,11 @@ Win32の実装を含む作業用コピーの絶対パスを `PRODUCER_LOCAL_LIBR
 cmake -S apps/library-connection-tests -B $Build `
   -DPRODUCER_BUILD_DESKTOP_PANEL_DEMO=ON `
   "-DPRODUCER_LOCAL_LIBRARIES_DIR=$Libraries" "-DCMAKE_PREFIX_PATH=$AccessKitPrefix"
-cmake --build $Build --config Release --target desktop_panel_connection
-ctest --test-dir $Build -C Release --output-on-failure -R '^connection_desktop_panel$'
+cmake --build $Build --config Release --target desktop_panel_connection desktop_panel_uia_reference
+ctest --test-dir $Build -C Release --output-on-failure -R '^connection_desktop_panel(_uia)?$'
 ```
 
-Win32デモとmacOSデモは同じCの行メニュー、キーボード操作、論理矩形を使う。Win32の外部UI Automationからの取得と操作は `libaccessibilitybridge` 側の `accessibilitybridge_win32_test` で照合する。
+Win32デモとmacOSデモは同じCの行メニュー、キーボード操作、論理矩形を使う。Windowsの対話セッションでは `desktop_panel_uia_reference` が同じデモを別プロセスで起動し、UI Automationから無効項目、チェック状態、子メニューの展開と折りたたみ、閉じた項目への遅延操作、Esc後のフォーカス復帰を照合する。ライブラリ単体のTreeItemと要素の画面上の矩形は `libaccessibilitybridge` 側の `accessibilitybridge_win32_test` で照合する。
 
 ## IMEの操作試験
 

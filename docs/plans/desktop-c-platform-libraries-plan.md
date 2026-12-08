@@ -123,3 +123,5 @@ Timelineの保持画像更新とCore Graphicsへの提示処理を別々に計�
 Project Treeと同じ保持型ポップアップで79行を表示し、スクロール矢印に重なる行のAX矩形を、その行をクリックできる範囲に合わせた。上下端と途中のクリップ、スクロール後のAXヒット判定、見えなくなった行への遅延押下の拒否、末尾選択時のAXフォーカスの追従を確認した。修正前後で表示画素は一致し、固定ReleaseのCTest 160件が通過した。VoiceOver専用キーと読み上げは引き続き確認する。 [スクロールする行メニューの検証](../development/desktop-platform-panel-connection-2026-12-07.md#スクロールする行メニューの公開範囲)
 
 独立デモの共有Cモデルに子メニューの展開・折りたたみ操作を追加した。指定Windows 11 VMのARM64とx64エミュレーションで、外部UI Automationから親子メニュー、無効項目、チェック変更、閉鎖後の遅延操作、Esc後の2段階のフォーカス復帰を確認した。macOSのネイティブツリーでも展開と折りたたみを照合し、独立接続CTest 17件が通過した。 [外部UI Automationの親子メニュー検証](../development/desktop-platform-panel-connection-2026-12-07.md#windowsの外部ui-automationからの親子メニュー操作)
+
+2026年12月8日、`libcocoa` の固定コミットと作業用コピーを上流 `main` の `6f229f1` に更新した。他の8本は固定版と上流の差分を照合し、現在の固定コミットを継続する。 [更新と検証の記録](../development/desktop-libcocoa-refresh-2026-12-08.md)

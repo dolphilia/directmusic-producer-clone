@@ -5,7 +5,7 @@ get_filename_component(producer_sibling_dir "${CMAKE_CURRENT_LIST_DIR}/../.." AB
 set(PRODUCER_C_LIBRARY_REPOSITORIES_DIR "${producer_sibling_dir}"
     CACHE PATH "Directory containing the Git repositories for the pinned Producer C libraries")
 
-set(PRODUCER_REVISION_libcocoa 2d02fe0c78bd881b0e81a8b42f4c78439860a56d)
+set(PRODUCER_REVISION_libcocoa 6f229f193ce210305aae84a8b4a20c671d7b591d)
 set(PRODUCER_REVISION_libatomicwrite af9dfc076be42a050cea11f3661a150091a025e6)
 set(PRODUCER_REVISION_libfileclipboard b791072b4038c67e03d68dd9ac9f3ac6c56c1f8f)
 set(PRODUCER_REVISION_libfiledialogbridge 22c9e89f3f24ebd07bf4ae58facd2bcc08d01156)

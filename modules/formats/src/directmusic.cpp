@@ -1,4 +1,5 @@
 #include <producer/formats/directmusic.h>
+#include "sequence_note_expression.h"
 #include <producer/formats/style_player.h>
 #include <producer/formats/style.h>
 #include <producer/formats/dls_edit.h>
@@ -347,6 +348,8 @@ SegmentView inspectSegment(const Chunk& root) {
             auto parts = Chunk::parseChunks(required(track, "seqt").data);
             Chunk list = container("LIST", "seqt", std::move(parts));
             const auto& events = required(list, "evtl"); const auto stride = sequenceStride(events);
+            auto expressions=readSequenceExpressions(list,index);
+            auto expression=expressions.begin();
             std::size_t noteIndex = 0;
             for (std::size_t at = 4; at < events.data.size(); at += stride) {
                 ProducerSequenceEvent event;
@@ -358,6 +361,10 @@ SegmentView inspectSegment(const Chunk& root) {
                 if (event.sounding) {
                     const music::Note note{event.time, event.duration, event.channel, event.data1, event.data2,
                                            event.logical_time, event.offset, event.release_velocity, groups, milliseconds};
+                    if(expression!=expressions.end()&&expression->index==noteIndex){
+                        checkSequenceExpressionPoints(expression->points,note.duration);
+                        result.noteExpressions.push_back(std::move(*expression++));
+                    }
                     result.notes.push_back({note, index, noteIndex++});
                 } else {
                     const music::MidiMessage message{event.channel, event.status, event.data1, event.data2};
@@ -365,6 +372,7 @@ SegmentView inspectSegment(const Chunk& root) {
                         result.midi.push_back({event.time, message, 1, groups, milliseconds});
                 }
             }
+            if(expression!=expressions.end())throw std::runtime_error("Note Expression refers to a missing Sequence note");
             auto curves=inspectSequenceCurves(root,index);
             for(auto& ref:curves){
                 ref.curve.groups=groups;
@@ -450,7 +458,12 @@ std::size_t insertNote(Chunk& root, std::size_t trackIndex, const music::Note& n
     if(logical<INT32_MIN||logical>INT32_MAX)throw std::runtime_error("Sequence logical time capacity");
     Bytes record(sequenceStride(events));
     writeNewNote(record.data(), static_cast<std::int32_t>(logical), note);
-    const auto selected = insertRecord(events, std::move(record)); payload = join(parts.children); return selected;
+    const auto selected = insertRecord(events,std::move(record));
+    auto expressions=readSequenceExpressions(parts);
+    for(auto& expression:expressions)if(expression.index>=selected)++expression.index;
+    if(!expressions.empty())writeSequenceExpressions(parts,expressions);
+    payload=join(parts.children);
+    return selected;
 }
 void fillSequenceTrack(Chunk& root,std::size_t track,std::vector<music::Note> notes) {
     auto& payload=required(trackAt(root,track),"seqt").data;
@@ -476,7 +489,37 @@ void deleteNote(Chunk& root, std::size_t trackIndex, std::size_t index) {
     auto& payload = required(trackAt(root, trackIndex), "seqt").data;
     auto parts = container("LIST", "seqt", Chunk::parseChunks(payload)); auto& events = required(parts, "evtl");
     const auto stride = sequenceStride(events), at = noteOffset(events, index);
-    events.data.erase(events.data.begin() + static_cast<std::ptrdiff_t>(at), events.data.begin() + static_cast<std::ptrdiff_t>(at + stride)); payload = join(parts.children);
+    events.data.erase(events.data.begin() + static_cast<std::ptrdiff_t>(at), events.data.begin() + static_cast<std::ptrdiff_t>(at + stride));
+    auto expressions=readSequenceExpressions(parts);
+    if(!expressions.empty()){
+        std::erase_if(expressions,[index](const auto& expression){return expression.index==index;});
+        for(auto& expression:expressions)if(expression.index>index)--expression.index;
+        writeSequenceExpressions(parts,expressions);
+    }
+    payload=join(parts.children);
+}
+void setSequenceNoteExpression(Chunk& root,std::size_t trackIndex,std::size_t index,
+        std::span<const music::NoteExpressionPoint> points) {
+    auto& payload=required(trackAt(root,trackIndex),"seqt").data;
+    auto parts=container("LIST","seqt",Chunk::parseChunks(payload));
+    const auto& events=required(parts,"evtl");
+    const auto offset=noteOffset(events,index);
+    std::vector<music::NoteExpressionPoint> sorted(points.begin(),points.end());
+    std::ranges::sort(sorted,{},[](const auto& point){return std::pair{point.offset,point.type};});
+    checkSequenceExpressionPoints(sorted,readSigned32(events.data,offset+4));
+    auto expressions=readSequenceExpressions(parts,trackIndex);
+    const auto position=std::ranges::lower_bound(expressions,index,{},&SequenceNoteExpression::index);
+    if(position!=expressions.end()&&position->index==index){
+        if(sorted.empty())expressions.erase(position);
+        else position->points=std::move(sorted);
+    }else{
+        if(sorted.empty())return;
+        const auto identity=expressions.empty()?0:std::ranges::max_element(expressions,{},&SequenceNoteExpression::identity)->identity;
+        if(identity==UINT64_MAX)throw std::runtime_error("Sequence Note Expression identity capacity");
+        expressions.insert(position,{trackIndex,index,identity+1,std::move(sorted)});
+    }
+    writeSequenceExpressions(parts,expressions);
+    payload=join(parts.children);
 }
 void setInitialTempo(Chunk& root, double bpm) {
     if (!std::isfinite(bpm) || bpm < 1 || bpm > 1000) throw std::runtime_error("Tempo must be between 1 and 1000 BPM");

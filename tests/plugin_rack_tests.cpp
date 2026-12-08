@@ -73,6 +73,7 @@ public:
     void changeProgramName(int,const juce::String&) override {}
     void getStateInformation(juce::MemoryBlock&) override {}
     void setStateInformation(const void*,int) override {}
+    juce::AudioPluginExtensions::VST3Client* getVST3Client() override {return testNativeNotes?&client_:nullptr;}
 
     void processBlock(juce::AudioBuffer<float>& audio,juce::MidiBuffer& midi) override {
         ++calls;
@@ -99,6 +100,7 @@ public:
         receive(midi,false);
         const auto ports=desktop::vst3PortBInput;
         if(ports.portA==&midi&&ports.portB)receive(*ports.portB,true);
+        if(ports.portA==&midi)noteEvents.assign(ports.notes.begin(),ports.notes.end());
         const auto automation=desktop::vst3ParameterInput;
         if(automation.buffer==&midi)nativePoints.assign(automation.points.begin(),automation.points.end());
         audio.clear();
@@ -119,11 +121,18 @@ public:
     MixParameter* effectMix=nullptr;
     std::vector<std::pair<int,float>> mixPoints;
     std::vector<desktop::Vst3ParameterPoint> nativePoints;
+    std::vector<desktop::Vst3NoteEvent> noteEvents;
+    bool testNativeNotes=false;
     bool trackMix=false;
     bool separateBuses=false;
     float tail=0;
 
 private:
+    struct Client : juce::AudioPluginExtensions::VST3Client {
+        Steinberg::Vst::IComponent* getIComponentPtr() const noexcept override {return nullptr;}
+        juce::MemoryBlock getPreset() const override {return {};}
+        bool setPreset(const juce::MemoryBlock&) override {return false;}
+    } client_;
     juce::PluginDescription description_;
 };
 
@@ -472,6 +481,61 @@ void articulationSlotRouting(){
     }),"Reset left an articulation key held");
 }
 
+void nativeNoteExpressionRouting(){
+    namespace music=producer::music;
+    using Kind=desktop::Vst3NoteEvent::Kind;
+    const auto key=desktop::defaultPluginKey;
+    auto description=sonicDescription();
+    description.name="HALion 7";
+    PluginAssignment assignment{key,description,{},desktop::defaultPluginChannels({}),{}};
+    auto synth=std::make_unique<TestInstrument>(description);
+    auto* probe=synth.get();
+    probe->testNativeNotes=true;
+    const std::array alternate{PluginRack::HalionSlot{0,20,16}};
+    PluginRack rack({{key,std::make_shared<desktop::HostedInstrument>(std::move(synth),false,true)}},{{key,assignment}},alternate);
+    rack.prepare(48000,64);
+    const PerformanceMidiSource layerA{0,1},layerB{0,2};
+    const auto send=[&](auto frame,auto source,unsigned program,std::size_t id,bool perNote){
+        rack.message(source,frame,{0,0x90,60,90,program,music::ArticulationMode::none,perNote},false,id);
+    };
+    send(0,layerA,1,0,true);
+    rack.expressNote(layerA,0,0,music::NoteExpressionType::pan,0.25);
+    send(4,layerA,20,1,true);
+    send(8,layerB,20,1,true);
+    send(11,layerA,1,2,false);
+    send(12,layerA,1,3,false);
+    rack.expressNote(layerA,16,1,music::NoteExpressionType::volume,0.1);
+    rack.expressNote(layerA,16,0,music::NoteExpressionType::volume,0.2);
+    rack.expressNote(layerB,17,1,music::NoteExpressionType::pan,0.8);
+    rack.expressNote(layerB,17,99,music::NoteExpressionType::pan,0.9);
+    rack.mix(nullptr,nullptr,32,0,nullptr);
+    const auto& events=probe->noteEvents;
+    require(events.size()==8,"Note Expression interfered with grouped notes or emitted to a missing note");
+    const auto firstId=events[0].id,secondId=events[2].id,layerId=events[3].id,groupId=events[4].id;
+    require(firstId>0&&firstId!=secondId&&secondId!=layerId&&layerId!=groupId&&groupId!=firstId,
+        "Overlapping notes received aliased native IDs");
+    require(events[0].kind==Kind::on&&events[1].kind==Kind::pan&&events[1].id==firstId&&events[1].value==0.25&&
+        events[2].kind==Kind::on&&events[2].slot==16&&events[5].id==secondId&&events[5].slot==16&&
+        events[6].id==firstId&&events[6].slot==0&&events[7].id==layerId&&events[7].slot==16,
+        "Note Expression did not follow the onset Slot, note or layer");
+
+    rack.message(layerA,32,{0,0x80,60,0},false,1);
+    rack.message(layerA,33,{0,0x80,60,0},false,2);
+    rack.expressNote(layerA,34,1,music::NoteExpressionType::volume,0.4);
+    rack.reset(layerB,35);
+    rack.message(layerA,36,{0,0x80,60,0},false,3);
+    rack.muteChannel(38,0);
+    rack.mix(nullptr,nullptr,16,32,nullptr);
+    require(events.size()==4&&std::ranges::all_of(events,[](const auto& event){return event.kind==Kind::off;})&&
+        events[0].id==secondId&&events[0].slot==16&&events[1].id==layerId&&events[1].slot==16&&
+        events[2].id==groupId&&events[3].id==firstId,"Note Off, reset or mute missed the original native voice");
+    send(48,layerA,20,1,true);
+    rack.expressNote(layerA,49,1,music::NoteExpressionType::pan,0.9);
+    rack.mix(nullptr,nullptr,16,48,nullptr);
+    require(events.size()==2&&events[0].id!=secondId&&events[1].id==events[0].id,
+        "A repeated score note reused the earlier VST3 note ID");
+}
+
 void sonicBandRest(){
     const auto key=desktop::defaultPluginKey;
     PluginAssignment assignment{key,sonicDescription(),{},desktop::defaultPluginChannels({}),{}};
@@ -786,7 +850,7 @@ void defaultSonicPrograms(){
 int main(){
     try{
         run();defaultRoutes();isolatedHalionAudition();alternateHalionRoutes();alternateSonicRoutes();sonicBandRest();reuseHalionSlot();
-        defaultSonicPrograms();articulationSlotRouting();nativeParameterAutomation();parameterTakeEdits();
+        defaultSonicPrograms();articulationSlotRouting();nativeNoteExpressionRouting();nativeParameterAutomation();parameterTakeEdits();
         instrumentBusOutputs();
         auto description=sonicDescription();
         halionNamedAutomation(description);

@@ -8,6 +8,7 @@
 #include <producer/music/envelope.h>
 #include <producer/formats/band.h>
 #include <producer/formats/sequence_articulation.h>
+#include <producer/formats/sequence_note_expression.h>
 #include <producer/formats/chord.h>
 #include <producer/formats/chord_map.h>
 #include <producer/formats/signpost.h>
@@ -63,6 +64,7 @@ struct SegmentView {
     std::uint32_t resolution = 0;
     std::vector<TrackInfo> tracks;
     std::vector<NoteRef> notes;
+    std::vector<SequenceNoteExpression> noteExpressions;
     std::vector<CurveRef> curves;
     std::vector<TempoRef> tempoEvents;
     std::optional<std::size_t> primaryTempoTrack;

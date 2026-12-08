@@ -1,17 +1,30 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <span>
 
 namespace juce { class AudioProcessor; class MidiBuffer; }
 
 namespace desktop {
+struct Vst3NoteEvent {
+    enum class Kind { on,off,volume,pan };
+    int offset;
+    std::int32_t id;
+    std::uint8_t slot,pitch,velocity;
+    Kind kind;
+    double value=0;
+    std::size_t order=0;
+};
+
 // The VST3 adapter reads this only while processing the matching buffer.
 struct Vst3PortBInput {
     const juce::MidiBuffer* portA = nullptr;
     const juce::MidiBuffer* portB = nullptr;
+    std::span<const Vst3NoteEvent> notes={};
 };
 inline thread_local Vst3PortBInput vst3PortBInput;
+inline thread_local int vst3NoteEventCapacity=0;
 
 struct Vst3ParameterPoint {
     std::uint32_t id;

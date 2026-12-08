@@ -59,6 +59,8 @@ HALion 7の既存Luaローダーを拡張すれば、対応するSlotや出力�
 
 キースイッチやMIDI CCを **Legato** や **Pizzicato** などの奏法名で選ぶレーンは、既存のMIDI配送を使って始められる。音色ごとに割り当てを保存し、Band切替と途中再生で再設定する。Temporary Keyswitchを使う場合は発音ノートとの順序やNote Offも必要。今回の鍵盤中心の試験Multiでは、両製品からVST3の **IKeyswitchController** と **INoteExpressionController** 自体を取得できたが、測定したチャンネルで奏法やNote Expressionの一覧は得られなかった。対応ライブラリで列挙と音の変化を追試するまでは、手動登録が成立する範囲。[HALion 7のKey Switch Remote](https://www.steinberg.help/r/halion/7.5/en/halion/topics/midi_modules/key_switch_remote_r.html) · [SonicのExpression Maps](https://www.steinberg.help/r/halion-sonic/7.5/en/halion/topics/editing_layers/expression_maps_c.html) · [VST3のNote ExpressionとKeyswitch](https://github.com/steinbergmedia/vst3_pluginterfaces/blob/4f547e8e102b47de4a8b8aaf343c73b700786372/vst/ivstnoteexpression.h)
 
+後続の独立ホスト試験でも奏法一覧は取得できなかった。標準のNote Expressionイベントを送ると、両製品で同音高の2音を別々のIDで制御できた。ProducerのSequenceに音量とパンの編集を追加し、両製品の再生とWAVに接続した。[実機照会と音符ごとの発音](halion-expansion-note-expression-2026-12-08.md)
+
 音符単位のピッチ、パン、フィルターなどを編集する場合は、同じ音高が重なっても別のNote IDを維持し、現行のMIDIポート補助に加えてNote Expressionイベントを音源へ渡す。HALionのMPEは別の候補だが、複数のMIDIチャンネルを1つの演奏パートで使うため、共有16パートの割り当てと調整が必要。[HALionのMPE](https://www.steinberg.help/r/halion/7.5/en/halion/topics/midi_editing_and_controllers/mpe_editor_r.html)
 
 ## 証拠と検証範囲

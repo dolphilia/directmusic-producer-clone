@@ -434,8 +434,13 @@ public:
         material->name=dm::documentName(*root);
         if(material->name==dm::kindName(source.kind())&&!source.path().empty())material->name=source.path().stem().string();
         const bool preparePickups=primary&&(transitionPickups_||(view.resolution&dm::triggerAfterPrepare));
+        auto expression=view.noteExpressions.begin();
         for(const auto& note:view.notes){
             if(preparePickups&&note.note.time<0)material->pickupNotes.push_back(material->notes.size());
+            if(expression!=view.noteExpressions.end()&&expression->track==note.track&&expression->index==note.index){
+                material->noteExpressions.push_back({material->notes.size(),expression->points});
+                ++expression;
+            }
             material->notes.push_back(note.note);
         }
         for(const auto& sourceCurve:view.curves)if(sourceCurve.supported){

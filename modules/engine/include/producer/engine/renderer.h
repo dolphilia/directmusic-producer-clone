@@ -63,6 +63,7 @@ struct ControlEvent {
     std::int64_t curveBegin=INT64_MAX;
     std::uint32_t instrumentLane=UINT32_MAX;
     float instrumentValue=0;
+    std::uint32_t noteExpression=UINT32_MAX;
 };
 struct InstrumentAutomationPoint {std::int64_t frame;float value;};
 struct InstrumentAutomationLane {
@@ -97,6 +98,17 @@ struct MusicValue {
     music::InversionPolicy inversionPolicy=music::InversionPolicy::rangeOnly;
 };
 struct HarmonicNote {std::size_t index;MusicValue pitch;};
+struct NoteExpressionLane {std::size_t index;std::vector<music::NoteExpressionPoint> points;};
+struct RenderedNoteExpression {
+    std::int64_t frame;
+    music::NoteExpressionType type;
+    double value;
+};
+struct RenderedNoteExpressionLane {
+    std::size_t index;
+    std::uint32_t begin,end;
+    bool milliseconds;
+};
 struct EventSource {
     std::uint32_t pchannel=music::mutedChannel,groups=0;
     std::uint8_t pitch=0,velocity=0;
@@ -477,6 +489,8 @@ struct RenderPlan {
     std::vector<std::int64_t> styleNoteEnds;
     std::vector<detail::CurveReset> curveResets;
     std::vector<InstrumentAutomationLane> instrumentAutomation;
+    std::vector<RenderedNoteExpressionLane> noteExpressions;
+    std::vector<RenderedNoteExpression> noteExpressionPoints;
     music::ChannelRouting muteFrames;
     std::vector<detail::ChordLane> chordLanes;
     std::vector<detail::CommandLane> commandLanes;
@@ -496,7 +510,7 @@ struct RenderPlan {
     // Index 0 denotes this root. The remaining entries are immutable targets.
     std::vector<std::shared_ptr<const RenderPlan>> referencePlans;
     static RenderPlan compile(const std::vector<music::Note>&, const music::TempoMap&, music::Tick length,
-        double sampleRate, std::vector<Sample> samples = {},const std::vector<music::Curve>& curves = {},PlaybackSettings = {},const std::vector<music::TimedMidi>& midi = {},std::vector<WaveClip> waves = {},const std::vector<music::ChannelChange>& channels = {},std::vector<SamplerRoute> routes = {},const std::vector<music::ChannelRoute>& mutes = {},const std::vector<music::VelocityTool>& velocityTools = {},bool keepRouting=false,std::span<const HarmonicNote> harmonicNotes={},std::span<const std::size_t> pickupNotes={},std::span<const std::size_t> patternTailNotes={},const PatternLoopPlayback& patternLoops={},std::span<const music::InstrumentParameterLane> instrumentAutomation={});
+        double sampleRate, std::vector<Sample> samples = {},const std::vector<music::Curve>& curves = {},PlaybackSettings = {},const std::vector<music::TimedMidi>& midi = {},std::vector<WaveClip> waves = {},const std::vector<music::ChannelChange>& channels = {},std::vector<SamplerRoute> routes = {},const std::vector<music::ChannelRoute>& mutes = {},const std::vector<music::VelocityTool>& velocityTools = {},bool keepRouting=false,std::span<const HarmonicNote> harmonicNotes={},std::span<const std::size_t> pickupNotes={},std::span<const std::size_t> patternTailNotes={},const PatternLoopPlayback& patternLoops={},std::span<const music::InstrumentParameterLane> instrumentAutomation={},std::span<const NoteExpressionLane> noteExpressions={});
 };
 
 inline constexpr std::size_t stylePatternCapacity=256;
@@ -530,6 +544,7 @@ struct SegmentPlayback {
     std::vector<Sample> samples;
     std::vector<music::Curve> curves;
     std::vector<music::InstrumentParameterLane> instrumentAutomation;
+    std::vector<NoteExpressionLane> noteExpressions;
     PlaybackSettings settings;
     std::vector<music::TimedMidi> midi;
     std::vector<WaveClip> waves;
@@ -968,8 +983,9 @@ private:
     void resetMidi() noexcept;
     void observePerformanceMidi(bool counting,double bpm,double sharedTempo,const TriggerState*) noexcept;
     void resetNestedMidi(unsigned layer) noexcept;
-    void chaseNestedMidi(unsigned layer,const RenderPlan&,const detail::SynthState&,std::int64_t frame) noexcept;
-    bool emitInstrumentAutomation(const Event&,const RenderPlan&) noexcept;
+    void chaseNestedMidi(unsigned layer,const RenderPlan&,const detail::SynthState&,std::int64_t frame,std::int64_t wallFrame) noexcept;
+    bool emitInstrumentControl(unsigned layer,const Event&,const RenderPlan&) noexcept;
+    void chaseNoteExpression(unsigned layer,const RenderPlan&,std::size_t note,std::int64_t frame,std::int64_t wallFrame) noexcept;
     void chaseInstrumentAutomation(const RenderPlan&,std::int64_t frame) noexcept;
     void captureNestedEvent(unsigned layer,const Event&,const RenderPlan&,const detail::SynthState&,
                             bool sampledNote=false) noexcept;

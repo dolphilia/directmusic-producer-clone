@@ -435,6 +435,8 @@ HostedInstrument::HostedInstrument(std::unique_ptr<juce::AudioPluginInstance> pr
     midi_.ensureSize((maximumEvents+midiChannels_.size()*130)*16);
     if(midiChannels_.size()>16)midiPortB_.ensureSize((maximumEvents+16*130)*16);
     observesParameterInfo_=shared&&supportsSharedPluginChannels(description);
+    nativeNoteEvents_=observesParameterInfo_&&processor_->getVST3Client()!=nullptr;
+    if(nativeNoteEvents_)nativeNotes_.reserve(maximumEvents+midiChannels_.size()*(maximumHeldNotes+1));
     if(observesParameterInfo_){
         parameterPoints_.reserve(maximumEvents);
         processor_->addListener(this);
@@ -454,6 +456,7 @@ void HostedInstrument::prepare(double rate,int frames){
     rate_=0;
     audio_.setSize(channels_,frames);
     processor_->setRateAndBufferSizeDetails(rate,frames);
+    const juce::ScopedValueSetter noteCapacity(vst3NoteEventCapacity,static_cast<int>(nativeNotes_.capacity()));
     processor_->prepareToPlay(rate,frames);
     rate_=rate;frames_=frames;
     discard_=true;silent_=true;failed_=false;
@@ -467,14 +470,36 @@ void HostedInstrument::warmUpBlock(){
 }
 
 void HostedInstrument::send(std::uint8_t slot,std::uint8_t status,std::uint8_t a,std::uint8_t b,int offset) noexcept{
+    if(nativeNoteEvents_&&(status==0x90||status==0x80)){
+        auto& id=midiChannels_[slot].groupedNoteIds[a];
+        const bool on=status==0x90&&b!=0;
+        if(on&&!id)id=allocateNoteId();
+        sendNative({offset,id?id:-1,slot,a,b,on?Vst3NoteEvent::Kind::on:Vst3NoteEvent::Kind::off});
+        if(!on)id=0;
+        return;
+    }
     auto& midi=slot>=16?midiPortB_:midi_;
     const std::uint8_t bytes[]{static_cast<std::uint8_t>(status|(slot%16)),a,b};
     midi.addEvent(bytes,status==0xc0||status==0xd0?2:3,offset);
 }
+std::int32_t HostedInstrument::allocateNoteId() noexcept {
+    if(nextNativeNoteId_==INT32_MAX)nextNativeNoteId_=0;
+    return ++nextNativeNoteId_;
+}
+void HostedInstrument::sendNative(Vst3NoteEvent event) noexcept {
+    if(nativeNotes_.size()==nativeNotes_.capacity()){
+        failed_=true;
+        return;
+    }
+    event.order=nativeNotes_.size();
+    nativeNotes_.push_back(event);
+}
 
 void HostedInstrument::process(juce::AudioBuffer<float>& buffer){
     serviceProgramPreparation();
-    const juce::ScopedValueSetter port(vst3PortBInput,Vst3PortBInput{&midi_,midiPortB_.isEmpty()?nullptr:&midiPortB_});
+    if(!std::ranges::is_sorted(nativeNotes_,{},&Vst3NoteEvent::offset))
+        std::ranges::sort(nativeNotes_,{},[](const auto& event){return std::pair{event.offset,event.order};});
+    const juce::ScopedValueSetter port(vst3PortBInput,Vst3PortBInput{&midi_,midiPortB_.isEmpty()&&nativeNotes_.empty()?nullptr:&midiPortB_,nativeNotes_});
     const juce::ScopedValueSetter automation(vst3ParameterInput,Vst3ParameterInput{&midi_,parameterPoints_,&failed_});
     processor_->processBlock(buffer,midi_);
 }
@@ -824,6 +849,13 @@ void PluginRack::message(engine::PerformanceMidiSource source,std::uint64_t fram
     if(const auto found=routes_.find(midi.channel);found!=routes_.end())
         enqueue({frame,0,Kind::message,source,midi,id,found->second,0,0,0,initialization});
 }
+void PluginRack::expressNote(engine::PerformanceMidiSource source,std::uint64_t frame,std::size_t id,music::NoteExpressionType type,double value) noexcept {
+    if(!nativeAutomationInstrument_||!instruments_[*nativeAutomationInstrument_].voice->nativeNoteEvents_)return;
+    Event event{frame,0,Kind::noteExpression,source,{},id,{*nativeAutomationInstrument_,0}};
+    event.expressionType=type;
+    event.expressionValue=value;
+    enqueue(event);
+}
 void PluginRack::automate(std::uint64_t frame,const music::InstrumentParameter& target,float value) noexcept{
     const auto route=routes_.find(target.channel);
     if(!nativeAutomationInstrument_||route==routes_.end()||route->second.instrument!=*nativeAutomationInstrument_||
@@ -856,10 +888,12 @@ void PluginRack::clear(HostedInstrument& voice,std::uint8_t midiChannel,int offs
     voice.send(midiChannel,0xb0,64,0,offset);
     for(unsigned key=0;key<channel.keys.size();++key)if(channel.keys[key])
         voice.send(midiChannel,0x80,static_cast<std::uint8_t>(key),0,offset);
+    for(const auto& note:channel.notes)if(note.nativeId)
+        voice.sendNative({offset,note.nativeId,midiChannel,note.pitch,0,Vst3NoteEvent::Kind::off});
     voice.send(midiChannel,0xb0,120,0,offset);
     channel.notes.clear();
     channel.heldArticulation.reset();
-    channel.keys={};channel.sustained=false;
+    channel.keys={};channel.groupedNoteIds={};channel.sustained=false;
 }
 void PluginRack::releaseArticulation(HostedInstrument& voice,std::uint8_t slot,int offset) noexcept{
     auto& channel=voice.midiChannels_[slot];
@@ -895,7 +929,8 @@ void PluginRack::apply(Instrument& instrument,std::uint8_t midiChannel,const Eve
     auto& channel=voice.midiChannels_[midiChannel];
     const auto release=[&](auto note,std::uint8_t velocity){
         const auto pitch=note->pitch;
-        if(--channel.keys[pitch]==0)voice.send(midiChannel,0x80,pitch,velocity,offset);
+        if(note->nativeId)voice.sendNative({offset,note->nativeId,midiChannel,pitch,velocity,Vst3NoteEvent::Kind::off});
+        else if(--channel.keys[pitch]==0)voice.send(midiChannel,0x80,pitch,velocity,offset);
         *note=channel.notes.back();
         channel.notes.pop_back();
     };
@@ -917,8 +952,12 @@ void PluginRack::apply(Instrument& instrument,std::uint8_t midiChannel,const Eve
             clear(voice,midiChannel,offset);failed_.store(true,std::memory_order_relaxed);return;
         }
         voice.silent_=false;
-        if(!channel.keys[m.data1]++)voice.send(midiChannel,0x90,m.data1,m.data2,offset);
-        channel.notes.push_back({event.source,event.id,m.data1});
+        std::int32_t nativeId=0;
+        if(voice.nativeNoteEvents_&&instrument.defaultSynthesizer&&m.noteExpression&&event.id!=SIZE_MAX){
+            nativeId=voice.allocateNoteId();
+            voice.sendNative({offset,nativeId,midiChannel,m.data1,m.data2,Vst3NoteEvent::Kind::on});
+        }else if(!channel.keys[m.data1]++)voice.send(midiChannel,0x90,m.data1,m.data2,offset);
+        channel.notes.push_back({event.source,event.id,m.data1,nativeId});
     }else if(m.status==0x80||m.status==0x90){
         const auto found=std::find_if(channel.notes.begin(),channel.notes.end(),[&](const auto& note){
             return note.source==event.source&&(event.id==SIZE_MAX?note.pitch==m.data1:note.id==event.id);
@@ -948,6 +987,21 @@ void PluginRack::applyRouted(Instrument& instrument,const Event& event,int offse
         if(event.parameterRevision!=voice.parameterRevision())mismatchedAutomation_.store(true,std::memory_order_relaxed);
         else if(event.parameterId!=voice.touchedParameter_.load(std::memory_order_relaxed))
             voice.parameterPoints_.push_back({event.parameterId,offset,event.parameterValue});
+        return;
+    }
+    if(event.kind==Kind::noteExpression){
+        // A Band change can reuse the original PChannel or change its active Slot.
+        auto& voice=*instrument.voice;
+        for(std::uint8_t slot=0;slot<voice.midiChannels_.size();++slot){
+            const auto& notes=voice.midiChannels_[slot].notes;
+            const auto note=std::ranges::find_if(notes,[&](const auto& current){
+                return current.nativeId&&current.source==event.source&&current.id==event.id;
+            });
+            if(note==notes.end())continue;
+            const auto kind=event.expressionType==music::NoteExpressionType::volume?Vst3NoteEvent::Kind::volume:Vst3NoteEvent::Kind::pan;
+            voice.sendNative({offset,note->nativeId,slot,note->pitch,0,kind,event.expressionValue});
+            return;
+        }
         return;
     }
     using Mode=music::ArticulationMode;
@@ -1138,6 +1192,7 @@ void PluginRack::mix(float* left,float* right,int frames,std::uint64_t first,eng
             voice->midi_.clear();
             voice->midiPortB_.clear();
             voice->parameterPoints_.clear();
+            voice->nativeNotes_.clear();
             const auto clearAll=[&](bool force){
                 for(std::uint8_t channel=0;channel<voice->midiChannels_.size();++channel){
                     const auto& state=voice->midiChannels_[channel];
@@ -1182,6 +1237,7 @@ void PluginRack::mix(float* left,float* right,int frames,std::uint64_t first,eng
                 buffer.setSize(voice->channels_,count,false,false,true);
                 buffer.clear();
                 voice->process(buffer);
+                if(voice->failed_){failed_.store(true,std::memory_order_relaxed);break;}
                 if(usesRests&&scorePlaying_&&!stopIdle_)serviceSonicRests(*voice);
                 if(instrument.defaultSynthesizer&&!reloads_.empty()){
                     auto quiet=true;

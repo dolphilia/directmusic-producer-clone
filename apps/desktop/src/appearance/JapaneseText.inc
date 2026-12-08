@@ -444,6 +444,7 @@ countries: jp
 "Insert Articulation" = "アーティキュレーションを挿入"
 "Insert Articulation List" = "アーティキュレーション一覧を挿入"
 "Sequence Articulations..." = "シーケンスの奏法..."
+"Note Expression..." = "ノートエクスプレッション..."
 "No active HALion Program" = "現在の位置にHALionの音色がありません"
 "Insert Files..." = "ファイルを挿入..."
 "Insert Instrument" = "音色を挿入"

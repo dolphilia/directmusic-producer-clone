@@ -121,6 +121,69 @@ void sequence() {
     dm::insertNote(root,view.notes[0].track,{384,192,0,50,90});
     require(dm::inspectSegment(root).notes.size() == 8, "Note insert failed");
 }
+void sequenceNoteExpression() {
+    using Type=music::NoteExpressionType;
+    auto score=dm::newSegment("Overlapping notes",false);
+    const auto track=dm::inspectSequenceParts(score,dm::inspectSegment(score)).front().track;
+    const music::Note unison{768,384,0,60,90};
+    dm::insertNote(score,track,unison);
+    dm::insertNote(score,track,unison);
+    auto original=score.encode();
+    const std::vector<music::NoteExpressionPoint> first{{0,Type::volume,0.25},{96,Type::volume,0.1}};
+    const std::vector<music::NoteExpressionPoint> second{{0,Type::pan,0.75},{192,Type::pan,0.25}};
+    dm::setSequenceNoteExpression(score,track,0,first);
+    dm::setSequenceNoteExpression(score,track,1,second);
+    auto expression=[](const Chunk& root){return dm::inspectSegment(root).noteExpressions;};
+    const auto defined=expression(Chunk::parse(score.encode()));
+    require(defined.size()==2&&defined[0].index==0&&defined[1].index==1&&defined[0].points==first&&defined[1].points==second&&
+        defined[0].identity!=defined[1].identity,"Identical notes did not keep independent saved expression");
+    const auto expected=score.encode();
+    rejects([&]{dm::setSequenceNoteExpression(score,track,1,std::array{music::NoteExpressionPoint{384,Type::pan,0.5}});},
+        "Expression at the note's end was accepted");
+    rejects([&]{dm::setSequenceNoteExpression(score,track,1,std::array{first.front(),first.front()});},
+        "Duplicate expression point was accepted");
+    require(score.encode()==expected,"Failed Note Expression edit changed the document");
+    auto malformed=score;
+    auto& sequence=malformed.find("LIST","trkl")->children.at(track);
+    auto payload=container("LIST","seqt",Chunk::parseChunks(sequence.find("seqt")->data));
+    put32(payload.find("nexp")->data,8,123);
+    auto serialized=payload.encode();
+    sequence.find("seqt")->data.assign(serialized.begin()+12,serialized.end());
+    rejects([&]{(void)expression(malformed);},"Expression referencing a missing note was accepted");
+
+    project::Document document(std::move(score));
+    document.apply("Move first note",[&](auto& root){
+        auto note=unison;note.time+=768;
+        require(dm::changeNote(root,track,0,note)==1,"Moved unison note index was incorrect");
+    });
+    auto moved=expression(document.root());
+    require(moved[0].identity==defined[1].identity&&moved[0].points==second&&moved[1].identity==defined[0].identity&&
+        moved[1].points==first,"Changing note order reassigned the expressions");
+    require(document.undo()&&document.bytes()==expected&&document.redo()&&expression(document.root())==moved,
+        "Undo and redo failed to preserve Note Expression");
+    document.apply("Copy note",[&](auto& root){
+        const auto clip=dm::copySequenceSelection(root,track,{{0},{}});
+        require(dm::pasteSequence(root,track,clip,2304).notes==std::vector<std::size_t>{2},"Pasted note index was incorrect");
+    });
+    auto copied=expression(document.root());
+    require(copied[2].points==second&&copied[2].identity!=copied[0].identity&&copied[2].identity!=copied[1].identity,
+        "A copied note did not receive an independent identity");
+    document.apply("Shorten and delete",[&](auto& root){
+        auto shortNote=unison;shortNote.duration=96;
+        dm::changeNote(root,track,0,shortNote);
+        dm::deleteSequenceRange(root,track,1536,1537);
+        dm::insertNote(root,track,{0,96,0,60,90});
+        dm::deleteNote(root,track,0);
+    });
+    const auto shortened=expression(document.root());
+    require(shortened.size()==2&&shortened[0].identity==defined[1].identity&&shortened[0].points==std::vector{second[0]}&&
+        shortened[1].index==1&&shortened[1].identity==copied[2].identity&&shortened[1].points==second,
+        "Note Expression positions were lost on shortening, insertion or deletion");
+    auto reverted=Chunk::parse(expected);
+    dm::setSequenceNoteExpression(reverted,track,0,{});
+    dm::setSequenceNoteExpression(reverted,track,1,{});
+    require(reverted.encode()==original,"Removing the last expression changed classic Sequence data");
+}
 void dls() {
     const auto view = dm::inspectDls(Chunk::parse(readFile(reference("Tone.dlp"))));
     require(view.waves.size() == 1 && view.waves[0].mono.size() == 800 && view.waves[0].sampleRate == 8000, "DLS PCM wrong");
@@ -1442,12 +1505,69 @@ void sequenceArticulations(){
         return event.frame==0&&event.midi.articulation==Mode::heldKey&&event.midi.data1==20;
     }),"Mid-score playback did not chase the selected articulation");
 }
+
+void noteExpressionPlayback(){
+    using Type=music::NoteExpressionType;
+    struct Capture final : engine::InstrumentRack {
+        struct Item {std::uint64_t frame;std::size_t id;std::optional<Type> type;double value;bool on;};
+        std::vector<Item> events;
+        Capture(){events.reserve(256);}
+        bool assigned(std::uint32_t) const noexcept override{return true;}
+        void prepare(double,int) override{}
+        void mix(float*,float*,int,std::uint64_t,engine::OutputStatus*,engine::InstrumentBusCapture*,int) noexcept override{}
+        bool failed() const noexcept override{return false;}
+        std::string_view failureReason() const noexcept override{return {};}
+        void message(engine::PerformanceMidiSource,std::uint64_t frame,music::MidiMessage midi,bool,std::size_t id) noexcept override{
+            if(midi.status==0x90&&midi.noteExpression)events.push_back({frame,id,{},0,true});
+        }
+        void expressNote(engine::PerformanceMidiSource,std::uint64_t frame,std::size_t id,Type type,double value) noexcept override{
+            events.push_back({frame,id,type,value,false});
+        }
+        void reset(engine::PerformanceMidiSource,std::uint64_t) noexcept override{}
+        void clock(unsigned,std::uint64_t,engine::PerformanceMidiClock) noexcept override{}
+        void endBlock(std::uint64_t) noexcept override{}
+        void outputStopped() noexcept override{}
+    } rack,midi;
+    engine::SegmentPlayback playback;
+    playback.notes={{0,1536,0,60,90},{384,1152,0,60,90}};
+    playback.noteExpressions={
+        {0,{{0,Type::volume,.25},{192,Type::pan,.75},{1152,Type::volume,0}}},
+        {1,{{0,Type::pan,.25},{768,Type::volume,.1}}}};
+    playback.length=2304;
+    playback.settings.loopStart=768;
+    playback.settings.loopEnd=1536;
+    playback.settings.repeats=1;
+    auto plan=playback.compile(48000);
+    auto renderer=std::make_unique<engine::Renderer>();
+    engine::PerformanceMidiRouter router(&midi,&rack);
+    const engine::RenderTiming timing{.outputFrameBase=0,.performanceMidi=&router,.instruments=&rack};
+    const auto playbackStartsWith=[&](std::uint64_t frame,std::size_t id,Type type,double value){
+        const auto onset=std::ranges::find_if(rack.events,[&](const auto& e){return e.frame==frame&&e.id==id&&e.on;});
+        const auto change=std::ranges::find_if(rack.events,[&](const auto& e){return e.frame==frame&&e.id==id&&e.type==type&&e.value==value;});
+        return onset!=rack.events.end()&&change!=rack.events.end()&&onset<change;
+    };
+    renderer->setPlan(std::move(plan));
+    renderer->start();
+    renderer->render(nullptr,nullptr,60000,{},nullptr,nullptr,timing);
+    require(playbackStartsWith(0,0,Type::volume,.25)&&playbackStartsWith(12000,1,Type::pan,.25),
+        "Same-frame expressions must follow their own onsets");
+    require(playbackStartsWith(48000,0,Type::pan,.75)&&playbackStartsWith(48000,1,Type::pan,.25),
+        "Loop did not restore both overlapping note expressions");
+    require(std::ranges::none_of(midi.events,[](const auto& event){return event.type.has_value();}),
+        "Note Expression leaked into performance MIDI capture");
+    rack.events.clear();
+    renderer->start(24000);
+    renderer->render(nullptr,nullptr,128,{},nullptr,nullptr,timing);
+    require(playbackStartsWith(0,0,Type::pan,.75)&&playbackStartsWith(0,1,Type::pan,.25),
+        "Starting inside two notes failed to restore their own expression values");
+}
 }
 int main(int argc, char** argv) {
     const std::map<std::string,std::function<void()>> cases{
         {"riff_reference_roundtrip",riffRoundtrip},{"riff_opaque_padding",riffOpaque},{"riff_malformed",riffMalformed},
         {"unicode",unicode},{"guid",guid},{"tempo_map",tempo},{"segment_read",segment},{"sequence_edit",sequence},
-        {"sequence_articulations",sequenceArticulations},
+        {"sequence_articulations",sequenceArticulations},{"sequence_note_expression",sequenceNoteExpression},
+        {"note_expression_playback",noteExpressionPlayback},
         {"dls_pcm",dls},{"session_history",history},{"save_failure",saveFailure},{"render_timing",renderTiming},
         {"render_stop",renderStop},{"render_dls",renderDls},{"project_references",projectReferences},{"project_session",projectSession},
         {"project_duplicate_rename",projectDuplicateRename},

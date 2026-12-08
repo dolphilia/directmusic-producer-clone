@@ -1,4 +1,5 @@
 #include <producer/formats/directmusic.h>
+#include "sequence_note_expression.h"
 #include "sequence_records.h"
 #include <bit>
 #include <producer/formats/style_player.h>
@@ -33,7 +34,12 @@ std::uint32_t stride(const Chunk& events,std::uint32_t minimum) {
     if(s<minimum||s>4096||s%4||(events.data.size()-4)%s)throw std::runtime_error("Unsupported event record size");return s;
 }
 bool noteRecord(ByteView b) {return producer_sequence_sounding(b.data());}
-struct Record {Bytes bytes;std::size_t original=SIZE_MAX;bool pasted=false;};
+struct Record {
+    Bytes bytes;
+    std::size_t original=SIZE_MAX;
+    bool pasted=false;
+    std::optional<SequenceNoteExpression> expression={};
+};
 std::vector<Record> records(const Chunk& c,std::uint32_t minimum,bool notes=false) {
     const auto s=stride(c,minimum);std::vector<Record> result;std::size_t index=0;
     for(std::size_t at=4;at<c.data.size();at+=s) {
@@ -44,6 +50,33 @@ std::vector<Record> records(const Chunk& c,std::uint32_t minimum,bool notes=fals
 void writeRecords(Chunk& chunk,std::vector<Record>& list,std::uint32_t s,bool sort) {
     if(sort)std::stable_sort(list.begin(),list.end(),[](const auto& a,const auto& b){return readSigned32(a.bytes,0)<readSigned32(b.bytes,0);});
     Bytes b(4);put32(b,0,s);for(auto& r:list){r.bytes.resize(s);b.insert(b.end(),r.bytes.begin(),r.bytes.end());}chunk.data=std::move(b);
+}
+std::vector<Record> noteRecords(const Chunk& parts,const Chunk& events) {
+    auto result=records(events,20,true);
+    auto expressions=readSequenceExpressions(parts);
+    auto expression=expressions.begin();
+    for(auto& record:result){
+        if(expression==expressions.end())break;
+        if(expression->index!=record.original)continue;
+        checkSequenceExpressionPoints(expression->points,readSigned32(record.bytes,4));
+        record.expression=std::move(*expression++);
+    }
+    if(expression!=expressions.end())throw std::runtime_error("Note Expression refers to a missing Sequence note");
+    return result;
+}
+void writeNoteRecords(Chunk& parts,Chunk& events,std::vector<Record>& list,std::uint32_t width,bool sort) {
+    writeRecords(events,list,width,sort);
+    SequenceExpressions expressions;
+    std::size_t index=0;
+    for(auto& record:list){
+        if(record.original==SIZE_MAX)continue;
+        if(record.expression&&!record.expression->points.empty()){
+            record.expression->index=index;
+            expressions.push_back(std::move(*record.expression));
+        }
+        ++index;
+    }
+    writeSequenceExpressions(parts,expressions);
 }
 Chunk sequence(const Chunk& root,std::size_t track) {return container("LIST","seqt",Chunk::parseChunks(required(trackAt(root,track),"seqt").data));}
 void commitSequence(Chunk& root,std::size_t track,const Chunk& parts) {required(trackAt(root,track),"seqt").data=join(parts.children);}
@@ -676,7 +709,7 @@ void deleteMeterEvent(Chunk& root,std::size_t track,std::size_t index) {
     if(index>=list.size())throw std::runtime_error("Meter index out of range");list.erase(list.begin()+static_cast<std::ptrdiff_t>(index));writeRecords(chunk,list,s,false);
 }
 std::vector<std::size_t> changeNotes(Chunk& root,std::size_t track,const std::vector<NoteChange>& changes) {
-    auto parts=sequence(root,track);auto& events=required(parts,"evtl");const auto s=stride(events,20);auto list=records(events,20,true);
+    auto parts=sequence(root,track);auto& events=required(parts,"evtl");const auto s=stride(events,20);auto list=noteRecords(parts,events);
     std::set<std::size_t> seen;bool moved=false;
     for(const auto& change:changes) {
         validateNote(change.note);if(!seen.insert(change.index).second)throw std::runtime_error("Duplicate note edit");
@@ -697,8 +730,9 @@ std::vector<std::size_t> changeNotes(Chunk& root,std::size_t track,const std::ve
             .data1 = change.note.pitch, .data2 = change.note.velocity
         };
         producer_sequence_write_event(b.data(), &event);
+        if(found->expression)std::erase_if(found->expression->points,[&](const auto& point){return point.offset>=event.duration;});
     }
-    writeRecords(events,list,s,moved);std::vector<std::size_t> result;std::vector<std::size_t> mapping;
+    writeNoteRecords(parts,events,list,s,moved);std::vector<std::size_t> result;std::vector<std::size_t> mapping;
     std::size_t n=0;for(const auto& r:list)if(r.original!=SIZE_MAX){if(mapping.size()<=r.original)mapping.resize(r.original+1);mapping[r.original]=n++;}
     for(const auto& change:changes)result.push_back(mapping.at(change.index));commitSequence(root,track,parts);return result;
 }
@@ -752,9 +786,9 @@ std::vector<std::size_t> changeCurves(Chunk& root,std::size_t track,const std::v
 }
 void deleteSequenceSelection(Chunk& root,std::size_t track,const SequenceSelection& selection) {
     auto parts=sequence(root,track);const auto channels=sequenceChannels(parts);
-    auto& events=required(parts,"evtl");auto notes=records(events,20,true);
+    auto& events=required(parts,"evtl");auto notes=noteRecords(parts,events);
     const auto count=std::count_if(notes.begin(),notes.end(),[](const auto& r){return r.original!=SIZE_MAX;});checkSelection(selection.notes,static_cast<std::size_t>(count));
-    const std::set<std::size_t> selected(selection.notes.begin(),selection.notes.end());std::erase_if(notes,[&](const auto& r){return selected.contains(r.original);});writeRecords(events,notes,stride(events,20),false);
+    const std::set<std::size_t> selected(selection.notes.begin(),selection.notes.end());std::erase_if(notes,[&](const auto& r){return selected.contains(r.original);});writeNoteRecords(parts,events,notes,stride(events,20),false);
     if(!selection.curves.empty()) {
         auto& curves=required(parts,"curl");auto list=records(curves,28);checkSelection(selection.curves,list.size());const std::set<std::size_t> ids(selection.curves.begin(),selection.curves.end());
         std::erase_if(list,[&](const auto& r){return ids.contains(r.original);});writeRecords(curves,list,stride(curves,28),false);
@@ -768,12 +802,12 @@ std::uint32_t controllerKey(const Bytes& record){
 }
 SequenceClipboard copy(const Chunk& root,std::size_t track,const SequenceSelection* selection,music::Tick begin,music::Tick end,
     std::optional<std::uint32_t> channel={}) {
-    const auto parts=sequence(root,track);std::vector<Chunk> output;music::Tick anchor=INT64_MAX,last=INT64_MIN;
+    const auto parts=sequence(root,track);auto output=container("LIST","seqt");music::Tick anchor=INT64_MAX,last=INT64_MIN;
     for(const bool curve:{false,true}) {
         const auto* source=optional(parts,curve?"curl":"evtl");if(!source){if(curve&&selection&&!selection->curves.empty())throw std::runtime_error("Curve selection missing");continue;}
-        const auto s=stride(*source,curve?28:20);const auto list=records(*source,curve?28:20,!curve);std::set<std::size_t> ids;
+        const auto s=stride(*source,curve?28:20);const auto list=curve?records(*source,28):noteRecords(parts,*source);std::set<std::size_t> ids;
         if(selection){const auto& chosen=curve?selection->curves:selection->notes;std::size_t count=curve?list.size():static_cast<std::size_t>(std::count_if(list.begin(),list.end(),[](const auto& r){return r.original!=SIZE_MAX;}));checkSelection(chosen,count);ids.insert(chosen.begin(),chosen.end());}
-        Chunk target=leaf(curve?"curl":"evtl",{});std::vector<Record> chosen;
+        std::vector<Record> chosen;
         for(const auto& r:list) {
             if(r.original==SIZE_MAX)continue;
             const auto at=physical(r.bytes,curve);
@@ -781,10 +815,12 @@ SequenceClipboard copy(const Chunk& root,std::size_t track,const SequenceSelecti
             if(channel&&read32(r.bytes,channelOffset(curve))!=*channel)continue;
             chosen.push_back(r);anchor=std::min(anchor,at);last=std::max(last,at+std::max<music::Tick>(1,readSigned32(r.bytes,4)));
         }
-        writeRecords(target,chosen,s,false);output.push_back(std::move(target));
+        auto& target=output.children.emplace_back(leaf(curve?"curl":"evtl",{}));
+        if(curve)writeRecords(target,chosen,s,false);
+        else writeNoteRecords(output,target,chosen,s,false);
     }
     if(anchor==INT64_MAX)throw std::runtime_error("No timed events to copy");
-    return {join(output),selection?anchor:begin,selection?last-anchor:end-begin,!selection};
+    return {join(output.children),selection?anchor:begin,selection?last-anchor:end-begin,!selection};
 }
 }
 SequenceClipboard copySequenceSelection(const Chunk& root,std::size_t track,const SequenceSelection& selection){return copy(root,track,&selection,0,0);}
@@ -792,11 +828,13 @@ void deleteSequenceRange(Chunk& root,std::size_t track,music::Tick begin,music::
     if(begin>=end)throw std::runtime_error("Empty sequence range");
     auto parts=sequence(root,track);const auto channels=sequenceChannels(parts);
     for(const bool curve:{false,true})if(auto* chunk=optional(parts,curve?"curl":"evtl")) {
-        const auto s=stride(*chunk,curve?28:20);auto list=records(*chunk,curve?28:20,!curve);
+        const auto s=stride(*chunk,curve?28:20);auto list=curve?records(*chunk,28):noteRecords(parts,*chunk);
         std::erase_if(list,[&](const auto& r){
             const auto at=physical(r.bytes,curve);
             return r.original!=SIZE_MAX&&at>=begin&&at<end&&(!channel||read32(r.bytes,channelOffset(curve))==*channel);
-        });writeRecords(*chunk,list,s,false);
+        });
+        if(curve)writeRecords(*chunk,list,s,false);
+        else writeNoteRecords(parts,*chunk,list,s,false);
     }
     commitSequenceDeletion(root,track,parts,channels);
 }
@@ -813,12 +851,15 @@ SequenceSelection pasteSequence(Chunk& root,std::size_t track,const SequenceClip
         const auto id=curve?"curl":"evtl";
         const auto minimum=curve?28u:20u;
         const auto* from=optional(source,id);
-        auto incoming=from?records(*from,minimum,!curve):std::vector<Record>{};
+        auto incoming=from?(curve?records(*from,minimum):noteRecords(source,*from)):std::vector<Record>{};
         auto* target=optional(parts,id);
         if(incoming.empty()&&(!overwrite||!clip.range||!target))continue;
         if(!target)target=curve?&ensureCurve(parts):&required(parts,"evtl");
-        auto list=records(*target,minimum,!curve);
+        auto list=curve?records(*target,minimum):noteRecords(parts,*target);
         const auto s=incoming.empty()?stride(*target,minimum):std::max(stride(*target,minimum),stride(*from,minimum));
+        std::uint64_t expressionIdentity=0;
+        for(const auto* records:{&list,&incoming})for(const auto& record:*records)
+            if(record.expression)expressionIdentity=std::max(expressionIdentity,record.expression->identity);
         std::set<std::uint32_t> controllers;
         if(curve&&overwrite&&!clip.range)for(const auto& record:incoming)controllers.insert(controllerKey(record.bytes));
         const auto removed=overwrite?std::erase_if(list,[&](const auto& r){
@@ -832,9 +873,15 @@ SequenceSelection pasteSequence(Chunk& root,std::size_t track,const SequenceClip
         for(auto& r:incoming){
             const auto logical = checkedSigned32(music::Tick(readSigned32(r.bytes,0)) + at - clip.anchor);
             producer_sequence_place_record(r.bytes.data(), curve, logical, channel ? &*channel : nullptr);
+            if(r.expression){
+                if(expressionIdentity==UINT64_MAX)throw std::runtime_error("Sequence Note Expression identity capacity");
+                r.expression->identity=++expressionIdentity;
+            }
             r.pasted=true;list.push_back(std::move(r));
         }
-        writeRecords(*target,list,s,sorting);std::size_t n=0;
+        if(curve)writeRecords(*target,list,s,sorting);
+        else writeNoteRecords(parts,*target,list,s,sorting);
+        std::size_t n=0;
         for(const auto& r:list)if(curve||noteRecord(r.bytes)){if(r.pasted)(curve?result.curves:result.notes).push_back(n);++n;}
     }
     commitSequence(root,track,parts);return result;

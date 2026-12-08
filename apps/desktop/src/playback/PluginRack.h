@@ -97,7 +97,7 @@ public:
 
 private:
     friend class PluginRack;
-    struct Note {producer::engine::PerformanceMidiSource source;std::size_t id;std::uint8_t pitch;};
+    struct Note {producer::engine::PerformanceMidiSource source;std::size_t id;std::uint8_t pitch;std::int32_t nativeId=0;};
     struct HeldArticulation {
         producer::engine::PerformanceMidiSource source;
         std::uint64_t program;
@@ -106,6 +106,7 @@ private:
     struct Channel {
         std::vector<Note> notes;
         std::array<unsigned,128> keys{};
+        std::array<std::int32_t,128> groupedNoteIds{};
         std::optional<HeldArticulation> heldArticulation;
         std::uint8_t bankMsb=0,bankLsb=0;
         bool sustained=false;
@@ -125,6 +126,8 @@ private:
     juce::MidiBuffer midi_;
     juce::MidiBuffer midiPortB_;
     std::vector<Vst3ParameterPoint> parameterPoints_;
+    std::vector<Vst3NoteEvent> nativeNotes_;
+    std::int32_t nextNativeNoteId_=0;
     juce::AudioBuffer<float> audio_;
     std::vector<PluginStereoBus> stereoOutputs_;
     double rate_=0;
@@ -134,9 +137,12 @@ private:
     std::atomic<std::uint64_t> nonParameterStateRevision_{0};
     std::atomic<std::uint32_t> touchedParameter_{UINT32_MAX};
     bool observesParameterInfo_=false;
+    bool nativeNoteEvents_=false;
     void audioProcessorParameterChanged(juce::AudioProcessor*,int,float) override {}
     void audioProcessorChanged(juce::AudioProcessor*,const ChangeDetails&) override;
     void send(std::uint8_t slot,std::uint8_t status,std::uint8_t a,std::uint8_t b,int offset) noexcept;
+    std::int32_t allocateNoteId() noexcept;
+    void sendNative(Vst3NoteEvent) noexcept;
     void serviceProgramPreparation() noexcept;
     std::chrono::steady_clock::time_point programReadyAt(std::size_t,std::chrono::steady_clock::time_point) const noexcept;
     void process(juce::AudioBuffer<float>&);
@@ -198,6 +204,7 @@ public:
     void cancelReloads() noexcept;
     std::bitset<16> reloadedSlots() const noexcept;
     void message(producer::engine::PerformanceMidiSource,std::uint64_t,producer::music::MidiMessage,bool,std::size_t) noexcept override;
+    void expressNote(producer::engine::PerformanceMidiSource,std::uint64_t,std::size_t,producer::music::NoteExpressionType,double) noexcept override;
     void reset(producer::engine::PerformanceMidiSource,std::uint64_t) noexcept override;
     void muteChannel(std::uint64_t,std::uint32_t) noexcept override;
     void clock(unsigned,std::uint64_t,producer::engine::PerformanceMidiClock) noexcept override {}
@@ -206,7 +213,7 @@ public:
     void silenceIdle() noexcept override {stopIdle_=true;}
 
 private:
-    enum class Kind {message,reset,mute,automation};
+    enum class Kind {message,reset,mute,automation,noteExpression};
     struct Route {std::size_t instrument;std::uint8_t midiChannel;};
     struct Instrument {
         std::shared_ptr<HostedInstrument> voice;
@@ -233,6 +240,8 @@ private:
         float parameterValue=0;
         std::uint64_t parameterRevision=0;
         bool initialization=false;
+        producer::music::NoteExpressionType expressionType=producer::music::NoteExpressionType::volume;
+        double expressionValue=0;
     };
     struct AutomationTarget {
         explicit AutomationTarget(PluginAutomationRoute value):route(std::move(value)){}

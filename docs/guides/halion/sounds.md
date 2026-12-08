@@ -27,7 +27,15 @@
 2. 奏法名を入力して、音色側が受け付ける **Key switch**、**Hold key**、**MIDI CC** のいずれかと、キーまたはCCの番号、値を指定します。**Register Mapping** で登録します。MIDIキーはノート名ではなく0〜127のノート番号を使います。
 3. 奏法を選び、**Position** に位置を指定して **Place Articulation** を押します。保持型のキーを別の位置で離す場合は **Place Key Release** を使います。**Apply** で編集を確定し、Segmentを保存します。
 
-**Different Program** は、その位置でBandの音色と登録済みの音色が異なることを示します。同じ時刻にBand切り替えと演奏ノートがあると、切替先に合う奏法をノートの前に適用します。[実装とSonicでの検証](../../development/halion-expansion-sequence-articulations-2026-12-08.md)
+**Different Program** は、その位置でBandの音色と登録済みの音色が異なることを示します。同じ時刻にBand切り替えと演奏ノートがあると、切替先に合う奏法をノートの前に適用します。両製品の工場音色 **Harpsichord Key Switch** では、MIDIキー22と24で異なる奏法を選べます。各音色で使えるキーやCCは、音源のエディターで確認してください。[両製品の検証](../../development/halion-expansion-sequence-articulations-2026-12-08.md)
+
+## Sequenceの音符ごとに音量とパンを変える
+
+1. 音符を右クリックして **ノートエクスプレッション…** を開きます。同じ音高で重なった音符は **Note** から選びます。
+2. **Offset** に音符の先頭からの位置を入力します。音符の時間形式に応じてtickまたはmsを使います。**Volume** は0〜400%で100%が基準の音量、**Pan** は−100が左、0が中央、100が右です。
+3. **Add Point** で変化点を追加し、**Apply** を押してSegmentを保存します。点を修正するときは行を選び、**Update Point** または **Delete Point** を使います。
+
+標準音源にHALion 7またはHALion Sonic 7を選んだ場合、点の位置で対象の音符にだけ値が適用されます。途中からの再生やループの折り返しでは、その位置までの値を復元します。全区間・範囲WAVにも反映されます。パート全体の音量・パンを変えるときは、ミキサーやCCレーンを使います。[Note Expressionの実機照合](../../development/halion-expansion-note-expression-2026-12-08.md) · [パートの音量とパン](mix.md)
 
 ## HALion 7の工場音色を探す
 

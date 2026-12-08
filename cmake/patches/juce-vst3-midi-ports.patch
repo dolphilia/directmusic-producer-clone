@@ -45,7 +45,7 @@
      Channels channels;
  };
  
-@@ -1201,12 +1202,31 @@
+@@ -1201,12 +1202,72 @@
          toEventList (result, midiBuffer, &mapping, callback);
      }
  
@@ -53,18 +53,32 @@
 +    static void hostToPluginEventList (Steinberg::Vst::IEventList& result,
 +                                       const MidiBuffer& portA, const MidiBuffer& portB,
 +                                       StoredMidiMapping& mappingA, StoredMidiMapping& mappingB,
-+                                       Callback&& callback)
++                                       std::span<const desktop::Vst3NoteEvent> notes, Callback&& callback)
 +    {
 +        auto a = portA.begin();
 +        auto b = portB.begin();
-+        for (int count = 0; count < maxNumEvents && (a != portA.end() || b != portB.end()); ++count)
++        int count = 0;
++        for (;;)
 +        {
-+            if (b == portB.end() || (a != portA.end() && (*a).samplePosition <= (*b).samplePosition))
++            const auto aFrame = a == portA.end() ? std::numeric_limits<int>::max() : (*a).samplePosition;
++            const auto bFrame = b == portB.end() ? std::numeric_limits<int>::max() : (*b).samplePosition;
++            const auto raw = count < maxNumEvents && (a != portA.end() || b != portB.end());
++            if (! notes.empty() && (! raw || notes.front().offset < std::min (aFrame, bFrame)))
++            {
++                addNativeNoteEvent (result, notes.front());
++                notes = notes.subspan (1);
++                continue;
++            }
++            if (! raw) break;
++            if (aFrame <= bFrame)
 +                processMidiMessage (result, *a++, &mappingA, callback);
 +            else
 +                processMidiMessage (result, *b++, &mappingB, callback, 1);
++            ++count;
 +        }
 +    }
++
++    void reserveNativeEvents (int notes) { events.ensureStorageAllocated (notes + maxNumEvents); }
 +
      static void pluginToHostEventList (Steinberg::Vst::IEventList& result, MidiBuffer& midiBuffer)
      {
@@ -74,10 +88,37 @@
  private:
 +    static constexpr int maxNumEvents = 2048; // Limit used by Steinberg’s Host Checker.
 +
++    static void addNativeNoteEvent (Steinberg::Vst::IEventList& result, const desktop::Vst3NoteEvent& note)
++    {
++        using namespace Steinberg::Vst;
++        using Kind = desktop::Vst3NoteEvent::Kind;
++        Event event {};
++        event.busIndex = note.slot / 16;
++        event.sampleOffset = note.offset;
++        const auto channel = static_cast<Steinberg::int16> (note.slot % 16);
++        switch (note.kind)
++        {
++            case Kind::on:
++                event.type = Event::kNoteOnEvent;
++                event.noteOn = { channel, note.pitch, 0.0f, normaliseMidiValue (note.velocity), 0, note.id };
++                break;
++            case Kind::off:
++                event.type = Event::kNoteOffEvent;
++                event.noteOff = { channel, note.pitch, normaliseMidiValue (note.velocity), note.id, 0.0f };
++                break;
++            case Kind::volume:
++            case Kind::pan:
++                event.type = Event::kNoteExpressionValueEvent;
++                event.noteExpressionValue = { note.kind == Kind::volume ? kVolumeTypeID : kPanTypeID, note.id, note.value };
++                break;
++        }
++        result.addEvent (event);
++    }
++
      enum class EventConversionKind
      {
          // Hosted plugins don't expect to receive LegacyMIDICCEvents messages from the host,
-@@ -1245,7 +1265,7 @@
+@@ -1245,7 +1306,7 @@
      static void processMidiMessage (Steinberg::Vst::IEventList& result,
                                      const MidiMessageMetadata metadata,
                                      StoredMidiMapping* midiMapping,
@@ -86,7 +127,7 @@
      {
          const auto msg = metadata.getMessage();
  
-@@ -1260,7 +1280,7 @@
+@@ -1260,7 +1321,7 @@
          if (! maybeEvent.hasValue())
              return;
  
@@ -95,7 +136,7 @@
          maybeEvent->sampleOffset = metadata.samplePosition;
          result.addEvent (*maybeEvent);
      }
-@@ -1274,7 +1294,6 @@
+@@ -1274,7 +1335,6 @@
                               StoredMidiMapping* midiMapping,
                               Callback&& callback)
      {
@@ -108,8 +149,7 @@
 @@ -1784,6 +1784,29 @@
          list.insert (std::move (node));
      }
--
-+
+
 +    bool appendAutomation (Item item)
 +    {
 +        // MIDI and editor values can already occupy this queue. A score point
@@ -136,7 +176,8 @@
      void clear()
      {
          while (! list.empty())
-@@ -2097,5 +2120,8 @@
+@@ -2096,6 +2119,9 @@
+
          String getName (int /*maximumStringLength*/) const override
          {
 +            if (desktop::readCurrentVst3ParameterTitles)
@@ -145,15 +186,15 @@
              return toString (cachedInfo.title);
          }
  
-@@ -2259,6 +2285,8 @@
-     {
+@@ -2260,6 +2286,8 @@
          return holder->component.get();
      }
-+
+
 +    Vst::IEditController* getEditControllerPtr() const noexcept { return editController.get(); }
- 
++
     #ifdef JUCE_INTERNAL_HAS_ARA
            AudioPluginExtensions::ARAClient* getARAClient()       override { return this; }
+     const AudioPluginExtensions::ARAClient* getARAClient() const override { return this; }
 @@ -2277,7 +2305,11 @@
          const SpinLock::ScopedLockType processLock (processMutex);
  
@@ -166,10 +207,20 @@
      }
  
      //==============================================================================
-@@ -2507,6 +2539,18 @@
+@@ -2323,6 +2355,9 @@
+         MessageManagerLock lock;
+
+         const SpinLock::ScopedLockType processLock (processMutex);
++
++        if (desktop::vst3NoteEventCapacity > 0)
++            midiInputs->reserveNativeEvents (desktop::vst3NoteEventCapacity);
+
+         // Avoid redundantly calling things like setActive, which can be a heavy-duty call for some plugins:
+         if (isActive
+@@ -2506,6 +2541,18 @@
+         {
              inputParameterChanges->set (cachedParamValues.getParamID (index), value, 0);
          });
--
 +
 +        const auto& automation = desktop::vst3ParameterInput;
 +        if (automation.buffer == &midiMessages)
@@ -182,12 +233,10 @@
 +                    *automation.failed = true;
 +            }
 +        }
-+
+
          processor->process (data);
--
-+
-         outputParameterChanges->forEach ([&] (Steinberg::int32 vstParamIndex, Vst::ParamID id, float value)
-@@ -3012,6 +3056,7 @@
+
+@@ -3012,6 +3059,7 @@
      std::map<Vst::ParamID, VST3Parameter*> idToParamMap;
      EditControllerParameterDispatcher parameterDispatcher;
      StoredMidiMapping storedMidiMapping;
@@ -195,7 +244,7 @@
      HostToClientParamQueue::NodeStorage hostToClientParamQueueStorage;
  
      /*  The plugin may request a restart during playback, which may in turn
-@@ -3343,10 +3388,12 @@
+@@ -3343,10 +3391,12 @@
                  }
              };
  
@@ -206,27 +255,33 @@
 +            const auto& ports = desktop::vst3PortBInput;
 +            if (ports.portA == &midiBuffer && ports.portB != nullptr)
 +                MidiEventList::hostToPluginEventList (*midiInputs, midiBuffer, *ports.portB,
-+                                                     storedMidiMapping, storedMidiMappingPortB, midiMessageCallback);
++                                                     storedMidiMapping, storedMidiMappingPortB, ports.notes, midiMessageCallback);
 +            else
 +                MidiEventList::hostToPluginEventList (*midiInputs, midiBuffer, storedMidiMapping, midiMessageCallback);
          }
  
          destination.inputEvents = midiInputs.get();
-@@ -3467,4 +3467,5 @@
+@@ -3466,6 +3516,7 @@
+
      if (auto* param = plugin->getParameterForID (paramID))
      {
 +        desktop::reportVst3EditorEdit (plugin, { paramID, desktop::Vst3EditorEdit::Phase::begin });
          param->beginChangeGesture();
          return kResultTrue;
-@@ -3481,4 +3482,5 @@
+     }
+@@ -3480,6 +3531,7 @@
+
      if (auto* param = plugin->getParameterForID (paramID))
      {
 +        desktop::reportVst3EditorEdit (plugin, { paramID, desktop::Vst3EditorEdit::Phase::value, valueNormalised });
          param->setValueFromPerformEdit ((float) valueNormalised);
 
-@@ -3500,4 +3502,5 @@
+         // did the plug-in already update the parameter internally
+@@ -3499,6 +3551,7 @@
+
      if (auto* param = plugin->getParameterForID (paramID))
      {
 +        desktop::reportVst3EditorEdit (plugin, { paramID, desktop::Vst3EditorEdit::Phase::end });
          param->endChangeGesture();
          return kResultTrue;
+     }

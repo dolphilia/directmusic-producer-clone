@@ -13,6 +13,7 @@ struct MidiMessage {
     // Host-only Program identity. MIDI ports and files use the three MIDI bytes.
     std::uint64_t instrumentProgram=0;
     ArticulationMode articulation=ArticulationMode::none;
+    bool noteExpression=false;
     bool operator==(const MidiMessage&) const = default;
 };
 // Initialization (0) precedes timeline controls (1) at the same clock.

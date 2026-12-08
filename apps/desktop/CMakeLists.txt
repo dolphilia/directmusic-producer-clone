@@ -165,7 +165,8 @@ target_sources(producer_desktop PRIVATE src/appearance/PropertyTabs.cpp
     src/appearance/PerformanceOptionsWindow_mac.mm src/appearance/SecondaryAuditionWindow_mac.mm
     src/appearance/AudioUnitEditor_mac.mm src/appearance/Vst3Editor_mac.mm src/editors/StylePlayerDialogNative.cpp
     src/editors/ScriptMessageWindow_mac.mm src/editors/SequenceControllerWindow_mac.mm
-    src/editors/SequenceArticulationWindow_mac.mm src/editors/SegmentLengthDialog_mac.mm)
+    src/editors/SequenceArticulationWindow_mac.mm src/editors/SequenceNoteExpressionWindow_mac.mm
+    src/editors/SegmentLengthDialog_mac.mm)
 if(BUILD_TESTING)
     add_executable(producer_sequence_raster_tests "${PROJECT_SOURCE_DIR}/tests/unit/sequence_raster_tests.cpp")
     target_include_directories(producer_sequence_raster_tests PRIVATE src/appearance)

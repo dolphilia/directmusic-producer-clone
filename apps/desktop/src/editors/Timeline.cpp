@@ -17,6 +17,7 @@
 #include "MuteRemapWindow.h"
 #include "SequenceControllerWindow.h"
 #include "SequenceArticulationWindow.h"
+#include "SequenceNoteExpressionWindow.h"
 #include "SequencePartWindow.h"
 #include "../appearance/AppKitControlButtons.h"
 #include "../appearance/AppKitHorizontalScrollbar.h"
@@ -2805,6 +2806,43 @@ public:
             });
             safe->editor.focusEditor();
         }))articulationDialog.reset();
+    }
+    bool canEditNoteExpression(const dm::NoteRef& ref) const {
+        if(editor.canChooseHalionProgram&&editor.canChooseHalionProgram(ref.note.channel))return true;
+        return std::ranges::any_of(editor.document->segment().noteExpressions,[&](const auto& expression){
+            return expression.track==ref.track&&expression.index==ref.index;
+        });
+    }
+    void editNoteExpression(const dm::NoteRef& ref) {
+        if((noteExpressionDialog&&noteExpressionDialog->active())||!canEditNoteExpression(ref))return;
+        using Window=desktop::SequenceNoteExpressionWindow;
+        const auto& view=editor.document->segment();
+        std::vector<Window::Note> notes;
+        const auto key=[](const auto& item){return std::pair{item.track,item.index};};
+        for(const auto& candidate:view.notes){
+            const auto& note=candidate.note;
+            if(candidate.track!=ref.track||note.channel!=ref.note.channel||note.pitch!=ref.note.pitch||
+                note.time>=ref.note.time+ref.note.duration||ref.note.time>=note.time+note.duration)continue;
+            auto& item=notes.emplace_back(Window::Note{candidate.index,note,{}});
+            const auto at=std::ranges::lower_bound(view.noteExpressions,key(candidate),{},key);
+            if(at!=view.noteExpressions.end()&&key(*at)==key(candidate))item.points=at->points;
+        }
+        if(notes.empty())return;
+        noteExpressionDialog=std::make_unique<Window>(std::move(notes),ref.index);
+        if(!noteExpressionDialog->show(editor.directEditorView(),[safe=Reference(this),track=ref.track,
+                revision=editor.document->revision()](auto edited){
+            if(!safe)return;
+            safe->safely([&]{
+                if(safe->editor.document->revision()!=revision)
+                    throw std::runtime_error("The Segment changed. Reopen Note Expression.");
+                if(std::ranges::none_of(edited,&Window::Note::changed))return;
+                safe->editor.commit("Edit Note Expression",[&](auto& root){
+                    for(const auto& note:edited)if(note.changed)
+                        dm::setSequenceNoteExpression(root,track,note.index,note.points);
+                },revision);
+            });
+            safe->editor.focusEditor();
+        }))noteExpressionDialog.reset();
     }
     void insertPartInstrument(std::uint32_t groups,std::uint32_t channel){
         const auto& view=editor.document->segment();
@@ -10932,6 +10970,7 @@ private:
     int curveTop=0,curveLaneHeight=ccHeight;
     std::unique_ptr<desktop::SequenceControllerWindow> ccDialog;
     std::unique_ptr<desktop::SequenceArticulationWindow> articulationDialog;
+    std::unique_ptr<desktop::SequenceNoteExpressionWindow> noteExpressionDialog;
     std::unique_ptr<desktop::MuteRemapWindow> muteDialog;
     std::unique_ptr<desktop::PChannelListWindow> muteChannelsDialog;
     std::uint64_t revision=UINT64_MAX;
@@ -13167,7 +13206,7 @@ void Timeline::contextMenu(std::optional<desktop::sequence::Point> position,Cont
     menu.addSeparator();
     add(editInsertNote,afterSequenceEnd?"Insert":"Insert Note","Ins");
     add(editDelete,piano&&!afterSequenceEnd?"Delete Note(s)":"Delete","Del");
-    constexpr int snapMenuBase=10000,zoomIn=9000,zoomOut=9001,properties=9002,waveSource=9003,deleteTracks=9004;
+    constexpr int snapMenuBase=10000,zoomIn=9000,zoomOut=9001,properties=9002,waveSource=9003,deleteTracks=9004,noteExpression=9005;
     if(afterSequenceEnd){
         menu.addSeparator();
         addItem(editAddTracks,"Add Track(s)...",true,"Ctrl+Ins");
@@ -13180,6 +13219,8 @@ void Timeline::contextMenu(std::optional<desktop::sequence::Point> position,Cont
         add(editQuantizeNotes,"Quantize...","Ctrl+Q");
         add(editQuantize,"Quantize to Snap");
         add(editVelocity,"Edit Velocity...","Ctrl+L");
+        if(const auto note=noteForStatus();note&&canvas_->canEditNoteExpression(*note))
+            addItem(noteExpression,"Note Expression...",true);
         desktop::MenuModel snapMenu;
         for(const auto& choice:snapChoices){
             if(piano&&choice.shortcut==0)continue;
@@ -13220,6 +13261,7 @@ void Timeline::contextMenu(std::optional<desktop::sequence::Point> position,Cont
             else if(id==zoomIn||id==zoomOut)safe->zoomTime(id==zoomIn);
             else if(id==properties){if(safe->requestProperties)safe->requestProperties();}
             else if(id==waveSource){if(wave&&safe->openWaveSource)safe->openWaveSource(*wave);}
+            else if(id==noteExpression){if(const auto note=safe->noteForStatus())safe->canvas_->editNoteExpression(*note);}
             else if(safe->invokeCommand)safe->invokeCommand(id);
         };
     if (!directView_) return;

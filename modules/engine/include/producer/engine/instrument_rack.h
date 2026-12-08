@@ -2,6 +2,7 @@
 
 #include <producer/engine/midi_sink.h>
 #include <producer/music/parameter.h>
+#include <producer/music/note_expression.h>
 #include <span>
 #include <string>
 #include <string_view>
@@ -38,6 +39,7 @@ public:
     virtual bool failed() const noexcept=0;
     virtual std::string_view failureReason() const noexcept {return {};}
     virtual void automate(std::uint64_t,const music::InstrumentParameter&,float) noexcept {}
+    virtual void expressNote(PerformanceMidiSource,std::uint64_t,std::size_t,music::NoteExpressionType,double) noexcept {}
     virtual void scorePosition(std::string_view,double,bool,double=1.0) noexcept {}
     virtual void silenceIdle() noexcept {}
 };

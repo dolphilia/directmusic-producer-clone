@@ -7,6 +7,7 @@
 #include <producer/formats/band.h>
 #include <juce_core/juce_core.h>
 #include <bitset>
+#include <filesystem>
 #include <map>
 #include <set>
 
@@ -49,19 +50,21 @@ public:
     bool canChooseHalionProgram(std::uint32_t pchannel) const;
     using AuditionResult=std::function<void(bool,std::string)>;
     void auditionHalionProgram(std::uint32_t pchannel,std::bitset<16> usedChannels,
-        const producer::formats::directmusic::SegmentView* primary,
+        const producer::formats::directmusic::SegmentView* primary,const std::filesystem::path& primaryProject,
         const producer::formats::directmusic::HalionProgramReference&,int gmNumber,AuditionResult);
     void stopHalionAudition(bool close=false);
     bool prepareBandPrograms(const producer::formats::directmusic::SegmentView&,
                              const producer::music::TempoMap&,double startSeconds,std::string scoreKey,
+                             const std::filesystem::path& projectFile,
                              std::function<void(std::string)> complete);
     std::string defaultError() const;
     const std::string& bandNotice() const noexcept;
     void store();
     void poll();
     void prepareExport(double sampleRate,ExportReady,producer::formats::directmusic::SegmentView,
-                       producer::music::TempoMap,producer::music::Tick at,std::string scoreKey);
+                       producer::music::TempoMap,std::string scoreKey,std::filesystem::path projectFile);
     std::map<std::uint8_t,juce::String> gmSounds(std::uint32_t pchannel) const;
+    std::map<std::uint8_t,std::string> defaultHalionGmNames() const;
     int primeGmSounds(std::span<const producer::formats::directmusic::BandEvent>,producer::music::Tick);
     bool ready() const noexcept;
     bool snapshotAssignment(const juce::File&) const;

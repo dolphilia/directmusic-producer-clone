@@ -274,7 +274,8 @@ struct HalionProgramBrowser::Impl : std::enable_shared_from_this<Impl> {
             }))return;
             const auto local=ref.source==dm::HalionProgramSource::localFile;
             std::error_code error;
-            bool exists=local&&!sonicDrums&&std::filesystem::is_regular_file(ref.location,error);
+            const std::filesystem::path path(ref.location);
+            bool exists=local&&!sonicDrums&&path.is_absolute()&&std::filesystem::is_regular_file(path,error);
             if(exists&&product==HalionProduct::sonic){
                 try{readHalionProgramFile(ref.location,product);}
                 catch(const std::exception&){exists=false;}

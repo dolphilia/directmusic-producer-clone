@@ -53,6 +53,7 @@
 #include "editors/AddParameterWindow.h"
 #include "editors/DlsInstrumentWindow.h"
 #include "editors/HalionProgramBrowser.h"
+#include "editors/HalionReferenceWindow.h"
 #include "sequence/IntegerGeometry.h"
 #include "sequence/SequenceRegion.h"
 #include "appearance/ClassicButtonPaint.h"
@@ -2117,7 +2118,7 @@ enum Command { newFile=100,openFile,saveFile,saveAs,undo,redo,play,fromStart,sto
     playSecondary,stopSecondary,transition,composeSegmentChords,showStylePlayer,assignAudioPath,defaultAudioPath,
     standardToolbar,bookmarksToolbar,statusBar,transportControls,transportOptions,outputStatus,secondaryToolbar,
     synthStatus,exportToolbar,dlsConditions,tileVertically,minimiseChild,resizeChild,stopBoundary,showScriptMessages,helpContents,insertProjectFiles,runtimeSaveAs,importWaveFile,workspaceToolbar,sequenceToolbar,showPluginInstruments,
-    closeChild,nextChild,openSettings,helpContext,toggleMainFullScreen,toggleDefaultSynthesizerEditor,toggleHalionMixer };
+    closeChild,nextChild,openSettings,helpContext,toggleMainFullScreen,toggleDefaultSynthesizerEditor,toggleHalionMixer,showHalionReferences };
 constexpr int firstSecondaryShortcut=250;
 bool isSecondaryShortcut(int id) {
     return id>=firstSecondaryShortcut&&id<firstSecondaryShortcut+desktop::SecondaryToolbar::shortcutRows;
@@ -3375,6 +3376,7 @@ public:
             request.splitInstrumentOutputs=split;
             auto segment=primaryDocument->segment();
             auto scoreKey=desktop::playbackDocumentKey(request.source.root(),request.source.path());
+            auto projectFile=halionProjectFile(*primaryDocument);
             auto tempo=scoreTempo(primaryDocument);
             auto complete=[safe=Reference(this),request=std::move(request),done=std::move(done)]
                 (auto rack,auto problem) mutable{
@@ -3388,7 +3390,8 @@ public:
                     }else done(desktop::exportAudio(request));
                 }catch(const std::exception& e){juce::Logger::writeToLog(e.what());safe->error(e.what());done(false);}
             };
-            if(pluginInstruments)pluginInstruments->prepareExport(rate,std::move(complete),std::move(segment),std::move(tempo),begin,std::move(scoreKey));
+            if(pluginInstruments)pluginInstruments->prepareExport(rate,std::move(complete),std::move(segment),std::move(tempo),
+                std::move(scoreKey),std::move(projectFile));
             else complete(std::shared_ptr<engine::InstrumentRack>{},std::string{});
         }catch(const std::exception& e){juce::Logger::writeToLog(e.what());error(e.what());if(done)done(false);}
     }
@@ -3512,7 +3515,7 @@ public:
             const auto& tempo=scoreTempo(source);
             const auto startSeconds=beginning&&segment.clockLoop?segment.referenceStart/10000000.0:tempo.seconds(start);
             const bool preparingHalion=pluginInstruments&&pluginInstruments->prepareBandPrograms(segment,tempo,startSeconds,
-                desktop::playbackDocumentKey(source->root(),source->path()),
+                desktop::playbackDocumentKey(source->root(),source->path()),halionProjectFile(*source),
                 [safe=Reference(this),request,gmDelay,launchPrepared](std::string problem) mutable {
                     if(!safe||safe->gmStartRequest!=request)return;
                     const auto wait=problem.empty()?gmDelay():0;
@@ -4143,6 +4146,7 @@ public:
                 if(view.id==synthStatus){
                     add(toggleDefaultSynthesizerEditor);
                     add(toggleHalionMixer);
+                    add(showHalionReferences);
                 }
             }
             result.addSeparator();
@@ -4236,6 +4240,7 @@ public:
         list.add(toggleMainFullScreen);
         list.add(toggleDefaultSynthesizerEditor);
         list.add(toggleHalionMixer);
+        list.add(showHalionReferences);
         for(const auto& view : viewCommands)list.add(view.id);
         for(int row=0;row<desktop::SecondaryToolbar::shortcutRows;++row)list.add(firstSecondaryShortcut+row);
     }
@@ -4291,6 +4296,13 @@ public:
             info.setInfo(label,label,"View",0);
             info.setActive(projectOpen&&pluginInstruments&&pluginInstruments->defaultHalion());
             info.setTicked(halionMixer&&halionMixer->shown());
+            return;
+        }
+        if(id==showHalionReferences){
+            const auto label=ui("HALion Program References...");
+            info.setInfo(label,label,"View",0);
+            info.setActive(projectOpen&&pluginInstruments&&pluginInstruments->defaultHalion()&&
+                (!halionReferences||!halionReferences->active()));
             return;
         }
         const auto d = target();
@@ -4475,6 +4487,7 @@ public:
         if(invocation.commandID==toggleDefaultSynthesizerEditor)
             return projectOpen&&pluginInstruments&&pluginInstruments->toggleDefaultEditor();
         if(invocation.commandID==toggleHalionMixer)return toggleHalionMixerWindow();
+        if(invocation.commandID==showHalionReferences)return openHalionReferences();
         if(invocation.commandID==openSettings){
             showApplicationSettings();
             return true;
@@ -7914,6 +7927,7 @@ private:
     std::unique_ptr<desktop::AddParameterWindow> addParameterDialog;
     std::unique_ptr<desktop::DlsInstrumentWindow> dlsInstrumentDialog;
     std::unique_ptr<desktop::HalionProgramBrowser> halionProgramBrowser;
+    std::unique_ptr<desktop::HalionReferenceWindow> halionReferences;
     std::unique_ptr<desktop::HalionMixerWindow> halionMixer;
     struct HalionMixerContext {
         std::shared_ptr<ProducerDocument> document;
@@ -8120,7 +8134,7 @@ private:
         try{
             const auto& tempo=scoreTempo(source);
             halionPreloading=pluginInstruments->prepareBandPrograms(source->segment(),tempo,tempo.seconds(position),
-                desktop::playbackDocumentKey(source->root(),source->path()),
+                desktop::playbackDocumentKey(source->root(),source->path()),halionProjectFile(*source),
                 [safe=Reference(this)](std::string problem){
                     if(!safe)return;
                     safe->halionPreloading=false;
@@ -8570,6 +8584,7 @@ private:
     }
     void replaceProject(std::shared_ptr<producer::project::Session> next,ProjectOpenView view=ProjectOpenView::firstDocument) {
         halionProgramBrowser.reset();
+        halionReferences.reset();
         if(waitingForInstrumentPlay())stopMusic(false,false);
         lastHalionPreload.reset();
         halionPreloadError.clear();
@@ -8802,8 +8817,8 @@ private:
         view->dlsPatchDisplay=[this,document](const auto& instrument){return bandDlsPatchDisplay(*document,instrument);};
         view->bandGmSounds=[this](auto pchannel){return bandGmSounds(pchannel);};
         view->canChooseHalionProgram=[this](auto pchannel){return canChooseHalionProgram(pchannel);};
-        view->chooseHalionProgram=[this](const auto& instrument,auto selected){
-            chooseHalionProgram(instrument,std::move(selected));
+        view->chooseHalionProgram=[this,document](const auto& instrument,auto selected){
+            chooseHalionProgram(*document,instrument,std::move(selected));
         };
         view->refreshPChannelNames();
         view->changed=[this]{refresh();};view->selectionChanged=[this,document,view]{
@@ -11152,25 +11167,69 @@ private:
             else openWaveTrack(owner,inserted.track,inserted);
         }catch(const std::exception& e){error(e.what());}
     }
-    void chooseHalionProgram(const dm::BandInstrument& instrument,desktop::HalionProgramSelected selected){
+    std::filesystem::path halionProjectFile(const ProducerDocument& document) const {
+        const auto owns=[&](const project::Session& session){
+            return std::ranges::any_of(session.entries(),[&](const auto& entry){return entry.document.get()==&document;});
+        };
+        if(owns(*projectSession))return projectSession->project().path();
+        for(const auto& reference:projectSession->referenceProjects())
+            if(owns(*reference))return reference->project().path();
+        return {};
+    }
+    bool openHalionReferences(){
+        if(!projectOpen||!pluginInstruments||(halionReferences&&halionReferences->active()))return false;
+        const auto product=pluginInstruments->defaultHalion();
+        if(!product)return false;
+        try{
+            std::optional<std::vector<desktop::HalionFactoryPreset>> catalog;
+            try{catalog=desktop::readHalionFactoryPresets();}
+            catch(const std::exception&){/* Local files and GM registrations remain inspectable. */}
+            std::bitset<16> routed;
+            for(std::uint32_t channel=0;channel<routed.size();++channel)
+                routed[channel]=canChooseHalionProgram(channel);
+            desktop::HalionReferenceAudit audit(projectSession,*product,routed,pluginInstruments->defaultHalionGmNames(),catalog);
+            halionReferences=std::make_unique<desktop::HalionReferenceWindow>();
+            const auto shown=halionReferences->show(mainContentView(),ui("HALion Program References").toStdString(),
+                std::move(audit),
+                [safe=Reference(this),session=std::weak_ptr(projectSession),product]{
+                    return safe&&session.lock()==safe->projectSession&&safe->pluginInstruments&&
+                        safe->pluginInstruments->defaultHalion()==product&&safe->canChangePerformanceAudio()&&
+                        !safe->preparingPluginExport&&!safe->exportJob;
+                },[safe=Reference(this)](std::size_t){
+                    if(safe){safe->lastHalionPreload.reset();safe->refresh();}
+                });
+            if(!shown)halionReferences.reset();
+            return shown;
+        }catch(const std::exception& e){error(e.what());return false;}
+    }
+    void chooseHalionProgram(const ProducerDocument& bandOwner,const dm::BandInstrument& instrument,
+            desktop::HalionProgramSelected selected){
         if(!canChooseHalionProgram(instrument.pchannel)||(halionProgramBrowser&&halionProgramBrowser->active()))return;
         try{
             std::vector<dm::HalionProgramReference> used;
             std::bitset<16> usedChannels;
             const auto use=[&](std::uint32_t channel){if(channel<usedChannels.size())usedChannels.set(channel);};
-            const auto collect=[&](auto&& visit,const producer::formats::Chunk& node)->void{
+            const auto display=[](dm::HalionProgramReference reference,const std::filesystem::path& projectFile){
+                if(reference.source==dm::HalionProgramSource::localFile)
+                    if(const auto path=project::resolveHalionProgramPath(projectFile,reference.location);!path.empty())
+                        reference.location=path.string();
+                return reference;
+            };
+            const auto collect=[&](auto&& visit,const producer::formats::Chunk& node,const std::filesystem::path& projectFile)->void{
                 if(dm::kind(node)==dm::Kind::band){
                     for(const auto& entry:dm::inspectBand(node).instruments){
                         if((entry.flags&1u)&&!entry.collection)use(entry.pchannel);
-                        if(entry.halionProgram&&std::ranges::find(used,*entry.halionProgram)==used.end())
-                            used.push_back(*entry.halionProgram);
+                        if(entry.halionProgram){
+                            auto reference=display(*entry.halionProgram,projectFile);
+                            if(std::ranges::find(used,reference)==used.end())used.push_back(std::move(reference));
+                        }
                     }
                     return;
                 }
-                for(const auto& child:node.children)if(!child.children.empty())visit(visit,child);
+                for(const auto& child:node.children)if(!child.children.empty())visit(visit,child,projectFile);
             };
             for(const auto& document:documents){
-                collect(collect,document->root());
+                collect(collect,document->root(),projectSession->project().path());
                 if(document->kind()!=dm::Kind::segment)continue;
                 const auto& segment=document->segment();
                 for(const auto& note:segment.notes)use(note.note.channel);
@@ -11180,19 +11239,29 @@ private:
             auto* owner=propertiesHasFocus()?propertiesWindow->contentView():mainContentView();
             halionProgramBrowser=std::make_unique<desktop::HalionProgramBrowser>();
             const auto product=*pluginInstruments->defaultHalion();
+            const auto projectFile=halionProjectFile(bandOwner);
+            auto current=instrument.halionProgram;
+            if(current)current=display(std::move(*current),projectFile);
             if(!halionProgramBrowser->show(owner,instrument.pchannel,product,pluginInstruments->gmSounds(instrument.pchannel),
-                instrument.halionProgram,std::move(used),*viewSettings,
+                std::move(current),std::move(used),*viewSettings,
                 [safe=Reference(this),session=std::weak_ptr(projectSession),channel=instrument.pchannel,usedChannels](
                     const auto& reference,int gmNumber,auto result){
                     if(!safe||session.lock()!=safe->projectSession||!safe->pluginInstruments)return;
-                    const auto* segment=safe->primaryDocument?&safe->primaryDocument->segment():nullptr;
-                    safe->pluginInstruments->auditionHalionProgram(channel,usedChannels,segment,reference,gmNumber,std::move(result));
+                    const auto& primary=safe->primaryDocument;
+                    const auto* segment=primary?&primary->segment():nullptr;
+                    safe->pluginInstruments->auditionHalionProgram(channel,usedChannels,segment,
+                        primary?safe->halionProjectFile(*primary):std::filesystem::path{},reference,gmNumber,std::move(result));
                 },[safe=Reference(this)](bool close){
                     if(safe&&safe->pluginInstruments)safe->pluginInstruments->stopHalionAudition(close);
                 },
-                [safe=Reference(this),session=std::weak_ptr(projectSession),selected=std::move(selected)](const auto& reference,int gmNumber){
+                [safe=Reference(this),session=std::weak_ptr(projectSession),projectFile,selected=std::move(selected)](auto reference,int gmNumber){
                     if(!safe||session.lock()!=safe->projectSession)return false;
-                    try{selected(reference,gmNumber);return true;}
+                    try{
+                        if(reference.source==dm::HalionProgramSource::localFile)
+                            reference.location=project::storeHalionProgramPath(projectFile,reference.location);
+                        selected(std::move(reference),gmNumber);
+                        return true;
+                    }
                     catch(const std::exception& e){safe->error(e.what());return false;}
                 }))halionProgramBrowser.reset();
         }catch(const std::exception& e){error(e.what());}
@@ -11200,7 +11269,7 @@ private:
     void showAssignHalion(const std::shared_ptr<ProducerDocument>& owner,dm::BandAddress address,std::size_t row){
         try{
             const auto current=dm::inspectBand(dm::bandAt(owner->root(),address)).instruments.at(row);
-            chooseHalionProgram(current,[this,owner,address,row,revision=owner->revision()](auto reference,int gmNumber){
+            chooseHalionProgram(*owner,current,[this,owner,address,row,revision=owner->revision()](auto reference,int gmNumber){
                 if(owner->revision()!=revision)throw std::runtime_error("The Band changed. Reopen the instrument menu.");
                 owner->apply("Choose HALion Program",[&](auto& root){
                     auto& band=dm::bandAt(root,address);
@@ -15394,7 +15463,7 @@ private:
                                 throw std::runtime_error("MIDI capture is already using this destination");
                             auto request=safe->exportRequest(*source,file,begin,end,rate);
                             request.splitInstrumentOutputs=split;
-                            safe->startRangeExport(std::move(request),file);
+                            safe->startRangeExport(std::move(request),file,safe->halionProjectFile(*source));
                         }catch(const std::exception& e){safe->error(e.what());}
                     });
             }catch(const std::exception& e){safe->error(e.what());}
@@ -15405,9 +15474,8 @@ private:
                 if(range)chooseFile(*range);
             },segmentLength.toStdString(),pluginInstruments&&pluginInstruments->hasHalionExportOutputs());
     }
-    void startRangeExport(desktop::AudioExportRequest request,const juce::File& file){
+    void startRangeExport(desktop::AudioExportRequest request,const juce::File& file,std::filesystem::path projectFile){
         const auto rate=request.sampleRate;
-        const auto begin=request.begin;
         auto source=dm::inspectSegment(request.source.root());
         auto scoreKey=desktop::playbackDocumentKey(request.source.root(),request.source.path());
         auto tempo=producer::music::TempoMap(std::move(source.tempos));
@@ -15435,7 +15503,8 @@ private:
             }catch(const std::exception& e){safe->error(e.what());}
             safe->commands.commandStatusChanged();
         };
-        if(pluginInstruments)pluginInstruments->prepareExport(rate,std::move(complete),std::move(source),std::move(tempo),begin,std::move(scoreKey));
+        if(pluginInstruments)pluginInstruments->prepareExport(rate,std::move(complete),std::move(source),std::move(tempo),
+            std::move(scoreKey),std::move(projectFile));
         else complete(std::shared_ptr<engine::InstrumentRack>{},std::string{});
     }
     void updateRangeExportToolbar(double fraction, const juce::String& status, bool cancellable) {

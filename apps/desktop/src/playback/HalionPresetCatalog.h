@@ -1,6 +1,7 @@
 #pragma once
 
 #include <producer/formats/riff.h>
+#include <producer/formats/band.h>
 
 #include <cstdint>
 #include <optional>
@@ -30,5 +31,7 @@ constexpr std::optional<std::uint8_t> halionGmMidiProgram(int displayNumber) noe
 
 // Return HALion factory content visible in the local Steinberg MediaBay index.
 std::vector<HalionFactoryPreset> readHalionFactoryPresets(bool programsOnly=true);
+const HalionFactoryPreset* findHalionFactoryProgram(std::span<const HalionFactoryPreset>,
+    const producer::formats::directmusic::HalionProgramReference&);
 producer::formats::Bytes readHalionProgramFile(const std::filesystem::path& path,HalionProduct product=HalionProduct::full);
 }

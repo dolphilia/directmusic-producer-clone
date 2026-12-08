@@ -110,6 +110,8 @@ countries: jp
 "HALion 7 Editor" = "HALion 7 エディター"
 "HALion Sonic 7 Editor" = "HALion Sonic 7 エディター"
 "HALion Mixer" = "HALion ミキサー"
+"HALion Program References" = "HALion 音色参照"
+"HALion Program References..." = "HALion 音色参照..."
 "Arm Knob Recording" = "ノブの記録を待機"
 "Cancel Knob Recording" = "ノブの記録を取り消す"
 "HALion knob recording armed" = "HALion ノブ記録待機中"

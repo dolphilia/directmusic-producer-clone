@@ -3,6 +3,7 @@
 #include <juce_core/juce_core.h>
 #include <sqlite3.h>
 
+#include <algorithm>
 #include <memory>
 #include <stdexcept>
 
@@ -63,6 +64,19 @@ std::vector<HalionFactoryPreset> readHalionFactoryPresets(bool programsOnly){
     }
     if(step!=SQLITE_DONE)throw std::runtime_error("Could not read the HALion Program index");
     return results;
+}
+
+const HalionFactoryPreset* findHalionFactoryProgram(std::span<const HalionFactoryPreset> catalog,
+        const producer::formats::directmusic::HalionProgramReference& reference){
+    const auto exact=std::ranges::find(catalog,reference.location,&HalionFactoryPreset::uri);
+    if(exact!=catalog.end())return &*exact;
+    const HalionFactoryPreset* named=nullptr;
+    for(const auto& preset:catalog){
+        if(preset.name!=reference.name||preset.library!=reference.library)continue;
+        if(named&&named->uri!=preset.uri)return nullptr;
+        named=&preset;
+    }
+    return named;
 }
 
 producer::formats::Bytes readHalionProgramFile(const std::filesystem::path& path,HalionProduct product){

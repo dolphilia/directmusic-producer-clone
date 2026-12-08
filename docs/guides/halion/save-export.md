@@ -9,10 +9,27 @@
 | Projectの **.pro** | 標準音源、ラックの状態と配線、名前付きオートメーション、登録したSonic GM名、文書への参照 |
 | Projectが参照するSegment等 | ノートとCC、BandのProgram参照、AudioPath、Waveなど曲の素材。外部参照はフォルダ構成ごと保持 |
 | **Save Multi As…** で保存した **.vstpreset** | ラック全体を再利用するための控え。読み込んだ音色が必要とするサンプルは別途必要 |
-| **Open Preset File…** で選んだ単体 **.vstpreset** | 元のファイルを保持。別のMacで場所が変わった場合はBandから選び直す |
+| **Open Preset File…** で選んだ単体 **.vstpreset** | Project内のファイルは `.pro` からの相対パスで保存。Project外のファイルは選択した場所を参照 |
 | Steinberg側のVST3・ライセンス・コンテンツ | 両方の環境で必要な製品とライブラリを有効にする。Sonicの独自GM番号とRatingも確認 |
 
 同じ **.vstpreset** 拡張子でラック全体と単体Programが保存されます。ファイルの用途を名前で区別しておくと、移行後の再選択が容易になります。[音色の選び方](sounds.md) · [ライブラリ移動と登録](https://helpcenter.steinberg.de/hc/en-us/articles/14319516236690-Moving-VST-Sound-Content)
+
+## 単体ProgramをProjectと一緒に移す
+
+1. `.pro` のあるフォルダに **Presets** などのサブフォルダを作り、使用する単体 **.vstpreset** を置きます。
+2. BandまたはSequenceの **HALion Programs… → Open Preset File…** から、そのフォルダに置いたファイルを選び直してProjectを保存します。SegmentやStyleを別のサブフォルダに保存していても、相対パスの起点は `.pro` の場所です。
+3. フォルダ構成を保ったまま別の場所へ移します。Producerの **プロジェクトを複製** でも、Project内にある相対参照の単体Programを複製先にコピーできます。複製した `.pro` を開いて再生します。
+
+以前に絶対パスで保存した単体Programは、保存済みの場所から読み込みます。持ち運ぶ場合は、手順2でProject内のファイルを割り当て直します。
+
+## 欠落した音色を探して再リンクする
+
+1. HALionを標準音源にしたProjectで **表示 → HALion 音色参照…** を開きます。文書、Band、PChannelごとに参照を確認できます。工場音色はMediaBayの索引結果、SonicのGM音色は番号と登録名も表示します。
+2. **Search Folder…** で音色を探すフォルダを指定します。サブフォルダも検索し、同名の互換Programを候補に出します。ファイル名を変えた場合は、行を選んで **Choose File…** から指定します。
+3. 行ごとに **Replacement file** で候補のパスを確認して選びます。同名の候補が複数ある場合はフォルダ名も確認します。選んだ行には **Relink queued** が表示され、**Keep current reference** に戻すとその行の変更を取り消せます。
+4. **Apply Relinks** で選んだ参照を一括更新し、Projectを保存します。ダイアログで **Cancel** を選ぶと保留中の指定を破棄します。適用後は各文書の **元に戻す** でその文書の音色参照を戻せます。
+
+工場音色で **Missing factory Program or library** が表示される場合は、対象ライブラリの登録とMediaBayの索引を確認してください。Sonicで **GM name not registered** が表示される場合は、ProjectのGM音色名とHALion内のProgram番号を照合します。[SonicのGM設定](sonic.md) · [ライブラリ移動と登録](https://helpcenter.steinberg.de/hc/en-us/articles/14319516236690-Moving-VST-Sound-Content)
 
 ## 全区間と範囲をWAVにする
 

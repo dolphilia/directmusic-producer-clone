@@ -34,6 +34,12 @@ struct PluginStereoBus {
     int left,right;
 };
 
+struct PreparedSonicGmSound {
+    std::uint32_t pchannel;
+    std::uint8_t program;
+    juce::String name;
+};
+
 struct PluginAssignment {
     std::uint32_t pchannel;
     juce::PluginDescription description;
@@ -44,6 +50,7 @@ struct PluginAssignment {
     std::array<std::string,32> preparedHalionPrograms{};
     std::vector<PluginAutomationRoute> automation{};
     std::optional<std::vector<PluginOutputRoute>> outputs{};
+    std::array<std::optional<PreparedSonicGmSound>,16> preparedSonicGmSounds{};
 };
 
 using PluginAssignments = std::map<std::uint32_t, PluginAssignment>;
@@ -71,6 +78,9 @@ public:
     void prepare(double rate,int frames);
     void warmUpBlock();
     bool selectProgram(std::size_t midiChannel,std::uint8_t program) noexcept;
+    void restoreSelectedProgram(std::size_t midiChannel,std::uint8_t program) noexcept;
+    std::optional<std::uint8_t> selectedProgram(std::size_t midiChannel) const noexcept;
+    std::optional<std::uint8_t> savableProgram(std::size_t midiChannel) const noexcept;
     void forgetSelectedProgram(std::size_t midiChannel) noexcept;
     std::chrono::steady_clock::time_point programChangedAt(std::size_t midiChannel) const noexcept;
     std::uint64_t parameterRevision() const noexcept { return parameterRevision_.load(std::memory_order_acquire); }
@@ -92,6 +102,7 @@ private:
     std::vector<Channel> midiChannels_;
     std::array<juce::AudioProcessorParameter*,16> programParameters_{};
     std::array<std::optional<std::uint8_t>,16> selectedPrograms_{};
+    std::bitset<16> savablePrograms_;
     std::array<std::chrono::steady_clock::time_point,16> programChanges_{};
     juce::MidiBuffer midi_;
     juce::MidiBuffer midiPortB_;

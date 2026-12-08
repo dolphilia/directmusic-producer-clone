@@ -216,6 +216,16 @@ formats::Bytes encodePluginAssignments(const PluginAssignments& assignments){
                 prepared->setAttribute("channel",static_cast<int>(midi%16+1));
                 prepared->setAttribute("location",juce::String::fromUTF8(location.c_str()));
             }
+            if(supportsSonicGmSounds(entry.description)&&!entry.state.isEmpty())
+                for(std::size_t midi=0;midi<entry.preparedSonicGmSounds.size();++midi){
+                    const auto& sound=entry.preparedSonicGmSounds[midi];
+                    if(!sound||midi==9)continue;
+                    auto* prepared=element->createNewChildElement("PreparedSonicGmSound");
+                    prepared->setAttribute("channel",static_cast<int>(midi)+1);
+                    prepared->setAttribute("pchannel",juce::String(sound->pchannel));
+                    prepared->setAttribute("number",static_cast<int>(sound->program)+1);
+                    prepared->setAttribute("name",sound->name);
+                }
             for(const auto& route:entry.automation){
                 auto* automation=element->createNewChildElement("AutomationRoute");
                 automation->setAttribute("pchannel",static_cast<int>(route.pchannel));
@@ -307,6 +317,25 @@ PluginAssignments decodePluginAssignments(formats::ByteView bytes){
         if(const auto* state=element->getChildByName("State"))
             if(!decodeState(*state,entry.state))
                 throw std::runtime_error("Invalid Project plug-in state");
+        // Optional preparation hints. An older Project, or a hint that no
+        // longer matches its registration, still loads through normal MIDI.
+        if(entry.pchannel==defaultPluginKey&&supportsSonicGmSounds(entry.description)&&!entry.state.isEmpty()){
+            std::bitset<16> seen;
+            for(const auto* hint:element->getChildWithTagNameIterator("PreparedSonicGmSound")){
+                const auto slot=hint->getIntAttribute("channel");
+                const auto channel=hint->getIntAttribute("pchannel",-1);
+                const auto number=hint->getIntAttribute("number");
+                if(slot<1||slot>16||slot==10||channel<0||channel>=16||number<1||number>128)continue;
+                const auto midi=static_cast<std::size_t>(slot-1);
+                auto& prepared=entry.preparedSonicGmSounds[midi];
+                if(seen.test(midi)){prepared.reset();continue;}
+                seen.set(midi);
+                const auto program=static_cast<std::uint8_t>(number-1);
+                const auto name=entry.programs.find(program);
+                if(name!=entry.programs.end()&&name->second==hint->getStringAttribute("name"))
+                    prepared=PreparedSonicGmSound{static_cast<std::uint32_t>(channel),program,name->second};
+            }
+        }
         if(!result.emplace(entry.pchannel,std::move(entry)).second)
             throw std::runtime_error("Duplicate plug-in PChannel");
     }
@@ -449,14 +478,38 @@ bool HostedInstrument::selectProgram(std::size_t midiChannel,std::uint8_t progra
     if(midiChannel>=programParameters_.size()||midiChannel==9||
         !programParameters_[midiChannel]||selectedPrograms_[midiChannel]==program)return false;
     auto* parameter=programParameters_[midiChannel];
-    parameter->setValue(static_cast<float>(program)/127.0f);
+    const auto value=static_cast<float>(program)/127.0f;
+    // Sonic can restore one sound while reporting the default parameter value.
+    // A write of that same value may leave the restored sound unchanged.
+    savablePrograms_.set(midiChannel,parameter->getValue()!=value);
+    parameter->setValue(value);
     selectedPrograms_[midiChannel]=program;
     programChanges_[midiChannel]=std::chrono::steady_clock::now();
     return true;
 }
 
+void HostedInstrument::restoreSelectedProgram(std::size_t midiChannel,std::uint8_t program) noexcept{
+    if(midiChannel<programParameters_.size()&&midiChannel!=9&&programParameters_[midiChannel]){
+        selectedPrograms_[midiChannel]=program;
+        programChanges_[midiChannel]={};
+        savablePrograms_.set(midiChannel);
+    }
+}
+
+std::optional<std::uint8_t> HostedInstrument::selectedProgram(std::size_t midiChannel) const noexcept{
+    return midiChannel<selectedPrograms_.size()?selectedPrograms_[midiChannel]:std::nullopt;
+}
+
+std::optional<std::uint8_t> HostedInstrument::savableProgram(std::size_t midiChannel) const noexcept{
+    return midiChannel<selectedPrograms_.size()&&savablePrograms_[midiChannel]?selectedPrograms_[midiChannel]:std::nullopt;
+}
+
 void HostedInstrument::forgetSelectedProgram(std::size_t midiChannel) noexcept{
-    if(midiChannel<selectedPrograms_.size())selectedPrograms_[midiChannel].reset();
+    if(midiChannel<selectedPrograms_.size()){
+        selectedPrograms_[midiChannel].reset();
+        programChanges_[midiChannel]={};
+        savablePrograms_.reset(midiChannel);
+    }
 }
 
 std::chrono::steady_clock::time_point HostedInstrument::programChangedAt(std::size_t midiChannel) const noexcept{

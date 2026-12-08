@@ -3468,9 +3468,12 @@ public:
             if(beginning&&!segment.clockLoop&&segment.referenceLength.value_or(0)>0)at=0;
             const auto source=primaryDocument;
             const auto start=halionStartPosition(source,beginning);
-            const auto gmDelay=[safe=Reference(this),source,start,recording]{
+            const auto& tempo=scoreTempo(source);
+            const auto startSeconds=beginning&&segment.clockLoop?segment.referenceStart/10000000.0:tempo.seconds(start);
+            const auto gmDelay=[safe=Reference(this),source,startSeconds,recording]{
                 return safe&&!recording&&safe->pluginInstruments
-                    ?safe->pluginInstruments->primeGmSounds(source->segment().bands,start):0;
+                    ?safe->pluginInstruments->primeGmSounds(source->segment().bands,safe->scoreTempo(source),startSeconds)
+                    :desktop::PluginInstruments::GmSoundWait{};
             };
             auto launch=[safe=Reference(this),source,at,start,report,beginning,recording,auditionPatternDisplays,
                          wave=std::move(wave),recomposed=std::move(recomposed),afterLoop=std::move(afterLoop)]() mutable {
@@ -3512,24 +3515,36 @@ public:
                 if(safe->primaryDocument==source&&source->revision()==revision&&!safe->audio.primaryClockRunning()&&
                     safe->halionStartPosition(source,beginning)==start)launch();
             };
-            const auto& tempo=scoreTempo(source);
-            const auto startSeconds=beginning&&segment.clockLoop?segment.referenceStart/10000000.0:tempo.seconds(start);
             const bool preparingHalion=pluginInstruments&&pluginInstruments->prepareBandPrograms(segment,tempo,startSeconds,
                 desktop::playbackDocumentKey(source->root(),source->path()),halionProjectFile(*source),
-                [safe=Reference(this),request,gmDelay,launchPrepared](std::string problem) mutable {
+                [safe=Reference(this),source,revision,start,beginning,request,gmDelay,launchPrepared](std::string problem) mutable {
                     if(!safe||safe->gmStartRequest!=request)return;
-                    const auto wait=problem.empty()?gmDelay():0;
+                    if(safe->primaryDocument!=source||source->revision()!=revision||
+                        safe->halionStartPosition(source,beginning)!=start){
+                        launchPrepared({});
+                        return;
+                    }
+                    int wait=0;
+                    if(problem.empty()){
+                        try{wait=gmDelay().milliseconds;}
+                        catch(const std::exception& error){problem=error.what();}
+                    }
                     if(wait>0)
                         juce::Timer::callAfterDelay(wait,
                             [launchPrepared=std::move(launchPrepared)]() mutable{launchPrepared({});});
                     else launchPrepared(std::move(problem));
                 });
-            const auto delay=preparingHalion?0:gmDelay();
+            // The local Sonic files have already been submitted synchronously.
+            // Selecting GM sounds on other slots can share their warmup time.
+            const bool sonic=pluginInstruments&&pluginInstruments->defaultHalion()==desktop::HalionProduct::sonic;
+            const auto gm=(!preparingHalion||sonic)?gmDelay():desktop::PluginInstruments::GmSoundWait{};
+            const auto delay=gm.milliseconds;
             if(preparingHalion){lastHalionPreload.reset();halionPreloadError.clear();}
             if(!preparingHalion&&!delay)return launch();
             pendingGmStart=true;
             gmStartRequest=request;
             performanceNotice=preparingHalion?"Loading HALion Programs…":"Loading HALion Sonic sounds…";
+            if(!gm.sounds.empty())performanceNotice+=" "+juce::String(gm.sounds);
             commands.commandStatusChanged();
             if(!preparingHalion)
                 juce::Timer::callAfterDelay(delay,[launchPrepared=std::move(launchPrepared)]() mutable{launchPrepared({});});
@@ -7975,6 +7990,8 @@ private:
     std::optional<HalionPreload> lastHalionPreload;
     juce::String halionPreloadError;
     bool halionPreloading=false;
+    std::chrono::steady_clock::time_point halionGmPreloadReadyAt;
+    std::string halionGmPreloadSounds;
     bool projectWasClosed=false;
     bool showClosedProjectStop=false;
     juce::String closedProjectTempo;
@@ -8122,6 +8139,7 @@ private:
             return;
         }
         if((halionProgramBrowser&&halionProgramBrowser->active())||!halionPrimary()||!projectInstrumentsReady()||!canChangePerformanceAudio()||audio.primaryClockRunning()||
+            pluginInstruments->defaultEditorVisible()||
             !pluginInstruments->defaultError().empty())return;
         const auto source=primaryDocument;
         const auto revision=source->revision();
@@ -8140,8 +8158,11 @@ private:
                     safe->halionPreloading=false;
                     safe->halionPreloadError=std::move(problem);
                 });
-            if(pluginInstruments->defaultHalion()==desktop::HalionProduct::sonic)
-                pluginInstruments->primeGmSounds(source->segment().bands,position);
+            if(pluginInstruments->defaultHalion()==desktop::HalionProduct::sonic){
+                auto gm=pluginInstruments->primeGmSounds(source->segment().bands,tempo,tempo.seconds(position));
+                halionGmPreloadReadyAt=std::chrono::steady_clock::now()+std::chrono::milliseconds(gm.milliseconds);
+                halionGmPreloadSounds=std::move(gm.sounds);
+            }
         }catch(const std::exception& e){halionPreloadError=e.what();}
     }
     bool hasPlayableTransportTarget() const {
@@ -8589,6 +8610,7 @@ private:
         lastHalionPreload.reset();
         halionPreloadError.clear();
         halionPreloading=false;
+        halionGmPreloadSounds.clear();
         cancelProjectFilePaste();
         midiImportPanel.reset();
         const bool openEditor=view==ProjectOpenView::firstDocument;
@@ -15922,6 +15944,9 @@ private:
         auto tooltip=audioNotice;
         for(const auto& notice:sequenceAuditionNotices)tooltip+=notice+"\n";
         if(performanceNotice.isNotEmpty())tooltip+=performanceNotice.toStdString()+"\n";
+        else if(halionPrimary()&&pluginInstruments->defaultHalion()==desktop::HalionProduct::sonic&&
+            std::chrono::steady_clock::now()<halionGmPreloadReadyAt&&!halionGmPreloadSounds.empty())
+            tooltip+="Preparing HALion Sonic sounds… "+halionGmPreloadSounds+"\n";
         if(queuedInstrumentPlay)tooltip+="Waiting for HALion before playback.\n";
         else if(halionPreloading)tooltip+="Preparing HALion Programs…\n";
         if(halionPreloadError.isNotEmpty()&&halionPrimary())tooltip+=halionPreloadError.toStdString()+"\n";
@@ -16069,6 +16094,7 @@ public:
     explicit ProducerApplication(std::function<void()> stop) : stop_(std::move(stop)) {}
 
     void initialise(const juce::StringArray& args) {
+        const auto launchTime=juce::Time::getMillisecondCounterHiRes();
         const auto argument=[&](const char* flag){const auto i=args.indexOf(flag);return i>=0&&i+1<args.size()?args[i+1]:juce::String{};};
         const auto viewSettings=argument("--ui-settings");
         const auto presentationProbe=argument("--timeline-presentation-probe");
@@ -16097,7 +16123,10 @@ public:
             const auto begin=argument("--export-begin").getLargeIntValue(),end=argument("--export-end").getLargeIntValue();
             window->content->exportAudioPath(juce::File(output),begin,end,
                 argument("--export-rate").isEmpty()?48000:argument("--export-rate").getDoubleValue(),
-                [this](bool ok){if(!ok)setApplicationReturnValue(1);},args.contains("--export-halion-outputs"));
+                [this,exitAfter=args.contains("--quit-after-export")](bool ok){
+                    if(!ok)setApplicationReturnValue(1);
+                    if(exitAfter)quit();
+                },args.contains("--export-halion-outputs"));
         }
         const auto snapshot=argument("--snapshot");
         if(snapshot.isNotEmpty()){
@@ -16569,9 +16598,13 @@ public:
         else if(const auto probe=argument("--audio-probe");probe.isNotEmpty()){audioProbe(juce::File(probe),true);}
         else if(const auto probe=argument("--halion-start-probe");probe.isNotEmpty()){
             const auto tick=argument("--at-tick");
+            const auto wait=argument("--play-delay-ms");
+            const auto capture=argument("--probe-wav");
             halionStartProbe(juce::File(probe),args.contains("--cancel-play"),args.contains("--save-prepared"),
                 std::clamp(argument("--seconds").getDoubleValue(),0.0,60.0),
-                tick.isEmpty()?std::nullopt:std::optional<producer::music::Tick>{tick.getLargeIntValue()});
+                tick.isEmpty()?std::nullopt:std::optional<producer::music::Tick>{tick.getLargeIntValue()},
+                wait.isEmpty()?std::nullopt:std::optional<int>{std::clamp(wait.getIntValue(),0,30000)},
+                capture.isEmpty()?juce::File{}:juce::File(capture),launchTime);
         }
         else if(const auto probe=argument("--halion-audition-probe");probe.isNotEmpty()){
             const auto pchannel=std::clamp(argument("--pchannel").getIntValue(),1,16);
@@ -16582,6 +16615,7 @@ public:
         else if(args.contains("--smoke-test"))juce::Timer::callAfterDelay(2500,[this]{quit();});
     }
     void shutdown() {
+        if(window)window->content->audio.setOutputCapture(nullptr);
         loadTimer.reset();
         window.reset();
     }
@@ -16716,32 +16750,50 @@ private:
             object->setProperty("primaryName",window->content->diagnosticPrimaryName());object->setProperty("currentTempo",window->content->audio.currentTempo());object->setProperty("controlSecondary",window->content->audio.controlSecondary());if(const auto lyric=window->content->audio.latestLyric()){object->setProperty("primaryLyric",juce::String::fromUTF8(lyric->text.c_str()));object->setProperty("primaryLyricTick",static_cast<juce::int64>(lyric->time));}object->setProperty("secondaryPlaying",static_cast<int>(audio.secondaryPlaying));object->setProperty("secondaryWaiting",static_cast<int>(audio.secondaryWaiting));object->setProperty("secondarySampleFrames",static_cast<juce::int64>(audio.secondarySampleFrames));const auto transition=window->content->audio.transitionStatus();object->setProperty("transitionPhase",static_cast<int>(transition.phase));object->setProperty("transitionToken",static_cast<juce::int64>(transition.token));object->setProperty("positionTicks",static_cast<juce::int64>(window->content->audio.position()));const auto position=window->content->audio.musicalPosition();object->setProperty("positionMeasure",static_cast<juce::int64>(position.measure));object->setProperty("positionBeat",position.beat);object->setProperty("positionBeatTick",static_cast<juce::int64>(position.tick));object->setProperty("inputId",juce::String(midi.inputId));object->setProperty("inputPort",static_cast<int>(midi.inputPort));object->setProperty("inputConnected",midi.inputConnected);object->setProperty("echo",midi.echo);object->setProperty("received",static_cast<juce::int64>(midi.received));object->setProperty("inputDrops",static_cast<juce::int64>(midi.inputDrops));object->setProperty("captureDrops",static_cast<juce::int64>(midi.captureDrops));object->setProperty("disconnects",static_cast<juce::int64>(midi.disconnects));object->setProperty("error",juce::String(audio.error)+juce::String(midi.error));object->setProperty("scope","Diagnostic snapshots from the actual desktop Core Audio/MIDI session. No acoustic recording.");if(!destination.replaceWithText(juce::JSON::toString(result,true))){setApplicationReturnValue(1);quit();}};loadTimer->action();loadTimer->startTimer(200);
     }
     void halionStartProbe(const juce::File& destination,bool cancel,bool savePrepared,double observeSeconds,
-            std::optional<producer::music::Tick> tick){
+            std::optional<producer::music::Tick> tick,std::optional<int> playDelay,const juce::File& wav,double launchTime){
         auto& main=*window->content;
         if(tick)main.probeStartTick(*tick);
         const bool beginning=!tick;
         const auto initial=main.audio.stats();
         const auto initialRun=main.audio.transportPosition().run;
         const auto began=juce::Time::getMillisecondCounterHiRes();
-        const bool playImmediately=cancel||observeSeconds==0;
-        bool accepted=playImmediately&&main.playMusic(false,beginning);
-        juce::DynamicObject request;
-        main.transportDiagnostics(request);
-        const bool queued=request.getProperty("waitingForInstrumentPlay");
-        if(cancel)juce::Timer::callAfterDelay(80,[this]{
-            if(window)window->content->perform(desktop::NativeApplicationCommands::Invocation(stop));
-        });
+        std::shared_ptr<desktop::WaveCapture> capture;
+        try{
+            if(wav!=juce::File{}){
+                const auto path=std::filesystem::path(wav.getFullPathName().toStdString());
+                if(std::filesystem::exists(std::filesystem::symlink_status(path)))
+                    throw std::runtime_error("Choose a new WAV path for the HALion probe");
+                if(!initial.outputReady)throw std::runtime_error("No Core Audio output for the HALion probe");
+                capture=std::make_shared<desktop::WaveCapture>(path,initial.sampleRate);
+                if(!main.audio.setOutputCapture(capture.get(),initial.sampleRate))
+                    throw std::runtime_error("The audio output changed before probe capture");
+            }
+        }catch(const std::exception& e){juce::Logger::writeToLog(e.what());setApplicationReturnValue(1);quit();return;}
+        const bool playImmediately=playDelay?*playDelay==0:cancel||observeSeconds==0;
+        const auto play=[this,beginning,cancel]() {
+            auto& content=*window->content;
+            const bool accepted=content.playMusic(false,beginning);
+            juce::DynamicObject request;
+            content.transportDiagnostics(request);
+            if(cancel)juce::Timer::callAfterDelay(80,[this]{
+                if(window)window->content->perform(desktop::NativeApplicationCommands::Invocation(stop));
+            });
+            return std::pair{accepted,static_cast<bool>(request.getProperty("waitingForInstrumentPlay"))};
+        };
+        const auto playTime=juce::Time::getMillisecondCounterHiRes();
+        auto playback=playImmediately?play():std::pair{false,false};
         loadTimer=std::make_unique<ProbeTimer>();
-        loadTimer->action=[this,destination,cancel,savePrepared,observeSeconds,accepted,queued,initial,initialRun,began,beginning,tick,attempted=playImmediately,
+        loadTimer->action=[this,destination,cancel,savePrepared,observeSeconds,playback,play,playDelay,initial,initialRun,began,tick,launchTime,
+            capture=std::move(capture),captureFinished=false,requested=playImmediately?playTime-began:-1.0,
             ready=-1.0,started=-1.0,firstPcm=-1.0,nextSample=0.0,samples=juce::Array<juce::var>{}]() mutable {
             const auto elapsed=juce::Time::getMillisecondCounterHiRes()-began;
             auto& main=*window->content;
             const auto stats=main.audio.stats();
             const auto timing=main.audio.transportPosition();
             if(ready<0&&main.projectInstrumentsReady())ready=elapsed;
-            if(!attempted&&ready>=0){
-                attempted=true;
-                accepted=main.playMusic(false,beginning);
+            if(requested<0&&ready>=0&&elapsed>=ready+playDelay.value_or(0)){
+                requested=elapsed;
+                playback=play();
             }
             if(started<0&&timing.run!=initialRun)started=elapsed;
             if(firstPcm<0&&stats.nonzeroFrames>initial.nonzeroFrames)firstPcm=elapsed;
@@ -16752,11 +16804,22 @@ private:
                 samples.add(juce::var(entry));
                 nextSample=elapsed+50;
             }
-            const bool complete=cancel?ready>=0&&elapsed>=ready+350:
+            const bool complete=cancel?requested>=0&&ready>=0&&elapsed>=std::max(ready+350,requested+(playDelay?5500:350)):
                 firstPcm>=0&&(observeSeconds==0||timing.offset>=observeSeconds);
             if(elapsed<90000+observeSeconds*1000&&!complete)return;
+            if(capture){
+                if(!captureFinished){
+                    main.audio.setOutputCapture(nullptr);
+                    capture->finish();
+                    captureFinished=true;
+                }
+                using Stage=desktop::WaveCapture::Stage;
+                if(capture->stage()==Stage::finishing||capture->stage()==Stage::publishing)return;
+            }
             loadTimer->stopTimer();
-            const bool passed=accepted&&(queued||observeSeconds>0)&&complete&&stats.error.empty()&&
+            const auto [accepted,queued]=playback;
+            const bool passed=accepted&&(queued||observeSeconds>0||playDelay)&&complete&&stats.error.empty()&&
+                (!capture||capture->stage()==desktop::WaveCapture::Stage::succeeded)&&
                 (cancel?started<0&&firstPcm<0:started>=0&&firstPcm>=started&&stats.sampleFrames==0&&stats.dlsFrames==0);
             if(passed&&savePrepared)main.perform(desktop::NativeApplicationCommands::Invocation(saveProject));
             auto* object=new juce::DynamicObject;
@@ -16766,9 +16829,15 @@ private:
             object->setProperty("queued",queued);
             if(tick)object->setProperty("requestedStartTick",static_cast<juce::int64>(*tick));
             object->setProperty("cancelRequested",cancel);
+            object->setProperty("openedFromLaunchMs",began-launchTime);
             object->setProperty("instrumentsReadyMs",ready);
+            object->setProperty("playRequestedMs",requested);
             object->setProperty("transportStartMs",started);
             object->setProperty("firstCallbackPcmMs",firstPcm);
+            if(capture){
+                object->setProperty("captureFrames",static_cast<juce::int64>(capture->frames()));
+                object->setProperty("captureStartFrame",static_cast<juce::int64>(capture->startFrame()));
+            }
             object->setProperty("sampleRate",stats.sampleRate);
             object->setProperty("peak",stats.peak);
             if(observeSeconds>0)object->setProperty("callbackSamples",juce::var(std::move(samples)));

@@ -591,6 +591,30 @@ void defaultSonicPrograms(){
     require(std::ranges::count(probe->held,true)==16,"The default Sonic did not reach all 16 MIDI channels");
     require(probe->programs[0]->get()==16&&probe->programs[9]->get()==0&&probe->programs[15]->get()==0,
         "A Sonic GM change overwrote a drum kit or a local Program");
+
+    require(!config.at(key).preparedSonicGmSounds[0],"An older Project gained an unverified prepared GM sound");
+    const std::array<std::uint8_t,3> state{1,2,3};
+    assignment.state.append(state.data(),state.size());
+    assignment.preparedSonicGmSounds[0]=desktop::PreparedSonicGmSound{0,16,"Drawbar Organ"};
+    assignment.preparedSonicGmSounds[1]=desktop::PreparedSonicGmSound{1,16,"Renamed sound"};
+    const auto saved=desktop::decodePluginAssignments(desktop::encodePluginAssignments({{key,assignment}}));
+    const auto& hints=saved.at(key).preparedSonicGmSounds;
+    require(hints[0]&&hints[0]->pchannel==0&&hints[0]->program==16&&hints[0]->name=="Drawbar Organ"&&!hints[1],
+        "A prepared GM sound lost its routing or survived a changed registration");
+
+    auto restored=std::make_unique<TestInstrument>();
+    auto* restoredProbe=restored.get();
+    desktop::HostedInstrument restoredVoice(std::move(restored),false,true);
+    restoredVoice.restoreSelectedProgram(0,16);
+    require(restoredProbe->programs[0]->get()==0&&restoredVoice.selectedProgram(0)==16&&
+        !restoredVoice.selectProgram(0,16)&&restoredVoice.programChangedAt(0)==std::chrono::steady_clock::time_point{},
+        "Restoring an already loaded sound emitted a new Program Change");
+    require(restoredVoice.savableProgram(0)==16&&restoredVoice.selectProgram(0,0)&&!restoredVoice.savableProgram(0),
+        "A conflicting write of the current parameter value was treated as proof for the saved Multi");
+    restoredVoice.forgetSelectedProgram(0);
+    require(restoredVoice.selectProgram(0,16)&&restoredProbe->programs[0]->get()==16&&restoredVoice.savableProgram(0)==16&&
+        restoredVoice.programChangedAt(0)!=std::chrono::steady_clock::time_point{},
+        "An invalidated prepared sound did not use normal Program Change");
 }
 }
 

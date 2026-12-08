@@ -65,7 +65,9 @@ public:
                        producer::music::TempoMap,std::string scoreKey,std::filesystem::path projectFile);
     std::map<std::uint8_t,juce::String> gmSounds(std::uint32_t pchannel) const;
     std::map<std::uint8_t,std::string> defaultHalionGmNames() const;
-    int primeGmSounds(std::span<const producer::formats::directmusic::BandEvent>,producer::music::Tick);
+    struct GmSoundWait {int milliseconds=0;std::string sounds;};
+    GmSoundWait primeGmSounds(std::span<const producer::formats::directmusic::BandEvent>,
+        const producer::music::TempoMap&,double startSeconds);
     bool ready() const noexcept;
     bool snapshotAssignment(const juce::File&) const;
     bool snapshotParameters(const juce::File&) const;

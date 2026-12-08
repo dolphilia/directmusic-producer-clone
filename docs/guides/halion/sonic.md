@@ -25,6 +25,12 @@ Producerには名前と番号が保存されます。どのProgramがその番�
 
 Sonicで音色を単体Programとして保存し、Producerの **HALion Programs… → Open Preset File…** で選びます。PChannel 10以外で、同一Segmentの同一PChannelには共通の単体Programを使います。曲中で別の単体音色も使いたい場合は、それぞれ別のPChannelへ割り当てます。Projectと一緒に単体ファイルを保管してください。[Sonic単体Programの再演奏](../../development/halion-integrated-release-2026-12-08.md#halion-sonic-7)
 
+## 再生前の音色準備
+
+Projectを開くと、停止位置で使うGM音色と単体Programを準備します。準備中に **再生** を押すと、必要な音色を待ってから演奏します。待機中の再生要求は **停止** で取り消せます。
+
+次回の起動でも同じ位置からすぐ再生したい場合は、停止中にその位置へ移動し、音色の準備が終わってからProjectを保存します。保存したMultiと音色の番号、登録名、配線、プラグインの版が合うと、読み込み済みの音色を再利用します。単体Programを更新した場合は再読み込みします。保存したMultiと異なるGM音色で途中から再生すると、準備後も保存時の音色が鳴る場合があります。[途中開始の比較結果](../../development/halion-expansion-sonic-start-2026-12-08.md#初音停止とファイルの確認)
+
 ## ミックスと内蔵エフェクト
 
 SonicのMixerでSlotの音量・パンとSendを操作できます。工場MIDI割り当てではCC7／10／11とAUXのCC91〜94を使います。曲では対応するPChannelのレーンに値を入れ、GM ModeのMultiで演奏しながら確認します。

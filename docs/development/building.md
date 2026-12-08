@@ -154,6 +154,8 @@ DLS窓はInstrument／Region／Waveを選び、ページ切替でrange・sample�
 
 `--audio-probe`は新規の8音のSequenceを合成音で再生し、Stop→再開→Stopを行う。出力デバイス、sample rate、callback数、非ゼロframe数、Stop後のpeakをJSONへ書き、失敗時は終了codeを非ゼロにする。`--open`と`--document-audio-probe <JSON>`を組み合わせると、demoを追加せず、読み込んだSegmentの保存済みStartから同じ再演奏検査を行う。短時間に発音する音符を持つ入力を使う。スピーカーの録音／loopbackを行うものではない。GUI・Core Audioが利用できるMacのログインsessionで実行する。MIDI入力のprobeでは`--quiet-import`で取り込み説明dialogだけを省略できる。通常起動の説明表示も別に検証する。
 
+`--open <Project> --halion-start-probe <JSON> --play-delay-ms 0` はProject表示直後にPlayを要求する。正の待機値を指定するとラックの準備を観測してから指定ミリ秒後にPlayする。JSONにはProject表示、Play要求、Transport開始、最初のCore Audio PCMの時刻を記録する。`--probe-wav <新規WAV>` を併用すると初音の比較用にcallbackの出力を収録する。`--seconds` はTransportの観測位置、`--at-tick` は開始tick、`--cancel-play` はPlay要求の取消しの検査に使う。
+
 `--snapshot-delay-ms <ms>`を`--snapshot`に指定すると、アプリ起動から内部の画面採取までの待ち時間を変更できる。既定は1,000 ms、指定範囲は1〜60,000 ms。ボタン押下などの途中状態を採取する場合は、指定時刻まで通常GUIでその状態を保持する。
 
 `--open <Project> --monitor-probe <JSON>`は通常の画面を開き、終了まで約200 ms間隔で診断JSONを更新する。MIDI機器と監視方法はMIDI Optionsで選ぶ。DLS／Waveのframe数、最後のcallbackのpeak、実際のPrimary、Secondaryの演奏・待機数とPCM frame数、Transition状態、入力経路・受信・切断・dropを観測できる。機器の自動選択や録音は行わない。
@@ -217,3 +219,5 @@ File → Export Audio（Command+Option+E）は開始／終了tickとsample rate�
 再生操作を含む Script Track がある場合、範囲より前のルーチンも書き出しワーカーで評価する。Play／Stop は検出の次の出力サンプルから適用でき、境界指定付きの Play は該当の Grid／Beat／Measure まで待つ。再生に影響するルーチンのエラーはルーチン名と時刻を表示し、既存の保存先を保持する。
 
 診断用には`--export-audio <WAV> --export-begin <tick> --export-end <tick> --export-rate 48000`を使える。`--document-audio-probe <JSON> --require-waves`はWave専用frame counterを必須にする。`--wave-audition-probe <JSON>`はWaveの独立試聴。`--require-dls`はDLS sampler専用counterを必須とし、Waveだけの発音を成功に数えない。`--require-pcm`は両者を問わない。いずれも音響録音を意味しない。
+
+`--export-audio` に `--quit-after-export` を併用すると、書き出しが終了した時点でアプリを閉じる。

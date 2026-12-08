@@ -148,11 +148,27 @@ NSCursor* systemMovementCursor(desktop::AppKitEditorPointer::Cursor kind) {
     return item->second;
 }
 - (void)updatePointerCursor:(NSEvent*)event {
-    if (!actions.cursor) return;
+    if (!actions.cursor && !actions.horizontalResizeCursor && !actions.verticalResizeCursor && !actions.cursorAsset)
+        return;
+    if (!tracking) {
+        // Tracking areas can overlap. The view that would receive a click owns the cursor.
+        auto* content = self.window.contentView;
+        auto* parent = content.superview;
+        const auto point = parent ? [parent convertPoint:event.locationInWindow fromView:nil] : event.locationInWindow;
+        if ([content hitTest:point] != self) return;
+    }
     const auto pointer = [self pointerEvent:event];
-    if (!tracking && actions.hitTest && !actions.hitTest(pointer.local)) return;
     using Cursor = desktop::AppKitEditorPointer::Cursor;
     NSCursor* cursor = NSCursor.arrowCursor;
+    if (!actions.cursor) {
+        if (actions.horizontalResizeCursor && actions.horizontalResizeCursor(pointer.local))
+            cursor = NSCursor.resizeLeftRightCursor;
+        if (actions.verticalResizeCursor) cursor = NSCursor.resizeUpDownCursor;
+        if (actions.cursorAsset) if (const auto asset = actions.cursorAsset(pointer.local))
+            if (auto* custom = [self cursorForAsset:*asset]) cursor = custom;
+        if (event.type == NSEventTypeCursorUpdate || NSCursor.currentCursor != cursor) [cursor set];
+        return;
+    }
     const auto shape = actions.cursor(pointer);
     if (const auto* asset = std::get_if<desktop::AppKitEditorPointer::CursorAsset>(&shape)) {
         if (auto* custom = [self cursorForAsset:*asset]) cursor = custom;
@@ -170,31 +186,18 @@ NSCursor* systemMovementCursor(desktop::AppKitEditorPointer::Cursor kind) {
             case Cursor::resizeTopRightBottomLeft: cursor = systemMovementCursor(std::get<Cursor>(shape)); break;
         }
     }
-    if (NSCursor.currentCursor != cursor) [cursor set];
+    if (event.type == NSEventTypeCursorUpdate || NSCursor.currentCursor != cursor) [cursor set];
 }
+- (void)cursorUpdate:(NSEvent*)event { [self updatePointerCursor:event]; }
 - (void)mouseMoved:(NSEvent*)event {
     const auto position = [self convertPoint:event.locationInWindow fromView:nil];
     [self setHovered:NSPointInRect(position, visible)];
-    if (hovered && actions.cursor) {
-        [self updatePointerCursor:event];
-    } else if (actions.horizontalResizeCursor || actions.verticalResizeCursor || actions.cursorAsset) {
-        const desktop::sequence::Point point{static_cast<float>(position.x), static_cast<float>(position.y)};
-        auto* cursor = NSCursor.arrowCursor;
-        if (hovered && actions.horizontalResizeCursor && actions.horizontalResizeCursor(point))
-            cursor = NSCursor.resizeLeftRightCursor;
-        if (hovered && actions.verticalResizeCursor)
-            cursor = NSCursor.resizeUpDownCursor;
-        if (hovered && actions.cursorAsset) if (const auto asset=actions.cursorAsset(point))
-            if (auto* custom = [self cursorForAsset:*asset]) cursor = custom;
-        if(NSCursor.currentCursor!=cursor)[cursor set];
-    }
+    if (hovered) [self updatePointerCursor:event];
 }
 - (void)mouseEntered:(NSEvent*)event { [self mouseMoved:event]; }
 - (void)mouseExited:(NSEvent*)event {
     (void)event;
     [self setHovered:false];
-    if (actions.horizontalResizeCursor || actions.verticalResizeCursor || actions.cursorAsset || actions.cursor)
-        [NSCursor.arrowCursor set];
 }
 - (desktop::AppKitEditorPointer::Event)pointerEvent:(NSEvent*)event {
     const auto local = [self convertPoint:event.locationInWindow fromView:nil];
@@ -327,11 +330,15 @@ AppKitEditorPointer::AppKitEditorPointer(const char* label, const char* help, Ac
     view->focusOnPress = true;
     view->enabled = true;
     view->exposesAccessibility = true;
-    if (view->actions.appearanceChanged || view->actions.horizontalResizeCursor
-        || view->actions.verticalResizeCursor || view->actions.cursorAsset || view->actions.cursor)
+    const bool hasCursor = view->actions.horizontalResizeCursor || view->actions.verticalResizeCursor
+        || view->actions.cursorAsset || view->actions.cursor;
+    if (view->actions.appearanceChanged || hasCursor) {
+        NSTrackingAreaOptions options = NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved
+            | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect;
+        if (hasCursor) options |= NSTrackingCursorUpdate;
         [view addTrackingArea:[[[NSTrackingArea alloc] initWithRect:NSZeroRect
-            options:NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect
-            owner:view userInfo:nil] autorelease]];
+            options:options owner:view userInfo:nil] autorelease]];
+    }
     [view setAccessibilityLabel:[NSString stringWithUTF8String:label]];
     [view setAccessibilityHelp:[NSString stringWithUTF8String:help]];
     view.toolTip = [NSString stringWithUTF8String:help];

@@ -20,7 +20,7 @@ desktop::sequence::Point screenPoint(NSEvent* event) {
 @interface ProducerProjectTreeDockControlView : NSView {
 @public
     desktop::AppKitPaneControl::Actions actions;
-    BOOL divider, right;
+    BOOL divider, right, tracksHoverCursor;
     int width, minimum, maximum;
     NSString* accessibilityName;
     NSCursor* cursor;
@@ -71,6 +71,20 @@ desktop::sequence::Point screenPoint(NSEvent* event) {
     [super resetCursorRects];
     [self addCursorRect:self.bounds cursor:cursor];
 }
+- (void)cursorUpdate:(NSEvent*)event {
+    if (!tracksHoverCursor) {
+        [super cursorUpdate:event];
+        return;
+    }
+    auto* content = self.window.contentView;
+    auto* parent = content.superview;
+    const auto point = parent ? [parent convertPoint:event.locationInWindow fromView:nil] : event.locationInWindow;
+    if ([content hitTest:point] == self) [cursor set];
+}
+- (void)mouseMoved:(NSEvent*)event {
+    if (tracksHoverCursor) [self cursorUpdate:event];
+    else [super mouseMoved:event];
+}
 - (void)mouseDown:(NSEvent*)event {
     if (event.modifierFlags & NSEventModifierFlagControl) return;
     actions.begin(screenPoint(event));
@@ -84,7 +98,11 @@ desktop::sequence::Point screenPoint(NSEvent* event) {
     }
     [self updateHighlight];
 }
-- (void)mouseEntered:(NSEvent*)event { (void)event; pointerInside = YES; [self updateHighlight]; }
+- (void)mouseEntered:(NSEvent*)event {
+    if (tracksHoverCursor) [self cursorUpdate:event];
+    pointerInside = YES;
+    [self updateHighlight];
+}
 - (void)mouseExited:(NSEvent*)event { (void)event; pointerInside = NO; [self updateHighlight]; }
 - (void)updateHighlight {
     const auto active = pointerInside || escapeMonitor != nil;
@@ -138,6 +156,7 @@ struct AppKitPaneControl::Impl {
          .surfaceName = kind == Kind::divider ? "Project Tree divider" : "Project Tree dock handle"}),
         paintsFace(kind != Kind::editorDivider) {
         view->divider = kind != Kind::grip;
+        view->tracksHoverCursor = kind == Kind::editorDivider;
         view->accessibilityName = [[NSString alloc] initWithUTF8String:label];
         view->actions = std::move(actions);
         if (kind == Kind::divider) view->cursor = static_cast<NSCursor*>(createAppKitAssetCursor("tree-splitter", 20, 20, 10, 10));
@@ -145,9 +164,12 @@ struct AppKitPaneControl::Impl {
         if (!view->cursor) view->cursor = [NSCursor.resizeLeftRightCursor retain];
         if (!view->divider) view->closedHand = static_cast<NSCursor*>(createAppKitClosedHandCursor());
         view->redraw = [this] { surface.invalidate(bounds()); };
-        if (view->actions.highlight) {
-            auto* tracking = [[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingInVisibleRect
-                | NSTrackingActiveInKeyWindow | NSTrackingMouseEnteredAndExited owner:view userInfo:nil];
+        if (view->actions.highlight || view->tracksHoverCursor) {
+            NSTrackingAreaOptions options = NSTrackingInVisibleRect | NSTrackingActiveInKeyWindow
+                | NSTrackingMouseEnteredAndExited;
+            // Editor input views register overlapping tracking areas above the divider.
+            if (view->tracksHoverCursor) options |= NSTrackingMouseMoved | NSTrackingCursorUpdate;
+            auto* tracking = [[NSTrackingArea alloc] initWithRect:NSZeroRect options:options owner:view userInfo:nil];
             [view addTrackingArea:tracking];
             [tracking release];
         }

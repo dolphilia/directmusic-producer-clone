@@ -5169,9 +5169,11 @@ public:
         });
         return row==trackRows.end()?std::nullopt:std::optional(row->index);
     }
-    bool isScoreBodyAt(IntPoint point) const {
-        const auto score = point.x >= headerWidth();
-        if (!score && point.x >= trackHeaderRight()) return false;
+    bool isScoreBodyAt(sequence::Point position) const {
+        // Keep fractional positions on the header divider out of the score's input view.
+        const auto score = position.x >= headerWidth();
+        if (!score && position.x >= trackHeaderRight()) return false;
+        const auto point=roundedPoint(position);
         const auto y=point.y;
         const auto row=std::ranges::find_if(trackRows,[y](const auto& entry){
             return y>=entry.top&&y<entry.top+entry.height;
@@ -10859,7 +10861,8 @@ private:
             .cancel=[this]{canvas_.endNativeRulerGesture();},
             .scrollAt=[this](auto point,float x,float y,bool shift){
                 return canvas_.nativeTimelineWheel(roundedPoint(rulerPoint(point)),x,y,shift);
-            }
+            },
+            .cursor=[](auto){return Cursor::arrow;}
         }};
         desktop::AppKitEditorPointer scorePointer_{"","",{
             .press=[this](auto event){
@@ -10875,7 +10878,7 @@ private:
             },
             .cancel=[this]{canvas_.handleTimelineKey({escapeKey});},
             .hitTest=[this](auto point){
-                return canvas_.isScoreBodyAt(roundedPoint(scorePoint(point)));
+                return canvas_.isScoreBodyAt(scorePoint(point));
             },
             .focusChanged=[this]{
                 // AppKit completes its first-responder change after this callback.

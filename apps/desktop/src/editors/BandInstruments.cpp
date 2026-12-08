@@ -122,7 +122,7 @@ MenuModel bandPatchMenu(bool percussion, std::vector<std::uint32_t>& choices,con
         target.addItem(static_cast<int>(choices.size()),name);
     };
     if(halionPrograms){
-        menu.addItem(bandHalionProgram,"HALion Programs…");
+        menu.addItem(bandHalionProgram,juce::String::fromUTF8("HALion Programs…"));
         menu.addSeparator();
     }
     if(!percussion&&!gmSounds.empty()){

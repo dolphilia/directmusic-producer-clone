@@ -27,7 +27,7 @@
 1. HALionを標準音源にしたProjectで **表示 → HALion 音色参照…** を開きます。文書、Band、PChannelごとに参照を確認できます。工場音色はMediaBayの索引結果、SonicのGM音色は番号と登録名も表示します。
 2. **Search Folder…** で音色を探すフォルダを指定します。サブフォルダも検索し、同名の互換Programを候補に出します。ファイル名を変えた場合は、行を選んで **Choose File…** から指定します。
 3. 行ごとに **Replacement file** で候補のパスを確認して選びます。同名の候補が複数ある場合はフォルダ名も確認します。選んだ行には **Relink queued** が表示され、**Keep current reference** に戻すとその行の変更を取り消せます。
-4. **Apply Relinks** で選んだ参照を一括更新し、Projectを保存します。ダイアログで **Cancel** を選ぶと保留中の指定を破棄します。適用後は各文書の **元に戻す** でその文書の音色参照を戻せます。
+4. **Apply Relinks** で選んだ参照を一括更新し、Projectを保存します。ダイアログで **Cancel** を選ぶと保留中の指定を破棄します。適用後は各文書の **元に戻す** でその文書の音色参照を戻せます。[Sonic 7での選択、取消し、別起動の検証](../../development/halion-expansion-project-switch-relink-2026-12-08.md#sonic-7の参照点検から再リンクする)
 
 工場音色で **Missing factory Program or library** が表示される場合は、対象ライブラリの登録とMediaBayの索引を確認してください。Sonicで **GM name not registered** が表示される場合は、ProjectのGM音色名とHALion内のProgram番号を照合します。[SonicのGM設定](sonic.md) · [ライブラリ移動と登録](https://helpcenter.steinberg.de/hc/en-us/articles/14319516236690-Moving-VST-Sound-Content)
 

@@ -210,7 +210,7 @@ void BandEditor::showChannelMenu(MenuPoint screenPosition){
     menu.addItem(4,TRANS("Properties"),valid_&&channelCount()>0);
     if(valid_&&selected_<band_.instruments.size()&&canChooseHalionProgram&&
         canChooseHalionProgram(band_.instruments[selected_].pchannel))
-        menu.addItem(5,"HALion Programs…");
+        menu.addItem(5,juce::String::fromUTF8("HALion Programs…"));
     const auto perform = [safe = Reference(this)](int action) {
         if (!safe) return;
         if (action == 1 || action == 2) safe->showChannels();

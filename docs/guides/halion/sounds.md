@@ -17,7 +17,7 @@
 
 ## 割り当てを確定する前に試聴する
 
-再生を停止し、ブラウザーで音色を選んで **Audition** を押します。短いフレーズが鳴ります。試聴が有効な間は、別の行を選ぶと直前の読み込みや試聴を中止し、選び直した音色を試聴します。**Stop Audition**、**Cancel**、Esc、ウインドウの閉じるボタンで止められます。Bandに反映するには **Choose** を押します。
+再生を停止し、ブラウザーで音色を選んで **Audition** を押します。短いフレーズが鳴ります。試聴が有効な間は、別の行を選ぶと直前の読み込みや試聴を中止し、選び直した音色を試聴します。**Stop Audition**、**Cancel**、Esc、ウインドウの閉じるボタンで止められます。別のProjectへ切り替えると、前のProjectの試聴と読込要求も取り消します。Bandに反映するには **Choose** を押します。[Project切替の検証](../../development/halion-expansion-project-switch-relink-2026-12-08.md)
 
 試聴は演奏用とは別に一時的にコピーしたMultiで行うため、最初の準備には時間がかかることがあります。選べるSlotがすべて演奏や切り替えに使われているときは、理由が表示されます。**Choose** は引き続き使えます。SonicでGM音色を試聴するときは、GM Modeにして番号と音色名を登録してください。[Sonicの設定](sonic.md) · [試聴の実機照合](../../development/halion-expansion-browser-audition-2026-12-08.md)
 

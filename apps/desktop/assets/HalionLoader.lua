@@ -1,83 +1,82 @@
 local maxRequest = 1048575
 local activeRequests = {}
 
-local function folder(number)
-    local base = getUserSubPresetPath()
-    local _, finish = base:find("/Steinberg/", 1, true)
-    if finish then
-        return base:sub(1, finish) .. "DirectMusic Producer/Requests/" ..
-            string.format("%d/", math.floor(number + 0.5))
-    end
+local function report(path, status)
+    savePreset(path .. status .. ".vstpreset", this.program)
 end
 
-local function report(path, outcome)
-    savePreset(path .. outcome .. ".vstpreset", this.program)
+local function readRequest(path)
+    local file = io.open(path .. "load.txt", "r")
+    if not file then return end
+    local channels, preset, mode, output = file:read("*l", "*l", "*l", "*l")
+    file:close()
+    return channels, preset, mode, output
 end
 
 local function receive(number)
-    if number < 1 or number > maxRequest then return end
-    local path = folder(number)
-    if not path then return end
-    local request = io.open(path .. "load.txt", "r")
-    if not request then return end
-    local channels = request:read("*l")
-    local preset = request:read("*l")
-    local mode = request:read("*l")
-    request:close()
-    if not channels or not channels:match("^%d[%d,]*$") or not preset
+    local base = getUserSubPresetPath():match("^(.-/Steinberg/)")
+    if not base then return end
+    local path = base .. "DirectMusic Producer/Requests/" .. string.format("%.0f/", number)
+    local channels, preset, mode, output = readRequest(path)
+    if not channels then return end
+    if not channels:match("^%d[%d,]*$") or not preset
         or (preset ~= "local" and preset:sub(1, 11) ~= "vstsound://") then
-        report(path, "failed")
-        return
+        return report(path, "failed")
     end
 
-    local instance = this.program.instance
-    local slots = {}
-    local count, last = 0, 0
+    local rack = this.program.instance
+    local slots, last = {}, 0
     for field in channels:gmatch("%d+") do
-        local channel = tonumber(field)
-        if channel < 1 or channel > 32 or channel == 17 or slots[channel] then
-            report(path, "failed")
-            return
+        local n = tonumber(field)
+        if n < 1 or n > 32 or n == 17 or slots[n] or (last > 0 and mode ~= "initial") then
+            return report(path, "failed")
         end
-        slots[channel] = instance:getSlot(channel)
-        if not slots[channel] then
-            report(path, "failed")
-            return
+        slots[n] = rack:getSlot(n)
+        if not slots[n] then return report(path, "failed") end
+        last = n
+    end
+    if output then
+        output = tonumber(output)
+        if not output or output % 1 ~= 0 or output < 1 or output > 16
+            or last < 18 or mode ~= "program" then
+            return report(path, "unrouted")
         end
-        count, last = count + 1, channel
     end
-    if count ~= 1 and mode ~= "initial" then
-        report(path, "failed")
-        return
-    end
+
     if preset == "local" then preset = path .. "program.vstpreset" end
-    for channel in pairs(slots) do activeRequests[channel] = number end
+    for n in pairs(slots) do activeRequests[n] = number end
+    local function free(row)
+        local program = rack:getProgram(row)
+        return not program or #program.assignedSlots == 0
+    end
     local ok, progress = pcall(loadPresetAsync, preset, function(result)
-        for channel in pairs(slots) do
-            if activeRequests[channel] ~= number then return end
+        for n in pairs(slots) do
+            if activeRequests[n] ~= number then return end
         end
-        local current = io.open(path .. "load.txt", "r")
-        if not current then return end
-        current:close()
-        local assigned, reason = pcall(function()
-            if not result.root then error("Preset not found") end
-            -- The startup sounds and the part-specific rows stay separate.
+        if not readRequest(path) then return end
+        local assigned = pcall(function()
+            assert(result.root)
             local row = slots[10] and 34 or 33
             if mode ~= "initial" then
                 row = 64 + 2 * last
-                local function available(index)
-                    local program = instance:getProgram(index)
-                    return not program or #program.assignedSlots == 0
-                end
-                if not available(row) then row = row + 1 end
-                if not available(row) then error("Both Program Table rows are in use") end
+                if not free(row) then row = row + 1 end
+                assert(free(row))
             end
-            instance:setProgram(result.root, row)
-            local program = instance:getProgram(row)
+            rack:setProgram(result.root, row)
+            local program = rack:getProgram(row)
             for _, slot in pairs(slots) do slot:setProgram(program) end
         end)
-        if not assigned then print(reason) end
-        report(path, assigned and "assigned" or "failed")
+        if not assigned then return report(path, "failed") end
+        if not output then return report(path, "assigned") end
+
+        local copied, same = pcall(function()
+            local expected = rack:getSlot(output):getBus():getOutputBus()
+            local bus = slots[last]:getBus()
+            bus:setOutputBus(expected)
+            local actual = bus:getOutputBus()
+            return (actual and actual.name) == (expected and expected.name)
+        end)
+        report(path, copied and same and "routed" or "unrouted")
     end)
     if not ok or not progress then report(path, "failed") end
 end

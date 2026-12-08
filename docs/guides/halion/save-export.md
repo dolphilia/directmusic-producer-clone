@@ -32,7 +32,9 @@ HALionの出力は、Producerで処理したDLS、SoundFont、Waveの出力な�
 2. Producerの **表示 → HALion ミキサー → オーディオ出力…** を開きます。ミックスで聴きたいバスは **再生**、個別ファイルに欲しいバスは **WAV** を選びます。表示名に「ドラム」などを入れて適用し、Projectを保存します。
 3. **オーディオを書き出し…** の **Outputs** で **Mix and HALion buses** を選び、範囲と新しいWAV名を指定します。たとえば `曲.wav` と同じフォルダに `曲 - 2 ドラム.wav` ができます。すべて同じ演奏から作られ、開始位置と長さは揃います。ファイル名が重なる場合は、新しい基準名を選びます。[MainとOut 2の比較結果](../../development/halion-expansion-output-buses-2026-12-08.md)
 
-HALion 7の共有リバーブを分けるには、HALionの **Mixer → AUX** でリバーブを挿したAUXの出力を **Out 3** などに切り替え、Producer側でもそのバスを **WAV** の対象にします。Band切り替えでポートBを使うパートは、同じパートを担当するAとBのSlotを同じ出力先に設定すると、切り替え前の保持音と切り替え後の発音を1本のWAVに収録できます。[HALionのAUX出力設定](https://www.steinberg.help/r/halion/7.5/en/halion/topics/mixing/output_assignment_of_an_aux_bus_changing_t.html) · [リバーブとポートBの照合](../../development/halion-expansion-output-buses-2026-12-08.md#halion-7のgmドラム共有auxとポートb)
+HALion 7の共有リバーブを分けるには、HALionの **Mixer → AUX** でリバーブを挿したAUXの出力を **Out 3** などに切り替え、Producer側でもそのバスを **WAV** の対象にします。[HALionのAUX出力設定](https://www.steinberg.help/r/halion/7.5/en/halion/topics/mixing/output_assignment_of_an_aux_bus_changing_t.html)
+
+現在のローダーを含むHALion 7のMultiでは、Band切り替え用に割り当てられたB Slotが、対応するA Slotの出力先を引き継ぎます。たとえばA1を **Out 4** にすると、切り替え前の保持音と切り替え後の発音を同じWAVに収録できます。以前のローダーを含むMultiでは保存済みの配線を使います。ステータス欄に出力確認の案内が出たら、そこに表示されたA SlotとB Slotの出力先をHALionエディターで確認してください。Program内でLayerやZoneに出力先を指定した場合も、書き出しの対象バスを確認します。[ポートBの出力継承の照合](../../development/halion-expansion-output-buses-2026-12-08.md#動的に割り当てたb-slotの出力継承)
 
 ## MIDIファイルで受け渡す
 

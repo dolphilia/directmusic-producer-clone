@@ -49,3 +49,20 @@ GMピアノをMaster、A10の **[GM 129] Stereo GM Kit** をOut 2へ送った。
 通常Releaseの48 kHz Core Audio callbackで、Masterのみ、Out 2のみ、両方の3通りを照合した。Masterを選んだ場合はA2単独区間、Out 2を選んだ場合はA1単独区間のピークが0になった。両方を選んだ場合は、単独区間のピークが約0.273、両方の区間が約0.546だった。Out 2単独は初回の起動で再生開始に至らず、別起動の再試行で照合した。[測定と比較](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-expansion-outputs.cMYher/verified.json)
 
 Releaseの全CTest 161件が通過した。分割WAVの取消し、確定中に最後のファイル名が衝突した場合の巻き戻し、再試行をテストに含めた。複数の出力先があるProgramで、Layer／ZoneがSlotと別の出力先を選ぶ組み合わせを追試する。物理出力の録音・聴取は統合受入で扱う。[CTestログ](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-expansion-outputs.cMYher/ctest-release.log) · [チェックサム](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-expansion-outputs.cMYher/SHA256SUMS)
+
+## 動的に割り当てたB Slotの出力継承
+
+Band切替用のB SlotにProgramを読み込むとき、Producerは対応するA Slotの番号も送る。HALion 7のローダーはProgramの割り当て後にA Slotの出力をB Slotへ設定し、設定された出力を照合してから応答する。準備済みの記録には元のA Slotも保持する。同じB Slotが別のPChannel用に選ばれた場合は出力を設定し直す。HALion 7のエディターを閉じた後も次の演奏で照合し直す。旧ローダーの応答を受けた場合はMultiの配線を使用し、ステータス欄に確認が必要なA／Bの番号を表示する。[Luaローダー](../../apps/desktop/assets/HalionLoader.lua) · [Producerの準備処理](../../apps/desktop/src/appearance/PluginInstruments.cpp) · [HALion ScriptのBus API](https://steinbergmedia.github.io/halion-script-api/HALion-Script/pages/Bus.html#getoutputbus)
+
+A1をOut 4、B2をOut 5にした同じMultiとSegmentを、従来ローダーと出力継承版で別起動して分割WAVを書き出した。4秒でBandが切り替わる。切替前のOut 4の最大サンプル差は1 LSB。旧ローダーでは切替後の音がOut 5へ入り、出力継承版ではOut 4に入った。切替直後の保持音はどちらもOut 4に残った。
+
+| 全区間WAV（48 kHz、384,000フレーム） | 3.79〜3.97秒 | 4.03〜4.23秒 | 4.53〜4.74秒 |
+| --- | ---: | ---: | ---: |
+| 従来ローダーのOut 4 | 4,625 LSB | 3,610 LSB | 1 LSB |
+| 従来ローダーのOut 5 | 0 LSB | 6,037 LSB | 6,794 LSB |
+| 出力継承版のOut 4 | 4,625 LSB | 5,596 LSB | 6,933 LSB |
+| 出力継承版のOut 5 | 0 LSB | 0 LSB | 0 LSB |
+
+同じProjectを通常Releaseで再生して保存し、B2の準備済み情報にA1が記録されたことを確認した。別起動して5,376〜9,216 tickを書き出した範囲WAVは各120,000フレーム。Out 4の切替後のピークは4,539 LSBで、Out 5は全区間無音だった。全区間WAVのバス合計とミックスの差は出力継承版で最大1 LSB。
+
+同梱するプリセットはSteinberg SDKのホストからHALion 7自身に再保存させ、埋め込まれたLuaとリポジトリのソースを照合した。同梱プリセットから新規ラックを初期化した場合と、配線を保存済みのProjectの両方で、切替後も48 kHzのCore Audio callbackに発音を確認した。Releaseの全CTest 161件が通過した。Layer／Zoneを個別に配線したProgramの照合と物理出力の聴取は後続で扱う。[計測値とPCM照合](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-alternate-output.VHtNbZ/verified.json) · [CTestログ](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-alternate-output.VHtNbZ/ctest-release.log) · [保管資料のチェックサム](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-alternate-output.VHtNbZ/SHA256SUMS)

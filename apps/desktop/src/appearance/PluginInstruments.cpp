@@ -145,7 +145,10 @@ struct HalionLoadCommand {
     bool initial=false;
     std::size_t bandSlot=16;
     std::string cacheKey{};
+    std::optional<std::uint32_t> inheritOutputFrom{};
 };
+
+constexpr std::string_view unverifiedHalionOutput="\nmanual-output";
 
 struct HalionBandPlan {
     struct Reload {
@@ -165,6 +168,19 @@ struct HalionBandPlan {
     std::string scoreKey;
     std::string notice;
 };
+
+std::string halionBandStatus(const HalionBandPlan& plan,const Specs& specs){
+    auto notice=plan.notice;
+    const auto entry=specs.find(defaultPluginKey);
+    if(entry==specs.end())return notice;
+    for(const auto& route:plan.alternates){
+        if(!entry->second.preparedHalionPrograms[route.slot].ends_with(unverifiedHalionOutput))continue;
+        if(!notice.empty())notice+='\n';
+        notice+="Check HALion Slot B"+std::to_string(route.slot-15)+" against Slot A"+
+            std::to_string(route.pchannel+1)+" in the HALion editor. This Multi does not confirm the output route.";
+    }
+    return notice;
+}
 
 struct SonicLocalPlan {
     struct Program {unsigned midiChannel;std::string name;formats::Bytes preset;};
@@ -256,7 +272,8 @@ HalionBandPlan bandProgramPlan(const Specs& specs,const PluginAssignment& entry,
     HalionBandPlan plan;
     plan.scoreKey=std::move(scoreKey);
     const auto add=[&](std::vector<HalionLoadCommand>& commands,std::size_t slot,
-            const dm::BandInstrument* instrument,bool drumDefault,bool force=false){
+            const dm::BandInstrument* instrument,bool drumDefault,bool force=false,
+            std::optional<std::uint32_t> inheritOutputFrom={}){
         auto ref=instrument?instrument->halionProgram:std::optional<dm::HalionProgramReference>{};
         const auto gm=(instrument?instrument->patch&0x80000000u:drumDefault)
             ?129:instrument?static_cast<int>(instrument->patch&127u)+1:1;
@@ -278,7 +295,8 @@ HalionBandPlan bandProgramPlan(const Specs& specs,const PluginAssignment& entry,
             key+='\n';
             key+=std::to_string(std::chrono::duration_cast<std::chrono::microseconds>(modified.time_since_epoch()).count());
         }
-        if(!force&&previous==key)return;
+        if(inheritOutputFrom)key+="\noutput-from="+std::to_string(*inheritOutputFrom+1);
+        if(!force&&(previous==key||(inheritOutputFrom&&previous==key+std::string(unverifiedHalionOutput))))return;
         if(ref->source==dm::HalionProgramSource::factory){
             const auto& known=presets();
             const auto direct=std::ranges::find(known,ref->location,&HalionFactoryPreset::uri);
@@ -290,7 +308,7 @@ HalionBandPlan bandProgramPlan(const Specs& specs,const PluginAssignment& entry,
                 ref->location=named->uri;
             }
         }
-        commands.push_back({std::to_string(slot+1),std::move(*ref),false,slot,std::move(key)});
+        commands.push_back({std::to_string(slot+1),std::move(*ref),false,slot,std::move(key),inheritOutputFrom});
     };
 
     struct Alternate {
@@ -331,7 +349,7 @@ HalionBandPlan bandProgramPlan(const Specs& specs,const PluginAssignment& entry,
         const auto& alternate=alternates[i];
         const auto slot=static_cast<std::uint8_t>(firstAlternate+i);
         plan.alternates.push_back({alternate.channel,alternate.key,slot});
-        add(plan.commands,slot,alternate.instrument,alternate.channel==9);
+        add(plan.commands,slot,alternate.instrument,alternate.channel==9,false,alternate.channel);
     }
     if(alternates.size()<=capacity)return plan;
 
@@ -405,6 +423,7 @@ float stageHalionRequest(const HalionLoadCommand& command,std::filesystem::path&
         std::ofstream data(directory/"load.txt",std::ios::binary);
         data << command.slots << '\n' << (local?"local":command.program.location) << '\n'
              << (command.initial?"initial":"program") << '\n';
+        if(command.inheritOutputFrom)data << *command.inheritOutputFrom+1 << '\n';
         data.close();
         if(!data)throw std::runtime_error("Could not write the HALion preset request");
         return static_cast<float>(number)/maximumRequest;
@@ -472,7 +491,7 @@ struct HalionProgramLoad : std::enable_shared_from_this<HalionProgramLoad>{
     std::shared_ptr<HostedInstrument> voice;
     Loaded done;
     std::function<bool()> currentProject;
-    std::function<void(const HalionLoadCommand&)> assigned;
+    std::function<void(const HalionLoadCommand&,bool)> assigned;
     engine::AudioPlayer* liveAudio=nullptr;
     std::filesystem::path directory;
     std::size_t nextSound=0;
@@ -518,12 +537,18 @@ struct HalionProgramLoad : std::enable_shared_from_this<HalionProgramLoad>{
             withProcessor([&]{for(int block=0;block<4;++block)voice->warmUpBlock();});
             if(!directory.empty()&&std::filesystem::exists(directory/"failed.vstpreset"))
                 throw std::runtime_error("HALion could not load "+commands[nextSound].program.name);
-            if(!directory.empty()&&std::filesystem::exists(directory/"assigned.vstpreset"))settledBlocks+=4;
+            if(!directory.empty()&&std::filesystem::exists(directory/"unrouted.vstpreset")){
+                const auto& command=commands[nextSound];
+                throw std::runtime_error("HALion could not copy the Slot output for "+command.program.name+
+                    ". Check the A and B Slot outputs in the HALion editor.");
+            }
+            const bool routed=!directory.empty()&&std::filesystem::exists(directory/"routed.vstpreset");
+            if(routed||(!directory.empty()&&std::filesystem::exists(directory/"assigned.vstpreset")))settledBlocks+=4;
             if(settledBlocks>=128){
                 clearRequest();
                 settledBlocks=0;
                 deadline={};nextLoaderLookup={};
-                if(assigned)assigned(commands[nextSound]);
+                if(assigned)assigned(commands[nextSound],routed);
                 finished=++nextSound==commands.size();
             }else if(!directory.empty()&&std::chrono::steady_clock::now()>=deadline)
                 throw std::runtime_error("HALion did not acknowledge "+commands[nextSound].program.name);
@@ -716,7 +741,7 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
         audio.setInstrumentRack(nextRack);
         if(nextRack)nextRack->refreshAutomation();
         rack=std::move(nextRack);reportedFailure=false;
-        halionBandNotice=std::move(plan.notice);
+        halionBandNotice=halionBandStatus(plan,specs);
         routing=std::move(plan);
         ++rackRevision;
         if(rack&&rack->missingOutputBuses())notice("A saved HALion audio output is unavailable. Check Audio Outputs in the HALion Mixer.");
@@ -1161,7 +1186,7 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
             throw std::runtime_error("Stop playback or capture before loading the starting HALion Programs.");
         if(plan.commands.empty()){
             if(changesRoutes)attach(voices,assignments,std::move(plan));
-            else halionBandNotice=std::move(plan.notice);
+            else halionBandNotice=halionBandStatus(plan,assignments);
             return false;
         }
         auto task=std::make_shared<HalionProgramLoad>();
@@ -1171,15 +1196,18 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
         const auto self=weak_from_this();
         const auto revision=project;
         task->currentProject=[self,revision]{const auto locked=self.lock();return locked&&locked->project==revision;};
-        task->assigned=[self,revision](const auto& command){
-            if(const auto locked=self.lock();locked&&locked->project==revision)
-                locked->assignments.at(defaultPluginKey).preparedHalionPrograms[command.bandSlot]=command.cacheKey;
+        task->assigned=[self,revision](const HalionLoadCommand& command,bool routed){
+            if(const auto locked=self.lock();locked&&locked->project==revision){
+                auto& previous=locked->assignments.at(defaultPluginKey).preparedHalionPrograms[command.bandSlot];
+                previous=command.cacheKey;
+                if(command.inheritOutputFrom&&!routed)previous+=unverifiedHalionOutput;
+            }
         };
         task->done=[self,revision,changesRoutes,complete=std::move(complete),plan=std::move(plan)](auto,std::string error) mutable {
             if(const auto locked=self.lock();locked&&locked->project==revision){
                 if(error.empty())try{
                     if(changesRoutes)locked->attach(locked->voices,locked->assignments,std::move(plan));
-                    else locked->halionBandNotice=std::move(plan.notice);
+                    else locked->halionBandNotice=halionBandStatus(plan,locked->assignments);
                 }catch(const std::exception& e){error=e.what();}
                 locked->editing=false;locked->refreshNeeded=true;locked->refresh();
                 complete(std::move(error));
@@ -1436,6 +1464,10 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
         return defaultEditorVisible()||(!loading&&!editing&&voices.contains(defaultPluginKey));
     }
     void editorClosed(std::uint32_t channel){
+        if(channel==defaultPluginKey)
+            if(const auto entry=assignments.find(channel);
+               entry!=assignments.end()&&!supportsSonicGmSounds(entry->second.description))
+                std::ranges::fill(std::span(entry->second.preparedHalionPrograms).subspan(17),std::string{});
         try{store();}catch(const std::exception& e){notice(e.what());}
         if(dialog)dialog->focusEditorButton();
         if(channel==defaultPluginKey)defaultEditorChanged();

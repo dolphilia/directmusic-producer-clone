@@ -8,7 +8,7 @@
 | --- | --- | --- | --- |
 | 0. 比較基準 | 現行の曲をそのまま再生し、比較対象を得る | 4小節のガイド曲と16パートの試験曲を別起動から再生・書き出しできる | 両製品の基本再生、混在Project、HALion 7のCCとReverbを採取済み。発音と残響を照合できるSonicのReverb試験Multiを保存済み |
 | 1. ミキサーとパラメーター選択 | Producerの画面で各パートを調整し、公開ノブをCCまたは専用レーンで動かす | 両製品でパートと共有Reverbを調整し、保存後と範囲WAVで再現する。エディターで動かしたノブを選択中のレーンへ記録できる | 両製品のミキサー、名前付きCC、専用レーンとノブの記録を実装。両製品の共有ReverbとSonicのSlot音量で記録後の別起動・範囲WAVを照合 |
-| 2. 追加出力と分割WAV | HALion 1台のMainと追加出力を聴き、同じ演奏から複数のWAVを作る | HALion 7で楽器群とドラムを同時に別WAVへ出し、再起動後も分離する。共有AUXとSonicを追試する | HALion 7のピアノ・GMドラム・共有リバーブの3バス、Sonicの2バス、ポートA／Bの配線済みMultiを別起動で照合。Layer／Zoneの独自出力と動的Slotの出力継承が残る |
+| 2. 追加出力と分割WAV | HALion 1台のMainと追加出力を聴き、同じ演奏から複数のWAVを作る | HALion 7で楽器群とドラムを同時に別WAVへ出し、再起動後も分離する。共有AUXとSonicを追試する | HALion 7のピアノ・GMドラム・共有リバーブの3バスとSonicの2バスを別起動で照合。Band切替で動的に選ばれたB Slotの出力継承も確認した。Layer／Zoneの独自出力の実機照合が残る |
 | 3. 音色の試聴と移行 | 確定前の試聴、使用中・最近・お気に入りからの選択、欠落の確認と再リンク | 試聴取消しでBandが元のまま演奏できる。移動したProjectの工場音色と単体Programを再演奏できる | 使用中・最近・お気に入りを実装し、両製品のBandから選択、保存・別起動、登録解除を照合。試聴と移行は残る |
 | 4. Sonicの再生準備 | 準備済みの曲を早く再生し、空きSlotがある曲でBandを切り替える | 初音の正しさ、準備済み時の待ち時間、保持音と切替先のPCMを対照と照合する | 空きSlotでの切替は独立試験済み。Producerへの接続待ち |
 | 5. 奏法の選択 | LegatoやPizzicatoなどを名前で選び、曲中に配置する | キースイッチまたはCCで奏法が変わり、途中再生・ループ・WAVで再現する | 手動登録は未着手。Note Expressionの試験音色を選ぶ |
@@ -34,7 +34,7 @@
 | 5.2 自動列挙とNote Expressionの判定 | 5.1で使用したProgramと対応を公表しているProgramを独立ホストで照会する。両製品で同音高の2音への個別配送を試す | 実機で列挙と片方の音だけの変化を確認できた経路は、Note IDの保持から製品へ接続する。確認できない経路は、版・Program・照会結果と利用可能な手動操作を記録する |
 | 6. 統合Release | 両製品で受け入れた構成を、作曲・編集・保存・別起動・書き出しまで1つのProjectで一巡させる。旧Projectと混在音源も比較する | 両製品の対応表、利用ガイド、検証済みReleaseと再現資料をそろえ、通常画面・callback・WAV・物理出力で確認した範囲を記録する |
 
-次は **1.3の実機追試、2.1のLayer／Zone、2.2の動的Slotの出力継承、3.2の確定前試聴** を進める。3.3の参照点検は再生経路の変更から独立して進められる。4.1の時間計測と5.1の試験音色選定は先行できる。1.3の残件は統合受入までに閉じる。段階6の完了判定には、上表の製品経路と5.2の実機判定をすべて記録する。
+次は **1.3の実機追試、2.1のLayer／Zone、3.2の確定前試聴** を進める。3.3の参照点検は再生経路の変更から独立して進められる。4.1の時間計測と5.1の試験音色選定は先行できる。1.3の残件は統合受入までに閉じる。段階6の完了判定には、上表の製品経路と5.2の実機判定をすべて記録する。
 
 ## 0. 比較基準と試験曲の準備
 
@@ -90,7 +90,7 @@ HALion 7の合成音色2スロットから、一度のレンダーでMaster、Ou
 
 ポートA／Bの出力は、まず同じMultiに保存した経路で検証し、Programをロードした時点で経路が変わる場合や、切替先が動的に選ばれる場合にローダーを拡張する。切替先Slotの準備完了はProgramと出力先を照合してから返す。旧Multiで経路を確認できない場合は、現在の配線と設定が必要なSlotを表示する。独自のLayer／Zone出力と共有AUXはそれぞれ単独の発音・残響で確認する。[Luaローダー](../../apps/desktop/assets/HalionLoader.lua) · [HALionのSlot出力](https://www.steinberg.help/r/halion/7.5/en/halion/topics/managing_sounds/slot_controls_r.html) · [Sonicのルーティング](https://www.steinberg.help/r/halion-sonic/7.5/en/halion/topics/mixing/hs_routing_c.html)
 
-HALion 7は、Masterのピアノ、Out 2のGMドラム、Out 3の共有リバーブを同一Projectの保存・別起動・全区間・範囲WAVで照合した。A1とB2をともにOut 4へ配線した曲も別起動で照合した。AUXはHALionのMixerで設定する。次は、動的に選んだB Slotが対応するA Slotの出力を継承する場合と、Program内のLayer／Zoneがそれぞれ独自の出力先を持つ場合を照合する。[GMドラム、共有AUX、ポートBの実測](../development/halion-expansion-output-buses-2026-12-08.md#halion-7のgmドラム共有auxとポートb)
+HALion 7は、Masterのピアノ、Out 2のGMドラム、Out 3の共有リバーブを同一Projectの保存・別起動・全区間・範囲WAVで照合した。AUXはHALionのMixerで設定する。ProducerがB2を動的に割り当てたときに、B2の元のOut 5から、A1と同じOut 4に切り替えられることも照合した。旧Multiでは保存済みの配線を保ち、出力の確認が必要なSlotをステータス欄で示す。Program内のLayer／Zoneが独自の出力先を持つ場合の実機照合は残る。[GMドラム、共有AUX、ポートBの実測](../development/halion-expansion-output-buses-2026-12-08.md#halion-7のgmドラム共有auxとポートb) · [動的に選ばれたB Slotの出力継承](../development/halion-expansion-output-buses-2026-12-08.md#動的に割り当てたb-slotの出力継承)
 
 ## 3. 音色の試聴とProject移行
 

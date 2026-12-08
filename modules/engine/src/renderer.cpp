@@ -489,12 +489,12 @@ void chaseMidiState(const RenderPlan& plan,const detail::SynthState& state,Send 
     for(std::size_t i=0;i<plan.channels.size()+state.additionalCount;++i){
         const auto& c=state.channels[i];
         const auto channel=channelId(plan,state,i);
-        const auto emit=[&](unsigned status,unsigned a,unsigned b=0){
-            send({channel,static_cast<std::uint8_t>(status),static_cast<std::uint8_t>(a),static_cast<std::uint8_t>(b)},true,SIZE_MAX,false);
+        const auto emit=[&](unsigned status,unsigned a,unsigned b=0,std::uint64_t program=0){
+            send({channel,static_cast<std::uint8_t>(status),static_cast<std::uint8_t>(a),static_cast<std::uint8_t>(b),program},true,SIZE_MAX,false);
         };
         if(c.msb>=0)emit(0xb0,0,unsigned(c.msb));
         if(c.lsb>=0)emit(0xb0,32,unsigned(c.lsb));
-        if(c.program>=0)emit(0xc0,unsigned(c.program));
+        if(c.program>=0)emit(0xc0,unsigned(c.program),0,c.instrumentProgram);
         emit(0xb0,7,static_cast<unsigned>(std::lround(c.volume*127)));
         emit(0xb0,11,static_cast<unsigned>(std::lround(c.expression*127)));
         emit(0xb0,10,static_cast<unsigned>(std::lround(std::atan2(c.right,c.left)*127*2/std::numbers::pi)));
@@ -4553,7 +4553,7 @@ void Renderer::render(float* left,float* right,int count,std::span<const LiveMid
     const auto tail=std::any_of(current_->audioPaths.begin(),current_->audioPaths.end(),[](const auto& mixer){return mixer.active();});
     playing_.store(running_||active||childCount_||click_.remaining>0||tail||continuedWaveCount_||continuedPathCount_||continuedScore||continuedStyle,std::memory_order_relaxed);
     if(instruments_&&performanceMidiSource_==0)
-        instruments_->scorePosition(plan_->sourceKey,frame_*plan_->clockSpeed/plan_->sampleRate,running_&&countIn_<=0);
+        instruments_->scorePosition(plan_->sourceKey,frame_*plan_->clockSpeed/plan_->sampleRate,running_&&countIn_<=0,plan_->clockSpeed);
     performanceMidi_=nullptr;instruments_=nullptr;
     outputStatus_=nullptr;
 }

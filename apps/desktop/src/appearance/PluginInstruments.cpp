@@ -32,24 +32,25 @@ namespace {
 using namespace producer;
 constexpr unsigned maximumBlock=8192;
 constexpr std::int64_t maximumPresetBytes=16*1024*1024;
-constexpr auto sonicProgramLead=std::chrono::seconds(5);
 using Specs=PluginAssignments;
 using Formats=PluginFormats;
 using Loaded=PluginLoaded;
+using SonicBandPrograms=std::array<std::optional<std::uint8_t>,16>;
 namespace dm=formats::directmusic;
 
 std::chrono::steady_clock::time_point selectBandSounds(HostedInstrument& voice,const PluginAssignment& entry,
     const PluginChannels& routes,std::span<const dm::BandEvent> bands,const music::TempoMap& tempo,double startSeconds,
-    std::set<juce::String>* pending=nullptr){
+    std::set<juce::String>* pending=nullptr,const SonicBandPrograms& bandPrograms={}){
     std::chrono::steady_clock::time_point readyAt;
     if(entry.programs.empty()||!entry.sharedChannels)return readyAt;
     const auto now=std::chrono::steady_clock::now();
     for(std::size_t midi=0;midi<routes.size();++midi){
+        if(midi==9||!entry.preparedHalionPrograms[midi].empty())continue;
         const auto pchannel=routes[midi];
-        if(!pchannel||midi==9||!entry.preparedHalionPrograms[midi].empty())continue;
+        auto program=bandPrograms[midi];
         const dm::BandInstrument* part=nullptr;
         auto latest=-std::numeric_limits<double>::infinity();
-        for(const auto& band:bands){
+        if(!program&&pchannel)for(const auto& band:bands){
             if(!band.groups)continue;
             const auto seconds=band.milliseconds?band.physical/1000.0:tempo.seconds(band.physical);
             if(seconds>startSeconds||seconds<latest)continue;
@@ -60,15 +61,11 @@ std::chrono::steady_clock::time_point selectBandSounds(HostedInstrument& voice,c
             part=&*found;
             latest=seconds;
         }
-        if(!part||part->patch>=128||part->collection)continue;
-        const auto program=static_cast<std::uint8_t>(part->patch);
-        const auto name=entry.programs.find(program);
+        if(!program&&part&&part->patch<128&&!part->collection)program=static_cast<std::uint8_t>(part->patch);
+        if(!program)continue;
+        const auto name=entry.programs.find(*program);
         if(name==entry.programs.end())continue;
-        voice.selectProgram(midi,program);
-        if(voice.selectedProgram(midi)!=program)continue;
-        const auto changed=voice.programChangedAt(midi);
-        if(changed==std::chrono::steady_clock::time_point{})continue;
-        const auto settled=changed+sonicProgramLead;
+        const auto settled=voice.prepareProgram(midi,*program);
         if(pending&&settled>now)pending->insert(name->second);
         readyAt=std::max(readyAt,settled);
     }
@@ -130,14 +127,18 @@ struct HalionWarmup : std::enable_shared_from_this<HalionWarmup> {
 
     void step(){
         if(current&&!current())return;
+        auto finishAt=readyAt;
         try{
-            const auto process=[&]{for(int block=0;block<4;++block)voice->warmUpBlock();};
+            const auto process=[&]{
+                for(int block=0;block<4;++block)voice->warmUpBlock();
+                finishAt=std::max(finishAt,voice->programPreparationReadyAt());
+            };
             if(liveAudio)liveAudio->withAudioPaused(process);
             else process();
         }catch(const std::exception& e){done({},e.what());return;}
         catch(...){done({},"HALion failed during audio preparation");return;}
         remaining-=4;
-        if(remaining<=0&&std::chrono::steady_clock::now()>=readyAt){done(std::move(voice),{});return;}
+        if(remaining<=0&&std::chrono::steady_clock::now()>=finishAt){done(std::move(voice),{});return;}
         juce::Timer::callAfterDelay(10,[self=shared_from_this()]{self->step();});
     }
 };
@@ -204,6 +205,8 @@ struct HalionBandPlan {
     std::vector<PluginRack::HalionSlot> reused;
     std::vector<PluginRack::HalionSlot> unavailable;
     std::vector<Reload> reloads;
+    SonicBandPrograms sonicPrograms;
+    std::vector<PluginRack::SonicRest> sonicRests;
     std::string scoreKey;
     std::string notice;
 };
@@ -226,6 +229,119 @@ struct SonicLocalPlan {
     std::array<std::string,32> prepared;
     std::vector<Program> loads;
 };
+
+HalionBandPlan sonicBandPlan(const Specs& specs,const PluginAssignment& entry,const dm::SegmentView& segment,
+        const music::TempoMap& tempo,std::bitset<16> occupied){
+    struct Program {double seconds;std::uint64_t key;std::uint8_t number;};
+    std::array<std::vector<Program>,16> choices;
+    std::bitset<16> incompatible;
+    const auto routes=defaultPluginChannels(specs);
+    occupied.set(9); // Keep the GM kit on its own MIDI channel.
+    for(const auto& route:entry.automation)if(route.pchannel<16){
+        occupied.set(route.pchannel);
+        incompatible.set(route.pchannel);
+    }
+    for(const auto& track:segment.parameters)for(const auto& object:track.objects)
+        if(object.target.stage==dm::paramVst3Instrument&&object.target.channel<16)
+            incompatible.set(object.target.channel);
+    // Sonic's public parameters do not expose per-Slot output bus selection.
+    // Preserve an explicitly configured separate output by keeping its Slot.
+    if(entry.outputs&&std::ranges::any_of(*entry.outputs,[](const auto& output){return output.index!=0;}))
+        occupied.set();
+    for(const auto& event:segment.midi){
+        const auto& message=event.message;
+        if(event.priority!=0&&message.channel<16&&(message.status==0xc0||
+            (message.status==0xb0&&(message.data1==0||message.data1==32)&&message.data2)))
+            incompatible.set(message.channel);
+    }
+    for(const auto& band:segment.bands){
+        if(!band.groups)continue;
+        const auto seconds=band.milliseconds?band.physical/1000.0:tempo.seconds(band.physical);
+        for(const auto& instrument:band.band.instruments){
+            const auto pchannel=instrument.pchannel;
+            if(pchannel>=16||!routes[pchannel])continue;
+            occupied.set(pchannel);
+            if(!(instrument.flags&1u)||pchannel==9)continue;
+            if(instrument.collection||instrument.patch>=128||
+                !entry.programs.contains(static_cast<std::uint8_t>(instrument.patch))||
+                (instrument.halionProgram&&instrument.halionProgram->source==dm::HalionProgramSource::localFile)){
+                incompatible.set(pchannel);
+                continue;
+            }
+            choices[pchannel].push_back({seconds,dm::bandProgramKey(instrument),static_cast<std::uint8_t>(instrument.patch)});
+        }
+    }
+    std::vector<std::uint8_t> freeSlots;
+    for(std::uint8_t slot=16;slot-- > 0;)
+        if(!occupied[slot]&&entry.preparedHalionPrograms[slot].empty())freeSlots.push_back(slot);
+    const bool predictableNotes=segment.triggers.empty()&&segment.scripts.empty()&&segment.mutes.empty()&&
+        std::ranges::none_of(segment.tracks,[](const auto& track){
+            return track.classId==dm::styleTrackClass||track.classId==dm::patternTrackClass;
+        });
+    std::array<std::vector<double>,16> onsets;
+    if(predictableNotes){
+        const auto addOnset=[&](std::uint32_t pchannel,music::Tick time,bool milliseconds){
+            if(pchannel<onsets.size()&&routes[pchannel])
+                onsets[pchannel].push_back(milliseconds?time/1000.0:tempo.seconds(time));
+        };
+        for(const auto& [note,track,index]:segment.notes)
+            if(note.velocity&&note.groups)addOnset(note.channel,note.time,note.milliseconds);
+        for(const auto& event:segment.midi)
+            if(event.priority!=0&&event.groups&&event.message.status==0x90&&event.message.data2)
+                addOnset(event.message.channel,event.time,event.milliseconds);
+        for(auto& part:onsets)std::ranges::sort(part);
+    }
+    const auto loopEnd=segment.repeats?(segment.clockLoop?segment.referenceLoopEnd/10000000.0:
+        tempo.seconds(segment.loopEnd?segment.loopEnd:segment.length)):0.0;
+    HalionBandPlan plan;
+    for(std::uint32_t pchannel=0;pchannel<choices.size();++pchannel){
+        auto& programs=choices[pchannel];
+        if(programs.size()<2)continue;
+        std::ranges::stable_sort(programs,{},&Program::seconds);
+        const auto afterZero=std::ranges::upper_bound(programs,0.0,{},&Program::seconds);
+        const auto base=afterZero==programs.begin()?programs.end():std::prev(afterZero);
+        std::map<std::uint64_t,std::uint8_t> later;
+        for(auto next=afterZero;next!=programs.end();++next)
+            if(base==programs.end()||next->key!=base->key)later.try_emplace(next->key,next->number);
+        if(later.empty())continue;
+        if(incompatible[pchannel]||later.size()>freeSlots.size()){
+            plan.notice="Some HALion Sonic Band changes use the same Slot. Leave about six seconds after releasing notes and sustain.";
+            if(incompatible[pchannel]||segment.tempos.empty())continue;
+            const auto& notes=onsets[pchannel];
+            for(auto choice=afterZero;choice!=programs.end();++choice){
+                const auto next=std::next(choice);
+                if(next!=programs.end()&&next->seconds==choice->seconds)continue;
+                if(choice!=programs.begin()&&std::prev(choice)->key==choice->key)continue;
+                const auto note=std::ranges::lower_bound(notes,choice->seconds);
+                if(note==notes.end()||*note<=choice->seconds||(next!=programs.end()&&next->seconds<=*note)||
+                    (choice->seconds<loopEnd&&loopEnd<=*note))continue;
+                plan.sonicRests.push_back({static_cast<std::uint8_t>(pchannel),choice->number,choice->key,choice->seconds,*note});
+            }
+            continue;
+        }
+        if(base!=programs.end())plan.sonicPrograms[pchannel]=base->number;
+        for(const auto& [key,number]:later){
+            const auto slot=freeSlots.back();
+            freeSlots.pop_back();
+            plan.alternates.push_back({pchannel,key,slot});
+            plan.sonicPrograms[slot]=number;
+        }
+    }
+    return plan;
+}
+
+void copySonicSlotMix(HostedInstrument& voice,std::span<const PluginRack::HalionSlot> alternates){
+    constexpr std::array controls{"Mute","Solo","Volume","Pan","Send Gain 1","Send Gain 2","Send Gain 3","Send Gain 4"};
+    for(const auto& route:alternates){
+        const auto source="S"+std::to_string(route.pchannel+1)+" ";
+        const auto destination="S"+std::to_string(route.slot+1)+" ";
+        for(const auto* control:controls){
+            auto* from=findHalionAutomation(voice.processor(),source+control);
+            auto* to=findHalionAutomation(voice.processor(),destination+control);
+            if(from&&to&&from->getValue()!=to->getValue())to->setValue(from->getValue());
+        }
+    }
+}
 
 SonicLocalPlan sonicLocalPlan(const Specs& specs,const PluginAssignment& entry,const dm::SegmentView& segment,
         const std::filesystem::path& projectFile){
@@ -504,7 +620,7 @@ std::shared_ptr<PluginRack> makeRack(const PluginRack::Voices& voices,const Spec
         reloads.push_back(std::move(reload));
     }
     auto rack=std::make_shared<PluginRack>(voices,specs,plan.alternates,plan.reused,std::move(reloads),plan.scoreKey,
-        plan.unavailable,offlineExport);
+        plan.unavailable,offlineExport,plan.sonicRests);
     const auto defaultAssignment=specs.find(defaultPluginKey);
     if(!plan.reloads.empty()||defaultAssignment!=specs.end())
         pollHalionRack(rack);
@@ -691,11 +807,13 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
     std::function<void(std::string)> report;
     std::function<void()> defaultEditorChanged;
     std::function<AutomationContext()> automationContext;
+    std::function<std::bitset<16>()> sonicOccupiedChannels;
     Formats factory=makePluginFormats();
     Specs assignments;
     PluginRack::Voices voices;
     std::shared_ptr<PluginRack> rack;
     HalionBandPlan routing;
+    std::optional<PluginAssignment> sonicMultiBeforePreload;
     std::string halionBandNotice;
     struct Audition {
         struct Request {
@@ -735,9 +853,10 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
 
     Impl(void* parent,engine::AudioPlayer& player,std::function<bool()> editable,
         std::function<void(formats::Bytes)> store,std::function<void(std::string)> notice,std::function<void()> editorChanged,
-        std::function<AutomationContext()> context)
+        std::function<AutomationContext()> context,std::function<std::bitset<16>()> occupiedChannels)
         :owner(parent),audio(player),canEdit(std::move(editable)),save(std::move(store)),report(std::move(notice)),
-         defaultEditorChanged(std::move(editorChanged)),automationContext(std::move(context)){}
+         defaultEditorChanged(std::move(editorChanged)),automationContext(std::move(context)),
+         sonicOccupiedChannels(std::move(occupiedChannels)){}
     ~Impl(){
         stopHalionAudition(true);
         audioUnitEditors.clear();
@@ -803,6 +922,14 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
         }catch(const std::exception& e){notice(e.what());}
     }
     void attach(const PluginRack::Voices& next,const Specs& specs,HalionBandPlan plan={}){
+        if(sonicMultiBeforePreload&&(plan.alternates!=routing.alternates||plan.sonicRests!=routing.sonicRests||
+            plan.scoreKey!=routing.scoreKey)){
+            const auto replacement=next.find(defaultPluginKey);
+            const auto current=voices.find(defaultPluginKey);
+            if(current!=voices.end()&&replacement!=next.end()&&current->second==replacement->second)
+                restoreSonicMulti();
+            else sonicMultiBeforePreload.reset();
+        }
         auto nextRack=next.empty()?nullptr:makeRack(next,specs,plan);
         audio.setInstrumentRack(nextRack);
         if(nextRack)nextRack->refreshAutomation();
@@ -941,6 +1068,7 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
         audioUnitEditors.clear();
         vst3Editors.clear();
         editors.clear();
+        sonicMultiBeforePreload.reset();
         attach({},{});
         voices.clear();assignments.clear();unavailable.clear();status.clear();
         loading=editing=waitingToAttach=invalid=false;
@@ -1022,6 +1150,13 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
             for(auto& [channel,spec]:snapshot){
                 const auto found=voices.find(channel);
                 if(found==voices.end())continue;
+                if(channel==defaultPluginKey&&sonicMultiBeforePreload){
+                    const auto& original=*sonicMultiBeforePreload;
+                    spec.state=original.state;
+                    spec.preparedHalionPrograms=original.preparedHalionPrograms;
+                    spec.preparedSonicGmSounds=original.preparedSonicGmSounds;
+                    continue;
+                }
                 const auto& voice=*found->second;
                 found->second->processor().getStateInformation(spec.state);
                 if(channel!=defaultPluginKey||!supportsSonicGmSounds(spec.description))continue;
@@ -1050,6 +1185,20 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
         capture(snapshot);
         save(encodePluginAssignments(snapshot));
         assignments=std::move(snapshot);
+    }
+    void restoreSonicMulti(){
+        if(!sonicMultiBeforePreload)return;
+        auto& entry=assignments.at(defaultPluginKey);
+        auto& voice=*voices.at(defaultPluginKey);
+        const auto& original=*sonicMultiBeforePreload;
+        audio.withAudioPaused([&]{
+            voice.processor().setStateInformation(original.state.getData(),static_cast<int>(original.state.getSize()));
+            for(std::size_t slot=0;slot<16;++slot)voice.forgetSelectedProgram(slot);
+            restorePreparedSonic(voice,original,defaultPluginChannels(assignments));
+        });
+        entry.preparedHalionPrograms=original.preparedHalionPrograms;
+        entry.preparedSonicGmSounds=original.preparedSonicGmSounds;
+        sonicMultiBeforePreload.reset();
     }
     std::string defaultError() const{
         const auto found=unavailable.find(defaultPluginKey);
@@ -1235,7 +1384,11 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
                 const auto found=voices.find(key);
                 if(found!=voices.end()){
                     const auto routes=key==defaultPluginKey?defaultPluginChannels(assignments):pluginChannels(entry);
-                    readyAt=std::max(readyAt,selectBandSounds(*found->second,entry,routes,bands,tempo,startSeconds,&pending));
+                    const auto& programs=key==defaultPluginKey?routing.sonicPrograms:SonicBandPrograms{};
+                    const auto deadline=selectBandSounds(*found->second,entry,routes,bands,tempo,startSeconds,&pending,programs);
+                    if(key==defaultPluginKey&&deadline<=std::chrono::steady_clock::now()&&supportsSonicGmSounds(entry.description))
+                        copySonicSlotMix(*found->second,routing.alternates);
+                    readyAt=std::max(readyAt,deadline);
                 }
             }
         });
@@ -1259,6 +1412,7 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
             // Reserve only unused slots. MIDI channel 10 is fixed to the GM kit.
             if(pchannel==9)return used.test(9)?std::nullopt:std::optional<std::uint8_t>{9};
             used.set(9);
+            for(const auto& alternate:routing.alternates)if(alternate.slot<used.size())used.set(alternate.slot);
             for(std::size_t slot=16;slot-- > 0;)
                 if(!used[slot]&&entry.preparedHalionPrograms[slot].empty())return static_cast<std::uint8_t>(slot);
             return {};
@@ -1334,11 +1488,10 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
                 const auto name=number?entry.programs.find(*number):entry.programs.end();
                 if(name==entry.programs.end()||name->second.toStdString()!=request.program.name)
                     throw std::runtime_error("Register this Program in HALion Sonic GM Sound Names before auditioning it.");
-                state->voice->selectProgram(state->slot,*number);
-                const auto selectedAt=state->voice->programChangedAt(state->slot);
-                if(selectedAt==std::chrono::steady_clock::time_point{})
+                const auto settled=state->voice->prepareProgram(state->slot,*number);
+                if(settled==std::chrono::steady_clock::time_point{})
                     throw std::runtime_error("HALion Sonic does not expose Program Change for the audition Slot.");
-                readyAt=std::max(readyAt,selectedAt+sonicProgramLead);
+                readyAt=std::max(readyAt,settled);
             }
             auto load=std::make_shared<HalionWarmup>();
             load->voice=state->voice;
@@ -1411,12 +1564,34 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
         const auto voice=voices.find(defaultPluginKey);
         if(entry==assignments.end()||voice==voices.end())return false;
         if(supportsSonicGmSounds(entry->second.description)){
+            auto bands=segment.bands.size()>1?sonicBandPlan(assignments,entry->second,segment,tempo,
+                defaultEditorVisible()?std::bitset<16>{}.set():sonicOccupiedChannels()):HalionBandPlan{};
+            if(!bands.sonicRests.empty())bands.scoreKey=std::move(scoreKey);
             auto plan=sonicLocalPlan(assignments,entry->second,segment,projectFile);
-            if(entry->second.preparedHalionPrograms==plan.prepared)return false;
+            const bool sameRoutes=routing.alternates==bands.alternates&&routing.sonicPrograms==bands.sonicPrograms&&
+                routing.sonicRests==bands.sonicRests&&routing.scoreKey==bands.scoreKey;
+            if(sameRoutes&&entry->second.preparedHalionPrograms==plan.prepared){
+                halionBandNotice=std::move(bands.notice);
+                return false;
+            }
             if(!canEdit()||loading||editing)throw std::runtime_error("Stop playback or capture before loading HALion Sonic Programs");
+            if(sonicMultiBeforePreload){
+                restoreSonicMulti();
+                attach(voices,assignments);
+                plan=sonicLocalPlan(assignments,entry->second,segment,projectFile);
+            }
             audio.withAudioPaused([&]{loadSonicPrograms(*voice->second,plan);});
             entry->second.preparedHalionPrograms=std::move(plan.prepared);
-            attach(voices,assignments);
+            std::optional<PluginAssignment> originalMulti;
+            if(!bands.alternates.empty()||(!bands.sonicRests.empty()&&!defaultEditorVisible())){
+                auto snapshot=assignments;
+                capture(snapshot);
+                originalMulti=std::move(snapshot.at(defaultPluginKey));
+                if(originalMulti->state.isEmpty())
+                    throw std::runtime_error("HALion Sonic could not preserve the Multi before Band preparation");
+            }
+            attach(voices,assignments,std::move(bands));
+            sonicMultiBeforePreload=std::move(originalMulti);
             if(plan.loads.empty())return false;
             auto warmup=std::make_shared<HalionWarmup>();
             warmup->voice=voice->second;
@@ -1698,6 +1873,10 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
                 const juce::File file(selection.paths.front().string());
                 juce::MemoryBlock preset;
                 if(saving){
+                    if(channel==defaultPluginKey&&self->sonicMultiBeforePreload){
+                        self->restoreSonicMulti();
+                        self->attach(self->voices,self->assignments);
+                    }
                     self->audio.withAudioPaused([&]{
                         if(const auto* client=self->voices.at(channel)->processor().getVST3Client())preset=client->getPreset();
                     });
@@ -1725,7 +1904,8 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
         return editor!=editors.end()&&editor->second->isVisible();
     }
     bool canToggleDefaultEditor() const {
-        return defaultEditorVisible()||(!loading&&!editing&&voices.contains(defaultPluginKey));
+        return defaultEditorVisible()||(!loading&&!editing&&voices.contains(defaultPluginKey)&&
+            (!sonicMultiBeforePreload||canEdit()));
     }
     void invalidateSonicPrograms(std::uint32_t channel,bool clearLocal){
         const auto entry=assignments.find(channel);
@@ -1777,6 +1957,14 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
             return;
         }
         try {
+            if(channel==defaultPluginKey&&sonicMultiBeforePreload){
+                if(!canEdit()){
+                    notice("Stop playback before editing the HALion Sonic Multi while Band Programs are prepared.");
+                    return;
+                }
+                restoreSonicMulti();
+                attach(voices,assignments);
+            }
             invalidateSonicPrograms(channel,true);
             auto& processor=found->second->processor();
             const auto& description=assignments.at(channel).description;
@@ -1871,13 +2059,19 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
                                 if(!self->sonicPlan.loads.empty())readyAt=std::chrono::steady_clock::now()+sonicProgramLead;
                             }
                             // The exporter prerolls from frame zero, including a range export.
-                            readyAt=std::max(readyAt,selectBandSounds(*prepared,entry,routes,self->segment.bands,self->tempo,0));
+                            readyAt=std::max(readyAt,selectBandSounds(*prepared,entry,routes,self->segment.bands,self->tempo,0,
+                                nullptr,self->bandPlan.sonicPrograms));
                         }catch(const std::exception& e){
                             complete({},e.what());
                             return;
                         }
-                        if(readyAt<=std::chrono::steady_clock::now()){complete(std::move(prepared),{});return;}
-                        prepareHalion(std::move(prepared),self->rate,maximumBlock,complete,readyAt);
+                        const Loaded ready=[self,channel,complete](auto voice,auto error){
+                            if(voice&&channel==defaultPluginKey)try{copySonicSlotMix(*voice,self->bandPlan.alternates);}
+                            catch(const std::exception& e){complete({},e.what());return;}
+                            complete(std::move(voice),std::move(error));
+                        };
+                        if(readyAt<=std::chrono::steady_clock::now()){ready(std::move(prepared),{});return;}
+                        prepareHalion(std::move(prepared),self->rate,maximumBlock,ready,readyAt);
                     });
             });
         }
@@ -1906,9 +2100,12 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
             offline->formats=factory;offline->rate=rate;
             offline->specs=std::move(snapshot);
             if(const auto entry=offline->specs.find(defaultPluginKey);entry!=offline->specs.end()&&voices.contains(defaultPluginKey)){
-                if(supportsSonicGmSounds(entry->second.description))
+                if(supportsSonicGmSounds(entry->second.description)){
                     offline->sonicPlan=sonicLocalPlan(offline->specs,entry->second,segment,projectFile);
-                else{
+                    if(segment.bands.size()>1)
+                        offline->bandPlan=sonicBandPlan(offline->specs,entry->second,segment,tempo,sonicOccupiedChannels());
+                    if(!offline->bandPlan.sonicRests.empty())offline->bandPlan.scoreKey=std::move(scoreKey);
+                }else{
                     offline->bandPlan=bandProgramPlan(offline->specs,entry->second,segment,tempo,0,std::move(scoreKey),projectFile);
                     if(!offline->bandPlan.notice.empty())throw std::runtime_error(offline->bandPlan.notice);
                 }
@@ -1924,9 +2121,9 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
 
 PluginInstruments::PluginInstruments(void* owner,engine::AudioPlayer& audio,std::function<bool()> canEdit,
     std::function<void(formats::Bytes)> save,std::function<void(std::string)> report,std::function<void()> defaultEditorChanged,
-    std::function<AutomationContext()> automationContext)
+    std::function<AutomationContext()> automationContext,std::function<std::bitset<16>()> sonicOccupiedChannels)
     :impl_(std::make_shared<Impl>(owner,audio,std::move(canEdit),std::move(save),std::move(report),
-                                std::move(defaultEditorChanged),std::move(automationContext))){}
+                                std::move(defaultEditorChanged),std::move(automationContext),std::move(sonicOccupiedChannels))){}
 PluginInstruments::~PluginInstruments()=default;
 void PluginInstruments::show(){impl_->show();}
 void PluginInstruments::restore(formats::ByteView bytes,std::optional<HalionProduct> product){impl_->restore(bytes,product);}

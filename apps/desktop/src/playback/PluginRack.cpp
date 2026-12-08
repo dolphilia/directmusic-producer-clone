@@ -18,6 +18,8 @@ constexpr unsigned maximumOutputBusIndex=63;
 constexpr std::string_view halionLoaderName="Producer Preset Loader.Producer Program Request";
 // Restoring a HALion Multi can leave a small signal even during a long rest.
 constexpr float halionQuietPeak=0.0001f;
+constexpr auto sonicRestSilence=std::chrono::milliseconds(50);
+constexpr auto sonicRestLoad=sonicProgramLead+sonicProgramReissueLead;
 using Vst3Format = juce::VST3PluginFormatHeadless;
 
 bool isHalion7(const juce::PluginDescription& description){
@@ -457,6 +459,7 @@ void HostedInstrument::prepare(double rate,int frames){
 }
 void HostedInstrument::warmUpBlock(){
     constexpr int frames=256;
+    serviceProgramPreparation();
     audio_.setSize(channels_,std::min(frames_,frames),false,false,true);
     audio_.clear();midi_.clear();
     processor_->processBlock(audio_,midi_);
@@ -469,6 +472,7 @@ void HostedInstrument::send(std::uint8_t slot,std::uint8_t status,std::uint8_t a
 }
 
 void HostedInstrument::process(juce::AudioBuffer<float>& buffer){
+    serviceProgramPreparation();
     const juce::ScopedValueSetter port(vst3PortBInput,Vst3PortBInput{&midi_,midiPortB_.isEmpty()?nullptr:&midiPortB_});
     const juce::ScopedValueSetter automation(vst3ParameterInput,Vst3ParameterInput{&midi_,parameterPoints_,&failed_});
     processor_->processBlock(buffer,midi_);
@@ -477,6 +481,7 @@ void HostedInstrument::process(juce::AudioBuffer<float>& buffer){
 bool HostedInstrument::selectProgram(std::size_t midiChannel,std::uint8_t program) noexcept{
     if(midiChannel>=programParameters_.size()||midiChannel==9||
         !programParameters_[midiChannel]||selectedPrograms_[midiChannel]==program)return false;
+    deferredPrograms_[midiChannel].reset();
     auto* parameter=programParameters_[midiChannel];
     const auto value=static_cast<float>(program)/127.0f;
     // Sonic can restore one sound while reporting the default parameter value.
@@ -488,8 +493,61 @@ bool HostedInstrument::selectProgram(std::size_t midiChannel,std::uint8_t progra
     return true;
 }
 
+std::chrono::steady_clock::time_point HostedInstrument::prepareProgram(std::size_t midiChannel,std::uint8_t program) noexcept{
+    if(midiChannel>=programParameters_.size()||midiChannel==9||!programParameters_[midiChannel])return {};
+    auto& deferred=deferredPrograms_[midiChannel];
+    const auto now=std::chrono::steady_clock::now();
+    if(deferred&&deferred->program==program)return programReadyAt(midiChannel,now);
+    deferred.reset();
+    if(savableProgram(midiChannel)!=program){
+        auto* parameter=programParameters_[midiChannel];
+        const auto previous=selectedProgram(midiChannel);
+        forgetSelectedProgram(midiChannel);
+        if(parameter->getValue()==static_cast<float>(program)/127.0f){
+            // Sonic can restore a sound independently of its Program Change value.
+            // Let it process a distinct value before requesting that value again.
+            const auto alternate=previous&&*previous!=program?*previous:(program==0?1:0);
+            parameter->setValue(static_cast<float>(alternate)/127.0f);
+            deferred=DeferredProgram{program,{}};
+        }else selectProgram(midiChannel,program);
+    }
+    return programReadyAt(midiChannel,now);
+}
+
+std::chrono::steady_clock::time_point HostedInstrument::programReadyAt(std::size_t midiChannel,
+        std::chrono::steady_clock::time_point now) const noexcept{
+    if(const auto& deferred=deferredPrograms_[midiChannel]){
+        const auto sendAfter=deferred->sendAfter==std::chrono::steady_clock::time_point{}
+            ?now+sonicProgramReissueLead:std::max(now,deferred->sendAfter);
+        return sendAfter+sonicProgramLead;
+    }
+    const auto changed=programChanges_[midiChannel];
+    return changed==std::chrono::steady_clock::time_point{}?changed:changed+sonicProgramLead;
+}
+
+std::chrono::steady_clock::time_point HostedInstrument::programPreparationReadyAt() const noexcept{
+    const auto now=std::chrono::steady_clock::now();
+    auto readyAt=std::chrono::steady_clock::time_point{};
+    for(std::size_t midi=0;midi<deferredPrograms_.size();++midi)
+        readyAt=std::max(readyAt,programReadyAt(midi,now));
+    return readyAt;
+}
+
+void HostedInstrument::serviceProgramPreparation() noexcept{
+    for(std::size_t midi=0;midi<deferredPrograms_.size();++midi){
+        auto& deferred=deferredPrograms_[midi];
+        if(!deferred)continue;
+        const auto now=std::chrono::steady_clock::now();
+        if(deferred->sendAfter==std::chrono::steady_clock::time_point{})
+            deferred->sendAfter=now+sonicProgramReissueLead;
+        else if(now>=deferred->sendAfter)
+            selectProgram(midi,deferred->program);
+    }
+}
+
 void HostedInstrument::restoreSelectedProgram(std::size_t midiChannel,std::uint8_t program) noexcept{
     if(midiChannel<programParameters_.size()&&midiChannel!=9&&programParameters_[midiChannel]){
+        deferredPrograms_[midiChannel].reset();
         selectedPrograms_[midiChannel]=program;
         programChanges_[midiChannel]={};
         savablePrograms_.set(midiChannel);
@@ -509,6 +567,7 @@ void HostedInstrument::forgetSelectedProgram(std::size_t midiChannel) noexcept{
         selectedPrograms_[midiChannel].reset();
         programChanges_[midiChannel]={};
         savablePrograms_.reset(midiChannel);
+        deferredPrograms_[midiChannel].reset();
     }
 }
 
@@ -548,9 +607,10 @@ juce::HostedAudioProcessorParameter* findHalionAutomation(juce::AudioPluginInsta
 
 PluginRack::PluginRack(const Voices& voices,const PluginAssignments& assignments,std::span<const HalionSlot> alternateSlots,
         std::span<const HalionSlot> reusedSlots,std::vector<std::shared_ptr<HalionSlotReload>> reloads,std::string scoreKey,
-        std::vector<HalionSlot> unavailablePrograms,bool offlineExport)
+        std::vector<HalionSlot> unavailablePrograms,bool offlineExport,std::vector<SonicRest> sonicRests)
     :offlineExport_(offlineExport),reloads_(std::move(reloads)),unavailablePrograms_(std::move(unavailablePrograms)),
-        scoreKey_(std::move(scoreKey)){
+        scoreKey_(std::move(scoreKey)),sonicRests_(std::move(sonicRests)){
+    std::ranges::sort(sonicRests_,{},[](const auto& window){return std::pair{window.slot,window.begin};});
     events_.reserve(maximumEvents);
     instruments_.reserve(voices.size());
     for(const auto& [key,voice]:voices){
@@ -587,9 +647,18 @@ PluginRack::PluginRack(const Voices& voices,const PluginAssignments& assignments
             for(std::size_t midi=0;midi<channels.size();++midi)
                 instrument.sonicLocalPrograms.set(midi,!assignment.preparedHalionPrograms[midi].empty());
         if(isDefault)for(const auto& route:alternateSlots){
-            if(route.slot<16||route.slot>=voice->midiChannels_.size()||route.pchannel>=channels.size()||
-                !channels[route.pchannel]||!route.program||instrument.channels[route.slot])
+            const bool sonic=supportsSonicGmSounds(assignment.description);
+            if(route.slot>=voice->midiChannels_.size()||route.pchannel>=channels.size()||
+                !channels[route.pchannel]||!route.program||instrument.programsBySlot[route.slot]||
+                (sonic?(route.slot>=16||route.slot==9||route.pchannel==9||route.slot==route.pchannel||
+                        instrument.sonicLocalPrograms[route.slot]||
+                        std::ranges::any_of(alternateSlots,[&](const auto& other){return other.pchannel==route.slot;}))
+                    :route.slot<16))
                 throw std::runtime_error("Invalid alternate HALion slot");
+            if(sonic){
+                if(const auto displaced=channels[route.slot])routes_.erase(*displaced);
+                instrument.sonicAlternateSlots.set(route.slot);
+            }
             instrument.channels[route.slot]=route.pchannel;
             instrument.programsBySlot[route.slot]=route.program;
         }
@@ -681,10 +750,12 @@ const PluginRack::AutomationTarget* PluginRack::automationTarget(const Event& ev
     const auto found=automation_.find({event.midi.channel,event.midi.data1});
     return found==automation_.end()?nullptr:found->second.get();
 }
-void PluginRack::scorePosition(std::string_view key,double seconds,bool playing) noexcept{
-    if(reloads_.empty())return;
+void PluginRack::scorePosition(std::string_view key,double seconds,bool playing,double speed) noexcept{
+    if(reloads_.empty()&&sonicRests_.empty())return;
+    scoreDiscontinuity_|=scorePlaying_&&(key!=scoreKey_||seconds<scoreSeconds_);
     scorePlaying_=playing&&key==scoreKey_;
     scoreSeconds_=seconds;
+    scoreSpeed_=speed;
 }
 void PluginRack::pollReloads() noexcept{
     using State=HalionSlotReload::State;
@@ -747,9 +818,9 @@ void PluginRack::enqueue(Event event) noexcept{
     event.order=events_.size();
     events_.push_back(event);
 }
-void PluginRack::message(engine::PerformanceMidiSource source,std::uint64_t frame,music::MidiMessage midi,bool,std::size_t id) noexcept{
+void PluginRack::message(engine::PerformanceMidiSource source,std::uint64_t frame,music::MidiMessage midi,bool initialization,std::size_t id) noexcept{
     if(const auto found=routes_.find(midi.channel);found!=routes_.end())
-        enqueue({frame,0,Kind::message,source,midi,id,found->second});
+        enqueue({frame,0,Kind::message,source,midi,id,found->second,0,0,0,initialization});
 }
 void PluginRack::automate(std::uint64_t frame,const music::InstrumentParameter& target,float value) noexcept{
     const auto route=routes_.find(target.channel);
@@ -868,6 +939,24 @@ void PluginRack::applyRouted(Instrument& instrument,const Event& event,int offse
     }
     const auto channel=instrument.channels[original];
     const auto& message=event.midi;
+    const auto alternateSlot=[&]() -> std::optional<std::uint8_t> {
+        if(!message.instrumentProgram)return {};
+        const std::uint8_t first=instrument.sonicAlternateSlots.any()?0:16;
+        for(auto slot=first;slot<instrument.channels.size();++slot)
+            if(slot!=original&&instrument.channels[slot]==channel&&instrument.programsBySlot[slot]==message.instrumentProgram)
+                return slot;
+        return {};
+    };
+    if(event.kind==Kind::message&&message.status==0xc0&&(instrument.sonicAlternateSlots.any()||!sonicRests_.empty())){
+        // Program Change would overwrite the preloaded voice. The matching
+        // note carries its Program identity; controllers still reach both slots.
+        if(alternateSlot()||beginSonicRest(instrument,event))return;
+        if(sonicRestStates_[original].preparing&&instrument.voice->deferredPrograms_[original])
+            instrument.voice->forgetSelectedProgram(original);
+        sonicRestStates_[original]={};
+        apply(instrument,original,event,offset);
+        return;
+    }
     if(event.kind==Kind::message&&message.status==0x90&&message.data2){
         if(std::ranges::any_of(unavailablePrograms_,[&](const auto& choice){
             return choice.pchannel==message.channel&&choice.program==message.instrumentProgram;
@@ -875,10 +964,20 @@ void PluginRack::applyRouted(Instrument& instrument,const Event& event,int offse
             late_.store(true,std::memory_order_relaxed);
             return;
         }
-        if(message.instrumentProgram)for(std::uint8_t slot=16;slot<instrument.channels.size();++slot){
-            if(instrument.channels[slot]==channel&&instrument.programsBySlot[slot]==message.instrumentProgram){
-                apply(instrument,slot,event,offset);
+        if(const auto slot=alternateSlot()){
+            apply(instrument,*slot,event,offset);
+            return;
+        }
+        if(auto& rest=sonicRestStates_[original];rest.window){
+            auto& voice=*instrument.voice;
+            const auto now=std::chrono::steady_clock::now();
+            if(rest.preparing&&voice.programReadyAt(original,now)>now){
+                late_.store(true,std::memory_order_relaxed);
                 return;
+            }
+            if(message.instrumentProgram==rest.window->program){
+                if(!rest.preparing)voice.selectProgram(original,rest.window->number);
+                rest={};
             }
         }
         if(original<16&&reusedSlots_[original]){
@@ -905,6 +1004,58 @@ void PluginRack::applyRouted(Instrument& instrument,const Event& event,int offse
         if(release&&instrument.voice->midiChannels_[slot].notes.size()<before)return;
     }
 }
+
+bool PluginRack::beginSonicRest(const Instrument& instrument,const Event& event) noexcept{
+    if(!scorePlaying_||scoreDiscontinuity_||event.initialization||event.source!=engine::PerformanceMidiSource{})return false;
+    const auto slot=event.route.midiChannel;
+    const auto& channel=instrument.voice->midiChannels_[slot];
+    if(channel.bankMsb||channel.bankLsb||event.midi.data1>=128||!instrument.programs[event.midi.data1]||
+        instrument.sonicLocalPrograms[slot])return false;
+    const auto after=std::ranges::upper_bound(sonicRests_,std::pair{slot,scoreSeconds_},{},[](const auto& window){
+        return std::pair{window.slot,window.begin};
+    });
+    if(after==sonicRests_.begin())return false;
+    const auto& window=*std::prev(after);
+    if(window.slot!=slot||window.program!=event.midi.instrumentProgram||window.number!=event.midi.data1||
+        window.end-scoreSeconds_<scoreSpeed_*std::chrono::duration<double>(sonicRestLoad+sonicRestSilence).count())return false;
+    if(sonicRestStates_[slot].window!=&window)sonicRestStates_[slot]={&window};
+    return true;
+}
+
+void PluginRack::serviceSonicRests(HostedInstrument& voice) noexcept{
+    const auto now=std::chrono::steady_clock::now();
+    for(std::size_t slot=0;slot<sonicRestStates_.size();++slot){
+        auto& rest=sonicRestStates_[slot];
+        if(!rest.window)continue;
+        if(rest.preparing){
+            if(voice.programReadyAt(slot,now)<=now)rest={};
+            continue;
+        }
+        const auto& channel=voice.midiChannels_[slot];
+        if(!channel.notes.empty()||channel.sustained){
+            rest.quietSince={};
+            continue;
+        }
+        if(rest.quietSince==std::chrono::steady_clock::time_point{})rest.quietSince=now;
+        if(now-rest.quietSince<sonicRestSilence)continue;
+        // Run after processBlock so the pedal release reaches Sonic before
+        // either Program Change, even if the release was late in the block.
+        if(rest.window->end-scoreSeconds_>=scoreSpeed_*std::chrono::duration<double>(sonicRestLoad).count()){
+            voice.prepareProgram(slot,rest.window->number);
+            rest.preparing=true;
+        }else{
+            voice.selectProgram(slot,rest.window->number);
+            rest={};
+        }
+    }
+}
+
+void PluginRack::cancelSonicRests(HostedInstrument& voice) noexcept{
+    for(std::size_t slot=0;slot<sonicRestStates_.size();++slot)
+        if(sonicRestStates_[slot].preparing&&voice.deferredPrograms_[slot])voice.forgetSelectedProgram(slot);
+    sonicRestStates_={};
+}
+
 void PluginRack::mix(float* left,float* right,int frames,std::uint64_t first,engine::OutputStatus* status,
         engine::InstrumentBusCapture* capture,int captureOffset) noexcept{
     std::sort(events_.begin(),events_.end(),[](const auto& a,const auto& b){
@@ -914,6 +1065,8 @@ void PluginRack::mix(float* left,float* right,int frames,std::uint64_t first,eng
     for(std::size_t index=0;index<instruments_.size();++index){
         auto& instrument=instruments_[index];
         const auto& voice=instrument.voice;
+        const bool usesRests=instrument.defaultSynthesizer&&!sonicRests_.empty();
+        if(usesRests&&(!scorePlaying_||scoreDiscontinuity_||stopIdle_))cancelSonicRests(*voice);
         if(!voice->frames_||voice->failed_)continue;
         auto next=events_.begin();
         for(int at=0;at<frames;){
@@ -964,6 +1117,7 @@ void PluginRack::mix(float* left,float* right,int frames,std::uint64_t first,eng
                 const auto& event=*next;
                 const auto offset=event.frame<=start?0:static_cast<int>(std::min<std::uint64_t>(event.frame-start,count-1));
                 if(event.kind==Kind::reset){
+                    if(usesRests&&event.source==engine::PerformanceMidiSource{})cancelSonicRests(*voice);
                     for(std::uint8_t channel=0;channel<voice->midiChannels_.size();++channel)
                         if(instrument.channels[channel])apply(instrument,channel,event,offset);
                 }else if(event.route.instrument==index)applyRouted(instrument,event,offset);
@@ -976,6 +1130,7 @@ void PluginRack::mix(float* left,float* right,int frames,std::uint64_t first,eng
                 buffer.setSize(voice->channels_,count,false,false,true);
                 buffer.clear();
                 voice->process(buffer);
+                if(usesRests&&scorePlaying_&&!stopIdle_)serviceSonicRests(*voice);
                 if(instrument.defaultSynthesizer&&!reloads_.empty()){
                     auto quiet=true;
                     for(int channel=0;quiet&&channel<voice->processor_->getTotalNumOutputChannels();++channel){
@@ -1010,10 +1165,13 @@ void PluginRack::mix(float* left,float* right,int frames,std::uint64_t first,eng
             at+=count;
         }
     }
-    events_.clear();overflow_=false;stopIdle_=false;
+    events_.clear();overflow_=false;stopIdle_=false;scoreDiscontinuity_=false;
 }
 void PluginRack::outputStopped() noexcept{
-    for(const auto& instrument:instruments_)instrument.voice->discard_=true;
+    for(const auto& instrument:instruments_){
+        instrument.voice->discard_=true;
+        if(instrument.defaultSynthesizer&&!sonicRests_.empty())cancelSonicRests(*instrument.voice);
+    }
     events_.clear();overflow_=false;stopIdle_=false;
     scorePlaying_=false;quietFrames_=0;
 }

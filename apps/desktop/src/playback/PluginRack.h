@@ -19,6 +19,8 @@ namespace desktop {
 inline constexpr std::size_t maximumPluginAssignments = 64;
 inline constexpr std::uint32_t maximumPluginPChannel = 0xfffffffbu;
 inline constexpr std::uint32_t defaultPluginKey = maximumPluginPChannel + 1;
+inline constexpr auto sonicProgramLead=std::chrono::seconds(5);
+inline constexpr auto sonicProgramReissueLead=std::chrono::milliseconds(500);
 using PluginChannels = std::array<std::optional<std::uint32_t>, 16>;
 using PluginPrograms = std::map<std::uint8_t, juce::String>;
 struct PluginAutomationRoute {
@@ -78,6 +80,8 @@ public:
     void prepare(double rate,int frames);
     void warmUpBlock();
     bool selectProgram(std::size_t midiChannel,std::uint8_t program) noexcept;
+    std::chrono::steady_clock::time_point prepareProgram(std::size_t midiChannel,std::uint8_t program) noexcept;
+    std::chrono::steady_clock::time_point programPreparationReadyAt() const noexcept;
     void restoreSelectedProgram(std::size_t midiChannel,std::uint8_t program) noexcept;
     std::optional<std::uint8_t> selectedProgram(std::size_t midiChannel) const noexcept;
     std::optional<std::uint8_t> savableProgram(std::size_t midiChannel) const noexcept;
@@ -104,6 +108,11 @@ private:
     std::array<std::optional<std::uint8_t>,16> selectedPrograms_{};
     std::bitset<16> savablePrograms_;
     std::array<std::chrono::steady_clock::time_point,16> programChanges_{};
+    struct DeferredProgram {
+        std::uint8_t program;
+        std::chrono::steady_clock::time_point sendAfter;
+    };
+    std::array<std::optional<DeferredProgram>,16> deferredPrograms_{};
     juce::MidiBuffer midi_;
     juce::MidiBuffer midiPortB_;
     std::vector<Vst3ParameterPoint> parameterPoints_;
@@ -118,6 +127,8 @@ private:
     void audioProcessorParameterChanged(juce::AudioProcessor*,int,float) override {}
     void audioProcessorChanged(juce::AudioProcessor*,const ChangeDetails&) override;
     void send(std::uint8_t slot,std::uint8_t status,std::uint8_t a,std::uint8_t b,int offset) noexcept;
+    void serviceProgramPreparation() noexcept;
+    std::chrono::steady_clock::time_point programReadyAt(std::size_t,std::chrono::steady_clock::time_point) const noexcept;
     void process(juce::AudioBuffer<float>&);
 };
 
@@ -146,9 +157,17 @@ public:
         std::uint8_t slot;
         bool operator==(const HalionSlot&) const=default;
     };
+    struct SonicRest {
+        std::uint8_t slot;
+        std::uint8_t number;
+        std::uint64_t program;
+        double begin,end;
+        bool operator==(const SonicRest&) const=default;
+    };
     PluginRack(const Voices&,const PluginAssignments&,std::span<const HalionSlot> alternateSlots={},
                std::span<const HalionSlot> reusedSlots={},std::vector<std::shared_ptr<HalionSlotReload>> reloads={},
-               std::string scoreKey={},std::vector<HalionSlot> unavailablePrograms={},bool offlineExport=false);
+               std::string scoreKey={},std::vector<HalionSlot> unavailablePrograms={},bool offlineExport=false,
+               std::vector<SonicRest> sonicRests={});
     PluginRack(std::shared_ptr<HostedInstrument>,std::uint8_t auditionSlot);
     bool needsRealtimeExport() const noexcept override;
     bool assigned(std::uint32_t) const noexcept override;
@@ -162,7 +181,7 @@ public:
     bool failed() const noexcept override {return failed_.load(std::memory_order_relaxed)||late_.load(std::memory_order_relaxed)||
         mismatchedAutomation_.load(std::memory_order_relaxed);}
     std::string_view failureReason() const noexcept override;
-    void scorePosition(std::string_view,double,bool) noexcept override;
+    void scorePosition(std::string_view,double,bool,double=1.0) noexcept override;
     void automate(std::uint64_t,const producer::music::InstrumentParameter&,float) noexcept override;
     void pollReloads() noexcept;
     void refreshAutomation();
@@ -187,6 +206,7 @@ private:
         bool defaultSynthesizer;
         std::bitset<128> programs;
         std::bitset<16> sonicLocalPrograms{};
+        std::bitset<16> sonicAlternateSlots{};
         bool firstBlock=true;
         std::vector<std::pair<int,int>> monitors{};
         std::vector<const PluginStereoBus*> captures{};
@@ -202,6 +222,7 @@ private:
         std::uint32_t parameterId=0;
         float parameterValue=0;
         std::uint64_t parameterRevision=0;
+        bool initialization=false;
     };
     struct AutomationTarget {
         explicit AutomationTarget(PluginAutomationRoute value):route(std::move(value)){}
@@ -235,8 +256,16 @@ private:
     std::vector<HalionSlot> unavailablePrograms_;
     std::bitset<16> reusedSlots_;
     std::string scoreKey_;
-    double scoreSeconds_=0;
+    double scoreSeconds_=0,scoreSpeed_=1;
     bool scorePlaying_=false;
+    bool scoreDiscontinuity_=false;
+    struct SonicRestState {
+        const SonicRest* window=nullptr;
+        std::chrono::steady_clock::time_point quietSince{};
+        bool preparing=false;
+    };
+    std::vector<SonicRest> sonicRests_;
+    std::array<SonicRestState,16> sonicRestStates_{};
     int quietFrames_=0;
     juce::AudioProcessorParameter* reloadParameter_=nullptr;
     bool overflow_=false,stopIdle_=false;
@@ -246,6 +275,9 @@ private:
     void apply(Instrument&,std::uint8_t midiChannel,const Event&,int offset) noexcept;
     void finishReload(Instrument&,int frames) noexcept;
     void requestReload(Instrument&) noexcept;
+    bool beginSonicRest(const Instrument&,const Event&) noexcept;
+    void serviceSonicRests(HostedInstrument&) noexcept;
+    void cancelSonicRests(HostedInstrument&) noexcept;
     static void clear(HostedInstrument&,std::uint8_t midiChannel,int offset) noexcept;
 };
 }

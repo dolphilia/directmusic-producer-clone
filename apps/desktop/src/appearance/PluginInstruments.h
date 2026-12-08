@@ -30,7 +30,8 @@ public:
     };
     PluginInstruments(void* owner,producer::engine::AudioPlayer&,std::function<bool()> canEdit,
         std::function<void(producer::formats::Bytes)> save,std::function<void(std::string)> report,
-        std::function<void()> defaultEditorChanged,std::function<AutomationContext()> automationContext);
+        std::function<void()> defaultEditorChanged,std::function<AutomationContext()> automationContext,
+        std::function<std::bitset<16>()> sonicOccupiedChannels);
     ~PluginInstruments();
     void show();
     void restore(producer::formats::ByteView,std::optional<HalionProduct> defaultProduct={});

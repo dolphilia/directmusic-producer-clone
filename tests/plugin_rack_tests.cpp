@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <iostream>
 #include <stdexcept>
+#include <thread>
 
 namespace {
 using desktop::PluginAssignment;
@@ -369,6 +370,105 @@ void alternateHalionRoutes(){
     require(probe->held[0]&&!probe->held[17],"Loop restart kept the later Program instead of restarting the first Band");
 }
 
+void alternateSonicRoutes(){
+    using namespace producer;
+    const auto key=desktop::defaultPluginKey;
+    PluginAssignment assignment{key,sonicDescription(),{},desktop::defaultPluginChannels({}),{}};
+    assignment.programs={{0,"Piano"},{16,"Organ"}};
+    constexpr std::uint8_t alternate=14;
+    const std::array alternates{PluginRack::HalionSlot{15,17,alternate}};
+    auto synth=std::make_unique<TestInstrument>();
+    auto* probe=synth.get();
+    auto voice=std::make_shared<desktop::HostedInstrument>(std::move(synth),false,true);
+    *probe->programs[alternate]=16;
+    voice->restoreSelectedProgram(alternate,16);
+    PluginRack rack({{key,voice}},{{key,assignment}},alternates);
+    require(!rack.assigned(alternate)&&rack.assigned(15)&&rack.assigned(9),
+        "A reserved Slot still served its former PChannel or displaced the drum kit");
+    rack.prepare(48000,64);
+    engine::SegmentPlayback score;
+    score.length=8;
+    score.notes={{0,3,15,60,96},{2,4,15,60,96},{2,4,9,36,96}};
+    score.midi={{0,{15,0xc0,0,0,1},0},{0,{15,0xb0,91,43},1},{2,{15,0xc0,16,0,17},0}};
+    engine::Renderer renderer;
+    renderer.setPlan(score.compile(48000));
+    renderer.start();
+    const auto render=[&](std::uint64_t frame){
+        renderer.render(nullptr,nullptr,64,{},nullptr,nullptr,
+            {.outputFrameBase=frame,.performanceMidi=&rack,.instruments=&rack});
+        rack.mix(nullptr,nullptr,64,frame,nullptr);
+    };
+    render(0);
+    require(probe->held[15]&&probe->held[alternate]&&probe->held[9]&&probe->programs[15]->get()==0&&
+        probe->programs[alternate]->get()==16&&probe->programs[9]->get()==0,
+        "Sonic did not keep both Programs sounding or changed the drum Slot");
+    render(64);
+    require(!probe->held[15]&&probe->held[alternate],
+        "Sonic sent the previous Program's Note Off to the new Slot");
+    rack.message({0,0},131,{15,0xb0,64,127},false,SIZE_MAX);
+    rack.message({0,0},140,{15,0xb0,64,0},false,SIZE_MAX);
+    rack.mix(nullptr,nullptr,32,128,nullptr);
+    for(const auto slot:{alternate,std::uint8_t{15}})require(std::ranges::any_of(probe->events,[&](auto event){
+        return event.channel==slot+1&&event.pedalUp;
+    }),"Sustain release did not reach both of the Sonic PChannel's Slots");
+    rack.outputStopped();
+    rack.mix(nullptr,nullptr,32,160,nullptr);
+    require(!probe->held[alternate]&&!probe->held[9],"Stopping Sonic left held notes on the alternate or drum Slot");
+    renderer.start(64);
+    render(192);
+    require(probe->held[alternate]&&probe->programs[15]->get()==0&&probe->programs[alternate]->get()==16&&
+        probe->auxSend[15]==43&&probe->auxSend[alternate]==43,
+        "Mid-score chase overwrote the previous Sonic Program or lost the Send on the alternate Slot");
+    rack.muteChannel(256,15);
+    rack.mix(nullptr,nullptr,16,256,nullptr);
+    require(!probe->held[alternate]&&!probe->held[15],"Mute did not reach both Sonic Slots");
+}
+
+void sonicBandRest(){
+    const auto key=desktop::defaultPluginKey;
+    PluginAssignment assignment{key,sonicDescription(),{},desktop::defaultPluginChannels({}),{}};
+    assignment.programs={{0,"Piano"},{16,"Organ"}};
+    auto synth=std::make_unique<TestInstrument>();
+    auto* probe=synth.get();
+    auto voice=std::make_shared<desktop::HostedInstrument>(std::move(synth),false,true);
+    voice->restoreSelectedProgram(15,16);
+    PluginRack rack({{key,voice}},{{key,assignment}},{},{},{},"Pause",{},false,{{15,0,1,2.,10.}});
+    rack.prepare(48000,64);
+    std::uint64_t frame=0;
+    const auto emit=[&](producer::music::MidiMessage message){rack.message({0,0},frame,message,false,SIZE_MAX);};
+    const auto process=[&]{rack.mix(nullptr,nullptr,64,frame,nullptr);frame+=64;};
+    rack.scorePosition("Pause",2.01,true);
+    emit({15,0x90,48,96,17});
+    emit({15,0xb0,64,127});
+    emit({15,0xc0,0,0,1});
+    process();
+    require(probe->held[15]&&voice->savableProgram(15)==16,"The Band change replaced a held Program");
+    emit({15,0x80,48,0});
+    process();
+    require(!probe->held[15]&&voice->savableProgram(15)==16,"The Band change replaced a sustained Program");
+    emit({15,0xb0,64,0});
+    process();
+    std::this_thread::sleep_for(std::chrono::milliseconds(60));
+    rack.scorePosition("Pause",2.80,true);
+    process();
+    require(probe->programs[15]->get()==16&&!voice->savableProgram(15)&&probe->programs[9]->get()==0,
+        "The quiet Slot did not re-arm independently of the drum Slot");
+    process();
+    std::this_thread::sleep_until(voice->programPreparationReadyAt()-desktop::sonicProgramLead);
+    process();
+    require(probe->programs[15]->get()==0&&voice->savableProgram(15)==0,
+        "Passing the re-arm interval did not restore the requested Program");
+
+    rack.outputStopped();
+    process();
+    voice->restoreSelectedProgram(15,16);
+    rack.scorePosition("Pause",2.01,true,2.0);
+    emit({15,0xc0,0,0,1});
+    process();
+    require(voice->selectedProgram(15)==0&&probe->programs[15]->get()==0,
+        "The rack deferred a Band change without enough time at the current speed");
+}
+
 void reuseHalionSlot(){
     auto description=sonicDescription();
     description.name="HALion 7";
@@ -615,12 +715,30 @@ void defaultSonicPrograms(){
     require(restoredVoice.selectProgram(0,16)&&restoredProbe->programs[0]->get()==16&&restoredVoice.savableProgram(0)==16&&
         restoredVoice.programChangedAt(0)!=std::chrono::steady_clock::time_point{},
         "An invalidated prepared sound did not use normal Program Change");
+    restoredVoice.prepare(48000,64);
+    *restoredProbe->programs[0]=0;
+    restoredVoice.restoreSelectedProgram(0,16);
+    require(restoredVoice.prepareProgram(0,16)==std::chrono::steady_clock::time_point{}&&restoredProbe->programs[0]->get()==0,
+        "An unchanged saved sound acquired a preparation wait");
+    restoredVoice.prepareProgram(0,0);
+    require(restoredProbe->programs[0]->get()==16&&!restoredVoice.savableProgram(0),
+        "Sonic skipped the distinct Program Change or marked it ready for saving");
+    restoredVoice.warmUpBlock();
+    const auto readyAt=restoredVoice.prepareProgram(0,0);
+    require(restoredProbe->programs[0]->get()==16,
+        "Sonic sent both values before the intervening audio blocks");
+    std::this_thread::sleep_until(readyAt-desktop::sonicProgramLead);
+    restoredVoice.warmUpBlock();
+    require(restoredProbe->programs[0]->get()==0&&restoredVoice.savableProgram(0)==0&&
+        restoredVoice.programPreparationReadyAt()==restoredVoice.programChangedAt(0)+desktop::sonicProgramLead,
+        "Sonic did not start the final preparation wait from the dispatched target value");
 }
 }
 
 int main(){
     try{
-        run();defaultRoutes();isolatedHalionAudition();alternateHalionRoutes();reuseHalionSlot();defaultSonicPrograms();nativeParameterAutomation();parameterTakeEdits();
+        run();defaultRoutes();isolatedHalionAudition();alternateHalionRoutes();alternateSonicRoutes();sonicBandRest();reuseHalionSlot();
+        defaultSonicPrograms();nativeParameterAutomation();parameterTakeEdits();
         instrumentBusOutputs();
         auto description=sonicDescription();
         halionNamedAutomation(description);

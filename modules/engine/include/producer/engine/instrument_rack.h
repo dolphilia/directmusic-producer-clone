@@ -38,7 +38,7 @@ public:
     virtual bool failed() const noexcept=0;
     virtual std::string_view failureReason() const noexcept {return {};}
     virtual void automate(std::uint64_t,const music::InstrumentParameter&,float) noexcept {}
-    virtual void scorePosition(std::string_view,double,bool) noexcept {}
+    virtual void scorePosition(std::string_view,double,bool,double=1.0) noexcept {}
     virtual void silenceIdle() noexcept {}
 };
 

@@ -1,5 +1,7 @@
 # Sonic 7の再生準備と保存済みMultiの再利用
 
+保存時と異なるGM音色での途中開始は、後続のReleaseで修正した。[再現と修正の記録](halion-expansion-sonic-mid-start-2026-12-08.md)
+
 2026-12-08。macOS 15.8.3 arm64、JUCE 9.0.5、HALion Sonic 7 VST3 7.5.10.1206。Projectで指定した単体Programと開始位置のGM音色を並行して準備する。準備を終えてProjectを保存すると、対象Slot・PChannel・GM番号と登録名をMultiと一緒に記録する。別起動時はプラグインの版とID、保存状態、配線、登録名、単体Programの優先を照合して再利用する。新しい音色を要求する経路では従来の約5秒の準備時間を保つ。[Sonicの利用ガイド](../guides/halion/sonic.md#再生前の音色準備) · [準備とWAV書き出し](../../apps/desktop/src/appearance/PluginInstruments.cpp)
 
 ## 開始までの計測

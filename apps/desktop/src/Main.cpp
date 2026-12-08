@@ -3503,8 +3503,20 @@ public:
             };
             const auto request=gmStartRequest+1;
             const auto revision=source->revision();
-            auto launchPrepared=[safe=Reference(this),source,revision,start,beginning,request,report,launch](std::string problem) mutable {
+            auto launchPrepared=[safe=Reference(this),source,revision,start,beginning,request,report,launch,gmDelay]
+                    (auto repeat,std::string problem) mutable {
                 if(!safe||safe->gmStartRequest!=request)return;
+                const bool current=safe->primaryDocument==source&&source->revision()==revision&&!safe->audio.primaryClockRunning()&&
+                    safe->halionStartPosition(source,beginning)==start;
+                if(current&&problem.empty()){
+                    try{
+                        const auto wait=gmDelay().milliseconds;
+                        if(wait>0){
+                            juce::Timer::callAfterDelay(wait,[repeat=std::move(repeat)]() mutable{repeat(repeat,{});});
+                            return;
+                        }
+                    }catch(const std::exception& error){problem=error.what();}
+                }
                 safe->pendingGmStart=false;
                 safe->performanceNotice.clear();
                 safe->commands.commandStatusChanged();
@@ -3512,27 +3524,12 @@ public:
                     if(report)safe->error(problem);
                     return;
                 }
-                if(safe->primaryDocument==source&&source->revision()==revision&&!safe->audio.primaryClockRunning()&&
-                    safe->halionStartPosition(source,beginning)==start)launch();
+                if(current)launch();
             };
             const bool preparingHalion=pluginInstruments&&pluginInstruments->prepareBandPrograms(segment,tempo,startSeconds,
                 desktop::playbackDocumentKey(source->root(),source->path()),halionProjectFile(*source),
-                [safe=Reference(this),source,revision,start,beginning,request,gmDelay,launchPrepared](std::string problem) mutable {
-                    if(!safe||safe->gmStartRequest!=request)return;
-                    if(safe->primaryDocument!=source||source->revision()!=revision||
-                        safe->halionStartPosition(source,beginning)!=start){
-                        launchPrepared({});
-                        return;
-                    }
-                    int wait=0;
-                    if(problem.empty()){
-                        try{wait=gmDelay().milliseconds;}
-                        catch(const std::exception& error){problem=error.what();}
-                    }
-                    if(wait>0)
-                        juce::Timer::callAfterDelay(wait,
-                            [launchPrepared=std::move(launchPrepared)]() mutable{launchPrepared({});});
-                    else launchPrepared(std::move(problem));
+                [launchPrepared](std::string problem) mutable {
+                    launchPrepared(launchPrepared,std::move(problem));
                 });
             // The local Sonic files have already been submitted synchronously.
             // Selecting GM sounds on other slots can share their warmup time.
@@ -3547,7 +3544,9 @@ public:
             if(!gm.sounds.empty())performanceNotice+=" "+juce::String(gm.sounds);
             commands.commandStatusChanged();
             if(!preparingHalion)
-                juce::Timer::callAfterDelay(delay,[launchPrepared=std::move(launchPrepared)]() mutable{launchPrepared({});});
+                juce::Timer::callAfterDelay(delay,[launchPrepared=std::move(launchPrepared)]() mutable{
+                    launchPrepared(launchPrepared,{});
+                });
             return true;
         }catch(const std::exception& e){if(report)error(e.what());return false;}
     }
@@ -11198,6 +11197,43 @@ private:
             if(owns(*reference))return reference->project().path();
         return {};
     }
+    std::bitset<16> sonicOccupiedChannels() {
+        auto used=std::bitset<16>{};
+        const auto midi=audio.midi().status();
+        if(midi.echo&&midi.echoInputConnected)return used.set();
+        const auto add=[&](std::uint32_t pchannel){if(pchannel<used.size())used.set(pchannel);};
+        const auto addStyle=[&](const producer::formats::Chunk& root){
+            for(const auto& pattern:dm::inspectStyle(root).patterns)
+                for(const auto& part:pattern.parts)add(part.pchannel.value_or(part.logicalPart));
+        };
+        const auto collect=[&](auto&& visit,const producer::formats::Chunk& root)->void{
+            switch(dm::kind(root)){
+                case dm::Kind::band:
+                    for(const auto& part:dm::inspectBand(root).instruments)add(part.pchannel);
+                    return;
+                case dm::Kind::segment:{
+                    const auto view=dm::inspectSegment(root);
+                    for(const auto& note:view.notes)add(note.note.channel);
+                    for(const auto& event:view.midi)add(event.message.channel);
+                    for(const auto& curve:view.curves)add(curve.curve.channel);
+                    for(const auto& track:view.mutes)for(const auto& event:track.events){add(event.channel);add(event.target);}
+                    for(const auto& track:view.parameters)for(const auto& parameter:track.objects)
+                        if(parameter.target.stage==dm::paramVst3Instrument)add(parameter.target.channel);
+                    for(const auto& track:view.tracks)
+                        if(track.classId==dm::patternTrackClass)addStyle(dm::patternTrackAt(root,track.index));
+                    break;
+                }
+                case dm::Kind::style:addStyle(root);break;
+                case dm::Kind::script:used.set();return;
+                default:break;
+            }
+            for(const auto& child:root.children)if(!child.children.empty())visit(visit,child);
+        };
+        for(const auto& document:documents)collect(collect,document->root());
+        for(const auto& project:projectSession->referenceProjects())
+            for(const auto& entry:project->entries())if(entry.document)collect(collect,entry.document->root());
+        return used;
+    }
     bool openHalionReferences(){
         if(!projectOpen||!pluginInstruments||(halionReferences&&halionReferences->active()))return false;
         const auto product=pluginInstruments->defaultHalion();
@@ -13870,7 +13906,7 @@ private:
                 projectSession->setPluginInstrumentState(state);
                 rememberPluginInstrumentEdit(std::move(state));
             },[this](auto why){performanceNotice=juce::String(why);},[this]{commands.commandStatusChanged();},
-            [this]{return halionAutomationContext();});
+            [this]{return halionAutomationContext();},[this]{return sonicOccupiedChannels();});
         return *pluginInstruments;
     }
     void restoreProjectInstruments(bool force=false){

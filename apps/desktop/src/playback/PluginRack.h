@@ -211,6 +211,8 @@ public:
     void endBlock(std::uint64_t) noexcept override {}
     void outputStopped() noexcept override;
     void silenceIdle() noexcept override {stopIdle_=true;}
+    // Read while audio processing is paused.
+    bool hasAppliedPerformance() const noexcept {return hasAppliedPerformance_;}
 
 private:
     enum class Kind {message,reset,mute,automation,noteExpression};
@@ -287,7 +289,7 @@ private:
     std::array<SonicRestState,16> sonicRestStates_{};
     int quietFrames_=0;
     juce::AudioProcessorParameter* reloadParameter_=nullptr;
-    bool overflow_=false,stopIdle_=false;
+    bool overflow_=false,stopIdle_=false,hasAppliedPerformance_=false;
     void enqueue(Event) noexcept;
     void applyRouted(Instrument&,const Event&,int offset) noexcept;
     const AutomationTarget* automationTarget(const Event&) const noexcept;

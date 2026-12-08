@@ -981,6 +981,7 @@ void PluginRack::apply(Instrument& instrument,std::uint8_t midiChannel,const Eve
 }
 
 void PluginRack::applyRouted(Instrument& instrument,const Event& event,int offset) noexcept{
+    hasAppliedPerformance_|=event.kind==Kind::message||event.kind==Kind::automation||event.kind==Kind::noteExpression;
     const auto original=event.route.midiChannel;
     if(event.kind==Kind::automation){
         auto& voice=*instrument.voice;

@@ -814,6 +814,7 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
     std::shared_ptr<PluginRack> rack;
     HalionBandPlan routing;
     std::optional<PluginAssignment> sonicMultiBeforePreload;
+    bool sonicStartSnapshotPending=false;
     std::uint64_t preparedSonicEditorState=0;
     std::string halionBandNotice;
     struct Audition {
@@ -935,6 +936,7 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
         audio.setInstrumentRack(nextRack);
         if(nextRack)nextRack->refreshAutomation();
         rack=std::move(nextRack);reportedFailure=false;
+        sonicStartSnapshotPending=false;
         halionBandNotice=halionBandStatus(plan,specs);
         routing=std::move(plan);
         ++rackRevision;
@@ -1143,6 +1145,36 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
         for(std::size_t slot=0;slot<changed.size();++slot)
             if(changed[slot])found->second.preparedHalionPrograms[slot]="reload";
     }
+    void captureSonicVoice(PluginAssignment& spec,HostedInstrument& voice,const PluginChannels& routes,bool manualEditor){
+        voice.processor().getStateInformation(spec.state);
+        spec.preparedSonicGmSounds={};
+        if(manualEditor||editing||spec.state.isEmpty()){
+            spec.preparedHalionPrograms={};
+            return;
+        }
+        const auto now=std::chrono::steady_clock::now();
+        for(std::size_t midi=0;midi<routes.size();++midi){
+            if(!routes[midi]||midi==9||!spec.preparedHalionPrograms[midi].empty())continue;
+            const auto program=voice.savableProgram(midi);
+            if(!program)continue;
+            const auto changed=voice.programChangedAt(midi);
+            if(changed!=std::chrono::steady_clock::time_point{}&&now<changed+sonicProgramLead)continue;
+            const auto name=spec.programs.find(*program);
+            if(name!=spec.programs.end())
+                spec.preparedSonicGmSounds[midi]=PreparedSonicGmSound{*routes[midi],*program,name->second};
+        }
+    }
+    void preservePreparedSonicStart(HostedInstrument& voice,const PluginChannels& routes){
+        if(!sonicStartSnapshotPending||!sonicMultiBeforePreload||!rack||rack->hasAppliedPerformance()||editing||
+            audio.midiPerformanceRunning()||audio.auditioning()||
+            voice.programPreparationReadyAt()>std::chrono::steady_clock::now())return;
+        // In the rest-only plan there are no temporary spare slots. Save the
+        // starting sounds before playback can change the sound or mixer state.
+        auto prepared=*sonicMultiBeforePreload;
+        captureSonicVoice(prepared,voice,routes,false);
+        if(!prepared.state.isEmpty())sonicMultiBeforePreload=std::move(prepared);
+        sonicStartSnapshotPending=false;
+    }
     void capture(Specs& snapshot){
         const auto routes=defaultPluginChannels(snapshot);
         const bool manualEditor=defaultEditorVisible();
@@ -1152,31 +1184,16 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
                 const auto found=voices.find(channel);
                 if(found==voices.end())continue;
                 if(channel==defaultPluginKey&&sonicMultiBeforePreload){
+                    if(!manualEditor)preservePreparedSonicStart(*found->second,routes);
                     const auto& original=*sonicMultiBeforePreload;
                     spec.state=original.state;
                     spec.preparedHalionPrograms=original.preparedHalionPrograms;
                     spec.preparedSonicGmSounds=original.preparedSonicGmSounds;
                     continue;
                 }
-                const auto& voice=*found->second;
-                found->second->processor().getStateInformation(spec.state);
-                if(channel!=defaultPluginKey||!supportsSonicGmSounds(spec.description))continue;
-                spec.preparedSonicGmSounds={};
-                if(manualEditor||editing||spec.state.isEmpty()){
-                    spec.preparedHalionPrograms={};
-                    continue;
-                }
-                const auto now=std::chrono::steady_clock::now();
-                for(std::size_t midi=0;midi<routes.size();++midi){
-                    if(!routes[midi]||midi==9||!spec.preparedHalionPrograms[midi].empty())continue;
-                    const auto program=voice.savableProgram(midi);
-                    if(!program)continue;
-                    const auto changed=voice.programChangedAt(midi);
-                    if(changed!=std::chrono::steady_clock::time_point{}&&now<changed+sonicProgramLead)continue;
-                    const auto name=spec.programs.find(*program);
-                    if(name!=spec.programs.end())
-                        spec.preparedSonicGmSounds[midi]=PreparedSonicGmSound{*routes[midi],*program,name->second};
-                }
+                if(channel==defaultPluginKey&&supportsSonicGmSounds(spec.description))
+                    captureSonicVoice(spec,*found->second,routes,manualEditor);
+                else found->second->processor().getStateInformation(spec.state);
             }
         });
     }
@@ -1387,10 +1404,17 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
                     const auto routes=key==defaultPluginKey?defaultPluginChannels(assignments):pluginChannels(entry);
                     const auto& programs=key==defaultPluginKey?routing.sonicPrograms:SonicBandPrograms{};
                     const auto deadline=selectBandSounds(*found->second,entry,routes,bands,tempo,startSeconds,&pending,programs);
-                    if(key==defaultPluginKey&&deadline<=std::chrono::steady_clock::now()&&supportsSonicGmSounds(entry.description)){
-                        copySonicSlotMix(*found->second,routing.alternates);
-                        // Sonic also reports state changes when it completes a Program Change sent by Producer.
-                        if(defaultEditorVisible())preparedSonicEditorState=found->second->nonParameterStateRevision();
+                    if(key==defaultPluginKey&&supportsSonicGmSounds(entry.description)){
+                        const bool editorVisible=defaultEditorVisible();
+                        if(deadline<=std::chrono::steady_clock::now()){
+                            if(!editorVisible)preservePreparedSonicStart(*found->second,routes);
+                            copySonicSlotMix(*found->second,routing.alternates);
+                            // Sonic also reports state changes when it completes a Program Change sent by Producer.
+                            if(editorVisible)preparedSonicEditorState=found->second->nonParameterStateRevision();
+                        }else if(!editorVisible&&sonicMultiBeforePreload&&routing.alternates.empty()&&rack&&
+                            !rack->hasAppliedPerformance()){
+                            sonicStartSnapshotPending=true;
+                        }
                     }
                     readyAt=std::max(readyAt,deadline);
                 }

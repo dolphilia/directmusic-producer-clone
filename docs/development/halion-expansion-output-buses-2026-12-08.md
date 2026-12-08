@@ -48,7 +48,7 @@ GMピアノをMaster、A10の **[GM 129] Stereo GM Kit** をOut 2へ送った。
 
 通常Releaseの48 kHz Core Audio callbackで、Masterのみ、Out 2のみ、両方の3通りを照合した。Masterを選んだ場合はA2単独区間、Out 2を選んだ場合はA1単独区間のピークが0になった。両方を選んだ場合は、単独区間のピークが約0.273、両方の区間が約0.546だった。Out 2単独は初回の起動で再生開始に至らず、別起動の再試行で照合した。[測定と比較](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-expansion-outputs.cMYher/verified.json)
 
-Releaseの全CTest 161件が通過した。分割WAVの取消し、確定中に最後のファイル名が衝突した場合の巻き戻し、再試行をテストに含めた。Layer／ZoneがSlotと別の出力先を使う構成は後続の実機試験で照合した。物理出力の録音・聴取は統合受入で扱う。[Layer／Zoneの実測](halion-expansion-zone-outputs-2026-12-08.md) · [CTestログ](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-expansion-outputs.cMYher/ctest-release.log) · [チェックサム](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-expansion-outputs.cMYher/SHA256SUMS)
+Releaseの全CTest 161件が通過した。分割WAVの取消し、確定中に最後のファイル名が衝突した場合の巻き戻し、再試行をテストに含めた。Layer／ZoneがSlotと別の出力先を使う構成は後続の実機試験で照合した。[Layer／Zoneの実測](halion-expansion-zone-outputs-2026-12-08.md) · [CTestログ](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-expansion-outputs.cMYher/ctest-release.log) · [チェックサム](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-expansion-outputs.cMYher/SHA256SUMS)
 
 ## 動的に割り当てたB Slotの出力継承
 
@@ -66,3 +66,9 @@ A1をOut 4、B2をOut 5にした同じMultiとSegmentを、従来ローダーと
 同じProjectを通常Releaseで再生して保存し、B2の準備済み情報にA1が記録されたことを確認した。別起動して5,376〜9,216 tickを書き出した範囲WAVは各120,000フレーム。Out 4の切替後のピークは4,539 LSBで、Out 5は全区間無音だった。全区間WAVのバス合計とミックスの差は出力継承版で最大1 LSB。
 
 同梱するプリセットはSteinberg SDKのホストからHALion 7自身に再保存させ、埋め込まれたLuaとリポジトリのソースを照合した。同梱プリセットから新規ラックを初期化した場合と、配線を保存済みのProjectの両方で、切替後も48 kHzのCore Audio callbackに発音を確認した。Releaseの全CTest 161件が通過した。後続の試験では、Layer／Zoneを個別に配線したProgramでもBand切替時の保持音と出力先を確認した。[Layer／ZoneのBand切替](halion-expansion-zone-outputs-2026-12-08.md#programとして読み込むband切替) · [計測値とPCM照合](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-alternate-output.VHtNbZ/verified.json) · [CTestログ](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-alternate-output.VHtNbZ/ctest-release.log) · [保管資料のチェックサム](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-alternate-output.VHtNbZ/SHA256SUMS)
+
+## 最新Releaseの画面で分割WAVを取り消して再試行
+
+統合受入で作成したHALion 7 Projectのコピーで、Segmentを240秒に延長し、**ファイル → オーディオを書き出し… → Mix and HALion buses** を選んだ。ミックスと3バスの一時ファイルにそれぞれPCMが入った時点で **Cancel Export** を押した。進捗表示が閉じた後、一時ファイルと最終WAVはどちらも0件だった。[取消し時点のファイルサイズ](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-split-export-recovery.OBdgFXCk/cancel-while-rendering.json)
+
+次に、Reverbの出力先に同名ファイルを置いて同じ名前で試した。Producerは分割WAVの新しい名前を求め、既存ファイルの内容は一致し、ほかの出力も生成されなかった。そのファイルを別名に移し、同じ出力先に0〜12,288 tickを書き出すと、4本とも48 kHz、16 bit、ステレオ、384,000フレームで揃った。3バスを合計したPCMとミックスの最大差は1 LSBだった。以前の同じ区間との比較では、DrumsとReverbの全区間、MainとミックスのBand切替前の区間がサンプル単位で一致した。[名前の競合を示した画面](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-split-export-recovery.OBdgFXCk/conflict-error-ax.txt) · [再試行の検証値](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-split-export-recovery.OBdgFXCk/verified.json)

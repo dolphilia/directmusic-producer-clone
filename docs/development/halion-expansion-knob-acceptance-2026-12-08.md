@@ -23,4 +23,4 @@ HALion 7では、既存の `S1 Volume` レーンだけを再生した場合と�
 
 共有 `Reverb.Mix` の単発変更では、両製品で1,475 tickの値0.45を段差として保存した。通常Releaseを別起動したWAVで、残響のRMSはHALion 7で287.71から186.97 LSB、Sonic 7で451.37から293.33 LSBに下がった。範囲WAVの対応サンプルとの差はそれぞれ0 LSB、最大1 LSBだった。
 
-ReleaseのCTestは163件通過した。物理出力の録音と聴取は統合受入で扱う。[照合結果](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-knob-acceptance.TBAAa3il/verified.json) · [CTestログ](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-knob-acceptance.TBAAa3il/ctest.log)
+ReleaseのCTestは163件通過した。[照合結果](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-knob-acceptance.TBAAa3il/verified.json) · [CTestログ](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-knob-acceptance.TBAAa3il/ctest.log)

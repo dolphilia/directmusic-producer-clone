@@ -36,4 +36,4 @@ Sonic 7の工場音色一覧から同じ **Harpsichord Key Switch** をSlot 1に
 | 1回折り返した直後と、全区間のキー22の対照の波形差 | 0.063 | 0.018 |
 | 同じ折り返し直後と、全区間のキー24の対照の波形差 | 0.629 | 0.423 |
 
-波形差は差分の左RMSを対照の左RMSで割った値。途中再生は奏法を置いたtick 3072の後から始めた。ループでは手前のノートをキー24で演奏し、tick 1536へ戻ったノートがキー22で鳴ることをCore Audio callbackで照合した。HALion 7は終端近くに休符を追加した対照も採取した。物理出力の録音・聴取は統合受入で扱う。[PCM照合と比較用Project](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-articulation-playback.dNdlxuSX/continuity) · [波形差の計算結果](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-articulation-playback.dNdlxuSX/continuity/verified.json)
+波形差は差分の左RMSを対照の左RMSで割った値。途中再生は奏法を置いたtick 3072の後から始めた。ループでは手前のノートをキー24で演奏し、tick 1536へ戻ったノートがキー22で鳴ることをCore Audio callbackで照合した。HALion 7は終端近くに休符を追加した対照も採取した。[PCM照合と比較用Project](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-articulation-playback.dNdlxuSX/continuity) · [波形差の計算結果](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-articulation-playback.dNdlxuSX/continuity/verified.json)

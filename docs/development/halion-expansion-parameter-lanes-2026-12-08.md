@@ -22,4 +22,10 @@ Reverbの途中書き出しは両製品とも4,416 tickから246,000フレーム
 
 SonicのReverbを通常Releaseの48 kHz Core Audio callbackで再生し、0〜6,912 tickの折り返しを確認した。初回と2回目の前半の残響ピークはそれぞれ0.00018、0.00027。後半は0.04244、0.04346だった。[WAVとcallbackの測定値](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-expansion-parameter-lanes.YCocKZ/verified.json)
 
-最終ビルドはReleaseの全CTest 161件を通過した。実機で確認した画面操作はレーン作成。カーブの手動ドラッグと物理出力の録音・聴取は統合受入で扱う。ノブ操作の記録はこの検証範囲の外にあり、段階1.3の後半で着手する。[CTestログ](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-expansion-parameter-lanes.YCocKZ/ctest-release.log) · [検証資料のチェックサム](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-expansion-parameter-lanes.YCocKZ/SHA256SUMS)
+当時のReleaseは全CTest 161件を通過した。この時点で実機の画面操作から確認したのはレーン作成で、ノブ操作の記録は後続で照合した。[CTestログ](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-expansion-parameter-lanes.YCocKZ/ctest-release.log) · [検証資料のチェックサム](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-expansion-parameter-lanes.YCocKZ/SHA256SUMS) · [ノブ操作の記録](halion-expansion-knob-recording-2026-12-08.md)
+
+## 最新Releaseで専用レーンにカーブを描く
+
+HALion Sonic 7の **S1 Volume** とHALion 7の **Reverb.Mix** を通常Releaseで開き、各レーンの **カーブを描く** で0〜1,152 tickの直線を追加した。Projectを保存し、Segment内ではSonic 7の値が0.056→0.417、HALion 7の値が1.000→0.639だった。いずれも編集前と編集後のProjectを同じReleaseから別々に開き、48 kHzステレオで書き出した。
+
+Sonic 7は最初の音の0.16〜0.30秒でRMSが1,995から58 LSBに下がった。HALion 7は0.65〜1.00秒の残響が0.026から90.4 LSB RMSになった。両製品の後半の対照区間は編集前後でサンプル単位で一致した。Releaseの全CTest 166件が通過した。[保存値とWAVの比較](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-lane-draw.pWLIK5iQ/verified.json) · [CTestログ](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-lane-draw.pWLIK5iQ/ctest-release.log) · [記録のチェックサム](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-lane-draw.pWLIK5iQ/SHA256SUMS)

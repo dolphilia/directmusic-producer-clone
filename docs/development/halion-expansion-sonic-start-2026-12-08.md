@@ -23,6 +23,6 @@
 - オルガンを保存したMultiを復元すると、鳴る音色と `S16 Program Change` の値が一致しないことがある。変更前と並行準備を接続した版の双方で、tick 3072からピアノを要求して約5秒待ってもオルガンが鳴ることがあった。Sonicが現在報告している値と同じ値を書いた場合は、その要求を準備済みの音色として保存しない。オルガンの番号を無音のブロックで一度処理してからピアノを要求する試作では、tick 3072と3073でピアノに変わった回と、同じ条件でオルガンが残った回があった。この試作は取り下げ、保存時と異なるGM音色での途中開始は継続調査とした。比較したC3の第5倍音は、最大成分に対してピアノ約0.198、オルガン約0.001だった。[以前のProgram Change表示の観測](halion-sonic-preload-2026-12-07.md) · [Program Changeを送る処理](../../apps/desktop/src/playback/PluginRack.cpp)
 - 読み込み中に止めた試行ではTransportが始まらず、収録は無音だった。同じProjectの連続2回のPlayで発音し、どちらもStop後はピークが0になった。
 - 単体Programの更新時刻を変更した試行と、保存されたプラグイン版を変更した試行では準備待ちが復活し、初音はオルガンだった。GMだけのProjectでも保存済みMultiで約5秒のGM準備が省かれた。
-- 独立したラックでtick 0〜1024とtick 96〜768をそれぞれWAVへ書き出し、両方でオルガンを確認した。範囲書き出しも先頭から処理して指定範囲を切り出す。再試験で収録終了時刻に到達せず、実行上限に達した1回は計測表に含めていない。実音の聴取と演奏中の空きSlotを使った切替は今後の照合に残る。
+- 独立したラックでtick 0〜1024とtick 96〜768をそれぞれWAVへ書き出し、両方でオルガンを確認した。範囲書き出しも先頭から処理して指定範囲を切り出す。再試験で収録終了時刻に到達せず、実行上限に達した1回は計測表に含めていない。演奏中の空きSlotを使った切替は後続の試験で照合した。[空きSlotを使ったBand切替](halion-expansion-sonic-band-switch-2026-12-08.md)
 
 Releaseの全CTest 163件が通過した。旧Projectの読込、GM登録名の変更、保存済み音色の復元とその後のProgram Changeを回帰試験に含めた。[CTestログ](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/sonic-start.Y6XN1H/ctest-commit.log) · [検証ファイルのチェックサム](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/sonic-start.Y6XN1H/SHA256SUMS)

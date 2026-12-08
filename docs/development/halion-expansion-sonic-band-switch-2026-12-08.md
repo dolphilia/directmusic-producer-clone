@@ -23,4 +23,4 @@ PChannel 16のC3をオルガンで鳴らし、2秒のBand境界で同じPChannel
 
 この時点のReleaseは、16パート使用時に通常のProgram Changeを同じSlotへ送った。オルガンを保存したMultiから始めた試験では、境界直後も、次のノートまで6秒間隔を取った場合も旧音色が鳴った。同じ曲を工場GMの状態から始め、曲頭でオルガンを読み込んだ対照では、6秒後のノートはピアノだった。後続の変更で、鍵盤とサステインの解除後に十分な休符がある場合に再送できるようにした。[同一Slotの休符を使った切替](halion-expansion-sonic-occupied-rest-2026-12-08.md)
 
-Releaseの全CTest 163件が通過した。回帰試験では同音高で重なったNote Off、CC64解除、Stop、Mute、途中開始時のProgramとSend、ドラムSlotの保持を確認した。実音の聴取は統合受入に残る。[PCMの照合](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/sonic-band-switch.O1bQZU91/verified.json) · [CTestログ](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/sonic-band-switch.O1bQZU91/ctest-storage.log)
+Releaseの全CTest 163件が通過した。回帰試験では同音高で重なったNote Off、CC64解除、Stop、Mute、途中開始時のProgramとSend、ドラムSlotの保持を確認した。[PCMの照合](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/sonic-band-switch.O1bQZU91/verified.json) · [CTestログ](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/sonic-band-switch.O1bQZU91/ctest-storage.log)

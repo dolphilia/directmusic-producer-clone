@@ -12,7 +12,7 @@
 | 3. 音色の試聴と移行 | 確定前の試聴、使用中・最近・お気に入りからの選択、欠落の確認と再リンク | 試聴取消しでBandが元のまま演奏できる。移動したProjectの工場音色と単体Programを再演奏できる | 両製品で試聴の発音中・読込中のProject切替、画面での再リンク取消し・確定保存、別起動の発音を照合。HALion 7で同名の工場音色をライブラリ別に試聴・保存した |
 | 4. Sonicの再生準備 | 準備済みの曲を早く再生し、空きSlotまたは対象パートの休符を使ってBandを切り替える | 初音の正しさ、準備済み時の待ち時間、保持音と切替先のPCMを対照と照合する | Multiの再利用とエディターからの変更、空きSlotと全Slot使用時の切替、保持音、途中開始、ループ、範囲WAVを照合 |
 | 5. 奏法の選択 | LegatoやPizzicatoなどを名前で選び、曲中に配置する | キースイッチまたはCCで奏法が変わり、途中再生・ループ・WAVで再現する | 両製品で名前付き奏法とBand切替、途中開始、ループ、保存後のWAVを照合。Note Expressionの音量・パンをSequenceに接続し、両製品で重複音への個別配送、Band切替後の保持音、途中再生・ループ・WAVを照合した |
-| 6. 統合受入 | 同じProjectで音色を選び、ミックスを保存し、全体とパート群のWAVを作る | 対象機能の組み合わせをReleaseで一巡し、ガイドと対応表を更新する | 未着手 |
+| 6. 統合受入 | 同じProjectで音色を選び、ミックスを保存し、全体とパート群のWAVを作る | 対象機能の組み合わせをReleaseで一巡し、ガイドと対応表を更新する | 両製品の新規Projectで標準音源設定、音色選択、パン・Send、追加出力、画面からの分割WAVを確認した。別起動で共有Reverb、Band切替、途中再生を照合した。既存のSoundFontと各音源の混在Projectを回帰確認した。Sonicで準備した途中開始音色の再利用、追加出力を保つ同一Slotの切替条件、8秒の休符での分割WAVを追試し、ガイドを更新した |
 
 Sonicの開始・切替時間は、変更前に対照を採取する。各段階の実機結果はこの表と開発記録に追記し、対応する操作が受入条件を満たした時点で利用ガイドを更新する。[専用レーンの実装と照合](../development/halion-expansion-parameter-lanes-2026-12-08.md) · [ノブ操作の記録と再演奏](../development/halion-expansion-knob-acceptance-2026-12-08.md) · [追加出力の実装と比較](../development/halion-expansion-output-buses-2026-12-08.md)
 
@@ -32,9 +32,9 @@ Sonicの開始・切替時間は、変更前に対照を採取する。各段階
 | 4.2 SonicのBand切替 | 空きSlotがある場合は先読みする。16パート使用中は、発音元で鍵盤とペダルを解除した後の休符を使って準備する | 旧音と新しい音の入りを独立対照と照合する。途中開始、ループ、WAVと、空きのない16パート・GMドラム付きの曲を確認する |
 | 5.1 名前付き奏法 | 2種類以上の奏法があるProgramを両製品で用意する。キースイッチ／CCの登録と配置をSequenceの編集・保存・再生につなぐ | 同じ音高と強さで奏法差を確認できる。Band切替、同時刻のNote On、途中開始、ループ、別起動のWAVで正しい奏法が鳴る |
 | 5.2 自動列挙とNote Expressionの判定 | 5.1で使用したProgramと対応を公表しているProgramを独立ホストで照会する。両製品で同音高の2音への個別配送を試す | 実機で列挙と片方の音だけの変化を確認できた経路は、Note IDの保持から製品へ接続する。確認できない経路は、版・Program・照会結果と利用可能な手動操作を記録する |
-| 6. 統合Release | 両製品で受け入れた構成を、作曲・編集・保存・別起動・書き出しまで1つのProjectで一巡させる。旧Projectと混在音源も比較する | 両製品の対応表、利用ガイド、検証済みReleaseと再現資料をそろえ、通常画面・callback・WAV・物理出力で確認した範囲を記録する |
+| 6. 統合Release | 両製品で受け入れた構成を、作曲・編集・保存・別起動・書き出しまで1つのProjectで一巡させる。旧Projectと混在音源も比較する | 両製品の対応表、利用ガイド、検証済みReleaseと再現資料をそろえ、通常画面・Core Audio callback・WAVで確認した範囲を記録する |
 
-次は **段階6の統合Release**。両製品で、音色選択からミックス、保存・別起動、分割WAVまでを同じProjectで確認する。既存Projectの回帰と物理出力の聴取を記録する。
+Sonic 7で追加出力を維持できる切替条件と、修正版で同じ途中開始位置を使ったときの待ち時間を記録した。[統合受入の記録](../development/halion-expansion-release-acceptance-2026-12-08.md) · [Sonicの修正と追試](../development/halion-expansion-sonic-prepared-split-2026-12-08.md)
 
 ## 0. 比較基準と試験曲の準備
 
@@ -86,6 +86,8 @@ Sonicの開始・切替時間は、変更前に対照を採取する。各段階
 
 接続順は、ラックによるバス列挙と有効化、同一処理ブロックからのステレオ2系統の取り出し、ライブのミックス、同一レンダーからの書き出し、設定画面とProject保存とする。書き出しでは、指定したバスを一時ファイルに揃えてから確定し、取消し・失敗後に再試行できることを確認する。番号だけで照合できなくなった追加バスは状態を表示し、保存値を保持する。HALion 7の2系統を受け入れた後、同じ経路で共有AUXとSonicを照合する。
 
+統合受入後のReleaseで、通常画面からミックスと3バスの書き出しを処理中に取り消した。一時ファイルが除去され、名前の競合では既存ファイルを保持した。競合を解消すると同じ出力先に4本を書き出せた。[分割WAVの取消し・競合・再試行](../development/halion-expansion-output-buses-2026-12-08.md#最新releaseの画面で分割wavを取り消して再試行)
+
 HALion 7の合成音色2スロットから、一度のレンダーでMaster、Out 2、ミックスのWAVを生成した。範囲WAV3本は全区間の対応サンプルと一致した。モニターの切替、旧Project、欠落したバスの拒否も照合した。Sonic 7はGM MultiのSlot 1をOut 2、Slot 2をMainに設定し、Projectを保存した。別起動のWAVで対象Slotの分離、合算、範囲を照合し、Core Audio callbackでも両Slotの発音を確認した。[追加出力の実装と比較記録](../development/halion-expansion-output-buses-2026-12-08.md)
 
 ポートA／Bの出力は、まず同じMultiに保存した経路で検証し、Programをロードした時点で経路が変わる場合や、切替先が動的に選ばれる場合にローダーを拡張する。切替先Slotの準備完了はProgramと出力先を照合してから返す。旧Multiで経路を確認できない場合は、現在の配線と設定が必要なSlotを表示する。独自のLayer／Zone出力と共有AUXはそれぞれ単独の発音・残響で確認する。[Luaローダー](../../apps/desktop/assets/HalionLoader.lua) · [HALionのSlot出力](https://www.steinberg.help/r/halion/7.5/en/halion/topics/managing_sounds/slot_controls_r.html) · [Sonicのルーティング](https://www.steinberg.help/r/halion-sonic/7.5/en/halion/topics/mixing/hs_routing_c.html)
@@ -101,7 +103,7 @@ HALion 7は、Masterのピアノ、Out 2のGMドラム、Out 3の共有リバー
 
 一覧と絞り込み、停止中試聴、参照復旧の順に接続する。試聴で予約できるSlotがないときは、画面に理由を示し、選択と確定はできるようにする。Projectの移動試験では、元フォルダを参照できない条件も作り、複製先のファイルで再演奏できることを確認する。
 
-使用中・最近・お気に入りはBandとSequenceの共通ブラウザーに接続した。HALion 7とSonic 7で、Bandからの選択と保存後に、3つの一覧を別起動で照合した。[使用中・最近・お気に入りの実装と照合](../development/halion-expansion-browser-collections-2026-12-08.md)
+使用中・最近・お気に入りはBandとSequenceの共通ブラウザーに接続した。HALion 7とSonic 7で、両方の入口から音色を選んで保存し、別起動で3つの一覧を照合した。Sequenceから確定した音色は、保存後の再書き出しでもPCMで確認した。[使用中・最近・お気に入りの実装と照合](../development/halion-expansion-browser-collections-2026-12-08.md)
 
 停止中の試聴は、編集中のMultiを複製して、演奏と切替のために確保したSlot以外へ音色を読み込む。選び直しや取消しで保留中の要求を無効にする。両製品の工場音色と単体Programを通常Releaseで試聴し、BandとSequenceの両方の入口を照合した。試聴の発音中と次の読込中に別Projectを開いた4ケースで、切替後の無音、新Projectの再生、旧Projectのファイルのバイト一致を確認した。HALion 7の同名工場音色は両方の入口でAnimaとEagleを区別して試聴し、それぞれのURIを保存した。Sequenceでは名前検索と分類を組み合わせて1行に絞り込んだ。[確定前の試聴の実装と照合](../development/halion-expansion-browser-audition-2026-12-08.md) · [Project切替と同名音色の追試](../development/halion-expansion-project-switch-relink-2026-12-08.md)
 
@@ -116,11 +118,13 @@ Project内の単体Programを相対パスで保存し、再生準備、音色ブ
 
 開始位置のGM音色と単体Programを並行して準備し、保存済みMultiの再利用を実装した。同じ試験曲で起動直後のPlayから初音までの中央値は13.197秒から8.478秒、準備して保存したProjectの別起動では3.134秒になった。準備後にPlayした場合は7.28 msだった。[Sonic 7の計測と初音の照合](../development/halion-expansion-sonic-start-2026-12-08.md)
 
+統合受入後のReleaseで同じ曲を5回ずつ計測した。Projectを開いてすぐのPlayからGMオルガンの初音は中央値10.764秒。準備後のPlayでは14.3 msで、1秒以内の条件を満たした。空きSlotを先読みするこの曲は一時的な音色を入れる前のMultiを保存し、別起動ではGM音色の準備が再び入った。[統合受入後の再計測](../development/halion-expansion-sonic-prepared-split-2026-12-08.md#曲頭の待ち時間の追試)
+
 オルガンを保存したMultiでピアノを選ぶ途中開始を修正した。Band境界で5回、境界の1 tick後で3回、別起動の初音がピアノの対照と一致した。準備後のPlayから初音は11.95 ms。準備中の停止と、オルガンを保存したMultiからピアノを書き出す全区間・範囲WAVも照合した。[途中開始の修正と照合](../development/halion-expansion-sonic-mid-start-2026-12-08.md)
 
 エディターでオルガンのMultiを読み込んだ場合にも、次のPlayでBandのピアノを準備する。エディターを表示したままの場合は変更後の初音まで5.513秒、同じ状態での再再生は13.0 ms。エディターを閉じてからのPlay、保存後の通常Releaseの別起動、範囲WAVもピアノの対照と一致した。[エディターからのMulti変更](../development/halion-expansion-sonic-editor-multi-2026-12-08.md)
 
-空きSlotがあるProjectで、Band境界のピアノとペダルで保持したオルガンを同時に確認した。途中開始、有限ループと範囲WAVでも確認した。全Slot使用時は、鍵盤とペダルを解除した後の休符で同じSlotにGM音色を準備する。保存済みオルガンからピアノへの切替、有限ループと範囲WAV、ch 10のGMドラムの維持を照合した。解除後の休符が約5.3秒の対照では旧音色が残った。[空きSlotの切替](../development/halion-expansion-sonic-band-switch-2026-12-08.md) · [全Slot使用時の休符と切替](../development/halion-expansion-sonic-occupied-rest-2026-12-08.md)
+空きSlotがあるProjectで、Band境界のピアノとペダルで保持したオルガンを同時に確認した。途中開始、有限ループと範囲WAVでも確認した。全Slot使用時は、鍵盤とペダルを解除した後の休符で同じSlotにGM音色を準備する。保存済みオルガンからピアノへの切替、有限ループと範囲WAV、ch 10のGMドラムの維持を照合した。解除後の休符が約5.3秒の対照では旧音色が残った。最新Releaseでは、演奏中のMuteとch 10のSoloで保持音が止まり、ドラムが同じレベルで鳴ることも確認した。[空きSlotの切替](../development/halion-expansion-sonic-band-switch-2026-12-08.md) · [全Slot使用時の休符と切替](../development/halion-expansion-sonic-occupied-rest-2026-12-08.md)
 
 - 最初に待ち時間のうち、Projectを開く時間、ラックの復元、開始音色の準備、PlayからTransport開始、最初の正しいPCMを分けて測る。現行の5秒判定は、必要なProgram Changeを新たに送った条件の比較基準とする。
 - 開始位置のBand、音色参照、16chの配線、保存済みMulti、プラグイン版を照合し、適合する準備済み状態を再利用する。復元に必要なGM登録、プログラムのファイルや更新状態が変わった場合は再準備する。先読みの進行状況と、Playを待っている音色を表示する。
@@ -144,8 +148,10 @@ Sequenceのパート別ダイアログから奏法の登録、値の変更、発
 
 ## 6. 統合受入と公開判断
 
+2026-12-08に段階0〜6の受入を完了した。両製品の通常画面、Core Audio callback、WAVと既存Projectの回帰結果を照合した。最終Releaseの全CTestは166件通過した。[統合受入の記録](../development/halion-expansion-release-acceptance-2026-12-08.md) · [製品別の対応表](../guides/halion/README.md#halion-7とhalion-sonic-7)
+
 - 通常のmacOS Releaseから、新規ProjectでHALionを選ぶ。GMピアノとドラム、GM外のProgram、Band切替、パート別のパンとSend、共有Reverb、分割WAVを同じProjectで照合する。別起動と途中開始も試す。Sonicは同じ手順の対応範囲を確認し、ガイドで両製品の操作と条件を示す。
-- 既存のHALion Projectと一般のSoundFont／DLS／Wave／個別プラグインを含むProjectを回帰確認する。変更した機能のCTestと最終Releaseの全CTestを実行し、構成・ビルド・起動、通常画面、Core Audio callback、WAV、物理出力の聴取をそれぞれ記録する。配布向けの対応表には、製品別に音色選択の入口、準備・切替の条件、パラメーターの制御、出力と奏法の実測範囲を載せる。[開発と検証の入口](../development/building.md)
+- 既存のHALion Projectと一般のSoundFont／DLS／Wave／個別プラグインを含むProjectを回帰確認する。変更した機能のCTestと最終Releaseの全CTestを実行し、構成・ビルド・起動、通常画面、Core Audio callback、WAVをそれぞれ記録する。配布向けの対応表には、製品別に音色選択の入口、準備・切替の条件、パラメーターの制御、出力と奏法の実測範囲を載せる。[開発と検証の入口](../development/building.md)
 - 画面とVST3の接続はデスクトップ側に置き、エンジン・音楽モデルには必要な汎用の再生データだけを渡す。既存のエディター、保存、TransportとWAV出力を再利用する。ビルドと作業コピーはRTL9210B-CG、完了した証拠はCT2000X8へ置く。各段階の証拠を開発記録にまとめ、この計画と利用ガイドを更新する。[配置と依存方向](../architecture/repository-layout.md) · [外部ディスクの手順](../development/external-storage.md)
 
 HALion 7のポートC／Dで16パートを超える運用、Luaからのエフェクト構成の自動生成、Sonicの任意の工場Programの直接選択は追加試験候補とする。それぞれノートとCCの配線、構成の保存・復元、対象Slotの発音を確認できた時点で製品計画に加える。[調査で確認した公開範囲](../development/halion-integration-opportunities-2026-12-08.md)

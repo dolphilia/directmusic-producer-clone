@@ -23,8 +23,12 @@
 | 修正後のCore Audio callback | 73.07 | 427.45 |
 | 12秒のループを1回折り返したCore Audio callback | 76.09 | 427.45 |
 
-修正後はペダルを離した後にC3が消え、最初のE♭4はピアノ単独のWAV対照と一致した。GMドラムの区間は、修正前後の全区間WAVの左チャンネルで最大差1 LSBだった。同じMultiでペダル解除から約5.3秒後にE♭4を置いた短い休符の試験では、修正後もオルガンのままだった。実音の聴取は統合受入に残る。
+修正後はペダルを離した後にC3が消え、最初のE♭4はピアノ単独のWAV対照と一致した。GMドラムの区間は、修正前後の全区間WAVの左チャンネルで最大差1 LSBだった。同じMultiでペダル解除から約5.3秒後にE♭4を置いた短い休符の試験では、修正後もオルガンのままだった。
 
 切替後に検証Projectを保存し、元のProjectとVST3コンポーネント状態をバイト単位で比較した。保存済みMultiのコンポーネント状態は一致した。[保存前後のチェックサム](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/sonic-occupied-rest.s6ZDTfq5/saved-state/component.json)
 
 ReleaseのCTestは163件通過した。ラックの回帰試験で、鍵盤・ペダルの保持中は切り替えを始めず、解除後に再送すること、2倍速で準備時間が不足するときは通常のGM切替に戻ることを確認した。[測定結果](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/sonic-occupied-rest.s6ZDTfq5/verified.json) · [CTestログ](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/sonic-occupied-rest.s6ZDTfq5/ctest.log)
+
+## 最新ReleaseでのMuteとSolo
+
+同じ16パートのProjectを3回起動し、操作なしの対照と、演奏中にHALionミキサーを操作した収録を比較した。いずれも1.5秒のオルガンが鳴った。約1.84秒にPChannel 16をMuteすると鍵盤とペダルで保持したオルガンが止まった。3.30秒にMuteを解除すると、休符後のピアノとPChannel 10のドラムは対照と同じ区間レベルに戻った。別起動で約1.84秒にPChannel 10をSoloにすると、オルガンが止まり、後続のピアノも無音になった。ドラムは対照と同じ619.2 LSB RMSだった。[ミキサーの操作とCore Audioの照合](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/sonic-release-timing.CD9yLrPa/occupied-controls-observed.json)

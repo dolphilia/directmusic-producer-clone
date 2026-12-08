@@ -446,6 +446,7 @@ HostedInstrument::~HostedInstrument(){
 }
 void HostedInstrument::audioProcessorChanged(juce::AudioProcessor*,const ChangeDetails& details){
     if(details.parameterInfoChanged)parameterRevision_.fetch_add(1,std::memory_order_release);
+    if(details.nonParameterStateChanged)nonParameterStateRevision_.fetch_add(1,std::memory_order_release);
 }
 void HostedInstrument::prepare(double rate,int frames){
     if(rate_==rate&&frames_==frames)return;

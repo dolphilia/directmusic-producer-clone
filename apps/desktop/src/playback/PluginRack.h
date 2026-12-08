@@ -88,6 +88,9 @@ public:
     void forgetSelectedProgram(std::size_t midiChannel) noexcept;
     std::chrono::steady_clock::time_point programChangedAt(std::size_t midiChannel) const noexcept;
     std::uint64_t parameterRevision() const noexcept { return parameterRevision_.load(std::memory_order_acquire); }
+    std::uint64_t nonParameterStateRevision() const noexcept {
+        return nonParameterStateRevision_.load(std::memory_order_acquire);
+    }
     void setTouchedParameter(std::optional<std::uint32_t> id) noexcept {
         touchedParameter_.store(id.value_or(UINT32_MAX),std::memory_order_relaxed);
     }
@@ -122,6 +125,7 @@ private:
     int frames_=0,channels_=0,mainChannels_=0;
     bool discard_=false,silent_=true,failed_=false;
     std::atomic<std::uint64_t> parameterRevision_{1};
+    std::atomic<std::uint64_t> nonParameterStateRevision_{0};
     std::atomic<std::uint32_t> touchedParameter_{UINT32_MAX};
     bool observesParameterInfo_=false;
     void audioProcessorParameterChanged(juce::AudioProcessor*,int,float) override {}

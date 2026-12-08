@@ -814,6 +814,7 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
     std::shared_ptr<PluginRack> rack;
     HalionBandPlan routing;
     std::optional<PluginAssignment> sonicMultiBeforePreload;
+    std::uint64_t preparedSonicEditorState=0;
     std::string halionBandNotice;
     struct Audition {
         struct Request {
@@ -1386,8 +1387,11 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
                     const auto routes=key==defaultPluginKey?defaultPluginChannels(assignments):pluginChannels(entry);
                     const auto& programs=key==defaultPluginKey?routing.sonicPrograms:SonicBandPrograms{};
                     const auto deadline=selectBandSounds(*found->second,entry,routes,bands,tempo,startSeconds,&pending,programs);
-                    if(key==defaultPluginKey&&deadline<=std::chrono::steady_clock::now()&&supportsSonicGmSounds(entry.description))
+                    if(key==defaultPluginKey&&deadline<=std::chrono::steady_clock::now()&&supportsSonicGmSounds(entry.description)){
                         copySonicSlotMix(*found->second,routing.alternates);
+                        // Sonic also reports state changes when it completes a Program Change sent by Producer.
+                        if(defaultEditorVisible())preparedSonicEditorState=found->second->nonParameterStateRevision();
+                    }
                     readyAt=std::max(readyAt,deadline);
                 }
             }
@@ -1564,6 +1568,8 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
         const auto voice=voices.find(defaultPluginKey);
         if(entry==assignments.end()||voice==voices.end())return false;
         if(supportsSonicGmSounds(entry->second.description)){
+            if(defaultEditorVisible()&&preparedSonicEditorState!=voice->second->nonParameterStateRevision())
+                invalidateSonicPrograms(defaultPluginKey,true);
             auto bands=segment.bands.size()>1?sonicBandPlan(assignments,entry->second,segment,tempo,
                 defaultEditorVisible()?std::bitset<16>{}.set():sonicOccupiedChannels()):HalionBandPlan{};
             if(!bands.sonicRests.empty())bands.scoreKey=std::move(scoreKey);
@@ -1916,6 +1922,7 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
         audio.withAudioPaused([&]{
             for(std::size_t midi=0;midi<16;++midi)voice->second->forgetSelectedProgram(midi);
         });
+        if(channel==defaultPluginKey)preparedSonicEditorState=voice->second->nonParameterStateRevision();
         ++rackRevision;
     }
     void editorClosed(std::uint32_t channel){

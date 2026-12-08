@@ -101,8 +101,11 @@ bool Document::rewriteReferenceFiles(formats::Bytes& bytes,const ReferenceFileTr
     return true;
 }
 bool Document::rewriteReferenceFiles(const ReferenceFileTransform& transform) {
+    return rewriteCurrentAndHistory([&](auto& root){return rewriteReferenceFiles(root,transform);});
+}
+bool Document::rewriteCurrentAndHistory(const std::function<bool(formats::Chunk&)>& rewrite) {
     auto root=*root_;
-    bool changed=rewriteReferenceFiles(root,transform);
+    const bool changed=rewrite(root);
     if(changed){
         validate(root);
         auto bytes=root.encode();
@@ -110,7 +113,7 @@ bool Document::rewriteReferenceFiles(const ReferenceFileTransform& transform) {
     }
     return history_.rewrite([&](formats::ByteView bytes)->std::optional<formats::Bytes>{
         auto checkpoint=formats::Chunk::parse(bytes);
-        if(!rewriteReferenceFiles(checkpoint,transform))return {};
+        if(!rewrite(checkpoint))return {};
         return checkpoint.encode();
     })||changed;
 }

@@ -7,6 +7,7 @@
 
 namespace producer::project {
 namespace dm=formats::directmusic;
+namespace fs=std::filesystem;
 Resolution resolveReference(const std::filesystem::path& projectFile,const std::string& stored,const PathMappings& mappings) {
     auto native=stored;
     const auto kind=producer_reference_path_normalize(native.data(),native.size());
@@ -37,6 +38,18 @@ std::string rebaseRelativeReference(const std::filesystem::path& oldDirectory,
     producer_reference_path_relative(target.c_str(),base.c_str(),relative.data(),relative.size());
     relative.pop_back();
     return relative;
+}
+fs::path resolveHalionProgramPath(const fs::path& projectFile,const fs::path& stored) {
+    if(stored.empty()||(!stored.is_absolute()&&!projectFile.is_absolute()))return {};
+    return stored.is_absolute()?stored:projectFile.parent_path()/stored;
+}
+std::string storeHalionProgramPath(const fs::path& projectFile,const fs::path& selected) {
+    if(!selected.is_absolute())throw std::runtime_error("Choose a HALion Program file with an absolute path");
+    if(projectFile.is_absolute()){
+        const auto relative=selected.lexically_relative(projectFile.parent_path());
+        if(!relative.empty()&&relative!="."&&*relative.begin()!="..")return relative.generic_string();
+    }
+    return selected.string();
 }
 int projectSegmentMatch(const std::optional<std::filesystem::path>& referencedPath,
     const dm::SegmentTriggerReference& reference,const DocumentSnapshot& candidate) {

@@ -111,6 +111,7 @@ private:
     static void validate(const formats::Chunk&);
     static bool rewriteReferenceFiles(formats::Bytes&,const ReferenceFileTransform&);
     bool rewriteReferenceFiles(const ReferenceFileTransform&);
+    bool rewriteCurrentAndHistory(const std::function<bool(formats::Chunk&)>&);
     bool applyEdit(const std::string&,const std::function<void(formats::Chunk&)>&,HistoryOnSave,bool affectsPlayback,
         std::optional<std::uint64_t> previousRevision = {});
     void adopt(std::shared_ptr<const formats::Chunk>,formats::Bytes,bool affectsPlayback=true) noexcept;

@@ -215,7 +215,10 @@ public:
             }
         }
     }
-    void publish(){output.publish();published=true;}
+    void publish(bool newFile=false){
+        if(newFile)output.publishNew();else output.publish();
+        published=true;
+    }
     std::error_code rollback() {
         std::error_code error;
         if(published){
@@ -1533,6 +1536,27 @@ void Session::duplicateProject(const std::filesystem::path& requested) const {
             for(const auto& child:fs::directory_iterator(sourceFolder))
                 if(child.is_directory()&&!child.is_symlink()&&!child.path().filename().string().starts_with('.'))
                     fs::create_directory(staging/child.path().filename());
+        std::map<fs::path,fs::path> copiedPrograms;
+        const auto copyProgram=[&](const std::string& stored){
+            if(sourceFolder.empty()||fs::path(stored).is_absolute())return stored;
+            const auto source=fs::weakly_canonical(resolveHalionProgramPath(project_.path(),stored));
+            if(const auto found=copiedPrograms.find(source);found!=copiedPrograms.end())
+                return found->second.generic_string();
+            auto relative=source.lexically_relative(sourceFolder);
+            if(!within(source,sourceFolder)){
+                const auto external=source.lexically_relative(fs::weakly_canonical(folder));
+                return external.empty()?source.string():external.generic_string();
+            }
+            if(!fs::is_regular_file(source))return relative.generic_string();
+            const auto base=relative;
+            for(unsigned suffix=2;!occupied.insert(relative).second;++suffix)
+                relative=base.parent_path()/(base.stem().string()+" "+std::to_string(suffix)+base.extension().string());
+            const auto target=staging/relative;
+            fs::create_directories(target.parent_path());
+            fs::copy_file(source,target);
+            copiedPrograms.emplace(source,relative);
+            return relative.generic_string();
+        };
         for(std::size_t i=0;i<entries_.size();++i){
             auto entry=entries_[i];
             const auto& original=*entry.document;
@@ -1546,6 +1570,7 @@ void Session::duplicateProject(const std::filesystem::path& requested) const {
                     return found->second.lexically_relative(base).generic_string();
                 return rebaseRelativeReference(original.path().parent_path(),base,stored);
             });
+            dm::rewriteHalionProgramFiles(content,copyProgram);
             fs::create_directories(copy.parent_path());
             if(fs::exists(copy))throw std::runtime_error("Project copy contains conflicting file names");
             auto document=Document(std::move(content));
@@ -1573,26 +1598,36 @@ void Session::duplicateProject(const std::filesystem::path& requested) const {
 }
 void Session::save(const std::filesystem::path& requested) {
     const auto output=std::filesystem::absolute(requested).lexically_normal();
-    const bool moving=!project_.path().empty()&&project_.path().parent_path()!=output.parent_path();
+    const bool moving=!project_.path().empty()&&project_.path().parent_path()!=output.parent_path()&&
+        std::filesystem::weakly_canonical(project_.path().parent_path())!=std::filesystem::weakly_canonical(output.parent_path());
     if(moving)for(const auto& entry:entries_)if(!entry.document)
         throw std::runtime_error("Resolve missing references before saving Project in another directory");
+    // Rebasing a Project-relative Program changes its child RIFF bytes.
+    // Keep the original Project and its children usable after Save As.
+    const bool copyChildren=moving&&std::ranges::any_of(entries_,[](const auto& entry){
+        const auto& document=*entry.document;
+        return dm::hasRelativeHalionProgramFiles(document.root())||
+            (document.dirty()&&!document.saved_.empty()&&dm::hasRelativeHalionProgramFiles(formats::Chunk::parse(document.saved_)));
+    });
     // Preflight all destinations and identities before writing any child.
     std::set<std::filesystem::path> occupied{output};std::vector<std::filesystem::path> destinations(entries_.size());
     for(std::size_t i=0;i<entries_.size();++i)if(const auto& document=entries_[i].document) {
         if(!identity(*document))throw std::runtime_error("Save Project requires a document identity");
         auto destination=document->path();
-        if(destination.empty()) {
-            const auto stem=safeStem(document->name()),extension=dm::authoringExtension(document->kind());
-            const auto directory=entries_[i].draftDirectory.empty()?output.parent_path():entries_[i].draftDirectory;
+        if(destination.empty()||copyChildren) {
+            const auto stem=destination.empty()?safeStem(document->name()):destination.stem().string();
+            const auto extension=destination.empty()?dm::authoringExtension(document->kind()):destination.extension().string();
+            const auto directory=copyChildren||entries_[i].draftDirectory.empty()?output.parent_path():entries_[i].draftDirectory;
             if(!std::filesystem::is_directory(directory))throw std::runtime_error("The selected Project folder is unavailable");
             destination=directory/(stem+extension);unsigned suffix=2;
-            while(occupied.contains(destination)||std::filesystem::exists(destination))destination=directory/(stem+" "+std::to_string(suffix++)+extension);
+            while(occupied.contains(destination)||std::filesystem::exists(std::filesystem::symlink_status(destination)))
+                destination=directory/(stem+" "+std::to_string(suffix++)+extension);
         }
         destination=std::filesystem::absolute(destination).lexically_normal();
         if(!occupied.insert(destination).second)throw std::runtime_error("Project and child destinations overlap");
         destinations[i]=destination;
     }
-    saveProjectFiles(output,moving,destinations);
+    saveProjectFiles(output,moving,destinations,{},copyChildren);
 }
 bool Session::canSaveSelectedDocuments() const {
     if(project_.path().empty()||project_.dirty()||needsCoordinatedSave())
@@ -1624,9 +1659,22 @@ void Session::saveSelectedDocuments(std::span<const Document* const> selected) {
     saveProjectFiles(project_.path(),false,destinations,selected);
 }
 void Session::saveProjectFiles(const std::filesystem::path& output,bool moving,
-    const std::vector<std::filesystem::path>& destinations,std::optional<std::span<const Document* const>> selected) {
+    const std::vector<std::filesystem::path>& destinations,std::optional<std::span<const Document* const>> selected,
+    bool copyChildren) {
+    namespace fs=std::filesystem;
     std::vector<std::unique_ptr<StagedFile>> staged(entries_.size());
     std::vector<std::optional<Document>> prepared(entries_.size());
+    std::map<fs::path,fs::path> copied;
+    if(copyChildren)for(std::size_t i=0;i<entries_.size();++i){
+        const auto& path=entries_[i].document->path();
+        if(!path.empty())copied.emplace(fs::weakly_canonical(path),destinations[i]);
+    }
+    const auto rebaseProgram=[&](const std::string& stored){
+        if(fs::path(stored).is_absolute())return stored;
+        const auto target=fs::weakly_canonical(resolveHalionProgramPath(project_.path(),stored));
+        const auto relative=target.lexically_relative(fs::weakly_canonical(output.parent_path()));
+        return relative.empty()?target.string():relative.generic_string();
+    };
     for(std::size_t i=0;i<entries_.size();++i){
         const auto& entry=entries_[i];
         const auto& document=entry.document;
@@ -1634,14 +1682,39 @@ void Session::saveProjectFiles(const std::filesystem::path& output,bool moving,
         const bool requested=selected&&std::ranges::find(*selected,document.get())!=selected->end();
         const bool changed=document->dirty()||document->path().empty();
         if(selected&&!requested)continue;
-        if(changed||!entry.declinedSegmentReferences.empty()||!document->suspendedSegmentLinks_.empty()||
-           (requested&&entry.waveSavePending)){
+        const auto stageChild=changed||copyChildren||!entry.declinedSegmentReferences.empty()||
+            !document->suspendedSegmentLinks_.empty()||(requested&&entry.waveSavePending);
+        if(stageChild)
             prepared[i]=synchronizedTriggerReferences(*document);
-            if(!changed&&!prepared[i]&&!entry.waveSavePending)continue;
-            if(auto distinct=distinctSegmentIdentity(entry,prepared[i]?*prepared[i]:*document))prepared[i]=std::move(distinct);
-            if(auto normalized=(prepared[i]?*prepared[i]:*document).normalizedForSave())prepared[i]=std::move(normalized);
-            staged[i]=std::make_unique<StagedFile>(destinations[i],prepared[i]?prepared[i]->bytes():document->bytes());
+        const bool publishChild=changed||copyChildren||prepared[i]||(stageChild&&entry.waveSavePending);
+        if(moving){
+            if(!prepared[i])prepared[i]=*document;
+            const bool rewritten=prepared[i]->rewriteCurrentAndHistory([&](auto& root){
+                return dm::rewriteHalionProgramFiles(root,rebaseProgram);
+            });
+            if(!rewritten&&!publishChild)prepared[i].reset();
         }
+        if(!publishChild)continue;
+        if(project_.path().empty()&&document->path().empty()){
+            if(!prepared[i])prepared[i]=*document;
+            prepared[i]->rewriteCurrentAndHistory([&](auto& root){
+                return dm::rewriteHalionProgramFiles(root,[&](const auto& stored){
+                    return fs::path(stored).is_absolute()?storeHalionProgramPath(output,stored):stored;
+                });
+            });
+        }
+        if(auto distinct=distinctSegmentIdentity(entry,prepared[i]?*prepared[i]:*document))prepared[i]=std::move(distinct);
+        if(copyChildren&&!document->path().empty()){
+            const auto base=destinations[i].parent_path();
+            prepared[i]->rewriteReferenceFiles([&](const auto&,const auto& stored){
+                const auto source=resolveReference(document->path(),stored,mappings_).path;
+                if(source)if(const auto found=copied.find(*source);found!=copied.end())
+                    return found->second.lexically_relative(base).generic_string();
+                return rebaseRelativeReference(document->path().parent_path(),base,stored);
+            });
+        }
+        if(auto normalized=(prepared[i]?*prepared[i]:*document).normalizedForSave())prepared[i]=std::move(normalized);
+        staged[i]=std::make_unique<StagedFile>(destinations[i],prepared[i]?prepared[i]->bytes():document->bytes());
     }
 
     auto next=project_;
@@ -1671,9 +1744,9 @@ void Session::saveProjectFiles(const std::filesystem::path& output,bool moving,
     }
     StagedFile projectFile(output,next.bytes());
     const auto references=dm::inspectProject(next.root()).references;
-    for(const auto& file:staged)if(file)file->prepareBackup();
+    if(!copyChildren)for(const auto& file:staged)if(file)file->prepareBackup();
     try{
-        for(const auto& file:staged)if(file)file->publish();
+        for(const auto& file:staged)if(file)file->publish(copyChildren);
         projectFile.publish();
     }catch(const std::exception& failure){
         std::string recovery;
@@ -1689,8 +1762,8 @@ void Session::saveProjectFiles(const std::filesystem::path& output,bool moving,
     for(std::size_t i=0;i<staged.size();++i){
         auto& entry=updated[i];
         if(!entry.document)continue;
+        if(prepared[i])*entry.document=std::move(*prepared[i]);
         if(auto& file=staged[i]){
-            if(prepared[i])*entry.document=std::move(*prepared[i]);
             entry.document->recordSave(std::move(file->destination),std::move(file->bytes));
             entry.segmentReplacement.reset();
         }

@@ -3,6 +3,7 @@
 #include <producer/music/midi.h>
 #include <producer/music/channel.h>
 #include <array>
+#include <functional>
 #include <optional>
 #include <span>
 
@@ -24,7 +25,7 @@ struct HalionProgramReference {
     HalionProgramSource source=HalionProgramSource::factory;
     std::string name;
     std::string library;
-    std::string location; // MediaBay URI (including the volume ID), or the selected file path
+    std::string location; // MediaBay URI, absolute path, or a path relative to the owning Project
     bool operator==(const HalionProgramReference&) const=default;
 };
 struct BandInstrument {
@@ -49,6 +50,10 @@ Chunk newBand(const std::string& name,bool defaultChannels=true);
 const Chunk& bandAt(const Chunk&,BandAddress={});
 Chunk& bandAt(Chunk&,BandAddress={});
 BandView inspectBand(const Chunk&);
+// Visit local Program files in all Bands owned by this RIFF, including
+// embedded Bands. Factory references and unrelated chunks are unchanged.
+bool rewriteHalionProgramFiles(Chunk&,const std::function<std::string(const std::string&)>&);
+bool hasRelativeHalionProgramFiles(const Chunk&);
 std::vector<BandEvent> inspectBands(const Chunk& segment);
 const BandEvent* activeBand(std::span<const BandEvent>,music::Tick,std::uint32_t groups,
     std::optional<std::uint32_t> assignedChannel={}) noexcept;

@@ -92,6 +92,19 @@ Chunk newInstrument(const BandInstrument& value) {
     write(item,value);
     return item;
 }
+template<class Node,class Visit>
+bool visitHalionPrograms(Node& root,const Visit& visit) {
+    bool matched=false;
+    if(kind(root)==Kind::band){
+        if(auto* list=unique(root,"LIST","lbil"))for(auto& item:list->children){
+            if(item.id=="LIST"&&item.type=="lbin")
+                if(auto* program=unique(item,"LIST",halionReferenceType))
+                    matched|=visit(*program,halionReference(*program));
+        }
+    }else for(auto& child:root.children)
+        if(child.container())matched|=visitHalionPrograms(child,visit);
+    return matched;
+}
 }
 Chunk newBand(const std::string& name,bool defaults) {
     const auto id=newGuid();auto band=container("RIFF","DMBD",{leaf("guid",Bytes(id.begin(),id.end())),container("LIST","lbil")});setDocumentName(band,name);
@@ -123,6 +136,22 @@ BandView inspectBand(const Chunk& band) {
         view.instruments.push_back(std::move(i));
     }
     return view;
+}
+bool rewriteHalionProgramFiles(Chunk& root,const std::function<std::string(const std::string&)>& transform) {
+    return visitHalionPrograms(root,[&](Chunk& program,const HalionProgramReference& before){
+        if(before.source!=HalionProgramSource::localFile)return false;
+        const auto stored=transform(before.location);
+        if(stored==before.location)return false;
+        if(stored.empty()||stored.size()>=maximumReferenceText||stored.find('\0')!=std::string::npos)
+            throw std::runtime_error("Invalid HALion Program file path");
+        required(program,"file").data=utf16le(stored);
+        return true;
+    });
+}
+bool hasRelativeHalionProgramFiles(const Chunk& root) {
+    return visitHalionPrograms(root,[](const Chunk&,const HalionProgramReference& ref){
+        return ref.source==HalionProgramSource::localFile&&!std::filesystem::path(ref.location).is_absolute();
+    });
 }
 std::vector<BandEvent> inspectBands(const Chunk& segment) {
     const auto& tracks=required(segment,"LIST","trkl").children;std::vector<BandEvent> result;

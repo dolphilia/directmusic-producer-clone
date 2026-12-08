@@ -5,6 +5,7 @@
 #include <producer/project/document.h>
 #include <producer/formats/project.h>
 #include <producer/formats/script.h>
+#include <producer/formats/style.h>
 #include <producer/formats/tool_graph.h>
 #include <producer/formats/wave_edit.h>
 #include <producer/project/references.h>
@@ -550,6 +551,105 @@ void projectDuplicateRename() {
     require(reopened.name()=="Renamed"&&!std::filesystem::exists(copy)&&readFile(reopened.project().path())==copiedBytes&&
         project::Session::load(reopened.project().path()).entries()[0].document->path()==copiedCue->path(),
         "Project rename rewrote content or broke relative references");
+}
+void halionProjectPaths() {
+    namespace fs=std::filesystem;
+    Temp temporary;
+    const auto parent=fs::canonical(temporary.path);
+    const auto source=parent/"Original";
+    const auto original=source/"Original.pro";
+    const auto relocated=parent/"Relocated"/"Relocated.pro";
+    const auto duplicate=parent/"Duplicate"/"Duplicate.pro";
+    const auto asset=source/"Presets"/"音色.vstpreset";
+    const auto external=parent/"External.vstpreset";
+    fs::create_directories(asset.parent_path());
+    fs::create_directories(source/"Scores");
+    fs::create_directory(relocated.parent_path());
+    writeFileAtomic(asset,Bytes{1,2,3});
+    writeFileAtomic(external,Bytes{4,5,6});
+    const auto stored=project::storeHalionProgramPath(original,asset);
+    require(stored=="Presets/音色.vstpreset"&&project::resolveHalionProgramPath(original,stored)==asset&&
+        project::storeHalionProgramPath(original,external)==external.string()&&
+        project::storeHalionProgramPath({},asset)==asset.string()&&project::resolveHalionProgramPath({},stored).empty()&&
+        project::resolveHalionProgramPath({},asset)==asset,"HALion Program path used the wrong base");
+    const auto local=[&](std::string location){
+        return dm::HalionProgramReference{dm::HalionProgramSource::localFile,"Test Program","Local Presets",std::move(location)};
+    };
+    dm::BandInstrument part;
+    part.flags|=1u;
+    part.halionProgram=local(stored);
+    auto band=dm::newBand("Sounds",false);
+    dm::insertBandInstrument(band,part);
+    part.pchannel=1;
+    part.halionProgram=local(external.string());
+    dm::insertBandInstrument(band,part);
+    const auto standalone=std::make_shared<project::Document>(band,true);
+    standalone->apply("Choose Program before saving the Project",[&](auto& root){
+        auto value=dm::inspectBand(root).instruments.front();
+        value.halionProgram=local(asset.string());
+        dm::changeBandInstrument(root,0,value);
+    });
+    auto score=dm::newSegment("Score",true);
+    const auto embedded=dm::inspectBands(score).front().address;
+    auto first=dm::inspectBand(dm::bandAt(score,embedded)).instruments.front();
+    first.halionProgram=local(stored);
+    dm::changeBandInstrument(dm::bandAt(score,embedded),0,first);
+    const auto song=std::make_shared<project::Document>(std::move(score),true);
+    auto style=dm::newStyle("Style");
+    const auto styleBand=dm::addStyleBand(style,"Style Band");
+    part.pchannel=0;
+    part.halionProgram=local(stored);
+    dm::insertBandInstrument(dm::bandAt(style,styleBand),part);
+    const auto motif=dm::addStylePattern(style,"Motif",0,true);
+    const auto motifBand=dm::setStyleMotifBand(style,motif,band);
+    project::Session session("Original");
+    session.add(standalone);
+    session.save(original);
+    require(dm::inspectBand(standalone->root()).instruments.front().halionProgram->location==stored,
+        "The first Project save did not make a local Program portable");
+    session.add(song,source/"Scores");
+    session.add(std::make_shared<project::Document>(std::move(style),true));
+    session.save(original);
+    const auto sourceBytes=readFile(original);
+    const auto sourceSong=song->path();
+    const auto sourceSongBytes=readFile(sourceSong);
+    const auto location=[](const project::Session& saved,std::size_t index,dm::BandAddress address,std::size_t row=0){
+        return dm::inspectBand(dm::bandAt(saved.entries().at(index).document->root(),address)).instruments.at(row).halionProgram->location;
+    };
+    // Both the old undo revision and the new revision must resolve after Save As.
+    song->apply("Change Program label",[&](auto& root){
+        auto value=first;
+        value.halionProgram->name="Renamed Program";
+        dm::changeBandInstrument(dm::bandAt(root,embedded),0,value);
+    });
+    const auto blocked=relocated.parent_path()/"Blocked.pro";
+    fs::create_directory(blocked);
+    rejects([&]{session.save(blocked);},"Save As replaced a directory");
+    require(session.project().path()==original&&song->path()==sourceSong&&song->dirty()&&
+        std::ranges::distance(fs::directory_iterator(relocated.parent_path()))==1,
+        "Failed Save As published children or changed the live Project");
+    session.save(relocated);
+    const auto saved=project::Session::load(relocated);
+    const auto requireAsset=[&](const project::Session& copy,const fs::path& expected){
+        for(const auto& value:{location(copy,0,{}),location(copy,1,embedded),location(copy,2,styleBand),location(copy,2,motifBand)}){
+            const auto path=project::resolveHalionProgramPath(copy.project().path(),value);
+            require(fs::equivalent(path,expected),"Copied Band did not resolve its Program");
+        }
+        require(location(copy,0,{},1)==external.string(),"An absolute Program reference was rewritten");
+    };
+    requireAsset(saved,asset);
+    require(session.undo(*song)&&fs::equivalent(project::resolveHalionProgramPath(relocated,location(session,1,embedded)),asset),
+        "Save As did not rebase HALion references in Undo");
+    const auto reopened=project::Session::load(original);
+    requireAsset(reopened,asset);
+    require(readFile(original)==sourceBytes&&readFile(sourceSong)==sourceSongBytes&&song->path()!=sourceSong,
+        "Save As modified the source Project or its child document");
+    reopened.duplicateProject(duplicate);
+    const auto copied=project::Session::load(duplicate);
+    const auto copiedAsset=duplicate.parent_path()/"Presets"/asset.filename();
+    fs::rename(source,parent/"Disabled original");
+    requireAsset(copied,copiedAsset);
+    require(readFile(copiedAsset)==Bytes{1,2,3},"Duplicate Project did not copy its local Program bytes");
 }
 void projectTreePaths() {
     namespace fs=std::filesystem;
@@ -1256,6 +1356,7 @@ int main(int argc, char** argv) {
         {"dls_pcm",dls},{"session_history",history},{"save_failure",saveFailure},{"render_timing",renderTiming},
         {"render_stop",renderStop},{"render_dls",renderDls},{"project_references",projectReferences},{"project_session",projectSession},
         {"project_duplicate_rename",projectDuplicateRename},
+        {"halion_project_paths",halionProjectPaths},
         {"project_tree_paths",projectTreePaths},
         {"project_reference_recovery",projectReferenceRecovery},
         {"document_text_validation",documentTextValidation},{"segment_version",segmentVersion},{"project_segment_guid",projectSegmentGuid},

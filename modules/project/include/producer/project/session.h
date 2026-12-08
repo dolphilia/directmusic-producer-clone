@@ -126,6 +126,6 @@ private:
     std::optional<Document> synchronizedTriggerReferences(const Document&) const;
     static void editProjectFileRecords(Document&,const std::function<void(formats::Chunk&)>&);
     void saveProjectFiles(const std::filesystem::path&,bool,const std::vector<std::filesystem::path>&,
-                          std::optional<std::span<const Document* const>> selected={});
+                          std::optional<std::span<const Document* const>> selected={},bool copyChildren=false);
 };
 }

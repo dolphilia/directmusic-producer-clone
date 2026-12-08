@@ -9,7 +9,7 @@ add_executable(producer_core_tests core_tests.cpp)
 target_link_libraries(producer_core_tests PRIVATE producer_project producer_engine producer_warnings)
 target_compile_definitions(producer_core_tests PRIVATE PRODUCER_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 foreach(case IN ITEMS riff_reference_roundtrip riff_opaque_padding riff_malformed unicode guid tempo_map
-    segment_read sequence_edit dls_pcm session_history save_failure render_timing render_stop render_dls project_references project_session project_duplicate_rename halion_project_paths project_tree_paths project_reference_recovery project_script_import
+    segment_read sequence_edit sequence_articulations dls_pcm session_history save_failure render_timing render_stop render_dls project_references project_session project_duplicate_rename halion_project_paths project_tree_paths project_reference_recovery project_script_import
     document_text_validation segment_version project_segment_guid project_save_as_close project_segment_copies
     project_segment_replacement project_segment_reference_recovery)
   add_test(NAME ${case} COMMAND producer_core_tests ${case})

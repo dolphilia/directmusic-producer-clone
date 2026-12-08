@@ -341,6 +341,8 @@ SegmentView inspectSegment(const Chunk& root) {
         if(id==scriptTrackClass)result.scripts.push_back(inspectScriptTrack(track,index));
         if (id == sequenceId) {
             const bool milliseconds=(trackFlags(root,index)&trackClockTime)!=0;
+            if(auto articulations=inspectSequenceArticulations(track);!articulations.definitions.empty())
+                result.articulations.push_back({index,groups,milliseconds,std::move(articulations)});
             if(auto name=documentInfo(track,"UNAM");!name.empty())result.tracks.back().name=std::move(name);
             auto parts = Chunk::parseChunks(required(track, "seqt").data);
             Chunk list = container("LIST", "seqt", std::move(parts));

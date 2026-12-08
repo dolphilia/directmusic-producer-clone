@@ -9,9 +9,9 @@
 | 0. 比較基準 | 現行の曲をそのまま再生し、比較対象を得る | 4小節のガイド曲と16パートの試験曲を別起動から再生・書き出しできる | 両製品の基本再生、混在Project、HALion 7のCCとReverbを採取済み。発音と残響を照合できるSonicのReverb試験Multiを保存済み |
 | 1. ミキサーとパラメーター選択 | Producerの画面で各パートを調整し、公開ノブをCCまたは専用レーンで動かす | 両製品でパートと共有Reverbを調整し、保存後と範囲WAVで再現する。エディターで動かしたノブを選択中のレーンへ記録できる | 両製品のミキサー、名前付きCC、専用レーンとノブの記録を実装。Slot音量と共有Reverbを別起動で照合し、Slot音量では折り返し中の記録、取消しとUndoも確認した |
 | 2. 追加出力と分割WAV | HALion 1台のMainと追加出力を聴き、同じ演奏から複数のWAVを作る | HALion 7で楽器群とドラムを同時に別WAVへ出し、再起動後も分離する。共有AUXとSonicを追試する | HALion 7のピアノ・GMドラム・共有リバーブの3バスとSonicの2バスを別起動で照合。Layer／Zoneの独自出力、Band切替時の独自出力とB Slotの出力継承を確認した |
-| 3. 音色の試聴と移行 | 確定前の試聴、使用中・最近・お気に入りからの選択、欠落の確認と再リンク | 試聴取消しでBandが元のまま演奏できる。移動したProjectの工場音色と単体Programを再演奏できる | 使用中・最近・お気に入り、確定前の試聴、Project相対の単体Program、参照点検と一括再リンクを実装。HALion 7で画面からの取消しと確定保存を照合。Sonicの画面追試と試聴中のProject切替が残る |
-| 4. Sonicの再生準備 | 準備済みの曲を早く再生し、空きSlotまたは対象パートの休符を使ってBandを切り替える | 初音の正しさ、準備済み時の待ち時間、保持音と切替先のPCMを対照と照合する | Multiの再利用、空きSlotと全Slot使用時の切替、保持音、途中開始、ループ、範囲WAVを照合。エディターからMultiを変更した直後の再生は追試が残る |
-| 5. 奏法の選択 | LegatoやPizzicatoなどを名前で選び、曲中に配置する | キースイッチまたはCCで奏法が変わり、途中再生・ループ・WAVで再現する | 手動登録は未着手。Note Expressionの試験音色を選ぶ |
+| 3. 音色の試聴と移行 | 確定前の試聴、使用中・最近・お気に入りからの選択、欠落の確認と再リンク | 試聴取消しでBandが元のまま演奏できる。移動したProjectの工場音色と単体Programを再演奏できる | 両製品で試聴の発音中・読込中のProject切替、画面での再リンク取消し・確定保存、別起動の発音を照合。HALion 7で同名の工場音色をライブラリ別に試聴・保存した |
+| 4. Sonicの再生準備 | 準備済みの曲を早く再生し、空きSlotまたは対象パートの休符を使ってBandを切り替える | 初音の正しさ、準備済み時の待ち時間、保持音と切替先のPCMを対照と照合する | Multiの再利用とエディターからの変更、空きSlotと全Slot使用時の切替、保持音、途中開始、ループ、範囲WAVを照合 |
+| 5. 奏法の選択 | LegatoやPizzicatoなどを名前で選び、曲中に配置する | キースイッチまたはCCで奏法が変わり、途中再生・ループ・WAVで再現する | Sequenceの手動登録・編集・配送を実装。通常ReleaseでSonicのCC11とHALion 7の工場音色のキースイッチをWAVで照合。Sonicのキースイッチ、両製品の切替・途中開始・ループ、Note Expressionの実機照会が残る |
 | 6. 統合受入 | 同じProjectで音色を選び、ミックスを保存し、全体とパート群のWAVを作る | 対象機能の組み合わせをReleaseで一巡し、ガイドと対応表を更新する | 未着手 |
 
 Sonicの開始・切替時間は、変更前に対照を採取する。各段階の実機結果はこの表と開発記録に追記し、対応する操作が受入条件を満たした時点で利用ガイドを更新する。[専用レーンの実装と照合](../development/halion-expansion-parameter-lanes-2026-12-08.md) · [ノブ操作の記録と再演奏](../development/halion-expansion-knob-acceptance-2026-12-08.md) · [追加出力の実装と比較](../development/halion-expansion-output-buses-2026-12-08.md)
@@ -34,7 +34,7 @@ Sonicの開始・切替時間は、変更前に対照を採取する。各段階
 | 5.2 自動列挙とNote Expressionの判定 | 5.1で使用したProgramと対応を公表しているProgramを独立ホストで照会する。両製品で同音高の2音への個別配送を試す | 実機で列挙と片方の音だけの変化を確認できた経路は、Note IDの保持から製品へ接続する。確認できない経路は、版・Program・照会結果と利用可能な手動操作を記録する |
 | 6. 統合Release | 両製品で受け入れた構成を、作曲・編集・保存・別起動・書き出しまで1つのProjectで一巡させる。旧Projectと混在音源も比較する | 両製品の対応表、利用ガイド、検証済みReleaseと再現資料をそろえ、通常画面・callback・WAV・物理出力で確認した範囲を記録する |
 
-次は **3.2の試聴中のProject切替と3.3のSonicの画面操作** を追試する。4.1のエディターからのMulti変更も追試する。5.1の試験音色選定は先行できる。段階6の完了判定には、上表の製品経路と5.2の実機判定をすべて記録する。
+次は **5.1のSonicでのキースイッチと、両製品のBand切替・途中開始・ループ** を照合する。実機で使う音色を5.2の自動列挙・Note Expressionの対照にも使う。段階6の完了判定には、上表の製品経路と5.2の実機判定をすべて記録する。
 
 ## 0. 比較基準と試験曲の準備
 
@@ -103,11 +103,11 @@ HALion 7は、Masterのピアノ、Out 2のGMドラム、Out 3の共有リバー
 
 使用中・最近・お気に入りはBandとSequenceの共通ブラウザーに接続した。HALion 7とSonic 7で、Bandからの選択と保存後に、3つの一覧を別起動で照合した。[使用中・最近・お気に入りの実装と照合](../development/halion-expansion-browser-collections-2026-12-08.md)
 
-停止中の試聴は、編集中のMultiを複製して、演奏と切替のために確保したSlot以外へ音色を読み込む。選び直しや取消しで保留中の要求を無効にする。両製品の工場音色と単体Programを通常Releaseで試聴し、BandとSequenceの両方の入口を照合した。[確定前の試聴の実装と照合](../development/halion-expansion-browser-audition-2026-12-08.md)
+停止中の試聴は、編集中のMultiを複製して、演奏と切替のために確保したSlot以外へ音色を読み込む。選び直しや取消しで保留中の要求を無効にする。両製品の工場音色と単体Programを通常Releaseで試聴し、BandとSequenceの両方の入口を照合した。試聴の発音中と次の読込中に別Projectを開いた4ケースで、切替後の無音、新Projectの再生、旧Projectのファイルのバイト一致を確認した。HALion 7の同名工場音色は両方の入口でAnimaとEagleを区別して試聴し、それぞれのURIを保存した。Sequenceでは名前検索と分類を組み合わせて1行に絞り込んだ。[確定前の試聴の実装と照合](../development/halion-expansion-browser-audition-2026-12-08.md) · [Project切替と同名音色の追試](../development/halion-expansion-project-switch-relink-2026-12-08.md)
 
 Project内の単体Programを相対パスで保存し、再生準備、音色ブラウザー、WAV書き出しで所属Projectから解決する。Projectの複製は同梱した単体Programもコピーする。保存先を変更したときは子文書を新しい保存先に作り、元と同じProgramへの参照を保つ。両製品で元のパスを外した移行先のCore AudioとWAVを照合した。[単体Programの移行手順](../guides/halion/save-export.md#単体programをprojectと一緒に移す) · [実装と検証結果](../development/halion-expansion-project-program-paths-2026-12-08.md)
 
-**表示 → HALion 音色参照…** で工場音色、単体Program、SonicのGM番号・名前を点検する。検索で見つかった同名候補と個別に指定したファイルを確認し、選択した参照だけを一括で更新できる。HALion 7の通常Releaseで、工場音色とファイルの欠落、同名候補、取消し、Segmentだけの再リンクを照合した。Sonicは同じ参照処理で保存し、両製品の別起動でCore Audioの発音を確認した。[参照点検と再リンクの手順](../guides/halion/save-export.md#欠落した音色を探して再リンクする) · [検証記録](../development/halion-expansion-relink-2026-12-08.md)
+**表示 → HALion 音色参照…** で工場音色、単体Program、SonicのGM番号・名前を点検する。検索で見つかった同名候補と個別に指定したファイルを確認し、選択した参照だけを一括で更新できる。両製品の画面で工場音色とファイルの欠落、同名候補、取消し、Segmentだけの再リンクを照合した。Sonicの追試では選んだファイルだけを置いた複製先から開き直し、通常Releaseで発音を確認した。[参照点検と再リンクの手順](../guides/halion/save-export.md#欠落した音色を探して再リンクする) · [検証記録](../development/halion-expansion-relink-2026-12-08.md) · [Sonicの画面と別起動の追試](../development/halion-expansion-project-switch-relink-2026-12-08.md#sonic-7の参照点検から再リンクする)
 
 - 音色参照は既存の `HalionProgramReference` とSonicのGM割り当てを起点とする。使用中の一覧にはBand、Segment内のBand、Style／Motifの所有Bandを含める。相対パスは参照を所有するProjectの場所から解決し、保存先変更時は同じ実体を指すよう更新する。音色準備、自動／手動の再リンク、書き出しで同じ解決規則を使う。[BANDの音色参照](../../modules/formats/include/producer/formats/band.h) · [既存の音色ブラウザー](../../apps/desktop/src/editors/HalionProgramBrowser_mac.mm)
 - 試聴Slotを使う条件は、演奏・準備・切替用の予約と重ならず、停止時に試聴音を解放できること。連続選択後に古いロード完了が届いても、その結果で新しい選択や開き直したProjectを変更しない。予約の解放と再リンクの取消しを別々に試験し、確定した参照だけを既存の編集履歴に載せる。
@@ -117,6 +117,8 @@ Project内の単体Programを相対パスで保存し、再生準備、音色ブ
 開始位置のGM音色と単体Programを並行して準備し、保存済みMultiの再利用を実装した。同じ試験曲で起動直後のPlayから初音までの中央値は13.197秒から8.478秒、準備して保存したProjectの別起動では3.134秒になった。準備後にPlayした場合は7.28 msだった。[Sonic 7の計測と初音の照合](../development/halion-expansion-sonic-start-2026-12-08.md)
 
 オルガンを保存したMultiでピアノを選ぶ途中開始を修正した。Band境界で5回、境界の1 tick後で3回、別起動の初音がピアノの対照と一致した。準備後のPlayから初音は11.95 ms。準備中の停止と、オルガンを保存したMultiからピアノを書き出す全区間・範囲WAVも照合した。[途中開始の修正と照合](../development/halion-expansion-sonic-mid-start-2026-12-08.md)
+
+エディターでオルガンのMultiを読み込んだ場合にも、次のPlayでBandのピアノを準備する。エディターを表示したままの場合は変更後の初音まで5.513秒、同じ状態での再再生は13.0 ms。エディターを閉じてからのPlay、保存後の通常Releaseの別起動、範囲WAVもピアノの対照と一致した。[エディターからのMulti変更](../development/halion-expansion-sonic-editor-multi-2026-12-08.md)
 
 空きSlotがあるProjectで、Band境界のピアノとペダルで保持したオルガンを同時に確認した。途中開始、有限ループと範囲WAVでも確認した。全Slot使用時は、鍵盤とペダルを解除した後の休符で同じSlotにGM音色を準備する。保存済みオルガンからピアノへの切替、有限ループと範囲WAV、ch 10のGMドラムの維持を照合した。解除後の休符が約5.3秒の対照では旧音色が残った。[空きSlotの切替](../development/halion-expansion-sonic-band-switch-2026-12-08.md) · [全Slot使用時の休符と切替](../development/halion-expansion-sonic-occupied-rest-2026-12-08.md)
 
@@ -137,6 +139,8 @@ Project内の単体Programを相対パスで保存し、再生準備、音色ブ
 - 奏法の自動列挙とNote Expressionは追加の実機試験から始める。対応Programから一覧を取得し、同じ音高の重なった2音に異なる値を送って片方の音だけが変わることを独立ホストで確認する。その後、音符IDの保持、イベント配送、編集・保存・範囲WAVを設計する。対応音色を確認できない段階では、手動登録した奏法レーンを完成点として記録する。[公開インターフェースと今回の照会結果](../development/halion-integration-opportunities-2026-12-08.md#奏法と音符ごとの表現)
 
 手動登録の最小項目はProgram、PChannel、奏法名、MIDIキーまたはCC番号と値、保持型かどうかとする。発音時の順序は、対象Programの切替、奏法の配送、演奏ノートの順にそろえる。途中開始やループの境界では有効な奏法を復元し、保持型の解除は元のSlotへ送る。Programに対応しなくなった割り当ては表示を残して配送を保留する。[再生イベント順序](../../modules/engine/include/producer/engine/playback_event_order.h) · [HALionのKey Switch Remote](https://www.steinberg.help/r/halion/7.5/en/halion/topics/midi_modules/key_switch_remote_r.html) · [Sonicのオペレーションマニュアル](https://archive.steinberg.help/halion_sonic/v7/ja/HALion_Sonic_7_Operation_Manual_ja.pdf#page=61)
+
+Sequenceのパート別ダイアログから奏法の登録、値の変更、発動と保持型の解除位置を編集できる。SonicのCC11の2つの名前付き設定を通常Releaseの画面から保存・再読込し、別起動のWAVを対照と照合した。HALion 7の工場音色 **Harpsichord Key Switch** では、WAVでMIDIキー22〜24を離した後も後続音の奏法が変わることを確認した。Bandと発音の順序、途中開始、ループ、別Slotの解除は回帰試験で確認した。[操作と検証記録](../development/halion-expansion-sequence-articulations-2026-12-08.md) · [利用ガイド](../guides/halion/sounds.md#sequenceに名前付きの奏法を置く)
 
 ## 6. 統合受入と公開判断
 

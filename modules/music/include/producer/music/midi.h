@@ -5,11 +5,14 @@ namespace producer::music {
 inline constexpr unsigned firstAssignableController=102;
 inline constexpr unsigned lastAssignableController=119;
 
+enum class ArticulationMode : std::uint8_t { none, keySwitch, heldKey, controller, releaseKey };
+
 struct MidiMessage {
     std::uint32_t channel=0;
     std::uint8_t status=0x90,data1=60,data2=96;
     // Host-only Program identity. MIDI ports and files use the three MIDI bytes.
     std::uint64_t instrumentProgram=0;
+    ArticulationMode articulation=ArticulationMode::none;
     bool operator==(const MidiMessage&) const = default;
 };
 // Initialization (0) precedes timeline controls (1) at the same clock.

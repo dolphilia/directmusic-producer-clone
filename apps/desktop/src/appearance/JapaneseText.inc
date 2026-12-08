@@ -443,6 +443,8 @@ countries: jp
 "Information" = "情報"
 "Insert Articulation" = "アーティキュレーションを挿入"
 "Insert Articulation List" = "アーティキュレーション一覧を挿入"
+"Sequence Articulations..." = "シーケンスの奏法..."
+"No active HALion Program" = "現在の位置にHALionの音色がありません"
 "Insert Files..." = "ファイルを挿入..."
 "Insert Instrument" = "音色を挿入"
 "Insert Layer" = "レイヤーを挿入"

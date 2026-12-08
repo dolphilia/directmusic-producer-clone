@@ -492,6 +492,8 @@ public:
         if(explicitMeters)material->settings.meters=material->meterTracks.front().events;
         material->samples=std::move(sounds.samples);material->routes=std::move(sounds.routes);
         material->midi=view.midi;material->channels=dm::bandChannels(view.bands);
+        const auto articulations=dm::sequenceArticulationMidi(view.articulations);
+        material->midi.insert(material->midi.end(),articulations.begin(),articulations.end());
         material->playMarkers=dm::markerTimes(view,dm::MarkerKind::play);material->mutes=dm::muteRoutes(view);
         std::vector<std::pair<std::uint32_t,music::CommandLane>> commands;
         for(const auto& track:view.commands){

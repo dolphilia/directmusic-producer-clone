@@ -1,6 +1,7 @@
 add_library(producer_formats STATIC src/riff.cpp src/atomic_output.cpp src/directmusic.cpp src/project.cpp src/segment_edit.cpp src/smf.cpp src/midi_segment.cpp src/band.cpp src/style.cpp src/style_player.cpp src/chord.cpp src/chord_map.cpp src/signpost.cpp src/compose_chords.cpp src/dls_edit.cpp src/wave_edit.cpp src/wave_track.cpp)
 target_sources(producer_formats PRIVATE src/command.cpp src/cues.cpp src/mute.cpp src/param_control.cpp src/tool_graph.cpp src/segment_trigger.cpp)
 target_sources(producer_formats PRIVATE src/audio_path.cpp src/container.cpp src/script.cpp src/script_track.cpp)
+target_sources(producer_formats PRIVATE src/sequence_articulation.cpp)
 target_sources(producer_formats PRIVATE
   src/riff_chunk.c src/sequence_records.c src/smf_vlq.c src/smf_track.c src/smf_container.c
   src/pcm_wave_encoding.c src/atomic_file.c src/pcm_wave_output.cpp

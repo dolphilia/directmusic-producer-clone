@@ -7,6 +7,7 @@
 #include <producer/music/midi.h>
 #include <producer/music/envelope.h>
 #include <producer/formats/band.h>
+#include <producer/formats/sequence_articulation.h>
 #include <producer/formats/chord.h>
 #include <producer/formats/chord_map.h>
 #include <producer/formats/signpost.h>
@@ -73,6 +74,7 @@ struct SegmentView {
     std::vector<music::Tempo> tempos;
     std::vector<music::Meter> meters;
     std::vector<music::TimedMidi> midi;
+    std::vector<SequenceArticulationTrack> articulations;
     std::vector<BandEvent> bands;
     std::vector<ChordTrack> chords;
     std::vector<SignpostTrack> signposts;

@@ -353,10 +353,12 @@ inline constexpr unsigned firstEffectSendController=91;
 struct Channel {
     float volume=1,expression=1,left=0.70710678f,right=0.70710678f;
     double bend=1;
-    bool sustain=false;
+    bool sustain=false,articulationProgramKnown=false;
     int program=-1,msb=-1,lsb=-1,transpose=0;
     std::optional<bool> percussion;
     std::uint64_t instrumentProgram=0;
+    music::ArticulationMode articulation=music::ArticulationMode::none;
+    std::uint8_t articulationNumber=0,articulationValue=0;
     std::array<std::optional<std::uint8_t>,4> effectSends{};
     std::array<std::uint8_t,music::lastAssignableController-music::firstAssignableController+1> assignableControllers{};
     std::uint32_t authoredAssignableControllers=0;

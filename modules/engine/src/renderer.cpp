@@ -39,8 +39,15 @@ constexpr std::uint32_t skipStyleRandom(std::uint32_t state,unsigned draws) noex
     }
     return state;
 }
-bool noteOn(music::MidiMessage m) noexcept {return m.status==0x90&&m.data2!=0;}
-bool noteOff(music::MidiMessage m) noexcept {return m.status==0x80||(m.status==0x90&&m.data2==0);}
+bool noteOn(music::MidiMessage m) noexcept {
+    return m.articulation==music::ArticulationMode::none&&m.status==0x90&&m.data2!=0;
+}
+bool noteOff(music::MidiMessage m) noexcept {
+    return m.articulation==music::ArticulationMode::none&&(m.status==0x80||(m.status==0x90&&m.data2==0));
+}
+bool matchesArticulationProgram(const detail::Channel& channel,music::MidiMessage message) noexcept {
+    return channel.articulationProgramKnown&&channel.instrumentProgram==message.instrumentProgram;
+}
 std::int64_t referenceSample(std::uint64_t time,double rate,double speed){
     std::int64_t frame;
     if(!producer_playback_reference_frame(time,rate,speed,&frame))
@@ -463,9 +470,11 @@ std::uint32_t channelId(const RenderPlan& plan,const detail::SynthState& state,s
 }
 template<class Send>
 void eventMidi(const Event& event,std::uint32_t channel,const detail::SynthState& state,Send send) noexcept {
-    const auto program=state.channels[event.channel].instrumentProgram;
+    const auto& playing=state.channels[event.channel];
+    const auto program=playing.instrumentProgram;
     if(event.midi){
         auto message=*event.midi;
+        if(message.articulation!=music::ArticulationMode::none&&!matchesArticulationProgram(playing,message))return;
         if(noteOn(message))message.instrumentProgram=program;
         send(message);
         return;
@@ -507,6 +516,10 @@ void chaseMidiState(const RenderPlan& plan,const detail::SynthState& state,Send 
         }
         const auto bend=std::clamp(static_cast<int>(std::lround(std::log2(c.bend)*12/2*8192))+8192,0,16383);
         emit(0xe0,unsigned(bend&127),unsigned(bend>>7));
+        if(c.articulation!=music::ArticulationMode::none){
+            const auto status=static_cast<std::uint8_t>(c.articulation==music::ArticulationMode::controller?0xb0:0x90);
+            send({channel,status,c.articulationNumber,c.articulationValue,c.instrumentProgram,c.articulation},true,SIZE_MAX,false);
+        }
     }
     for(std::size_t i=0;i<state.voices.size();++i){
         const auto& voice=state.voices[i];
@@ -682,8 +695,22 @@ bool dispatch(detail::SynthState& state,const RenderPlan& plan,const Event& even
         *found={};auto& v=*found;v.active=true;v.id=event.id;v.channel=event.channel;v.wave=*event.wave;v.phase=phase;v.step=v.baseStep=w.step;v.gain=static_cast<float>(w.gain);v.shape={0,0,1,.015};v.envelope=1;return false;
     }
     if(event.midi){const auto m=*event.midi;
+        using Mode=music::ArticulationMode;
+        if(m.articulation!=Mode::none){
+            if(matchesArticulationProgram(channel,m)){
+                if(m.articulation!=Mode::releaseKey){
+                    channel.articulation=m.articulation;
+                    channel.articulationNumber=m.data1;
+                    channel.articulationValue=m.data2;
+                }else if(channel.articulation==Mode::heldKey&&channel.articulationNumber==m.data1)
+                    channel.articulation=Mode::none;
+            }
+            return false;
+        }
         if(m.status==0xc0){
             channel.program=m.data1;
+            if(!m.instrumentProgram||channel.instrumentProgram!=m.instrumentProgram)channel.articulation=Mode::none;
+            channel.articulationProgramKnown=m.instrumentProgram!=0;
             if(event.source.bandPatch||m.instrumentProgram)channel.instrumentProgram=m.instrumentProgram;
             if(event.percussion)channel.percussion=event.percussion;
         }
@@ -1298,19 +1325,20 @@ RenderPlan RenderPlan::compile(const std::vector<music::Note>& notes, const musi
     for(const auto& value:midi){
         if(!music::validMidi(value.message)||value.priority>1)throw std::runtime_error("Invalid playback MIDI event");
         auto message=value.message;
+        const bool articulation=message.articulation!=music::ArticulationMode::none;
         const auto position=sampleAt(value.time,value.milliseconds);
         const auto target=routeAt(message.channel,value.groups,value.time,value.milliseconds,position);
         const bool bandPatch=value.priority==0&&(message.status==0xc0||(message.status==0xb0&&(message.data1==0||message.data1==32)));
         const auto frame=std::max<std::int64_t>(0,position);
         if(frame<result.length){
-            Event event{frame,0,{},false,{},0,message,value.priority};
+            Event event{frame,0,{},false,{},0,message,articulation?std::uint8_t{2}:value.priority};
             event.milliseconds=value.milliseconds;
             event.percussion=value.percussion;
             const EventSource source{message.channel,value.groups,0,0,false,bandPatch};
             emitScore(event,source,target);
             // Band initialization is available for the first pickup as well
             // as the body. Other MIDI messages keep their score timing.
-            if(result.pickupStart<0&&value.time<=0&&value.priority==0&&!noteOn(message)&&!noteOff(message)){
+            if(!articulation&&result.pickupStart<0&&value.time<=0&&value.priority==0&&!noteOn(message)&&!noteOff(message)){
                 event.frame=result.pickupStart;
                 emit(event,source,target,result.pickupEvents);
             }
@@ -3576,13 +3604,21 @@ std::optional<Event> Renderer::routeEvent(const Event& event,const RenderPlan& p
 }
 void Renderer::sendPerformanceMidi(unsigned layer,music::MidiMessage message,bool initialization,std::size_t note,
         bool sampled) noexcept {
-    if(!performanceMidi_)return;
     const PerformanceMidiSource source{performanceMidiSource_,layer};
     const auto frame=performanceMidiBase_+outputOffset_;
+    if(message.articulation!=music::ArticulationMode::none){
+        if(instruments_)instruments_->message(source,frame,message,initialization,note);
+        return;
+    }
+    if(!performanceMidi_)return;
     if(sampled)performanceMidi_->sampledNote(source,frame,message,note);
     else performanceMidi_->message(source,frame,message,initialization,note);
 }
 void Renderer::sendMidi(music::MidiMessage message,bool initialization,std::size_t note,bool capture,bool sampled) noexcept {
+    if(message.articulation!=music::ArticulationMode::none){
+        if(capture)sendPerformanceMidi(rootMidiLayer_,message,initialization,note,sampled);
+        return;
+    }
     if(sink_&&!(noteOff(message)&&continuationHolds(message.channel,message.data1))&&
         !(initialization&&continuationHolds(message.channel)))sink_->send(message,outputOffset_);
     if(capture)sendPerformanceMidi(rootMidiLayer_,message,initialization,note,sampled);
@@ -3625,7 +3661,7 @@ void Renderer::chaseInstrumentAutomation(const RenderPlan& plan,std::int64_t fra
 }
 void Renderer::chaseNestedMidi(unsigned layer,const RenderPlan& plan,const detail::SynthState& state,std::int64_t frame) noexcept {
     chaseInstrumentAutomation(plan,frame);
-    if(!performanceMidi_)return;
+    if(!performanceMidi_&&!instruments_)return;
     chaseMidiState(plan,state,[&](music::MidiMessage message,bool initialization,std::size_t note,bool sampled){
         if(permitOutputNote(message))sendPerformanceMidi(layer,message,initialization,note,sampled);
     });
@@ -3633,7 +3669,7 @@ void Renderer::chaseNestedMidi(unsigned layer,const RenderPlan& plan,const detai
 void Renderer::captureNestedEvent(unsigned layer,const Event& event,const RenderPlan& plan,const detail::SynthState& state,
         bool sampled) noexcept {
     if(emitInstrumentAutomation(event,plan))return;
-    if(!performanceMidi_||event.wave||event.transpose)return;
+    if((!performanceMidi_&&!instruments_)||event.wave||event.transpose)return;
     const bool tracked=event.midi?event.id<plan.wireNoteCount&&(noteOn(*event.midi)||noteOff(*event.midi)):!event.control;
     if(event.silent&&!(tracked&&event.midi&&noteOff(*event.midi)))return;
     eventMidi(event,channelId(plan,state,event.channel),state,[&](music::MidiMessage message){
@@ -3694,7 +3730,7 @@ void Renderer::forgetWire(std::size_t id) noexcept {
 }
 void Renderer::wire(const Event& e,bool sampled) noexcept {
     if(emitInstrumentAutomation(e,*plan_))return;
-    if((!sink_&&!performanceMidi_)||e.wave||e.transpose)return;
+    if((!sink_&&!performanceMidi_&&!instruments_)||e.wave||e.transpose)return;
     const bool tracked=e.source.pchannel!=music::mutedChannel&&e.id<current_->wireNotes.size()&&
         (e.midi?noteOn(*e.midi)||noteOff(*e.midi):!e.control);
     if(tracked){
@@ -3719,7 +3755,7 @@ void Renderer::wire(const Event& e,bool sampled) noexcept {
 void Renderer::chaseWire(bool capture) noexcept {
     chaseNeeded_=false;
     chaseInstrumentAutomation(*plan_,frame_);
-    if(!sink_&&!performanceMidi_)return;
+    if(!sink_&&!performanceMidi_&&!instruments_)return;
     chaseMidiState(*plan_,state_,[this,capture](music::MidiMessage message,bool initialization,std::size_t note,bool sampled){
         if(!permitOutputNote(message))return;
         sendMidi(message,initialization,note,capture,sampled);

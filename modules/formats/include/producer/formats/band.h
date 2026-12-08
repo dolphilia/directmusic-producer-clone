@@ -28,6 +28,8 @@ struct HalionProgramReference {
     std::string location; // MediaBay URI, absolute path, or a path relative to the owning Project
     bool operator==(const HalionProgramReference&) const=default;
 };
+HalionProgramReference inspectHalionProgramReference(const Chunk&);
+Chunk makeHalionProgramReference(const HalionProgramReference&);
 struct BandInstrument {
     std::uint32_t patch=0,pchannel=0,flags=0x1100;
     std::array<std::uint32_t,4> keys{UINT32_MAX,UINT32_MAX,UINT32_MAX,UINT32_MAX};
@@ -65,6 +67,7 @@ std::size_t setBandEvent(Chunk& segment,std::size_t track,std::optional<std::siz
     music::Tick logical,music::Tick physical,const Chunk& band);
 void deleteBandEvent(Chunk& segment,BandAddress);
 std::vector<music::TimedMidi> bandMidi(const std::vector<BandEvent>&);
+std::uint64_t bandProgramKey(std::uint32_t patch,const HalionProgramReference*) noexcept;
 std::uint64_t bandProgramKey(const BandInstrument&) noexcept;
 std::vector<music::ChannelChange> bandChannels(const std::vector<BandEvent>&);
 struct CollectionReference {std::optional<Guid> identity;std::string filename;};

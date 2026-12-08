@@ -747,6 +747,7 @@ void PluginRack::refreshAutomation(){
 
 const PluginRack::AutomationTarget* PluginRack::automationTarget(const Event& event) const noexcept{
     if(automation_.empty()||event.kind!=Kind::message||event.midi.status!=0xb0||
+        event.midi.articulation!=music::ArticulationMode::none||
         event.midi.data1<music::firstAssignableController||event.midi.data1>music::lastAssignableController)return nullptr;
     const auto found=automation_.find({event.midi.channel,event.midi.data1});
     return found==automation_.end()?nullptr:found->second.get();
@@ -857,7 +858,37 @@ void PluginRack::clear(HostedInstrument& voice,std::uint8_t midiChannel,int offs
         voice.send(midiChannel,0x80,static_cast<std::uint8_t>(key),0,offset);
     voice.send(midiChannel,0xb0,120,0,offset);
     channel.notes.clear();
+    channel.heldArticulation.reset();
     channel.keys={};channel.sustained=false;
+}
+void PluginRack::releaseArticulation(HostedInstrument& voice,std::uint8_t slot,int offset) noexcept{
+    auto& channel=voice.midiChannels_[slot];
+    const auto key=channel.heldArticulation->key;
+    if(--channel.keys[key]==0)voice.send(slot,0x80,key,0,offset);
+    channel.heldArticulation.reset();
+}
+void PluginRack::applyArticulation(Instrument& instrument,std::uint8_t slot,const Event& event,int offset) noexcept{
+    using Mode=music::ArticulationMode;
+    auto& voice=*instrument.voice;
+    const auto& message=event.midi;
+    const auto pchannel=instrument.channels[slot];
+    for(std::uint8_t other=0;other<voice.midiChannels_.size();++other){
+        if(instrument.channels[other]!=pchannel)continue;
+        const auto& held=voice.midiChannels_[other].heldArticulation;
+        if(held&&(message.articulation!=Mode::releaseKey||
+            (held->program==message.instrumentProgram&&held->key==message.data1&&held->source==event.source)))
+            releaseArticulation(voice,other,offset);
+    }
+    auto& channel=voice.midiChannels_[slot];
+    if(channel.blocked||message.articulation==Mode::releaseKey)return;
+    if(message.articulation==Mode::heldKey){
+        if(!channel.keys[message.data1]++)voice.send(slot,0x90,message.data1,message.data2,offset);
+        channel.heldArticulation=HostedInstrument::HeldArticulation{event.source,message.instrumentProgram,message.data1};
+    }else{
+        voice.send(slot,message.status,message.data1,message.data2,offset);
+        if(message.articulation==Mode::keySwitch&&!channel.keys[message.data1])
+            voice.send(slot,0x80,message.data1,0,offset);
+    }
 }
 void PluginRack::apply(Instrument& instrument,std::uint8_t midiChannel,const Event& event,int offset) noexcept{
     auto& voice=*instrument.voice;
@@ -870,6 +901,8 @@ void PluginRack::apply(Instrument& instrument,std::uint8_t midiChannel,const Eve
     };
     if(event.kind==Kind::mute){clear(voice,midiChannel,offset);return;}
     if(event.kind==Kind::reset){
+        if(channel.heldArticulation&&channel.heldArticulation->source==event.source)
+            releaseArticulation(voice,midiChannel,offset);
         for(std::size_t i=0;i<channel.notes.size();){
             if(channel.notes[i].source==event.source)release(channel.notes.begin()+static_cast<std::ptrdiff_t>(i),0);
             else ++i;
@@ -917,7 +950,13 @@ void PluginRack::applyRouted(Instrument& instrument,const Event& event,int offse
             voice.parameterPoints_.push_back({event.parameterId,offset,event.parameterValue});
         return;
     }
-    if(!instrument.defaultSynthesizer){apply(instrument,original,event,offset);return;}
+    using Mode=music::ArticulationMode;
+    const auto& message=event.midi;
+    const bool articulation=message.articulation!=Mode::none;
+    if(!instrument.defaultSynthesizer){
+        if(!articulation)apply(instrument,original,event,offset);
+        return;
+    }
     if(const auto* target=automationTarget(event)){
         const auto verified=[&]{
             return verifiedAutomationRevision_.load(std::memory_order_acquire)==
@@ -939,7 +978,6 @@ void PluginRack::applyRouted(Instrument& instrument,const Event& event,int offse
         return;
     }
     const auto channel=instrument.channels[original];
-    const auto& message=event.midi;
     const auto alternateSlot=[&]() -> std::optional<std::uint8_t> {
         if(!message.instrumentProgram)return {};
         const std::uint8_t first=instrument.sonicAlternateSlots.any()?0:16;
@@ -948,6 +986,17 @@ void PluginRack::applyRouted(Instrument& instrument,const Event& event,int offse
                 return slot;
         return {};
     };
+    if(articulation&&message.articulation==Mode::releaseKey){
+        applyArticulation(instrument,original,event,offset);
+        return;
+    }
+    if(event.kind==Kind::message&&message.status==0xc0){
+        for(std::uint8_t slot=0;slot<instrument.voice->midiChannels_.size();++slot){
+            if(instrument.channels[slot]!=channel)continue;
+            const auto& held=instrument.voice->midiChannels_[slot].heldArticulation;
+            if(held&&held->program!=message.instrumentProgram)releaseArticulation(*instrument.voice,slot,offset);
+        }
+    }
     if(event.kind==Kind::message&&message.status==0xc0&&(instrument.sonicAlternateSlots.any()||!sonicRests_.empty())){
         // Program Change would overwrite the preloaded voice. The matching
         // note carries its Program identity; controllers still reach both slots.
@@ -958,7 +1007,7 @@ void PluginRack::applyRouted(Instrument& instrument,const Event& event,int offse
         apply(instrument,original,event,offset);
         return;
     }
-    if(event.kind==Kind::message&&message.status==0x90&&message.data2){
+    if(event.kind==Kind::message&&(articulation||(message.status==0x90&&message.data2))){
         if(std::ranges::any_of(unavailablePrograms_,[&](const auto& choice){
             return choice.pchannel==message.channel&&choice.program==message.instrumentProgram;
         })){
@@ -966,7 +1015,8 @@ void PluginRack::applyRouted(Instrument& instrument,const Event& event,int offse
             return;
         }
         if(const auto slot=alternateSlot()){
-            apply(instrument,*slot,event,offset);
+            if(articulation)applyArticulation(instrument,*slot,event,offset);
+            else apply(instrument,*slot,event,offset);
             return;
         }
         if(auto& rest=sonicRestStates_[original];rest.window){
@@ -994,7 +1044,8 @@ void PluginRack::applyRouted(Instrument& instrument,const Event& event,int offse
                 return;
             }
         }
-        apply(instrument,original,event,offset);
+        if(articulation)applyArticulation(instrument,original,event,offset);
+        else apply(instrument,original,event,offset);
         return;
     }
     const bool release=event.kind==Kind::message&&(message.status==0x80||message.status==0x90);
@@ -1090,7 +1141,7 @@ void PluginRack::mix(float* left,float* right,int frames,std::uint64_t first,eng
             const auto clearAll=[&](bool force){
                 for(std::uint8_t channel=0;channel<voice->midiChannels_.size();++channel){
                     const auto& state=voice->midiChannels_[channel];
-                    if(!state.notes.empty()||state.sustained||(force&&(channel<16||instrument.channels[channel])))
+                    if(!state.notes.empty()||state.heldArticulation||state.sustained||(force&&(channel<16||instrument.channels[channel])))
                         clear(*voice,channel,0);
                 }
                 voice->silent_=true;

@@ -16,6 +16,7 @@
 #include "PChannelListWindow.h"
 #include "MuteRemapWindow.h"
 #include "SequenceControllerWindow.h"
+#include "SequenceArticulationWindow.h"
 #include "SequencePartWindow.h"
 #include "../appearance/AppKitControlButtons.h"
 #include "../appearance/AppKitHorizontalScrollbar.h"
@@ -2705,6 +2706,17 @@ public:
         menu.addItem(1,TRANS("Open Band Editor"),address.has_value());
         menu.addItem(2,TRANS("Insert New Instrument"),editor.document->segment().length>0);
         menu.addItem(3,TRANS("Locate Band"),address.has_value());
+        if(const auto* part=std::get_if<PartKey>(&key)){
+            const auto& tracks=editor.document->segment().articulations;
+            const auto lane=std::ranges::find(tracks,part->first,&dm::SequenceArticulationTrack::track);
+            const bool registered=lane!=tracks.end()&&std::ranges::any_of(lane->articulations.definitions,[&](const auto& item){
+                return item.pchannel==part->second;
+            });
+            if(registered||(editor.canChooseHalionProgram&&editor.canChooseHalionProgram(part->second))){
+                menu.addSeparator();
+                menu.addItem(4,TRANS("Sequence Articulations..."));
+            }
+        }
         const auto perform=[safe=Reference(this),key,address](int id){
             if(!safe||!id)return;
             const auto target=safe->instrumentTarget(key);
@@ -2714,6 +2726,7 @@ public:
                 if(id==1&&address&&safe->editor.openBand)safe->editor.openBand(*address,target->channel);
                 else if(id==2)safe->insertPartInstrument(target->groups,target->channel);
                 else if(id==3&&address)safe->locateBand(*address);
+                else if(id==4)if(const auto* part=std::get_if<PartKey>(&key))safe->editArticulations(*part,target->groups);
             });
         };
         constexpr desktop::ClassicContextMenu::Style style{.standard=true,.minimumWidth=214,.fontHeight=13};
@@ -2733,6 +2746,65 @@ public:
                     [safe=InstrumentButton::Reference(&button)] {return safe!=nullptr;},perform);
             }
         }
+    }
+    const dm::BandInstrument* articulationProgramAt(std::uint32_t pchannel,std::uint32_t groups,double position,
+            const music::TempoMap& tempo) const {
+        const dm::BandInstrument* selected=nullptr;
+        auto latest=-std::numeric_limits<double>::infinity();
+        for(const auto& band:editor.document->segment().bands){
+            const auto seconds=band.milliseconds?band.physical/1000.0:tempo.seconds(band.physical);
+            if(!(band.groups&groups)||seconds>position||seconds<latest)continue;
+            const auto instrument=std::ranges::find(band.band.instruments,pchannel,&dm::BandInstrument::pchannel);
+            if(instrument==band.band.instruments.end()||!(instrument->flags&1u))continue;
+            selected=&*instrument;
+            latest=seconds;
+        }
+        return selected&&selected->collection?nullptr:selected;
+    }
+    void editArticulations(PartKey part,std::uint32_t groups){
+        if(articulationDialog&&articulationDialog->active())return;
+        const auto& view=editor.document->segment();
+        const auto lane=std::ranges::find(view.articulations,part.first,&dm::SequenceArticulationTrack::track);
+        const auto milliseconds=(dm::trackFlags(editor.document->root(),part.first)&dm::trackClockTime)!=0;
+        const music::TempoMap tempo(view.tempos);
+        const auto at=std::clamp<Tick>(editor.cursor,0,std::max<Tick>(0,view.length-1));
+        const auto inMilliseconds=[&](Tick tick){
+            return static_cast<Tick>(std::llround(std::clamp(tempo.seconds(tick)*1000.0,0.0,double(INT32_MAX))));
+        };
+        using Window=desktop::SequenceArticulationWindow;
+        Window::Context context{.pchannel=part.second,.programName=TRANS("No active HALion Program").toStdString(),
+            .position=milliseconds?inMilliseconds(at):at,.limit=milliseconds?inMilliseconds(view.length):view.length,
+            .milliseconds=milliseconds,.matchesProgram=[safe=Reference(this),part,groups,milliseconds,tempo]
+            (const auto& definition,Tick point){
+                if(!safe)return false;
+                const auto* program=safe->articulationProgramAt(part.second,groups,
+                    milliseconds?point/1000.0:tempo.seconds(point),tempo);
+                return program&&dm::bandProgramKey(*program)==dm::bandProgramKey(definition.patch,
+                    definition.program?&*definition.program:nullptr);
+            }};
+        if(editor.canChooseHalionProgram&&editor.canChooseHalionProgram(part.second))
+            if(const auto* program=articulationProgramAt(part.second,groups,tempo.seconds(at),tempo)){
+                context.currentProgram=Window::Definition{.pchannel=part.second,.patch=program->patch,
+                    .program=program->halionProgram};
+                const auto gm=editor.bandGmSounds?editor.bandGmSounds(part.second):desktop::BandSoundNames{};
+                context.programName=desktop::bandPatchName(*program).toStdString();
+                if(const auto name=desktop::bandGmSoundName(*program,gm);name.isNotEmpty())
+                    context.programName=name.toStdString();
+            }
+        articulationDialog=std::make_unique<Window>(lane==view.articulations.end()?Window::Articulations{}:lane->articulations,
+            std::move(context));
+        if(!articulationDialog->show(editor.directEditorView(),[safe=Reference(this),track=part.first,
+                revision=editor.document->revision()](auto edited){
+            if(!safe)return;
+            safe->safely([&]{
+                if(safe->editor.document->revision()!=revision)
+                    throw std::runtime_error("The Segment changed. Reopen Sequence Articulations.");
+                safe->editor.commit("Edit Sequence Articulations",[&](auto& root){
+                    dm::setSequenceArticulations(root,track,edited);
+                });
+            });
+            safe->editor.focusEditor();
+        }))articulationDialog.reset();
     }
     void insertPartInstrument(std::uint32_t groups,std::uint32_t channel){
         const auto& view=editor.document->segment();
@@ -10859,6 +10931,7 @@ private:
     bool ccFocus=false;
     int curveTop=0,curveLaneHeight=ccHeight;
     std::unique_ptr<desktop::SequenceControllerWindow> ccDialog;
+    std::unique_ptr<desktop::SequenceArticulationWindow> articulationDialog;
     std::unique_ptr<desktop::MuteRemapWindow> muteDialog;
     std::unique_ptr<desktop::PChannelListWindow> muteChannelsDialog;
     std::uint64_t revision=UINT64_MAX;

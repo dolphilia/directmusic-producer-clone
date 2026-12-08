@@ -21,6 +21,14 @@
 
 試聴は演奏用とは別に一時的にコピーしたMultiで行うため、最初の準備には時間がかかることがあります。選べるSlotがすべて演奏や切り替えに使われているときは、理由が表示されます。**Choose** は引き続き使えます。SonicでGM音色を試聴するときは、GM Modeにして番号と音色名を登録してください。[Sonicの設定](sonic.md) · [試聴の実機照合](../../development/halion-expansion-browser-audition-2026-12-08.md)
 
+## Sequenceに名前付きの奏法を置く
+
+1. Sequenceパートを展開し、奏法を登録したい音色が有効な位置で **音色セットの操作 → シーケンスの奏法…** を開きます。
+2. 奏法名を入力して、音色側が受け付ける **Key switch**、**Hold key**、**MIDI CC** のいずれかと、キーまたはCCの番号、値を指定します。**Register Mapping** で登録します。MIDIキーはノート名ではなく0〜127のノート番号を使います。
+3. 奏法を選び、**Position** に位置を指定して **Place Articulation** を押します。保持型のキーを別の位置で離す場合は **Place Key Release** を使います。**Apply** で編集を確定し、Segmentを保存します。
+
+**Different Program** は、その位置でBandの音色と登録済みの音色が異なることを示します。同じ時刻にBand切り替えと演奏ノートがあると、切替先に合う奏法をノートの前に適用します。[実装とSonicでの検証](../../development/halion-expansion-sequence-articulations-2026-12-08.md)
+
 ## HALion 7の工場音色を探す
 
 | やりたいこと | 検索や絞り込み |

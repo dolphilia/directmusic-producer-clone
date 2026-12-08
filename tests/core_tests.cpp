@@ -1348,11 +1348,106 @@ void projectSegmentReferenceRecovery() {
     probe.reference=unmatched;
     require(!cold.segmentTriggerTarget(*saved,probe),"A filename or GUID alone bypassed the recovery picker");
 }
+void sequenceArticulations(){
+    using Mode=music::ArticulationMode;
+    auto segment=dm::newSegment("Articulations",false);
+    dm::setSegmentSettings(segment,{1536,0,384,1152,1});
+    const auto initial=dm::inspectSegment(segment);
+    const auto track=dm::inspectSequenceParts(segment,initial).front().track;
+    const auto bandTrack=initial.bands.front().address.track;
+    const dm::HalionProgramReference clarinet{dm::HalionProgramSource::localFile,"Clarinet","User","Voices/Clarinet.vstpreset"};
+    const dm::BandInstrument first{.patch=71,.pchannel=0,.flags=1,.halionProgram=clarinet};
+    auto band=dm::newBand("First",false);
+    dm::insertBandInstrument(band,first);
+    dm::setBandEvent(segment,bandTrack,initial.bands.front().address.event,0,0,band);
+    auto second=band;
+    dm::changeBandInstrument(second,0,{.patch=74,.pchannel=0,.flags=1});
+    dm::setBandEvent(segment,bandTrack,{},768,768,second);
+    dm::insertNote(segment,track,{0,192,0,60,88});
+    dm::insertNote(segment,track,{384,192,0,60,88});
+    dm::insertNote(segment,track,{768,192,0,60,88});
+    const auto original=segment.encode();
+    const dm::SequenceArticulations lane{
+        {{0,71,clarinet,"レガート",Mode::heldKey,20,96},
+         {0,74,{},"Staccato",Mode::controller,18,31}},
+        {{0,0,false},{768,0,false},{768,1,false}}};
+    dm::setSequenceArticulations(segment,track,lane);
+    auto reopened=Chunk::parse(segment.encode());
+    auto view=dm::inspectSegment(reopened);
+    require(view.articulations.size()==1&&view.articulations.front().articulations==lane,
+        "Sequence articulation definitions or positions did not round-trip");
+    const auto saved=reopened.encode();
+    auto invalid=lane;
+    invalid.points.back().release=true;
+    rejects([&]{dm::setSequenceArticulations(reopened,track,invalid);},"A non-held articulation accepted a key release");
+    require(saved==reopened.encode(),"An invalid articulation changed the Segment");
+    require(dm::rewriteHalionProgramFiles(reopened,[](const auto& location){return "../Moved/"+location;}),
+        "Articulation Program references were not eligible for Project relocation");
+    view=dm::inspectSegment(reopened);
+    auto midi=dm::sequenceArticulationMidi(view.articulations);
+    require(midi.size()==3&&midi.front().message.instrumentProgram==dm::bandProgramKey(view.bands[0].band.instruments[0]),
+        "The relocated articulation no longer matches its Band");
+    dm::setSequenceArticulations(segment,track,{});
+    require(segment.encode()==original,"Removing the last mapping changed unrelated Sequence data");
+
+    engine::SegmentPlayback playback;
+    playback.length=view.length;
+    playback.settings.loopStart=view.loopStart;
+    playback.settings.loopEnd=view.loopEnd;
+    playback.settings.repeats=view.repeats;
+    for(const auto& note:view.notes)playback.notes.push_back(note.note);
+    playback.midi=view.midi;
+    playback.midi.insert(playback.midi.end(),midi.begin(),midi.end());
+    class Capture final : public engine::InstrumentRack {
+    public:
+        struct Item {std::uint64_t frame;music::MidiMessage midi;};
+        std::vector<Item> events;
+        Capture(){events.reserve(256);}
+        bool assigned(std::uint32_t) const noexcept override{return true;}
+        void prepare(double,int) override{}
+        void mix(float*,float*,int,std::uint64_t,engine::OutputStatus*,engine::InstrumentBusCapture*,int) noexcept override{}
+        bool failed() const noexcept override{return false;}
+        std::string_view failureReason() const noexcept override{return {};}
+        void message(engine::PerformanceMidiSource,std::uint64_t frame,music::MidiMessage midi,bool,std::size_t) noexcept override{
+            events.push_back({frame,midi});
+        }
+        void reset(engine::PerformanceMidiSource,std::uint64_t) noexcept override{}
+        void clock(unsigned,std::uint64_t,engine::PerformanceMidiClock) noexcept override{}
+        void endBlock(std::uint64_t) noexcept override{}
+        void outputStopped() noexcept override{}
+    } rack,exported;
+    auto renderer=std::make_unique<engine::Renderer>();
+    engine::PerformanceMidiRouter router(&exported,&rack);
+    renderer->setPlan(playback.compile(48000));
+    renderer->start();
+    renderer->render(nullptr,nullptr,65000,{},nullptr,nullptr,{.performanceMidi=&router,.instruments=&rack});
+    const auto firstProgram=std::ranges::find_if(rack.events,[](const auto& event){return event.midi.status==0xc0;});
+    const auto firstArticulation=std::ranges::find_if(rack.events,[](const auto& event){
+        return event.midi.articulation!=Mode::none;
+    });
+    const auto firstNote=std::ranges::find_if(rack.events,[](const auto& event){
+        return event.midi.status==0x90&&event.midi.articulation==Mode::none;
+    });
+    require(firstProgram<firstArticulation&&firstArticulation<firstNote&&firstNote!=rack.events.end()&&firstNote->frame==0,
+        "The articulation did not follow the Band and precede the simultaneous note");
+    require(std::ranges::count_if(rack.events,[](const auto& event){return event.midi.articulation==Mode::heldKey;})==2&&
+        std::ranges::count_if(rack.events,[](const auto& event){return event.midi.articulation==Mode::controller;})==2,
+        "The loop failed to chase the held articulation, or a stale Program received an articulation");
+    require(std::ranges::none_of(exported.events,[](const auto& event){return event.midi.articulation!=Mode::none;}),
+        "An authored host articulation leaked into performance MIDI capture");
+    rack.events.clear();exported.events.clear();
+    renderer->start(music::TempoMap{}.sample(384,48000));
+    renderer->render(nullptr,nullptr,128,{},nullptr,nullptr,{.outputFrameBase=0,.performanceMidi=&router,.instruments=&rack});
+    require(std::ranges::any_of(rack.events,[](const auto& event){
+        return event.frame==0&&event.midi.articulation==Mode::heldKey&&event.midi.data1==20;
+    }),"Mid-score playback did not chase the selected articulation");
+}
 }
 int main(int argc, char** argv) {
     const std::map<std::string,std::function<void()>> cases{
         {"riff_reference_roundtrip",riffRoundtrip},{"riff_opaque_padding",riffOpaque},{"riff_malformed",riffMalformed},
         {"unicode",unicode},{"guid",guid},{"tempo_map",tempo},{"segment_read",segment},{"sequence_edit",sequence},
+        {"sequence_articulations",sequenceArticulations},
         {"dls_pcm",dls},{"session_history",history},{"save_failure",saveFailure},{"render_timing",renderTiming},
         {"render_stop",renderStop},{"render_dls",renderDls},{"project_references",projectReferences},{"project_session",projectSession},
         {"project_duplicate_rename",projectDuplicateRename},

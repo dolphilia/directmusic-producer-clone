@@ -98,9 +98,15 @@ public:
 private:
     friend class PluginRack;
     struct Note {producer::engine::PerformanceMidiSource source;std::size_t id;std::uint8_t pitch;};
+    struct HeldArticulation {
+        producer::engine::PerformanceMidiSource source;
+        std::uint64_t program;
+        std::uint8_t key;
+    };
     struct Channel {
         std::vector<Note> notes;
         std::array<unsigned,128> keys{};
+        std::optional<HeldArticulation> heldArticulation;
         std::uint8_t bankMsb=0,bankLsb=0;
         bool sustained=false;
         bool blocked=false;
@@ -277,6 +283,8 @@ private:
     void applyRouted(Instrument&,const Event&,int offset) noexcept;
     const AutomationTarget* automationTarget(const Event&) const noexcept;
     void apply(Instrument&,std::uint8_t midiChannel,const Event&,int offset) noexcept;
+    void applyArticulation(Instrument&,std::uint8_t midiChannel,const Event&,int offset) noexcept;
+    static void releaseArticulation(HostedInstrument&,std::uint8_t midiChannel,int offset) noexcept;
     void finishReload(Instrument&,int frames) noexcept;
     void requestReload(Instrument&) noexcept;
     bool beginSonicRest(const Instrument&,const Event&) noexcept;

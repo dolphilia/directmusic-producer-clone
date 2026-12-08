@@ -932,6 +932,8 @@ std::vector<SequencePart> inspectSequenceParts(const Chunk& root,const SegmentVi
         used.try_emplace(ref.curve.channel);
         if(music::supportedController(ref.curve.controller))appendController(used,ref.curve.channel,ref.curve.controller);
     }
+    for(const auto& lane:view.articulations)
+        for(const auto& item:lane.articulations.definitions)channels[lane.track].try_emplace(item.pchannel);
     std::vector<SequencePart> result;
     for(const auto& track:view.tracks)if(track.classId==sequenceTrackClass){
         auto& used=channels[track.index];

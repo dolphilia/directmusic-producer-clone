@@ -31,7 +31,7 @@ juce::PluginDescription sonicDescription(){
 
 class TestInstrument final : public juce::AudioPluginInstance {
 public:
-    struct Event {int channel,position;bool noteOn,noteOff,pedalDown,pedalUp;bool portB;};
+    struct Event {int channel,position;bool noteOn,noteOff,pedalDown,pedalUp;bool portB;int number;};
     struct MixParameter : juce::AudioParameterFloat {
         MixParameter():AudioParameterFloat(juce::ParameterID{"42",1},"Reverb.Mix",0.0f,1.0f,0.5f){}
         juce::String getName(int) const override {return title;}
@@ -86,7 +86,8 @@ public:
                 if(channel<1||channel>16)continue;
                 const bool pedal=message.isController()&&message.getControllerNumber()==64;
                 events.push_back({channel,metadata.samplePosition,message.isNoteOn(),message.isNoteOff(),
-                    pedal&&message.getControllerValue()>=64,pedal&&message.getControllerValue()<64,portB});
+                    pedal&&message.getControllerValue()>=64,pedal&&message.getControllerValue()<64,portB,
+                    message.isController()?message.getControllerNumber():message.isNoteOnOrOff()?message.getNoteNumber():-1});
                 const auto slot=(portB?16:0)+channel-1;
                 auto& key=held[slot];
                 if(message.isController()&&message.getControllerNumber()==91)
@@ -424,6 +425,53 @@ void alternateSonicRoutes(){
     require(!probe->held[alternate]&&!probe->held[15],"Mute did not reach both Sonic Slots");
 }
 
+void articulationSlotRouting(){
+    using namespace producer;
+    using Mode=music::ArticulationMode;
+    const auto key=desktop::defaultPluginKey;
+    PluginAssignment assignment{key,sonicDescription(),{},desktop::defaultPluginChannels({}),{}};
+    assignment.programs={{0,"Piano"},{16,"Organ"}};
+    auto plugin=std::make_unique<TestInstrument>();
+    auto* probe=plugin.get();
+    auto voice=std::make_shared<desktop::HostedInstrument>(std::move(plugin),false,true);
+    voice->restoreSelectedProgram(14,16);
+    const std::array alternates{PluginRack::HalionSlot{15,17,14}};
+    PluginRack rack({{key,voice}},{{key,assignment}},alternates);
+    rack.prepare(48000,64);
+    const engine::PerformanceMidiSource source{0,2};
+    const auto send=[&](std::uint64_t frame,music::MidiMessage message,std::size_t note=SIZE_MAX){
+        rack.message(source,frame,message,false,note);
+    };
+    send(0,{15,0xc0,16,0,17});
+    send(0,{15,0x90,23,96,17,Mode::heldKey});
+    send(0,{15,0x90,60,96,17},12);
+    rack.mix(nullptr,nullptr,16,0,nullptr);
+    const auto& events=probe->events;
+    const auto held=std::ranges::find_if(events,[](const auto& event){return event.number==23&&event.noteOn;});
+    const auto played=std::ranges::find_if(events,[](const auto& event){return event.number==60&&event.noteOn;});
+    require(held<played&&played!=events.end()&&held->channel==15&&held->position==0&&played->channel==15,
+        "The held articulation did not reach the alternate Slot before the simultaneous note");
+
+    send(16,{15,0xc0,0,0,1});
+    send(16,{15,0xb0,104,33,1,Mode::controller});
+    send(16,{15,0x90,62,96,1},13);
+    rack.mix(nullptr,nullptr,8,16,nullptr);
+    const auto release=std::ranges::find_if(events,[](const auto& event){return event.number==23&&event.noteOff;});
+    require(release!=events.end()&&release->channel==15&&release->position==0,
+        "Changing Program did not release the held articulation on its original Slot");
+    const auto controller=std::ranges::find_if(events,[](const auto& event){return event.number==104;});
+    const auto newNote=std::ranges::find_if(events,[](const auto& event){return event.number==62&&event.noteOn;});
+    require(controller<newNote&&newNote!=events.end()&&controller->channel==16&&controller->position==0,
+        "The articulation CC reached the wrong Slot or followed the simultaneous note");
+
+    send(24,{15,0x90,24,96,1,Mode::heldKey});
+    rack.reset(source,32);
+    rack.mix(nullptr,nullptr,16,24,nullptr);
+    require(std::ranges::any_of(events,[](const auto& event){
+        return event.number==24&&event.noteOff&&event.position==8&&event.channel==16;
+    }),"Reset left an articulation key held");
+}
+
 void sonicBandRest(){
     const auto key=desktop::defaultPluginKey;
     PluginAssignment assignment{key,sonicDescription(),{},desktop::defaultPluginChannels({}),{}};
@@ -738,7 +786,7 @@ void defaultSonicPrograms(){
 int main(){
     try{
         run();defaultRoutes();isolatedHalionAudition();alternateHalionRoutes();alternateSonicRoutes();sonicBandRest();reuseHalionSlot();
-        defaultSonicPrograms();nativeParameterAutomation();parameterTakeEdits();
+        defaultSonicPrograms();articulationSlotRouting();nativeParameterAutomation();parameterTakeEdits();
         instrumentBusOutputs();
         auto description=sonicDescription();
         halionNamedAutomation(description);

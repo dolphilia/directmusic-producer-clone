@@ -101,10 +101,25 @@ bool visitHalionPrograms(Node& root,const Visit& visit) {
                 if(auto* program=unique(item,"LIST",halionReferenceType))
                     matched|=visit(*program,halionReference(*program));
         }
+    }else if(root.id=="LIST"&&root.type==sequenceArticulationList){
+        for(auto& item:root.children)
+            if(item.id=="LIST"&&item.type==sequenceArticulationDefinition)
+                if(auto* program=unique(item,"LIST",halionReferenceType))
+                    matched|=visit(*program,halionReference(*program));
     }else for(auto& child:root.children)
         if(child.container())matched|=visitHalionPrograms(child,visit);
     return matched;
 }
+}
+HalionProgramReference inspectHalionProgramReference(const Chunk& chunk) {
+    if(chunk.id!="LIST"||chunk.type!=halionReferenceType)throw std::runtime_error("Expected HALion Program reference");
+    auto reference=halionReference(chunk);
+    validate(BandInstrument{.halionProgram=reference});
+    return reference;
+}
+Chunk makeHalionProgramReference(const HalionProgramReference& reference) {
+    validate(BandInstrument{.halionProgram=reference});
+    return writeHalionReference(reference);
 }
 Chunk newBand(const std::string& name,bool defaults) {
     const auto id=newGuid();auto band=container("RIFF","DMBD",{leaf("guid",Bytes(id.begin(),id.end())),container("LIST","lbil")});setDocumentName(band,name);
@@ -226,9 +241,12 @@ std::size_t setBandEvent(Chunk& segment,std::size_t track,std::optional<std::siz
 void deleteBandEvent(Chunk& segment,BandAddress at){auto& list=eventsAt(segment,at.track);auto& item=itemAt(list,"lbnd",at.event);const auto pos=&item-list.children.data();list.children.erase(list.children.begin()+pos);}
 std::uint64_t bandProgramKey(const BandInstrument& instrument) noexcept {
     if(instrument.collection)return 0;
-    if(!instrument.halionProgram)return std::uint64_t(instrument.patch)+1;
+    return bandProgramKey(instrument.patch,instrument.halionProgram?&*instrument.halionProgram:nullptr);
+}
+std::uint64_t bandProgramKey(std::uint32_t patch,const HalionProgramReference* program) noexcept {
+    if(!program)return std::uint64_t(patch)+1;
     std::uint64_t hash=14695981039346656037ull;
-    for(const unsigned char byte:instrument.halionProgram->location){
+    for(const unsigned char byte:program->location){
         hash^=byte;
         hash*=1099511628211ull;
     }

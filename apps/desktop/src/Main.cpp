@@ -18,6 +18,7 @@
 #include "appearance/FloatingStatusWindow.h"
 #include "appearance/DlsConditionsToolbar.h"
 #include "appearance/PluginInstruments.h"
+#include "playback/HalionStartupCheck.h"
 #include "playback/ParameterTake.h"
 #include "playback/PluginRack.h"
 #include "appearance/TransportOptions.h"
@@ -16753,6 +16754,12 @@ int main(int argc, char* argv[]) {
     juce::StringArray args;
     for (int i = 1; i < argc; ++i)
         args.add(juce::String::fromUTF8(argv[i]));
+
+    if(args.size()==2&&args[0]==desktop::halionStartupCheckOption){
+        if(args[1]=="full")return desktop::runHalionStartupCheck(desktop::HalionProduct::full);
+        if(args[1]=="sonic")return desktop::runHalionStartupCheck(desktop::HalionProduct::sonic);
+        return 1;
+    }
 
     std::optional<juce::ScopedJuceInitialiser_GUI> eventRuntime;
     ProducerApplication application{desktop::stopAppKitApplication};

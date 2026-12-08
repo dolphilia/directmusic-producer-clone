@@ -186,7 +186,7 @@ add_custom_command(TARGET producer_desktop POST_BUILD
     VERBATIM)
 
 target_sources(producer_desktop PRIVATE src/playback/SoundFontPlayback.cpp src/playback/PluginRack.cpp
-  src/playback/HalionPresetCatalog.cpp src/appearance/PluginInstruments.cpp
+  src/playback/HalionPresetCatalog.cpp src/playback/HalionStartupCheck_mac.mm src/appearance/PluginInstruments.cpp
   src/appearance/HalionAutomationWindow_mac.mm src/appearance/HalionMixerWindow_mac.mm
   src/editors/HalionProgramBrowser_mac.mm)
 find_package(SQLite3 REQUIRED)

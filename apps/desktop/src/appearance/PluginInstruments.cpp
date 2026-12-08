@@ -1,5 +1,6 @@
 #include "PluginInstruments.h"
 #include "../playback/HalionPresetCatalog.h"
+#include "../playback/HalionStartupCheck.h"
 #include "../playback/PluginRack.h"
 #include "../playback/Vst3MidiPorts.h"
 #include "AppKitFilePanel.h"
@@ -633,6 +634,8 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
     std::map<std::uint32_t,std::unique_ptr<AudioUnitCocoaEditor>> audioUnitEditors;
     std::map<std::uint32_t,std::unique_ptr<Vst3Editor>> vst3Editors;
     std::map<std::uint32_t,std::string> unavailable;
+    std::unique_ptr<HalionStartupCheck> halionStartupCheck;
+    std::array<std::optional<std::string>,2> halionStartupResults;
     std::vector<std::function<void()>> whenReady;
     std::uint64_t project=0;
     std::uint64_t rackRevision=0;
@@ -760,6 +763,26 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
         }catch(const std::exception& e){return e.what();}
     }
     void load(PluginAssignment assignment,Loaded done,juce::MemoryBlock preset={}){
+        if(supportsSharedPluginChannels(assignment.description)){
+            const auto product=supportsSonicGmSounds(assignment.description)?HalionProduct::sonic:HalionProduct::full;
+            const auto index=static_cast<std::size_t>(product);
+            if(!halionStartupResults[index]){
+                halionStartupCheck=std::make_unique<HalionStartupCheck>(product,
+                    [weak=weak_from_this(),revision=project,index,assignment=std::move(assignment),
+                     done=std::move(done),preset=std::move(preset)](std::string reason) mutable {
+                        const auto self=weak.lock();
+                        if(!self||self->project!=revision)return;
+                        self->halionStartupCheck.reset();
+                        self->halionStartupResults[index]=std::move(reason);
+                        self->load(std::move(assignment),std::move(done),std::move(preset));
+                    });
+                return;
+            }
+            if(!halionStartupResults[index]->empty()){
+                done({},*halionStartupResults[index]);
+                return;
+            }
+        }
         const auto stats=audio.stats();
         const auto sampleRate=stats.sampleRate>0?stats.sampleRate:48000;
         const auto block=static_cast<int>(stats.bufferFrames?stats.bufferFrames:512);
@@ -815,6 +838,8 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
     }
     void restore(formats::ByteView bytes,std::optional<HalionProduct> defaultProduct){
         ++project;
+        halionStartupCheck.reset();
+        halionStartupResults={};
         whenReady.clear();
         multiPanel.reset();
         routeSheet.reset();

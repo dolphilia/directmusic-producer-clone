@@ -125,3 +125,11 @@ Project Treeと同じ保持型ポップアップで79行を表示し、スクロ
 独立デモの共有Cモデルに子メニューの展開・折りたたみ操作を追加した。指定Windows 11 VMのARM64とx64エミュレーションで、外部UI Automationから親子メニュー、無効項目、チェック変更、閉鎖後の遅延操作、Esc後の2段階のフォーカス復帰を確認した。macOSのネイティブツリーでも展開と折りたたみを照合し、独立接続CTest 17件が通過した。 [外部UI Automationの親子メニュー検証](../development/desktop-platform-panel-connection-2026-12-07.md#windowsの外部ui-automationからの親子メニュー操作)
 
 2026年12月8日、`libcocoa` の固定コミットと作業用コピーを上流 `main` の `6f229f1` に更新した。他の8本は固定版と上流の差分を照合し、現在の固定コミットを継続する。 [更新と検証の記録](../development/desktop-libcocoa-refresh-2026-12-08.md)
+
+## 初版と製品接続の受入結果
+
+2026年12月9日。macOSの固定版でVoiceOverの確認を終えた。独立デモでは専用キーで行メニューと子メニューを開き、無効項目の閲覧と実行拒否、チェックの字幕、Escごとのフォーカス復帰を確認した。Producerでは行メニューの起動、無効項目と並べ替えの字幕、Project行への復帰を照合した。 [VoiceOverの検証記録](../development/desktop-platform-voiceover-2026-12-09.md)
+
+長い行メニューの上下スクロール矢印をAXに公開した。79項目の試験でVoiceOverによる矢印の押下、ポインター追従が末尾まで進んだときのフォーカス、Esc後の復帰を確認した。固定版のProducer Release 166件とmacOS独立接続17件が通過した。 [長いメニューの実行と画素照合](../development/desktop-platform-voiceover-2026-12-09.md#長いメニューのaxスクロール)
+
+独立Cパッケージ、macOSの製品接続、指定Windows 11 VMの96 DPIでのGDI・UI Automation、Linuxの1.25× Wayland・外部AT-SPI、元リポジトリの `main` への統合と固定版の再検証を受け入れた。機能表の追加役割と大きな表の差分更新は、利用する画面を接続する際の拡張項目として引き継ぐ。 [初期実装](../development/desktop-c-platform-libraries-initial-2026-12-07.md) · [macOSとWindowsの接続](../development/desktop-platform-panel-connection-2026-12-07.md) · [Linuxの接続](../development/desktop-platform-linux-2026-12-07.md)

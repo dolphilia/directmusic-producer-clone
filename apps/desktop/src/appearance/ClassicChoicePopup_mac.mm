@@ -135,6 +135,20 @@
 }
 @end
 
+@interface ProducerClassicPopupMenuEdge : ProducerClassicPopupElement {
+@public
+    std::function<bool()> reveal;
+    int direction;
+}
+@end
+
+@implementation ProducerClassicPopupMenuEdge
+- (BOOL)accessibilityPerformPress {
+    const auto action = reveal;
+    return action && action();
+}
+@end
+
 @interface ProducerClassicPopupScrollBar : ProducerClassicPopupElement {
 @public
     std::function<void(int)> step;
@@ -420,7 +434,7 @@ struct ClassicChoicePopup::Window {
         visibleRows = std::min(requestedRows, fits);
         const auto height = clippedMenu || emptyList || !rowOffsets.empty()
             ? std::min(requestedHeight, usableHeight) : offsetForRow(visibleRows) + 2 * padding;
-        if (!rowOffsets.empty() && height < requestedHeight) clippedMenu = true;
+        if (height < requestedHeight && (standardMenu || compactMenu || !rowOffsets.empty())) clippedMenu = true;
         size = {0, 0, static_cast<float>(std::min<CGFloat>(requestedWidth, NSWidth(available))),
                 static_cast<float>(height)};
         if (size.width <= 2 * padding) return false;
@@ -482,7 +496,13 @@ struct ClassicChoicePopup::Window {
             retained = makeRetainedPanel(screen.frame, frame, popupFrame, options.accessibilityLabel.c_str());
             if (parentMenu && !retained) return false;
             if (retained) host->accessibilityItemAt = [this](NSPoint point) -> id {
-                return menuEdgeAt(point) == 0 ? accessibilityItem(rowAt(point)) : nil;
+                const auto edge = menuEdgeAt(point);
+                if (edge == 0) return accessibilityItem(rowAt(point));
+                for (id child in [host accessibilityChildren])
+                    if ([child isKindOfClass:ProducerClassicPopupMenuEdge.class]
+                        && static_cast<ProducerClassicPopupMenuEdge*>(child)->direction == edge)
+                        return child;
+                return nil;
             };
         }
         surface.attach(host, size);
@@ -525,8 +545,10 @@ struct ClassicChoicePopup::Window {
 
     id accessibilityItem(int row) const {
         if (row >= 0)
-            for (ProducerClassicPopupItem* item in [host accessibilityChildren])
-                if (item->menuRow == row) return item;
+            for (id child in [host accessibilityChildren])
+                if ([child isKindOfClass:ProducerClassicPopupItem.class]
+                    && static_cast<ProducerClassicPopupItem*>(child)->menuRow == row)
+                    return child;
         return nil;
     }
 
@@ -667,6 +689,47 @@ struct ClassicChoicePopup::Window {
         return 0;
     }
 
+    bool revealMenuRows(int direction) {
+        const auto edge = menuEdgeBounds(direction);
+        if (edge.empty()) return false;
+        setMenuEdgeScroll(0);
+        const auto boundary = static_cast<int>(direction < 0 ? edge.bottom() : edge.y);
+        const auto boundaryRow = rowAtOffset(scrollOffset + boundary - padding - (direction < 0));
+        for (int row = boundaryRow; row >= 0 && row < count(); row += direction) {
+            if (row != selected && isMenuCommand(row) && accessibleRowBounds(row).empty()) {
+                setSelected(row);
+                return true;
+            }
+        }
+        scrollTo(scrollOffset + direction * rowHeight);
+        return true;
+    }
+
+    void addAccessibleMenuEdge(NSMutableArray* children, NSArray* previousItems, int direction) {
+        if (!retained) return;
+        const auto area = menuEdgeBounds(direction);
+        if (area.empty()) return;
+        // VoiceOver can stay on the edge while pointer tracking scrolls the menu.
+        ProducerClassicPopupMenuEdge* edge = nil;
+        for (id previous in previousItems) {
+            if (![previous isKindOfClass:ProducerClassicPopupMenuEdge.class]) continue;
+            auto* control = static_cast<ProducerClassicPopupMenuEdge*>(previous);
+            if (control->direction == direction) {
+                edge = control;
+                break;
+            }
+        }
+        if (!edge) edge = [[[ProducerClassicPopupMenuEdge alloc] init] autorelease];
+        edge->direction = direction;
+        edge->boundsInHost = NSMakeRect(area.x, area.y, area.width, area.height);
+        edge->reveal = [this, direction] { return revealMenuRows(direction); };
+        [edge setAccessibilityParent:host];
+        [edge setAccessibilityRole:NSAccessibilityMenuItemRole];
+        [edge setAccessibilityLabel:direction < 0 ? @"Scroll Up" : @"Scroll Down"];
+        [edge setAccessibilityEnabled:YES];
+        [children addObject:edge];
+    }
+
     void paintMenuEdge(sequence::Painter& painter, int direction) const {
         const auto bounds = menuEdgeBounds(direction);
         if (bounds.empty()) return;
@@ -716,6 +779,8 @@ struct ClassicChoicePopup::Window {
                 }
                 item->choose = {};
                 [item setAccessibilityLinkedUIElements:nil];
+            } else if ([child isKindOfClass:ProducerClassicPopupMenuEdge.class]) {
+                static_cast<ProducerClassicPopupMenuEdge*>(child)->reveal = {};
             } else if ([child isKindOfClass:[ProducerClassicPopupScrollBar class]]) {
                 static_cast<ProducerClassicPopupScrollBar*>(child)->step = {};
             }
@@ -776,6 +841,7 @@ struct ClassicChoicePopup::Window {
         if (inlineStyle) [host removeAllToolTips];
         NSMutableArray* children = [NSMutableArray arrayWithCapacity:static_cast<NSUInteger>(visibleRows)];
         NSMutableArray* selectedChildren = multipleSelection() ? [NSMutableArray array] : nil;
+        addAccessibleMenuEdge(children, previousItems, -1);
         for (int row = firstVisibleRow(); row < pastVisibleRow(); ++row) {
             const auto& item = rows[static_cast<std::size_t>(row)];
             if (item.separator) continue;
@@ -786,8 +852,12 @@ struct ClassicChoicePopup::Window {
                 static_cast<float>(node->bounds.height)} : accessibleRowBounds(row);
             if (area.empty()) continue;
             ProducerClassicPopupItem* child = nil;
-            for (ProducerClassicPopupItem* previous in previousItems)
-                if (previous->menuRow == row) { child = previous; break; }
+            for (id previous in previousItems)
+                if ([previous isKindOfClass:ProducerClassicPopupItem.class]
+                    && static_cast<ProducerClassicPopupItem*>(previous)->menuRow == row) {
+                    child = static_cast<ProducerClassicPopupItem*>(previous);
+                    break;
+                }
             if (!child) child = [[[ProducerClassicPopupItem alloc] init] autorelease];
             child->menuRow = row;
             [child setAccessibilityParent:host];
@@ -846,6 +916,7 @@ struct ClassicChoicePopup::Window {
             }
             [children addObject:child];
         }
+        addAccessibleMenuEdge(children, previousItems, 1);
         if (hasScrollbar()) {
             auto* bar = [[[ProducerClassicPopupScrollBar alloc] init] autorelease];
             [bar setAccessibilityParent:host];
@@ -1086,7 +1157,7 @@ struct ClassicChoicePopup::Window {
         } else {
             if (previous >= 0) surface.invalidate(rowBounds(previous));
             if (selected >= 0) surface.invalidate(rowBounds(selected));
-            if (menuAccessibility || !rowOffsets.empty() || listClip) updateAccessibility();
+            if (menuAccessibility || clippedMenu || !rowOffsets.empty() || listClip) updateAccessibility();
             else {
                 const auto* children = [host accessibilityChildren];
                 if (previous >= firstVisibleRow() && previous < pastVisibleRow())
@@ -1251,9 +1322,23 @@ struct ClassicChoicePopup::Window {
         auto* const owner = this;
         menuEdgeTimer = [NSTimer timerWithTimeInterval:.05 repeats:YES block:^(NSTimer*) {
             owner->scrollTo(owner->scrollOffset + direction * owner->rowHeight);
-            if (owner->menuEdgeBounds(direction).empty()) owner->setMenuEdgeScroll(0);
+            if (owner->menuEdgeBounds(direction).empty()) owner->finishMenuEdgeScroll(direction);
         }];
         [[NSRunLoop mainRunLoop] addTimer:menuEdgeTimer forMode:NSRunLoopCommonModes];
+    }
+
+    void finishMenuEdgeScroll(int direction) {
+        setMenuEdgeScroll(0);
+        if (!voiceOverMenu()) return;
+        // The VoiceOver cursor can move the pointer onto an edge that scrolls out of view.
+        const auto first = firstVisibleRow();
+        const auto end = pastVisibleRow();
+        for (int row = direction < 0 ? first : end - 1; row >= first && row < end; row -= direction) {
+            if (isMenuCommand(row) && !accessibleRowBounds(row).empty()) {
+                setSelected(row);
+                return;
+            }
+        }
     }
 
     void setScrollHover(ScrollControl hover) {

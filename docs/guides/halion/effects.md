@@ -45,5 +45,5 @@ DelayやEQのノブでも、**Assign to New Automation** で一意の名前を�
 ## HALionエディターのノブ操作を記録する
 
 1. 対象のパラメーター専用レーンを右クリックし、**ノブの記録を待機（Arm Knob Recording）** を選びます。ステータスバーにSegment名、パラメーター名、PChannelが表示されます。
-2. Segmentを再生し、開いたHALionエディターで選択したノブを動かします。停止すると操作した位置のカーブがレーンに入ります。既存カーブと重なった場合は、表示された範囲を確認して置き換えを確定します。
-3. 記録中のテイクを破棄するには、レーンのメニューから **ノブの記録を取り消す（Cancel Knob Recording）** を選びます。確定したテイクは1回のUndoで戻せます。再演奏するにはSegmentとProjectを保存します。[ノブ操作の検証](../../development/halion-expansion-knob-recording-2026-12-08.md)
+2. Segmentを再生し、開いたHALionエディターで選択したノブを動かします。**S1 Volume** を記録する場合、HALion 7ではSlot RackのSlot 1にある青い音量バー、Sonic 7ではSlot 1を選んで上部のオレンジ色の音量バーを使います。停止すると操作した位置のカーブがレーンに入ります。既存カーブと重なった場合は、表示された範囲を確認して置き換えを確定します。
+3. 記録中のテイクを破棄するには、レーンのメニューから **ノブの記録を取り消す（Cancel Knob Recording）** を選びます。確定したテイクは1回のUndoで戻せます。再演奏するにはSegmentとProjectを保存します。[Slot音量の記録と再演奏](../../development/halion-expansion-knob-acceptance-2026-12-08.md)

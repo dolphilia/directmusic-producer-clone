@@ -20,7 +20,7 @@
 
 Sonic 7で保存済みのReverbレーンを再生した場合は、レーンを記録待機にしていてもテイクが空になり、保存後のSegmentは元のバイト列と一致した。同じReverb.Mixを名前付きCCで操作するProjectでも、記録待機中のテイクは空だった。
 
-HALion 7のSlot音量、実機でループをまたぐドラッグ、値が入ったテイクの取消しは受入が残る。追試ではいずれも対象の `performEdit` を採取できず、取消しはステータスバーの表示まで確認した。ループをまたぐテイクの分割はCTestで照合した。[追試ログ](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-expansion-knob-recording.sW61to/follow-up/loop-probe.log)
+最初の実機試験では、HALion 7のSlot音量、ループをまたぐドラッグ、取消しの追試で対象の `performEdit` を採取できなかった。後続の追試では両製品でSlot 1の音量バーから通知を取得し、折り返し・上書き確認・取消し・Undoを保存データと再演奏で照合した。[Slot音量記録の追試](halion-expansion-knob-acceptance-2026-12-08.md)
 
 ## 別起動からのWAV
 

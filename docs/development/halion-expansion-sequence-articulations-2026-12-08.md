@@ -21,4 +21,19 @@ Sonic 7でPChannel 1の **[GM 002] Bright Acoustic Piano** に、CC11の値32と
 
 HALion 7では、工場音色 **Harpsichord Key Switch** をBandに置いた。MIDIキー22、23、24、25のそれぞれについて、tick 0に押してすぐ離す奏法を1件だけ保存した比較用Projectを作り、通常Releaseで個別に開いてWAVを生成した。ノートはすべてMIDIキー60、ベロシティ90。同じ3音目の左RMSは、キースイッチなしで886.86 LSB、キー22で1,336.50、キー23で1,078.03、キー24で1,438.89、キー25で887.90だった。キー22〜24では4音目も同様に波形が変わり、スイッチを離した後も切り替えた奏法が続くことを確認した。[HALion 7のWAV比較](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-articulations.dNdlxuSX/single-keys-verified.json)
 
-ReleaseのCTestは164件通過した。保存形式とProject移動、同時刻の順序、Program不一致時の抑止、途中開始、ループ、Sonicの別Slotからのキー解除を回帰試験に含めた。Sonicのキースイッチ、両製品のBand切替・途中開始・ループでのキースイッチの発音照合、物理出力の録音・聴取は追試する。[CTestログ](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-articulations.dNdlxuSX/ctest-final.log) · [保管資料のチェックサム](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-articulations.dNdlxuSX/SHA256SUMS)
+ReleaseのCTestは164件通過した。保存形式とProject移動、同時刻の順序、Program不一致時の抑止、途中開始、ループ、Sonicの別Slotからのキー解除を回帰試験に含めた。[CTestログ](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-articulations.dNdlxuSX/ctest-final.log) · [保管資料のチェックサム](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-articulations.dNdlxuSX/SHA256SUMS)
+
+## キースイッチでのBand切替と再開
+
+Sonic 7の工場音色一覧から同じ **Harpsichord Key Switch** をSlot 1に選び、MultiごとProjectに保存した。検証用コピーでは、そのSlotの音色を保持するために試験用の2番号をホストのGMリストから外した。PChannel 2は実際のGMピアノからオルガンに切り替えてピアノへ戻した。HALion 7のPChannel 1はBandから工場音色のハープシコードとピアノを切り替えた。両方のProjectでキー22と24を登録し、MIDIキー60、ベロシティ90を並べた。tick 3072で変化する設定とキー22を維持する対照を各々別起動し、48 kHz WAVで比べた。異なるBandが有効な位置に置いたハープシコード用キー23を除いた版も生成した。
+
+| 比較条件 | HALion 7 | Sonic 7 |
+| --- | ---: | ---: |
+| tick 3072でキー24を適用したノートと、キー22を維持した対照の波形差 | 0.492 | 0.476 |
+| 適用対象が異なるキー23を置いた版と除いた版 | WAVがバイト一致 | WAVがバイト一致 |
+| tick 3840からの途中再生と、全区間のキー24の対照の波形差 | 0.344 | 0.021 |
+| 同じ途中再生と、全区間のキー22の対照の波形差 | 0.532 | 0.475 |
+| 1回折り返した直後と、全区間のキー22の対照の波形差 | 0.063 | 0.018 |
+| 同じ折り返し直後と、全区間のキー24の対照の波形差 | 0.629 | 0.423 |
+
+波形差は差分の左RMSを対照の左RMSで割った値。途中再生は奏法を置いたtick 3072の後から始めた。ループでは手前のノートをキー24で演奏し、tick 1536へ戻ったノートがキー22で鳴ることをCore Audio callbackで照合した。HALion 7は終端近くに休符を追加した対照も採取した。物理出力の録音・聴取は統合受入で扱う。[PCM照合と比較用Project](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-articulation-playback.dNdlxuSX/continuity) · [波形差の計算結果](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-articulation-playback.dNdlxuSX/continuity/verified.json)

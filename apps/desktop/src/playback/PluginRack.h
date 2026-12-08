@@ -138,6 +138,7 @@ public:
     PluginRack(const Voices&,const PluginAssignments&,std::span<const HalionSlot> alternateSlots={},
                std::span<const HalionSlot> reusedSlots={},std::vector<std::shared_ptr<HalionSlotReload>> reloads={},
                std::string scoreKey={},std::vector<HalionSlot> unavailablePrograms={},bool offlineExport=false);
+    PluginRack(std::shared_ptr<HostedInstrument>,std::uint8_t auditionSlot);
     bool needsRealtimeExport() const noexcept override;
     bool assigned(std::uint32_t) const noexcept override;
     bool overridesAuthoredInstrument(std::uint32_t) const noexcept override;

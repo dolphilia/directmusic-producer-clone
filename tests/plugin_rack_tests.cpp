@@ -1,6 +1,7 @@
 #include "../apps/desktop/src/playback/PluginRack.h"
 #include "../apps/desktop/src/playback/ParameterTake.h"
 #include "../apps/desktop/src/playback/Vst3MidiPorts.h"
+#include <producer/engine/audio_player.h>
 #include <producer/engine/output_status.h>
 #include <producer/engine/renderer.h>
 
@@ -265,6 +266,45 @@ void defaultRoutes(){
     require(renderer.dlsFrames()==64&&output.back()>0,"The default synthesizer suppressed Band DLS audio");
     rack.mix(nullptr,nullptr,64,128,nullptr);
     require(!defaultProbe->held[0]&&defaultProbe->held[15],"The renderer sent the authored DLS note to HALion");
+}
+
+void isolatedHalionAudition(){
+    using namespace producer;
+    auto description=sonicDescription();
+    description.name="HALion 7";
+    const auto key=desktop::defaultPluginKey;
+    auto primary=std::make_unique<TestInstrument>(description);
+    auto audition=std::make_unique<TestInstrument>(description);
+    auto* primaryProbe=primary.get();
+    auto* auditionProbe=audition.get();
+    auto previewVoice=std::make_shared<desktop::HostedInstrument>(std::move(audition),false,true);
+    const PluginRack::Voices voices{{key,std::make_shared<desktop::HostedInstrument>(std::move(primary),false,true)}};
+    const PluginAssignment entry{key,description,{},{desktop::defaultPluginChannels({})},{}};
+    engine::AudioPlayer player(engine::AudioPlayer::OutputBackend::external);
+    require(player.prepareExternalOutput(48000,64,"Test external output").empty(),"Could not open the test callback");
+    player.setInstrumentRack(std::make_shared<PluginRack>(voices,PluginAssignments{{key,entry}}));
+    engine::SegmentPlayback phrase;
+    phrase.length=768;
+    phrase.notes={{0,384,0,60,96}};
+    std::array<float,64> left{},right{};
+    float* output[]{left.data(),right.data()};
+    const auto render=[&]{player.renderExternalOutput(output,2,64,0);};
+    player.audition(phrase,std::make_shared<PluginRack>(previewVoice,31));
+    render();
+    require(auditionProbe->held[31]&&!primaryProbe->held[0]&&left.back()>0,
+        "Audition did not reach only the reserved port B Slot");
+    player.stopIsolatedAudition();
+    render();
+    require(!player.auditioning()&&std::ranges::all_of(left,[](float x){return x==0;}),
+        "Cancelled audition still contributed PCM");
+    player.audition(phrase,std::make_shared<PluginRack>(previewVoice,31));
+    render();
+    const auto auditionBlocks=auditionProbe->calls;
+    player.setMusic(phrase,false);
+    require(player.start(),"Could not start primary playback after audition");
+    render();
+    require(primaryProbe->held[0]&&auditionProbe->calls==auditionBlocks&&left.back()>0,
+        "Play did not detach the preview rack and return to the primary instrument");
 }
 
 void alternateHalionRoutes(){
@@ -556,7 +596,7 @@ void defaultSonicPrograms(){
 
 int main(){
     try{
-        run();defaultRoutes();alternateHalionRoutes();reuseHalionSlot();defaultSonicPrograms();nativeParameterAutomation();parameterTakeEdits();
+        run();defaultRoutes();isolatedHalionAudition();alternateHalionRoutes();reuseHalionSlot();defaultSonicPrograms();nativeParameterAutomation();parameterTakeEdits();
         instrumentBusOutputs();
         auto description=sonicDescription();
         halionNamedAutomation(description);

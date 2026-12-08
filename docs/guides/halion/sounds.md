@@ -15,6 +15,12 @@
 
 迷ったらSequence PartのBand操作メニューで **Open Band Editor** または **Locate Band** を使います。音色を選び、**Choose** を押して確定します。鍵盤で試聴するか、該当小節を再生します。閉じる前に **Cancel** を押せば選択を取り消せます。確定後は **編集 → 元に戻す／やり直す** でBandの変更を戻せます。[Band子窓の操作](../../development/reconstruction-gui-band-editor-2026-11-12.md) · [HALionブラウザーの確認](../../development/halion-band-program-browser-2026-12-07.md)
 
+## 割り当てを確定する前に試聴する
+
+再生を停止し、ブラウザーで音色を選んで **Audition** を押します。短いフレーズが鳴ります。試聴が有効な間は、別の行を選ぶと直前の読み込みや試聴を中止し、選び直した音色を試聴します。**Stop Audition**、**Cancel**、Esc、ウインドウの閉じるボタンで止められます。Bandに反映するには **Choose** を押します。
+
+試聴は演奏用とは別に一時的にコピーしたMultiで行うため、最初の準備には時間がかかることがあります。選べるSlotがすべて演奏や切り替えに使われているときは、理由が表示されます。**Choose** は引き続き使えます。SonicでGM音色を試聴するときは、GM Modeにして番号と音色名を登録してください。[Sonicの設定](sonic.md) · [試聴の実機照合](../../development/halion-expansion-browser-audition-2026-12-08.md)
+
 ## HALion 7の工場音色を探す
 
 | やりたいこと | 検索や絞り込み |
@@ -39,5 +45,5 @@
 
 ## 単体ProgramとMulti
 
-- 単体の音色を使うときは、音色ブラウザーの **Open Preset File…** から、使う製品で保存した単体の **.vstpreset** を選びます。対応製品とProgram用のデータが揃ったファイルが必要です。移動や改名後に **Missing** が出た場合も、同じ操作で新しい場所を選び直します。
+- 単体の音色を使うときは、音色ブラウザーの **Open Preset File…** から、使う製品で保存した単体の **.vstpreset** を選びます。ファイルを開くとブラウザーの行に表示され、**Audition** で確認してから **Choose** で確定できます。移動や改名後に **Missing** が出た場合も、同じ操作で新しい場所を選び直します。
 - 全体を読み書きするときは、停止中に **アドイン → プラグイン音源… → Default** を選び、**Load Multi…** または **Save Multi As…** を使います。Band参照を多用するHALion 7の曲では、曲のMultiを読み込んだ後にB1のProducer用ローダーが残っていることを確認します。[保存・移行・書き出し](save-export.md)

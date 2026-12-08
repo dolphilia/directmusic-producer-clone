@@ -46,6 +46,9 @@ public:
     PerformanceMidiSink* midiPerformance = nullptr;
     std::mutex instrumentRackMutex;
     std::shared_ptr<InstrumentRack> instruments;
+    std::shared_ptr<InstrumentRack> auditionInstrument;
+    std::uint64_t auditionOutputGeneration=0;
+    std::atomic<bool> isolatedAuditionStopped{false};
     std::atomic<bool> routePreviewInstruments{true},instrumentPanic{false},instrumentStop{false};
 
     Impl(OutputBackend outputBackend, MidiBackend midiBackend) : midiDevices(midiBackend), backend(outputBackend) {
@@ -222,12 +225,12 @@ public:
         secondaries.mix(left,right,count,boundaries,tempo,parameters,frameBase,midiRouter.sink(),fileOutput,&outputStatus,mutedChannels,instruments.get());
         midiRouter.endBlock(frameBase+static_cast<std::uint64_t>(count));
         RenderTiming previewTiming{};
-        previewTiming.outputStatus=&outputStatus;
-        const auto mixPreview=[&](Renderer& source,unsigned slot,bool routeInstruments){
-            PerformanceMidiRouter previewRouter(nullptr,instruments.get(),routeInstruments);
+        const auto mixPreview=[&](Renderer& source,unsigned slot,InstrumentRack* rack,OutputStatus* status){
+            PerformanceMidiRouter previewRouter(nullptr,rack);
             previewTiming.performanceMidi=previewRouter.sink();
             previewTiming.performanceSource=slot;
-            previewTiming.instruments=routeInstruments?instruments.get():nullptr;
+            previewTiming.instruments=rack;
+            previewTiming.outputStatus=status;
             for(int at=0;at<count;at+=512){
                 const int frames=std::min(512,count-at);
                 previewTiming.outputFrameBase=frameBase+static_cast<std::uint64_t>(at);
@@ -238,11 +241,15 @@ public:
                 }
             }
         };
-        mixPreview(preview,SecondaryBank::capacity+1,routePreviewInstruments.load(std::memory_order_relaxed));
-        mixPreview(motifPreview,SecondaryBank::capacity+2,true);
+        auto* isolated=auditionOutputGeneration==outputGeneration.load(std::memory_order_relaxed)?auditionInstrument.get():nullptr;
+        auto* previewRack=auditionInstrument?isolated:
+            routePreviewInstruments.load(std::memory_order_relaxed)?instruments.get():nullptr;
+        mixPreview(preview,SecondaryBank::capacity+1,previewRack,isolated?nullptr:&outputStatus);
+        mixPreview(motifPreview,SecondaryBank::capacity+2,instruments.get(),&outputStatus);
         if(instruments)instruments->mix(left,right,count,frameBase,&outputStatus);
         for (int ch = 2; ch < channels; ++ch) if (output[ch]) std::fill_n(output[ch],count,0.0f);
         if(capture)capture->push(left,right,count,frameBase);
+        if(isolated)isolated->mix(left,right,count,frameBase,nullptr);
         float maximum = 0; std::uint64_t sounding = 0;
         for (int i = 0; i < count; ++i) {
             float framePeak=0;
@@ -352,10 +359,10 @@ std::optional<ReferencedPrimary> AudioPlayer::referencedPrimary() const{
 void AudioPlayer::monitorAt(music::Tick tick){impl_->renderer.monitorAt(tick);}
 bool AudioPlayer::start(std::optional<music::Tick> at,std::optional<std::uint64_t> recording,bool fromStart) {
     if(!impl_->outputReady.load(std::memory_order_relaxed))return false;
+    stopAudition();
     std::lock_guard lock(impl_->musicMutex);
     impl_->adoptMusic();
     const auto frame=impl_->music.playbackStart(at,impl_->rate.load());
-    impl_->preview.stop(true);
     // Arming before posting the start lets the first score block record.
     // Until then, the stopped renderer discards captured input.
     if(recording)impl_->midiDevices.beginTake(*recording);
@@ -364,7 +371,14 @@ bool AudioPlayer::start(std::optional<music::Tick> at,std::optional<std::uint64_
 }
 void AudioPlayer::stop(bool panic,bool stopFollowers) {
     impl_->renderer.stopAt(panic?StopMode::panic:StopMode::immediate,stopFollowers||panic);
-    impl_->preview.stop(panic);impl_->motifPreview.stop(panic);impl_->midiDevices.endTake();
+    std::shared_ptr<InstrumentRack> retired;
+    {
+        const juce::ScopedLock lock(impl_->callbackLock());
+        retired=std::move(impl_->auditionInstrument);
+        if(retired)impl_->isolatedAuditionStopped.store(true,std::memory_order_relaxed);
+        impl_->preview.stop(panic||bool(retired));
+    }
+    impl_->motifPreview.stop(panic);impl_->midiDevices.endTake();
     if(!panic)impl_->instrumentStop=true;
     if(panic){impl_->instrumentPanic=true;impl_->secondaries.stopAll(true);impl_->midiDevices.panic();}
 }
@@ -535,17 +549,37 @@ bool AudioPlayer::midiPerformanceRunning() const noexcept {
 }
 void AudioPlayer::audition(std::vector<music::Note> notes,std::vector<Sample> samples,music::Tick length,
                            std::vector<WaveClip> waves,unsigned voiceLimit){
+    stopIsolatedAudition();
     std::lock_guard lock(impl_->musicMutex);
     impl_->routePreviewInstruments.store(false,std::memory_order_relaxed);
     PlaybackSettings settings;settings.voiceLimit=voiceLimit;
     auto plan=RenderPlan::compile(notes,music::TempoMap{},length,impl_->rate.load(),std::move(samples),{},settings,{},std::move(waves));
+    impl_->isolatedAuditionStopped.store(false,std::memory_order_relaxed);
     impl_->preview.publishPlan(std::move(plan),false);
     impl_->preview.start();
 }
 void AudioPlayer::audition(SegmentPlayback music){
+    stopIsolatedAudition();
     std::lock_guard lock(impl_->musicMutex);
     impl_->routePreviewInstruments.store(true,std::memory_order_relaxed);
+    impl_->isolatedAuditionStopped.store(false,std::memory_order_relaxed);
     impl_->preview.publishPlan(music.compile(impl_->rate.load()),false);
+    impl_->preview.start();
+}
+void AudioPlayer::audition(SegmentPlayback music,std::shared_ptr<InstrumentRack> rack){
+    if(!rack)throw std::invalid_argument("Audition requires an instrument rack");
+    const auto output=stats();
+    if(!output.outputReady)throw std::runtime_error("No audio output device");
+    auto plan=music.compile(output.sampleRate);
+    rack->prepare(output.sampleRate,static_cast<int>(std::max(1u,output.bufferFrames)));
+    std::shared_ptr<InstrumentRack> retired;
+    const juce::ScopedLock lock(impl_->callbackLock());
+    if(output.outputGeneration!=outputGeneration())throw std::runtime_error("The audio output changed. Try auditioning again.");
+    retired=std::move(impl_->auditionInstrument);
+    impl_->auditionInstrument=std::move(rack);
+    impl_->auditionOutputGeneration=output.outputGeneration;
+    impl_->isolatedAuditionStopped.store(false,std::memory_order_relaxed);
+    impl_->preview.publishPlan(std::move(plan),false);
     impl_->preview.start();
 }
 bool AudioPlayer::updateAudition(SegmentPlayback music,std::uint64_t run){
@@ -561,9 +595,23 @@ bool AudioPlayer::updateAudition(SegmentPlayback music,std::uint64_t run){
     impl_->preview.publishPlan(std::move(plan),true);
     return true;
 }
-bool AudioPlayer::auditioning() const{return impl_->preview.playing();}
+bool AudioPlayer::auditioning() const{
+    return !impl_->isolatedAuditionStopped.load(std::memory_order_relaxed)&&impl_->preview.playing();
+}
 TransportPosition AudioPlayer::auditionPosition() const noexcept{return impl_->preview.transportPosition();}
-void AudioPlayer::stopAudition(){impl_->preview.stop(true);}
+void AudioPlayer::stopAudition(){
+    std::shared_ptr<InstrumentRack> retired;
+    const juce::ScopedLock lock(impl_->callbackLock());
+    retired=std::move(impl_->auditionInstrument);
+    if(retired)impl_->isolatedAuditionStopped.store(true,std::memory_order_relaxed);
+    impl_->preview.stop(true);
+}
+void AudioPlayer::stopIsolatedAudition(){
+    std::shared_ptr<InstrumentRack> retired;
+    const juce::ScopedLock lock(impl_->callbackLock());
+    retired=std::move(impl_->auditionInstrument);
+    if(retired){impl_->isolatedAuditionStopped.store(true,std::memory_order_relaxed);impl_->preview.stop(true);}
+}
 void AudioPlayer::auditionMotif(SegmentPlayback music){
     std::lock_guard lock(impl_->musicMutex);
     auto plan=music.compile(impl_->rate.load());

@@ -3410,6 +3410,7 @@ public:
     }
     bool projectInstrumentsReady() const noexcept {return !pluginInstruments||pluginInstruments->ready();}
     bool playMusic(bool report = true,bool beginning = false,std::optional<std::uint64_t> recording={}) {
+        if(halionProgramBrowser&&halionProgramBrowser->active())halionProgramBrowser->stopAudition();
         if(waitingForInstrumentPlay()){stopMusic(false,false);return false;}
         if(!projectInstrumentsReady()){
             if(!recording&&halionPrimary()&&!audio.primaryClockRunning()){
@@ -8106,7 +8107,7 @@ private:
             if(current&&!audio.primaryClockRunning())playMusic(next.report,next.beginning);
             return;
         }
-        if(!halionPrimary()||!projectInstrumentsReady()||!canChangePerformanceAudio()||audio.primaryClockRunning()||
+        if((halionProgramBrowser&&halionProgramBrowser->active())||!halionPrimary()||!projectInstrumentsReady()||!canChangePerformanceAudio()||audio.primaryClockRunning()||
             !pluginInstruments->defaultError().empty())return;
         const auto source=primaryDocument;
         const auto revision=source->revision();
@@ -8172,6 +8173,7 @@ private:
         transportControls.setPrimarySelection(id,placeholder.toStdString());
     }
     void stopMusic(bool panic=false,bool followers=true) {
+        if(halionProgramBrowser&&halionProgramBrowser->active())halionProgramBrowser->stopAudition();
         if(waitingForInstrumentPlay()){
             queuedInstrumentPlay.reset();
             ++gmStartRequest;
@@ -8567,6 +8569,7 @@ private:
         std::erase(documents,document);
     }
     void replaceProject(std::shared_ptr<producer::project::Session> next,ProjectOpenView view=ProjectOpenView::firstDocument) {
+        halionProgramBrowser.reset();
         if(waitingForInstrumentPlay())stopMusic(false,false);
         lastHalionPreload.reset();
         halionPreloadError.clear();
@@ -11153,21 +11156,40 @@ private:
         if(!canChooseHalionProgram(instrument.pchannel)||(halionProgramBrowser&&halionProgramBrowser->active()))return;
         try{
             std::vector<dm::HalionProgramReference> used;
+            std::bitset<16> usedChannels;
+            const auto use=[&](std::uint32_t channel){if(channel<usedChannels.size())usedChannels.set(channel);};
             const auto collect=[&](auto&& visit,const producer::formats::Chunk& node)->void{
                 if(dm::kind(node)==dm::Kind::band){
-                    for(const auto& entry:dm::inspectBand(node).instruments)
+                    for(const auto& entry:dm::inspectBand(node).instruments){
+                        if((entry.flags&1u)&&!entry.collection)use(entry.pchannel);
                         if(entry.halionProgram&&std::ranges::find(used,*entry.halionProgram)==used.end())
                             used.push_back(*entry.halionProgram);
+                    }
                     return;
                 }
                 for(const auto& child:node.children)if(!child.children.empty())visit(visit,child);
             };
-            for(const auto& document:documents)collect(collect,document->root());
+            for(const auto& document:documents){
+                collect(collect,document->root());
+                if(document->kind()!=dm::Kind::segment)continue;
+                const auto& segment=document->segment();
+                for(const auto& note:segment.notes)use(note.note.channel);
+                for(const auto& event:segment.midi)use(event.message.channel);
+                for(const auto& curve:segment.curves)use(curve.curve.channel);
+            }
             auto* owner=propertiesHasFocus()?propertiesWindow->contentView():mainContentView();
             halionProgramBrowser=std::make_unique<desktop::HalionProgramBrowser>();
             const auto product=*pluginInstruments->defaultHalion();
             if(!halionProgramBrowser->show(owner,instrument.pchannel,product,pluginInstruments->gmSounds(instrument.pchannel),
                 instrument.halionProgram,std::move(used),*viewSettings,
+                [safe=Reference(this),session=std::weak_ptr(projectSession),channel=instrument.pchannel,usedChannels](
+                    const auto& reference,int gmNumber,auto result){
+                    if(!safe||session.lock()!=safe->projectSession||!safe->pluginInstruments)return;
+                    const auto* segment=safe->primaryDocument?&safe->primaryDocument->segment():nullptr;
+                    safe->pluginInstruments->auditionHalionProgram(channel,usedChannels,segment,reference,gmNumber,std::move(result));
+                },[safe=Reference(this)](bool close){
+                    if(safe&&safe->pluginInstruments)safe->pluginInstruments->stopHalionAudition(close);
+                },
                 [safe=Reference(this),session=std::weak_ptr(projectSession),selected=std::move(selected)](const auto& reference,int gmNumber){
                     if(!safe||session.lock()!=safe->projectSession)return false;
                     try{selected(reference,gmNumber);return true;}

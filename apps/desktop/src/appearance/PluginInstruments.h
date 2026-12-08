@@ -6,6 +6,7 @@
 #include <producer/formats/riff.h>
 #include <producer/formats/band.h>
 #include <juce_core/juce_core.h>
+#include <bitset>
 #include <map>
 #include <set>
 
@@ -46,6 +47,11 @@ public:
     std::string setHalionOutputs(std::uint64_t revision,std::vector<PluginOutputRoute>);
     std::uint64_t rackRevision() const noexcept;
     bool canChooseHalionProgram(std::uint32_t pchannel) const;
+    using AuditionResult=std::function<void(bool,std::string)>;
+    void auditionHalionProgram(std::uint32_t pchannel,std::bitset<16> usedChannels,
+        const producer::formats::directmusic::SegmentView* primary,
+        const producer::formats::directmusic::HalionProgramReference&,int gmNumber,AuditionResult);
+    void stopHalionAudition(bool close=false);
     bool prepareBandPrograms(const producer::formats::directmusic::SegmentView&,
                              const producer::music::TempoMap&,double startSeconds,std::string scoreKey,
                              std::function<void(std::string)> complete);

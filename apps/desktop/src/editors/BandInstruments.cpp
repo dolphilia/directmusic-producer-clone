@@ -105,6 +105,7 @@ void setHalionBandProgram(producer::formats::directmusic::BandInstrument& value,
     const auto kit=gmNumber>=129&&gmNumber<=135;
     const auto fallback=kit?0x80000000u:gm?static_cast<std::uint32_t>(*gm):value.collection?0u:value.patch;
     setStandardBandPatch(value,fallback);
+    if(reference.location.empty()&&gm)return; // A registered Sonic GM number already identifies the Program.
     value.halionProgram=std::move(reference);
 }
 juce::String bandGmSoundName(const producer::formats::directmusic::BandInstrument& instrument,const BandSoundNames& names){

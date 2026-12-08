@@ -17,7 +17,7 @@ Producer Releaseの操作確認でのSonic 7.5.10のブラウザー。音色名�
 
 1. 使いたい音色をSonicのMediaBayで探し、**GM Sound** 列で番号を割り当てます。工場コンテンツから編集するときは、必要に応じて別名でユーザーProgramを作ります。同じ番号が複数の音色に付いている場合はRatingで選択が変わるため、先に意図した音色が読み込まれることを確認します。
 2. Producerの **GM Sound Names…** で、例えば **127=My Organ | 1=My Piano** と入力します。登録を編集する画面なので、他の番号も使うときは既存の行を保持します。
-3. BandまたはSequenceの音色メニューから登録した名前を選び、選んだPChannelを試聴します。MediaBayとProducerの表示番号は1〜128、MIDIの値は0〜127です。127を表示する音色はMIDI値126を使います。
+3. BandまたはSequenceの **HALion Programs…** を開き、登録した名前を検索します。**Library** 列に **GM 127** などの登録番号が表示されます。**Audition** で試聴し、**Choose** で確定します。MediaBayとProducerの表示番号は1〜128、MIDIの値は0〜127です。127を表示する音色はMIDI値126を使います。
 
 Producerには名前と番号が保存されます。どのProgramがその番号で読み込まれるかは、別のMacでもSonicのMediaBayで確認します。MIDI ch 10はGMキット用です。同じ番号による旋律音色の切替対象はch 10以外です。[GM Sound番号の割り当て](https://www.steinberg.help/r/halion-sonic/7.5/en/halion/topics/managing_sounds/sounds_assigning_a_gm_program_change_number_t.html) · [対象パートと他パートのPCM比較](../../development/halion-sonic-gm-band-2026-12-07.md)
 

@@ -77,10 +77,12 @@ public:
     void audition(std::vector<music::Note>,std::vector<Sample>,music::Tick length,std::vector<WaveClip> waves = {},
                   unsigned voiceLimit=maximumSynthVoices);
     void audition(SegmentPlayback);
+    void audition(SegmentPlayback,std::shared_ptr<InstrumentRack>);
     bool updateAudition(SegmentPlayback,std::uint64_t run);
     bool auditioning() const;
     TransportPosition auditionPosition() const noexcept;
     void stopAudition();
+    void stopIsolatedAudition();
     void auditionMotif(SegmentPlayback);
     TransportPosition motifAuditionPosition() const noexcept;
     void stopMotifAudition();

@@ -565,6 +565,15 @@ PluginRack::PluginRack(const Voices& voices,const PluginAssignments& assignments
     }
     refreshAutomation();
 }
+PluginRack::PluginRack(std::shared_ptr<HostedInstrument> voice,std::uint8_t auditionSlot):offlineExport_(false){
+    if(!voice||auditionSlot>=voice->midiChannels_.size())throw std::invalid_argument("Invalid audition Slot");
+    events_.reserve(maximumEvents);
+    auto& instrument=instruments_.emplace_back(Instrument{voice,{}, {},true,false,{}});
+    instrument.channels[auditionSlot]=0;
+    routes_.emplace(0,Route{0,auditionSlot});
+    for(const auto& bus:voice->stereoOutputs_)instrument.monitors.emplace_back(bus.left,bus.right);
+    if(instrument.monitors.empty())instrument.monitors.emplace_back(0,voice->mainChannels_-1);
+}
 bool PluginRack::assigned(std::uint32_t pchannel) const noexcept{return routes_.contains(pchannel);}
 bool PluginRack::overridesAuthoredInstrument(std::uint32_t pchannel) const noexcept{
     const auto route=routes_.find(pchannel);

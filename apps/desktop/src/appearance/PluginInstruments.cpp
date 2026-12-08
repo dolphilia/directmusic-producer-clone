@@ -647,6 +647,21 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
     std::shared_ptr<PluginRack> rack;
     HalionBandPlan routing;
     std::string halionBandNotice;
+    struct Audition {
+        struct Request {
+            dm::HalionProgramReference program;
+            int gmNumber;
+            bool percussion;
+            AuditionResult result;
+        };
+        std::shared_ptr<HostedInstrument> original,voice;
+        std::unique_ptr<HalionStartupCheck> check;
+        std::optional<Request> pending;
+        std::uint64_t generation=0;
+        std::uint8_t slot=0;
+        bool loading=false;
+    };
+    std::shared_ptr<Audition> audition;
     std::vector<juce::PluginDescription> choices;
     std::unique_ptr<AssignmentWindow> dialog;
     std::unique_ptr<AppKitFilePanel> multiPanel;
@@ -674,6 +689,7 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
         :owner(parent),audio(player),canEdit(std::move(editable)),save(std::move(store)),report(std::move(notice)),
          defaultEditorChanged(std::move(editorChanged)),automationContext(std::move(context)){}
     ~Impl(){
+        stopHalionAudition(true);
         audioUnitEditors.clear();
         vst3Editors.clear();
         editors.clear();
@@ -862,6 +878,7 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
             });
     }
     void restore(formats::ByteView bytes,std::optional<HalionProduct> defaultProduct){
+        stopHalionAudition(true);
         ++project;
         halionStartupCheck.reset();
         halionStartupResults={};
@@ -1142,6 +1159,164 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
         });
         const auto now=std::chrono::steady_clock::now();
         return readyAt>now?static_cast<int>(std::chrono::ceil<std::chrono::milliseconds>(readyAt-now).count()):0;
+    }
+    void stopHalionAudition(bool close){
+        if(!audition)return;
+        ++audition->generation;
+        audition->pending.reset();
+        audio.stopIsolatedAudition();
+        if(close)audition.reset();
+    }
+    std::optional<std::uint8_t> auditionSlot(bool sonic,std::uint32_t pchannel,std::bitset<16> used,
+            const PluginAssignment& entry,const dm::SegmentView* primary) const {
+        if(sonic){
+            // Reserve only unused slots. MIDI channel 10 is fixed to the GM kit.
+            if(pchannel==9)return used.test(9)?std::nullopt:std::optional<std::uint8_t>{9};
+            used.set(9);
+            for(std::size_t slot=16;slot-- > 0;)
+                if(!used[slot]&&entry.preparedHalionPrograms[slot].empty())return static_cast<std::uint8_t>(slot);
+            return {};
+        }
+        std::bitset<32> reserved;
+        for(const auto& alternate:routing.alternates)reserved.set(alternate.slot);
+        if(primary){
+            const auto plan=bandProgramPlan(assignments,entry,*primary,music::TempoMap(primary->tempos),0,{});
+            for(const auto& alternate:plan.alternates)reserved.set(alternate.slot);
+        }
+        // B1 contains the loader. Band switches allocate the lower B slots first.
+        for(std::size_t slot=32;slot-- > 17;)
+            if(!reserved[slot])return static_cast<std::uint8_t>(slot);
+        return {};
+    }
+    void finishAudition(const std::shared_ptr<Audition>& state,std::uint64_t generation,std::string error){
+        if(audition!=state||state->generation!=generation||!state->pending)return;
+        const auto percussion=state->pending->percussion;
+        auto result=std::move(state->pending->result);
+        state->pending.reset();
+        if(error.empty())try{
+            if(!canEdit()||loading||editing||!voices.contains(defaultPluginKey)||voices.at(defaultPluginKey)!=state->original)
+                throw std::runtime_error("Stop playback before auditioning a HALion Program.");
+            engine::SegmentPlayback phrase;
+            constexpr auto quarter=music::clocksPerQuarter;
+            phrase.length=quarter*2;
+            phrase.notes={{0,quarter/2,0,percussion?std::uint8_t{36}:std::uint8_t{60},85},
+                          {quarter/2,quarter,0,percussion?std::uint8_t{38}:std::uint8_t{67},85}};
+            audio.audition(std::move(phrase),std::make_shared<PluginRack>(state->voice,state->slot));
+        }catch(const std::exception& e){error=e.what();}
+        if(!error.empty()){result(false,std::move(error));return;}
+        result(true,{});
+        juce::Timer::callAfterDelay(1350,[weak=weak_from_this(),audition=std::weak_ptr(state),generation,result=std::move(result)]{
+            const auto self=weak.lock();
+            const auto state=audition.lock();
+            if(!self||!state||self->audition!=state||state->generation!=generation)return;
+            self->stopHalionAudition(false);
+            result(false,{});
+        });
+    }
+    void loadAuditionProgram(const std::shared_ptr<Audition>& state){
+        if(audition!=state||!state->pending)return;
+        const auto generation=state->generation;
+        const auto current=[weak=weak_from_this(),audition=std::weak_ptr(state),generation]{
+            const auto self=weak.lock();
+            const auto state=audition.lock();
+            return self&&state&&self->audition==state&&state->generation==generation;
+        };
+        const Loaded complete=[weak=weak_from_this(),audition=std::weak_ptr(state),generation](auto,std::string error){
+            if(const auto self=weak.lock())if(const auto state=audition.lock())self->finishAudition(state,generation,std::move(error));
+        };
+        try{
+            const auto& entry=assignments.at(defaultPluginKey);
+            const auto& request=*state->pending;
+            if(!supportsSonicGmSounds(entry.description)){
+                auto load=std::make_shared<HalionProgramLoad>();
+                load->voice=state->voice;
+                load->commands={{std::to_string(state->slot+1),request.program}};
+                load->currentProject=current;
+                load->done=complete;
+                load->step();
+                return;
+            }
+            auto readyAt=std::chrono::steady_clock::now();
+            if(request.program.source==dm::HalionProgramSource::localFile){
+                const auto bytes=readHalionProgramFile(request.program.location,HalionProduct::sonic);
+                if(!loadVst3SlotProgram(state->voice->processor(),state->slot,bytes))
+                    throw std::runtime_error("HALion Sonic could not load "+request.program.name+" in the audition Slot.");
+                state->voice->forgetSelectedProgram(state->slot);
+                readyAt+=sonicProgramLead;
+            }else if(state->slot!=9){
+                const auto number=halionGmMidiProgram(request.gmNumber);
+                const auto name=number?entry.programs.find(*number):entry.programs.end();
+                if(name==entry.programs.end()||name->second.toStdString()!=request.program.name)
+                    throw std::runtime_error("Register this Program in HALion Sonic GM Sound Names before auditioning it.");
+                state->voice->selectProgram(state->slot,*number);
+                const auto selectedAt=state->voice->programChangedAt(state->slot);
+                if(selectedAt==std::chrono::steady_clock::time_point{})
+                    throw std::runtime_error("HALion Sonic does not expose Program Change for the audition Slot.");
+                readyAt=std::max(readyAt,selectedAt+sonicProgramLead);
+            }
+            auto load=std::make_shared<HalionWarmup>();
+            load->voice=state->voice;
+            load->readyAt=readyAt;
+            load->current=current;
+            load->done=complete;
+            load->step();
+        }catch(const std::exception& e){complete({},e.what());}
+    }
+    void auditionHalionProgram(std::uint32_t channel,std::bitset<16> used,const dm::SegmentView* primary,
+            const dm::HalionProgramReference& program,int gmNumber,AuditionResult result){
+        stopHalionAudition(false);
+        try{
+            if(!canEdit()||loading||editing||!audio.stats().outputReady)
+                throw std::runtime_error("Audition is available when playback is stopped and the instruments are ready.");
+            const auto live=voices.find(defaultPluginKey);
+            if(live==voices.end()||channel>=16||!defaultPluginChannels(assignments)[channel])
+                throw std::runtime_error("This PChannel does not use the default HALion.");
+            const auto& entry=assignments.at(defaultPluginKey);
+            const auto sonic=supportsSonicGmSounds(entry.description);
+            const auto slot=auditionSlot(sonic,channel,used,entry,primary);
+            if(!slot)throw std::runtime_error("No HALion Slot is free for auditioning. You can still choose the Program.");
+            if(!audition||audition->original!=live->second||audition->slot!=*slot){
+                audition=std::make_shared<Audition>();
+                audition->original=live->second;
+                audition->slot=*slot;
+            }
+            const auto state=audition;
+            state->pending=Audition::Request{program,gmNumber,channel==9,result};
+            if(state->voice){loadAuditionProgram(state);return;}
+            if(state->loading)return;
+
+            auto snapshot=entry;
+            audio.withAudioPaused([&]{live->second->processor().getStateInformation(snapshot.state);});
+            if(snapshot.state.isEmpty())throw std::runtime_error("HALion could not copy the Multi for auditioning.");
+            const auto output=audio.stats();
+            const auto block=static_cast<int>(std::max(1u,output.bufferFrames));
+            state->check=std::make_unique<HalionStartupCheck>(sonic?HalionProduct::sonic:HalionProduct::full,
+                [weak=weak_from_this(),audition=std::weak_ptr(state),snapshot=std::move(snapshot),rate=output.sampleRate,block](std::string error) mutable {
+                    const auto self=weak.lock();
+                    const auto state=audition.lock();
+                    if(!self||!state||self->audition!=state)return;
+                    state->check.reset();
+                    const Loaded ready=[weak,audition](auto voice,std::string error){
+                        const auto self=weak.lock();
+                        const auto state=audition.lock();
+                        if(!self||!state||self->audition!=state)return;
+                        state->loading=false;
+                        state->voice=std::move(voice);
+                        if(state->voice)self->loadAuditionProgram(state);
+                        else self->finishAudition(state,state->generation,error.empty()?"HALion could not start the audition instance.":std::move(error));
+                    };
+                    if(!error.empty()||!state->pending){ready({},std::move(error));return;}
+                    loadPluginVoice(self->factory,std::move(snapshot),rate,block,false,
+                        [ready,rate,block](auto voice,std::string error){
+                            if(!voice){ready({},std::move(error));return;}
+                            prepareHalion(std::move(voice),rate,block,ready);
+                        });
+                });
+            state->loading=true;
+        }catch(const std::exception& e){
+            if(audition)audition->pending.reset();
+            result(false,e.what());
+        }
     }
     bool prepareBandPrograms(const dm::SegmentView& segment,const music::TempoMap& tempo,double startSeconds,std::string scoreKey,
             std::function<void(std::string)> complete){
@@ -1677,6 +1852,11 @@ std::uint64_t PluginInstruments::rackRevision() const noexcept{return impl_->rac
 bool PluginInstruments::canChooseHalionProgram(std::uint32_t pchannel) const {
     return pchannel<16&&defaultHalion()&&defaultPluginChannels(impl_->assignments)[pchannel].has_value();
 }
+void PluginInstruments::auditionHalionProgram(std::uint32_t channel,std::bitset<16> used,const dm::SegmentView* primary,
+        const dm::HalionProgramReference& program,int gmNumber,AuditionResult result){
+    impl_->auditionHalionProgram(channel,used,primary,program,gmNumber,std::move(result));
+}
+void PluginInstruments::stopHalionAudition(bool close){impl_->stopHalionAudition(close);}
 bool PluginInstruments::prepareBandPrograms(const dm::SegmentView& segment,const music::TempoMap& tempo,double startSeconds,std::string scoreKey,
         std::function<void(std::string)> complete){
     return impl_->prepareBandPrograms(segment,tempo,startSeconds,std::move(scoreKey),std::move(complete));

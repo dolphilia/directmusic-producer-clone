@@ -29,3 +29,5 @@ MediaBayクライアントログでは、12:55:01.600 JSTにローカルのMedia
 同じHALion 7の検証用Project `Test.pro` を修正済みReleaseで開き直した。MediaBayの警告は表示されず、Segment `Three instruments` が開いた。ユーザーも起動直後から操作できることを確認した。
 
 再発時は終了前に発生時刻、`~/Library/Application Support/Steinberg/MediaServer/Logs/` の `Clients` と `Server`、応答しないプロセスのサンプルを記録すると、無応答の発端と復旧操作の結果を照合できる。[ユーザー向け復旧手順](../guides/halion/troubleshooting.md#mediabayが応答しないとき)
+
+18:01のSonic 7の連続起動試験では、MediaBayのクライアントログに `error_DifferentProcessRunning` と接続タイムアウトが残った。約6秒で起動確認が終了し、音源が準備できず、再生要求を受理しなかった。18:04以降の別起動ではMediaBayが自動起動し、両製品でCore Audioの収録が完了した。MediaBayの登録ファイルや音色データベースへの手動操作は行っていない。[タイムアウトした試行](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-articulation-playback.dNdlxuSX/mediabay) · [再起動後の収録](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-08/scratch/halion-articulation-playback.dNdlxuSX/continuity/verified.json)

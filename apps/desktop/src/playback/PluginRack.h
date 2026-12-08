@@ -1,6 +1,8 @@
 #pragma once
 
 #include "HalionPresetCatalog.h"
+#include "PluginOutputs.h"
+#include "Vst3MidiPorts.h"
 #include <producer/engine/instrument_rack.h>
 #include <producer/formats/riff.h>
 #include <juce_audio_processors_headless/juce_audio_processors_headless.h>
@@ -26,6 +28,11 @@ struct PluginAutomationRoute {
     std::string name;
     bool operator==(const PluginAutomationRoute&) const=default;
 };
+struct PluginStereoBus {
+    unsigned index;
+    std::string name;
+    int left,right;
+};
 
 struct PluginAssignment {
     std::uint32_t pchannel;
@@ -36,6 +43,7 @@ struct PluginAssignment {
     PluginPrograms programs{};
     std::array<std::string,32> preparedHalionPrograms{};
     std::vector<PluginAutomationRoute> automation{};
+    std::optional<std::vector<PluginOutputRoute>> outputs{};
 };
 
 using PluginAssignments = std::map<std::uint32_t, PluginAssignment>;
@@ -47,6 +55,7 @@ producer::formats::Bytes encodePluginAssignments(const PluginAssignments&);
 PluginAssignments decodePluginAssignments(producer::formats::ByteView);
 bool supportsSharedPluginChannels(const juce::PluginDescription&);
 bool supportsSonicGmSounds(const juce::PluginDescription&);
+std::array<std::uint8_t,16> halionAutomationComponent(HalionProduct) noexcept;
 PluginChannels pluginChannels(const PluginAssignment&);
 PluginChannels defaultPluginChannels(const PluginAssignments&);
 juce::PluginDescription findHalionPlugin(const PluginFormats&,HalionProduct);
@@ -58,11 +67,16 @@ public:
     HostedInstrument(std::unique_ptr<juce::AudioPluginInstance>,bool offline,bool shared);
     ~HostedInstrument();
     juce::AudioPluginInstance& processor() noexcept {return *processor_;}
+    std::span<const PluginStereoBus> stereoOutputs() const noexcept {return stereoOutputs_;}
     void prepare(double rate,int frames);
     void warmUpBlock();
     bool selectProgram(std::size_t midiChannel,std::uint8_t program) noexcept;
     void forgetSelectedProgram(std::size_t midiChannel) noexcept;
     std::chrono::steady_clock::time_point programChangedAt(std::size_t midiChannel) const noexcept;
+    std::uint64_t parameterRevision() const noexcept { return parameterRevision_.load(std::memory_order_acquire); }
+    void setTouchedParameter(std::optional<std::uint32_t> id) noexcept {
+        touchedParameter_.store(id.value_or(UINT32_MAX),std::memory_order_relaxed);
+    }
 
 private:
     friend class PluginRack;
@@ -81,11 +95,14 @@ private:
     std::array<std::chrono::steady_clock::time_point,16> programChanges_{};
     juce::MidiBuffer midi_;
     juce::MidiBuffer midiPortB_;
+    std::vector<Vst3ParameterPoint> parameterPoints_;
     juce::AudioBuffer<float> audio_;
+    std::vector<PluginStereoBus> stereoOutputs_;
     double rate_=0;
     int frames_=0,channels_=0,mainChannels_=0;
     bool discard_=false,silent_=true,failed_=false;
     std::atomic<std::uint64_t> parameterRevision_{1};
+    std::atomic<std::uint32_t> touchedParameter_{UINT32_MAX};
     bool observesParameterInfo_=false;
     void audioProcessorParameterChanged(juce::AudioProcessor*,int,float) override {}
     void audioProcessorChanged(juce::AudioProcessor*,const ChangeDetails&) override;
@@ -125,11 +142,16 @@ public:
     bool assigned(std::uint32_t) const noexcept override;
     bool overridesAuthoredInstrument(std::uint32_t) const noexcept override;
     void prepare(double,int) override;
-    void mix(float*,float*,int,std::uint64_t,producer::engine::OutputStatus*) noexcept override;
+    void mix(float*,float*,int,std::uint64_t,producer::engine::OutputStatus*,
+        producer::engine::InstrumentBusCapture* capture=nullptr,int captureOffset=0) noexcept override;
+    std::span<const producer::engine::InstrumentBus> exportBuses() const noexcept override {return exportBuses_;}
+    std::string_view exportBusIssue() const noexcept override;
+    bool missingOutputBuses() const noexcept {return missingOutputBuses_;}
     bool failed() const noexcept override {return failed_.load(std::memory_order_relaxed)||late_.load(std::memory_order_relaxed)||
         mismatchedAutomation_.load(std::memory_order_relaxed);}
     std::string_view failureReason() const noexcept override;
     void scorePosition(std::string_view,double,bool) noexcept override;
+    void automate(std::uint64_t,const producer::music::InstrumentParameter&,float) noexcept override;
     void pollReloads() noexcept;
     void refreshAutomation();
     void cancelReloads() noexcept;
@@ -143,7 +165,7 @@ public:
     void silenceIdle() noexcept override {stopIdle_=true;}
 
 private:
-    enum class Kind {message,reset,mute};
+    enum class Kind {message,reset,mute,automation};
     struct Route {std::size_t instrument;std::uint8_t midiChannel;};
     struct Instrument {
         std::shared_ptr<HostedInstrument> voice;
@@ -154,6 +176,8 @@ private:
         std::bitset<128> programs;
         std::bitset<16> sonicLocalPrograms{};
         bool firstBlock=true;
+        std::vector<std::pair<int,int>> monitors{};
+        std::vector<const PluginStereoBus*> captures{};
     };
     struct Event {
         std::uint64_t frame;
@@ -163,6 +187,9 @@ private:
         producer::music::MidiMessage midi;
         std::size_t id;
         Route route;
+        std::uint32_t parameterId=0;
+        float parameterValue=0;
+        std::uint64_t parameterRevision=0;
     };
     struct AutomationTarget {
         explicit AutomationTarget(PluginAutomationRoute value):route(std::move(value)){}
@@ -170,6 +197,9 @@ private:
         std::atomic<juce::AudioProcessorParameter*> parameter{nullptr};
     };
     std::vector<Instrument> instruments_;
+    std::vector<producer::engine::InstrumentBus> exportBuses_;
+    bool missingOutputBuses_=false;
+    bool missingExportBuses_=false;
     std::map<std::uint32_t,Route> routes_;
     std::vector<Event> events_;
     std::atomic<bool> failed_{false};
@@ -178,6 +208,16 @@ private:
     std::shared_ptr<HostedInstrument> automationVoice_;
     std::map<std::pair<std::uint32_t,std::uint8_t>,std::unique_ptr<AutomationTarget>> automation_;
     std::atomic<std::uint64_t> verifiedAutomationRevision_{0};
+    struct NativeParameterNames {
+        std::uint64_t revision;
+        std::vector<std::pair<std::uint32_t,std::string>> names;
+    };
+    std::array<std::uint8_t,16> nativeAutomationComponent_{};
+    std::unique_ptr<const NativeParameterNames> nativeParameterNames_;
+    std::vector<std::unique_ptr<const NativeParameterNames>> retiredParameterNames_;
+    std::atomic<const NativeParameterNames*> publishedParameterNames_{nullptr};
+    std::atomic<unsigned> parameterNameReaders_{0};
+    std::optional<std::size_t> nativeAutomationInstrument_;
     const bool offlineExport_;
     std::vector<std::shared_ptr<HalionSlotReload>> reloads_;
     std::vector<HalionSlot> unavailablePrograms_;

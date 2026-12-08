@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <map>
 #include <stdexcept>
 
 namespace desktop {
@@ -31,6 +32,72 @@ void protectInput(const std::filesystem::path& destination, const std::filesyste
         throw std::runtime_error("Choose a different destination. Audio export cannot replace a source document.");
 }
 
+struct BusWaveDestination {
+    unsigned index;
+    std::filesystem::path path;
+};
+
+std::filesystem::path busWavePath(const std::filesystem::path& base,const engine::InstrumentBus& bus) {
+    auto label=bus.label;
+    // Leave space for the base name and numeric bus identifier.
+    if(label.size()>96){
+        auto end=std::size_t{96};
+        while(end&&(static_cast<unsigned char>(label[end])&0xc0)==0x80)--end;
+        label.resize(end);
+    }
+    for(auto& c:label)if(static_cast<unsigned char>(c)<32||c=='/'||c=='\\'||c==':')c='_';
+    return base.parent_path()/(base.stem().string()+" - "+std::to_string(bus.index+1)+" "+label+".wav");
+}
+
+class ExportWaves final : public engine::InstrumentBusCapture {
+public:
+    ExportWaves(const std::filesystem::path& mix,double rate,std::span<const BusWaveDestination> buses)
+        : stems_(buses.size()) {
+        files_.reserve(buses.size()+1);
+        files_.push_back(std::make_unique<formats::PcmWaveOutput>(mix,rate));
+        for(std::size_t i=0;i<buses.size();++i){
+            slots_.emplace(buses[i].index,i);
+            files_.push_back(std::make_unique<formats::PcmWaveOutput>(buses[i].path,rate));
+        }
+    }
+    engine::InstrumentBusCapture* beginBlock(int frames) noexcept {
+        for(auto& buffer:stems_){
+            std::fill_n(buffer.left.begin(),frames,0.f);
+            std::fill_n(buffer.right.begin(),frames,0.f);
+        }
+        return stems_.empty()?nullptr:this;
+    }
+    void write(unsigned bus,int offset,std::span<const float> left,std::span<const float> right) noexcept override {
+        const auto slot=slots_.find(bus);
+        if(slot==slots_.end()||offset<0||left.size()!=right.size()||
+            static_cast<std::size_t>(offset)+left.size()>waveBlockFrames)return;
+        auto& stem=stems_[slot->second];
+        const auto finite=[](float value){return std::isfinite(value)?value:0.f;};
+        std::ranges::transform(left,stem.left.begin()+offset,finite);
+        std::ranges::transform(right,stem.right.begin()+offset,finite);
+    }
+    void append(const float* left,const float* right,int first,int count) {
+        const auto size=static_cast<std::size_t>(count);
+        files_.front()->append({left+first,size},{right+first,size});
+        for(std::size_t i=0;i<stems_.size();++i){
+            const auto& stem=stems_[i];
+            files_[i+1]->append({stem.left.data()+first,size},{stem.right.data()+first,size});
+        }
+    }
+    bool finish(const std::function<bool()>& beforePublish) {
+        for(const auto& file:files_)file->seal();
+        if(beforePublish&&!beforePublish())return false;
+        if(stems_.empty())files_.front()->publish();
+        else formats::PcmWaveOutput::publishNewGroup(files_);
+        return true;
+    }
+private:
+    struct Stem {std::array<float,waveBlockFrames> left,right;};
+    std::map<unsigned,std::size_t> slots_;
+    std::vector<Stem> stems_;
+    std::vector<std::unique_ptr<formats::PcmWaveOutput>> files_;
+};
+
 class ScriptedWaveRenderer {
 public:
     ScriptedWaveRenderer(engine::Renderer& primary,const engine::SegmentPlayback* initialMaterial,double rate,
@@ -41,7 +108,7 @@ public:
         secondaries_.reset(rate);
     }
 
-    void render(float* left,float* right,int count,engine::RenderRange& range){
+    void render(float* left,float* right,int count,engine::RenderRange& range,engine::InstrumentBusCapture* capture){
         int first=-1;
         for(int at=0;at<count;){
             const auto frames=secondaries_.scriptBlockSize(primary_.scriptBlockSize(count-at));
@@ -55,7 +122,7 @@ public:
             const auto produced=range.endOffset<0?frames:range.endOffset;
             if(produced){
                 secondaries_.mix(left+at,right+at,produced,boundaries,tempo,parameters,frame_,instruments_,nullptr,nullptr,{},instruments_);
-                if(instruments_)instruments_->mix(left+at,right+at,produced,frame_,nullptr);
+                if(instruments_)instruments_->mix(left+at,right+at,produced,frame_,nullptr,capture,at);
             }
             if(secondaries_.waveStreamMisses())throw std::runtime_error("Cannot read streaming PCM during audio export");
             frame_+=static_cast<std::uint64_t>(produced);
@@ -236,7 +303,8 @@ private:
 bool writeAudioWaveImpl(engine::RenderPlan plan, std::int64_t begin, std::int64_t end,
                     const std::filesystem::path& destination, const ExportProgress& progress,
                     const std::function<bool()>& beforePublish,const formats::Chunk* defaultAudioPath,std::uint32_t seed,
-                    const engine::SegmentPlayback* initialMaterial=nullptr,engine::InstrumentRack* instruments=nullptr) {
+                    const engine::SegmentPlayback* initialMaterial=nullptr,engine::InstrumentRack* instruments=nullptr,
+                    std::span<const BusWaveDestination> buses={}) {
     checkSize(begin, end, plan.length, plan.sampleRate);
     if (plan.settings.repeats || plan.settings.countInBars)
         throw std::runtime_error("Audio export requires a single pass without count-in");
@@ -264,7 +332,7 @@ bool writeAudioWaveImpl(engine::RenderPlan plan, std::int64_t begin, std::int64_
         const auto reason=instruments->failureReason();
         throw std::runtime_error(reason.empty()?"A plug-in failed during audio export":std::string(reason));
     };
-    formats::PcmWaveOutput file(destination,rate);
+    ExportWaves files(destination,rate,buses);
     auto renderer=std::make_unique<engine::Renderer>();
     renderer->enableScriptCalls(scripted);
     renderer->enableOfflineWaveReads();
@@ -291,14 +359,15 @@ bool writeAudioWaveImpl(engine::RenderPlan plan, std::int64_t begin, std::int64_
     engine::RenderRange range{begin,end};
     for (;;) {
         const auto frames=trackRange?waveBlockFrames:static_cast<int>(std::min<std::int64_t>(waveBlockFrames,total-done));
-        if(scriptRenderer)scriptRenderer->render(left.data(),right.data(),frames,range);
+        auto* capture=files.beginBlock(frames);
+        if(scriptRenderer)scriptRenderer->render(left.data(),right.data(),frames,range,capture);
         else {
             engine::RenderTiming timing{};
             timing.range=trackRange?&range:nullptr;
             timing.outputFrameBase=pluginFrame;timing.performanceMidi=instruments;timing.instruments=instruments;
             renderer->render(left.data(),right.data(),frames,{},nullptr,nullptr,timing);
             const auto rendered=range.endOffset<0?frames:range.endOffset;
-            if(instruments&&rendered)instruments->mix(left.data(),right.data(),rendered,pluginFrame,nullptr);
+            if(instruments&&rendered)instruments->mix(left.data(),right.data(),rendered,pluginFrame,nullptr,capture);
             pluginFrame+=static_cast<std::uint64_t>(rendered);
         }
         checkInstruments();
@@ -307,8 +376,7 @@ bool writeAudioWaveImpl(engine::RenderPlan plan, std::int64_t begin, std::int64_
         const auto last=range.endOffset<0?frames:range.endOffset;
         const auto produced=std::max(0,last-first);
         waitForAudio(last);
-        if(produced)file.append({left.data()+first,static_cast<std::size_t>(produced)},
-                               {right.data()+first,static_cast<std::size_t>(produced)});
+        if(produced)files.append(left.data(),right.data(),first,produced);
         done+=produced;
         const auto completed=trackRange?std::clamp(range.position-begin,std::int64_t(0),total):done;
         if(progress&&!progress(completed,total))return false;
@@ -316,10 +384,7 @@ bool writeAudioWaveImpl(engine::RenderPlan plan, std::int64_t begin, std::int64_
     }
     if(!variableTempo&&done!=total)throw std::runtime_error("Audio export did not reach the selected range");
     if(variableTempo&&!done)throw std::runtime_error("The selected range has no output frames at the shared tempo");
-    file.seal();
-    if (beforePublish && !beforePublish()) return false;
-    file.publish();
-    return true;
+    return files.finish(beforePublish);
 }
 }
 
@@ -333,11 +398,15 @@ bool exportAudio(const AudioExportRequest& request, const ExportProgress& progre
                  const std::function<bool()>& beforePublish) {
     const auto stopped = [&]{ return progress && !progress(0, 0); };
     if (stopped()) return false;
-    const auto destination = std::filesystem::weakly_canonical(std::filesystem::absolute(request.destination));
-    protectInput(destination, request.source.path());
-    for (const auto& source : request.catalog) protectInput(destination, source.path());
-    for(const auto& group:request.referenceProjects)
-        for(const auto& source:group)protectInput(destination,source.path());
+    const auto destinations=audioExportDestinations(request);
+    for(const auto& destination:destinations){
+        if(request.splitInstrumentOutputs&&std::filesystem::exists(std::filesystem::symlink_status(destination)))
+            throw std::runtime_error("Choose a new output name for split WAV export: "+destination.filename().string());
+        protectInput(destination,request.source.path());
+        for(const auto& source:request.catalog)protectInput(destination,source.path());
+        for(const auto& group:request.referenceProjects)
+            for(const auto& source:group)protectInput(destination,source.path());
+    }
     const auto view = formats::directmusic::inspectSegment(request.source.root());
     if (request.begin < 0 || request.begin >= request.end || request.end > view.length)
         throw std::runtime_error("Export range must be inside the Segment");
@@ -347,14 +416,32 @@ bool exportAudio(const AudioExportRequest& request, const ExportProgress& progre
     settings.soundFont=request.soundFont;
     auto prepared=prepareSegment(request.source,request.catalog,settings,request.waveVariations,
         request.defaultAudioPath?&*request.defaultAudioPath:nullptr,rate,false,false,{},false,request.referenceProjects);
-    for(const auto& path:prepared.externalFiles)protectInput(destination,path);
+    for(const auto& destination:destinations)
+        for(const auto& path:prepared.externalFiles)protectInput(destination,path);
+    std::vector<BusWaveDestination> buses;
+    if(request.splitInstrumentOutputs){
+        std::size_t i=1;
+        for(const auto& bus:request.instruments->exportBuses())buses.push_back({bus.index,destinations[i++]});
+    }
     if(stopped())return false;
     prepared.playback.settings.repeats=0;
     auto plan=prepared.playback.compile(rate);
     const auto begin=plan.tempo.sample(request.begin,rate);
     const auto end=request.end==view.length?plan.length:plan.tempo.sample(request.end,rate);
-    return writeAudioWaveImpl(std::move(plan),begin,end,request.destination,progress,beforePublish,
-        request.defaultAudioPath?&*request.defaultAudioPath:nullptr,request.waveVariations.randomizationSeed,&prepared.playback,request.instruments.get());
+    return writeAudioWaveImpl(std::move(plan),begin,end,destinations.front(),progress,beforePublish,
+        request.defaultAudioPath?&*request.defaultAudioPath:nullptr,request.waveVariations.randomizationSeed,&prepared.playback,
+        request.instruments.get(),buses);
+}
+
+std::vector<std::filesystem::path> audioExportDestinations(const AudioExportRequest& request) {
+    std::vector<std::filesystem::path> paths{std::filesystem::weakly_canonical(std::filesystem::absolute(request.destination))};
+    if(!request.splitInstrumentOutputs)return paths;
+    if(!request.instruments)throw std::runtime_error("Choose HALion outputs for WAV export in the HALion Mixer.");
+    if(const auto issue=request.instruments->exportBusIssue();!issue.empty())throw std::runtime_error(std::string(issue));
+    const auto buses=request.instruments->exportBuses();
+    if(buses.empty())throw std::runtime_error("Choose at least one WAV output in the HALion Mixer.");
+    for(const auto& bus:buses)paths.push_back(busWavePath(paths.front(),bus));
+    return paths;
 }
 
 AudioExportJob::AudioExportJob(AudioExportRequest request)

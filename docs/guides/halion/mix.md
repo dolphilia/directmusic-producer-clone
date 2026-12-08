@@ -1,5 +1,13 @@
 # ミックスと演奏表現
 
+## ProducerのHALionミキサーを使う
+
+HALion 7またはHALion Sonic 7を標準音源にしたProjectで、**表示 → HALion ミキサー**を開きます。上段はPChannel 1〜16の音色、Band、音量、パンです。Segmentを開いている場合はカーソル位置、Bandエディターを開いている場合はそのBandが対象です。音量とパンは0〜127で入力するとBandに記録されます。欄の「—」は、そのBandで値を送る指定がないことを表します。
+
+曲中に値を変えるには、Segmentのカーソルを置き、ミキサー下段でPChannel、Sequence Part、CC、値を選んで **CCを設定** を押します。音量、パン、Expression、AUX 1〜4のSendを設定できます。同じ位置のCC点を変更する場合は **既存の点を置換** を選びます。既存のカーブに重なるときはSequenceのCCレーンで編集します。音量・パンの基準値とCCを保存するには、編集したBandまたはSegmentを保存します。
+
+Mute／Soloは **出力の状態** と連動します。**Multi・エフェクト…** で標準音源エディターを開き、共有AUXのエフェクトを設定できます。両製品とも **HALion オートメーション…** から、公開したノブを名前で選んでCCレーンに割り当てられます。[16パートミキサーの検証](../../development/halion-expansion-mixer-2026-12-08.md) · [エフェクトと名前付きオートメーション](effects.md)
+
 ## Bandごとの音量とパンを決める
 
 Bandの一覧でPChannel 1の行を選び、プロパティにある **Vol** と **Pan** を有効にします。基準値としてVol 100、Pan 64を入れます。Bandのミキサー格子ではチャンネルのマーカーを左右に動かすとパン、上下に動かすと音量を調整できます。実際に演奏に送る値はプロパティで有効状態ごと確認します。[Bandの格子とプロパティ](../../development/reconstruction-gui-band-editor-2026-11-12.md)

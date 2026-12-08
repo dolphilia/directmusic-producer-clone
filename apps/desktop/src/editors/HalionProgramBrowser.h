@@ -10,8 +10,9 @@ public:
     ~HalionProgramBrowser();
     bool show(void* owner,std::uint32_t pchannel,HalionProduct,BandSoundNames sonicGmSounds,
         std::optional<producer::formats::directmusic::HalionProgramReference> current,
-        std::vector<producer::formats::directmusic::HalionProgramReference> registered,
-        HalionProgramSelected);
+        std::vector<producer::formats::directmusic::HalionProgramReference> used,
+        juce::PropertySet& settings,
+        std::function<bool(const producer::formats::directmusic::HalionProgramReference&,int)>);
     bool active() const;
 
 private:

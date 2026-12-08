@@ -24,6 +24,7 @@ public:
     void attachNative(void*, sequence::Rect, sequence::Rect clip, bool insideHost);
     void diagnostics(juce::DynamicObject&) const;
     juce::String channelName(std::uint32_t) const;
+    producer::engine::OutputChannelStatus channelStatus(std::uint32_t) const;
     std::function<void()> layoutChanged;
     std::function<void()> allNotesOff;
     std::function<void()> channelNameChanged;

@@ -42,16 +42,16 @@ bool OutputStatus::blocked(std::uint32_t pchannel) const noexcept {
 }
 
 void OutputStatus::toggleMute(std::uint32_t pchannel) noexcept {
-    auto& channel=channels_[slot(pchannel)];
-    if(channel.id==UINT32_MAX)return;
-    channel.muted=!channel.muted;
-    if(channel.muted)++mutedCount_;
+    auto* channel=findOrAdd(pchannel);
+    if(!channel)return;
+    channel->muted=!channel->muted;
+    if(channel->muted)++mutedCount_;
     else --mutedCount_;
     changed_=true;
 }
 
 void OutputStatus::toggleSolo(std::uint32_t pchannel) noexcept {
-    if(channels_[slot(pchannel)].id==UINT32_MAX)return;
+    if(!findOrAdd(pchannel))return;
     if(solo_==pchannel)solo_.reset();
     else solo_=pchannel;
     changed_=true;

@@ -29,4 +29,6 @@ Sonicで音色を単体Programとして保存し、Producerの **HALion Programs
 
 SonicのMixerでSlotの音量・パンとSendを操作できます。工場MIDI割り当てではCC7／10／11とAUXのCC91〜94を使います。曲では対応するPChannelのレーンに値を入れ、GM ModeのMultiで演奏しながら確認します。
 
+Producerの **HALion オートメーション…** では、たとえば **S1 Volume** を検索し、PChannel 1のCC102に登録できます。共有リバーブはSonicの **Effects → AUX FX 1 → Reverb** でMixを公開し、Producerで **Reverb.Mix** を選びます。送る量をパートごとに変える場合は、そのPChannelのCC91を使います。[共有リバーブの手順](effects.md#共有reverb-mixをcc102で動かす) · [音量と残響の実測](../../development/halion-expansion-sonic-automation-2026-12-08.md)
+
 Sonicの **Learn CC** は、対応するノブを右クリックして選び、MIDIコントローラーを動かして番号を覚えさせます。割り当てた番号が右クリックメニューに出ることを確かめ、同じ番号をProducerのSequenceに入れます。割り当ての解除は **Forget CC** です。対応するノブと既存の割り当てはSonicの操作画面で確認します。工場マッピング以外のSonicの操作は製品仕様に基づきます。[MIDIコントローラーの割り当て](https://www.steinberg.help/r/halion-sonic/7.5/en/halion/topics/midi_editing_and_controllers/midi_controllers_assigning_t.html) · [Sonicの工場MIDI割り当て表](https://www.steinberg.help/r/halion-sonic/7.5/en/halion/topics/midi_editing_and_controllers/midi_controller_assignment_automation_and_factory_c.html)

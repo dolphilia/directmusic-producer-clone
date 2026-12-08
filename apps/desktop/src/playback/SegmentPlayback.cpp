@@ -515,6 +515,7 @@ public:
         notices.insert(notices.end(),waves.notices.begin(),waves.notices.end());
         externalFiles.insert(externalFiles.end(),waves.externalFiles.begin(),waves.externalFiles.end());
         material->velocityTools=std::move(parameters.tools);
+        material->instrumentAutomation=std::move(parameters.instruments);
         for(const auto& text:parameters.notices)notices.push_back("ToolGraph / Param Track: "+text);
         for(const auto& track:view.lyrics){
             if(!track.issue.empty())notices.push_back("Lyric Track: "+track.issue);

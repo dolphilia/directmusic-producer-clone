@@ -28,10 +28,12 @@ struct AudioExportRequest {
     ReferencePlaybackCatalogs referenceProjects{};
     std::shared_ptr<const producer::engine::SoundFontBank> soundFont{};
     std::shared_ptr<producer::engine::InstrumentRack> instruments{};
+    bool splitInstrumentOutputs=false;
 };
 
 bool exportAudio(const AudioExportRequest&, const ExportProgress& = {},
                  const std::function<bool()>& beforePublish = {});
+std::vector<std::filesystem::path> audioExportDestinations(const AudioExportRequest&);
 
 class AudioExportJob {
 public:

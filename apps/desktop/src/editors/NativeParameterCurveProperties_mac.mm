@@ -172,7 +172,7 @@ struct NativeParameterCurveProperties::Impl {
             fields[i]->setTitle(caption(i));
             fields[i]->setEditable(state.editable[i]);
         }
-        for (auto* choice : choices) choice.enabled = state.choicesEditable;
+        for (std::size_t i = 0; i < choices.size(); ++i) choices[i].enabled = canChoose(i);
         for (std::size_t i = 0; i < flips.size(); ++i) {
             flips[i].hidden = !state.showFlip;
             flips[i].enabled = state.canFlip[i];
@@ -181,8 +181,10 @@ struct NativeParameterCurveProperties::Impl {
         redraw();
     }
 
+    bool canChoose(std::size_t i) const { return state.choicesEditable && (i == 0 || state.modeEditable); }
+
     void openChoice(std::size_t i, bool mouseDown) {
-        if (!state.choicesEditable || popup.visible()) return;
+        if (!canChoose(i) || popup.visible()) return;
         std::vector<ClassicPopupItem> items;
         const auto fill = [&](const auto& values) {
             for (std::size_t row = 0; row < values.size(); ++row) {
@@ -241,7 +243,7 @@ struct NativeParameterCurveProperties::Impl {
             reveal(fieldFrame(slot));
             fields[slot]->focus();
         } else if (slot < captions.size()) {
-            if (!state.choicesEditable) return false;
+            if (!canChoose(slot - fields.size())) return false;
             reveal(fieldFrame(slot));
             [root.window makeFirstResponder:choices[slot - fields.size()]];
         } else {
@@ -371,7 +373,7 @@ struct NativeParameterCurveProperties::Impl {
         for (std::size_t i = 0; i < choices.size(); ++i)
             paintClassicCombo(p, fieldFrame(fields.size() + i), {.caption = state.choices[i],
                 .textHeight = classicDialogCaptionHeight(state.choices[i], 15, 12.9f),
-                .enabled = state.choicesEditable,
+                .enabled = canChoose(i),
                 .focused = root.window.firstResponder == choices[i], .popupOpen = popup.visible() &&
                     root.window.firstResponder == choices[i], .highlightFocusedValue = false, .textInset = 4});
         if (!state.showFlip) return;

@@ -92,6 +92,8 @@ public:
     std::function<void(std::size_t,std::optional<std::size_t>)> assignSegmentRef;
     std::function<juce::String(const producer::formats::directmusic::SegmentTrigger&)> segmentRefName;
     std::function<void(std::size_t)> addParameter;
+    std::function<bool(producer::formats::directmusic::ParamAddress)> knobRecordingArmed;
+    std::function<void(producer::formats::directmusic::ParamAddress)> toggleKnobRecording;
     std::function<void(std::size_t)> composeChords;
     std::function<void(std::size_t,std::size_t,PatternEditorPage)> openPatternTrack;
     std::function<void(std::size_t)> deletePatternTrack;

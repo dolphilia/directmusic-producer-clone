@@ -87,6 +87,11 @@ juce::String OutputStatusToolbar::channelName(std::uint32_t channel) const {
     return settings_.getValue(nameKey(channel));
 }
 
+producer::engine::OutputChannelStatus OutputStatusToolbar::channelStatus(std::uint32_t channel) const {
+    const auto item = channels_.find(channel);
+    return item != channels_.end() ? item->second.level : producer::engine::OutputChannelStatus{.pchannel = channel};
+}
+
 void OutputStatusToolbar::rename(std::uint32_t channel) {
     if(renameDialog_&&renameDialog_->active())return;
     const juce::WeakReference safe(this);

@@ -313,6 +313,31 @@ void projectReferences() {
 }
 void projectSession() {
     Temp temp;project::Session session("作品");
+    {
+        project::Session automation("Automation");
+        auto root=dm::newSegment("Sequence");
+        const auto track=dm::addSequencePart(root,1,2);
+        auto segment=std::make_shared<project::Document>(std::move(root),true);
+        automation.add(segment);
+        const auto projectBefore=automation.project().bytes();
+        const auto segmentBefore=segment->bytes();
+        const music::Controller reverb{4,102,0};
+        rejects([&]{automation.setPluginInstrumentStateAndAddControllerLane({1},*segment,track,9,reverb);},
+            "A missing Sequence Part accepted a plug-in assignment");
+        require(automation.project().bytes()==projectBefore&&segment->bytes()==segmentBefore,
+            "A failed lane edit changed the plug-in assignment or Segment");
+        automation.setPluginInstrumentStateAndAddControllerLane({1,2,3},*segment,track,2,reverb);
+        const auto target=temp.path/"Automation.pro";
+        automation.save(target);
+        const auto reopened=project::Session::load(target);
+        const auto* state=reopened.project().root().find("pvst");
+        const auto& song=*reopened.entries().front().document;
+        const auto parts=dm::inspectSequenceParts(song.root(),song.segment());
+        const auto selected=std::ranges::find_if(parts,[&](const auto& part){return part.track==track&&part.channel==2;});
+        require(state&&state->data==Bytes{1,2,3}&&selected!=parts.end()&&
+            std::ranges::count(selected->controllers,reverb)==1,
+            "Project and Sequence Part did not restore the automation edit together");
+    }
     auto first=std::make_shared<project::Document>(dm::newSegment("旋律",true),true);
     auto second=std::make_shared<project::Document>(dm::newSegment("旋律"),true);
     session.add(first);session.add(second);

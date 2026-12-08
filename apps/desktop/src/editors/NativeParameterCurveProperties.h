@@ -29,6 +29,7 @@ public:
         std::array<bool, 2> canFlip{};
         bool musicalTime = true;
         bool choicesEditable = true;
+        bool modeEditable = true;
         bool showFlip = false;
         std::string notice;
     };

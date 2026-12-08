@@ -26,6 +26,14 @@ HALionの出力は、Producerで処理したDLS、SoundFont、Waveの出力な�
     DLS・SoundFont・Wave → Producerのミックス・AudioPath ─────────────┼→ ミックスWAV
     個別割り当ての別プラグイン → プラグインの出力 ────────────────────┘
 
+## HALionのバスごとにWAVを作る
+
+1. HALionエディターで各Slotの出力を決めます。HALion 7のメインはProducerで **Master**、Sonic 7のメインは **HS Main** と表示されます。Sonic 7ではエディターのSlotで **Out 2** を選ぶと、Producerの **HS Out 2** に届きます。この配線はMultiに保存されます。[HALionのSlot出力](https://www.steinberg.help/r/halion/7.5/en/halion/topics/managing_sounds/slot_controls_r.html) · [Sonicのルーティング](https://www.steinberg.help/r/halion-sonic/7.5/en/halion/topics/mixing/hs_routing_c.html)
+2. Producerの **表示 → HALion ミキサー → オーディオ出力…** を開きます。ミックスで聴きたいバスは **再生**、個別ファイルに欲しいバスは **WAV** を選びます。表示名に「ドラム」などを入れて適用し、Projectを保存します。
+3. **オーディオを書き出し…** の **Outputs** で **Mix and HALion buses** を選び、範囲と新しいWAV名を指定します。たとえば `曲.wav` と同じフォルダに `曲 - 2 ドラム.wav` ができます。すべて同じ演奏から作られ、開始位置と長さは揃います。ファイル名が重なる場合は、新しい基準名を選びます。[MainとOut 2の比較結果](../../development/halion-expansion-output-buses-2026-12-08.md)
+
+HALion 7の共有リバーブを分けるには、HALionの **Mixer → AUX** でリバーブを挿したAUXの出力を **Out 3** などに切り替え、Producer側でもそのバスを **WAV** の対象にします。Band切り替えでポートBを使うパートは、同じパートを担当するAとBのSlotを同じ出力先に設定すると、切り替え前の保持音と切り替え後の発音を1本のWAVに収録できます。[HALionのAUX出力設定](https://www.steinberg.help/r/halion/7.5/en/halion/topics/mixing/output_assignment_of_an_aux_bus_changing_t.html) · [リバーブとポートBの照合](../../development/halion-expansion-output-buses-2026-12-08.md#halion-7のgmドラム共有auxとポートb)
+
 ## MIDIファイルで受け渡す
 
 **ファイル → MIDIファイルを書き出し…**（Export MIDI File…）はノートやMIDIで表現できるProgram Change、CCを渡す用途に使います。相手の環境では音源とProgram番号の対応を確認します。HALionのMediaBay参照、Multi、エフェクト、CC102を公開パラメーターへ割り当てる設定はProducer Projectと音源側にあります。音の完成形を渡すときはWAVを使います。

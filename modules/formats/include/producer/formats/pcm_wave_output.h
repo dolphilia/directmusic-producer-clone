@@ -3,6 +3,7 @@
 #include <producer/formats/atomic_output.h>
 #include <producer/formats/pcm_wave_encoding.h>
 #include <array>
+#include <memory>
 
 namespace producer::formats {
 
@@ -18,6 +19,7 @@ public:
     void publish() { file_.publish(); }
     void publishNew() { file_.publishNew(); }
     void rollbackNew() noexcept { file_.rollbackNew(); }
+    static void publishNewGroup(std::span<const std::unique_ptr<PcmWaveOutput>>);
 
 private:
     std::uint32_t sampleRate_;

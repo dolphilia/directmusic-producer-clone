@@ -20,7 +20,7 @@ void pchannelInstrumentRoutes(){
         unsigned count=0;
         bool assigned(std::uint32_t channel) const noexcept override {return channel==32;}
         void prepare(double,int) override {}
-        void mix(float*,float*,int,std::uint64_t,engine::OutputStatus*) noexcept override {}
+        void mix(float*,float*,int,std::uint64_t,engine::OutputStatus*,engine::InstrumentBusCapture*,int) noexcept override {}
         bool failed() const noexcept override {return false;}
         void message(engine::PerformanceMidiSource source,std::uint64_t frame,music::MidiMessage midi,bool,
             std::size_t id) noexcept override {

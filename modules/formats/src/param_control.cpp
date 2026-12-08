@@ -13,6 +13,7 @@ namespace producer::formats::directmusic {
 namespace {
 // Keep the editor's display state separate from the native target and curve fields.
 constexpr char paramDisplayChunk[]="pcdv";
+constexpr char paramNameChunk[]="qVPN";
 constexpr std::array<std::uint8_t,4> expandedParamDisplay{1,0,0,0};
 bool isExpandedParamDisplay(const Chunk& chunk) {
     return chunk.id==paramDisplayChunk&&std::ranges::equal(chunk.data,expandedParamDisplay);
@@ -60,9 +61,18 @@ music::ParameterCurve readCurve(ByteView data,std::size_t i) {
     if(curve.start>curve.end||!std::isfinite(curve.from)||!std::isfinite(curve.to))throw std::runtime_error("Invalid Parameter Control curve");
     return curve;
 }
+void writeCurve(Bytes& data,std::size_t i,const music::ParameterCurve& curve) {
+    put32(data,i,static_cast<std::uint32_t>(curve.start));
+    put32(data,i+4,static_cast<std::uint32_t>(curve.end));
+    put32(data,i+8,std::bit_cast<std::uint32_t>(curve.from));
+    put32(data,i+12,std::bit_cast<std::uint32_t>(curve.to));
+    put32(data,i+16,static_cast<std::uint32_t>(curve.shape));
+    put32(data,i+20,curve.flags);
+}
 ParamLane readLane(const Chunk& lane) {
     const auto& h=required(lane,"prph").data;
     ParamLane result{read32(h,4),read32(h,0),{}};
+    if(const auto* name=optional(lane,paramNameChunk))result.name=decodeUtf16le(name->data);
     if(const auto* payload=optional(lane,"prcc")){
         const auto size=stride(payload->data);
         for(std::size_t i=4;i<payload->data.size();i+=size)result.curves.push_back(readCurve(payload->data,i));
@@ -140,6 +150,25 @@ bool velocityParameter(const ParamTarget& target,const ParamLane& lane) noexcept
 bool velocityCurve(const music::ParameterCurve& curve) noexcept {
     return music::knownParameterShape(curve.shape)&&curve.flags<=2&&
         curve.from>=0&&curve.from<=1&&curve.to>=0&&curve.to<=1;
+}
+bool instrumentParameter(const ParamTarget& target,const ParamLane& lane) noexcept {
+    return target.stage==paramVst3Instrument&&target.timeFormat==paramTimeMusic&&target.objectClass!=Guid{}&&
+        target.channel<paramAllChannels&&!target.flags&&!target.buffer&&!target.index&&!lane.flags&&
+        lane.index!=UINT32_MAX&&!lane.name.empty()&&lane.name.size()<=512;
+}
+ParamAddress addInstrumentParameter(Chunk& segment,std::size_t track,const music::InstrumentParameter& parameter) {
+    const ParamTarget target{.objectClass=parameter.component,.channel=parameter.channel,.stage=paramVst3Instrument};
+    if(!instrumentParameter(target,{parameter.id,0,{},parameter.name}))
+        throw std::runtime_error("Invalid instrument parameter");
+    auto& owner=trackAt(segment,track);
+    const auto existing=inspectParamTrack(owner,track);
+    for(const auto& object:existing.objects)if(object.target==target)
+        for(const auto& lane:object.parameters)if(lane.index==parameter.id&&lane.name!=parameter.name)
+            throw std::runtime_error("This parameter ID already has a different name in the track. Delete its old lane first.");
+    const auto address=addParameterLane(segment,track,target,parameter.id);
+    auto& lane=laneAt(segment,address);
+    if(!lane.find(paramNameChunk))lane.children.push_back(leaf(paramNameChunk,utf16le(parameter.name)));
+    return address;
 }
 ParamAddress addVelocityTarget(Chunk& segment,std::size_t track,std::uint32_t channel) {
     if(channel>=paramAllChannels)throw std::runtime_error("Choose an individual PChannel for a Velocity Tool");
@@ -248,13 +277,13 @@ std::size_t setParamCurve(Chunk& segment,ParamAddress address,std::optional<std:
     if((!old||old->flags!=value.flags)&&value.flags>2)throw std::runtime_error("Choose a known Parameter Control start mode");
     if(velocityParameter(target,parsed)&&!velocityCurve(value)&&(!old||velocityCurve(*old)))
         throw std::runtime_error("Velocity Tool curves require a supported shape and start mode, with values from 0 to 1");
+    if(instrumentParameter(target,parsed)&&(!velocityCurve(value)||value.flags))
+        throw std::runtime_error("Instrument automation requires fixed start and end values from 0 to 1");
     if(old&&*old==value)return *index;
     if(parsed.curves.size()+(index?0:1)>(maxRiffBytes-4)/size)throw std::runtime_error("Parameter Control curve capacity exceeded");
     Bytes changed(size);
     if(index)std::copy_n(chunk->data.begin()+4+size*(*index),size,changed.begin());
-    put32(changed,0,static_cast<std::uint32_t>(value.start));put32(changed,4,static_cast<std::uint32_t>(value.end));
-    put32(changed,8,std::bit_cast<std::uint32_t>(value.from));put32(changed,12,std::bit_cast<std::uint32_t>(value.to));
-    put32(changed,16,static_cast<std::uint32_t>(value.shape));put32(changed,20,value.flags);
+    writeCurve(changed,0,value);
     std::vector<std::pair<music::Tick,std::size_t>> order;
     for(std::size_t i=0;i<parsed.curves.size();++i)order.emplace_back(i==index?value.start:parsed.curves[i].start,i);
     if(!index)order.emplace_back(value.start,parsed.curves.size());
@@ -268,6 +297,43 @@ std::size_t setParamCurve(Chunk& segment,ParamAddress address,std::optional<std:
     if(auto* current=lane.find("prcc"))current->data=std::move(data);
     else lane.children.push_back(leaf("prcc",std::move(data)));
     return selected;
+}
+void applyInstrumentParameterTake(Chunk& segment,ParamAddress address,std::span<const music::ParameterCurve> incoming,
+        std::span<const std::size_t> replace) {
+    auto& object=at(required(trackAt(segment,address.track),"LIST","prmt"),"prol",address.object);
+    auto& lane=at(object,"prpl",address.parameter);
+    const auto parsed=readLane(lane);
+    if(!instrumentParameter(readTarget(required(object,"proh").data),parsed))
+        throw std::runtime_error("Select an instrument Parameter Control lane");
+    const auto length=readSigned32(required(segment,"segh").data,4);
+    for(const auto& curve:incoming)
+        if(curve.start<0||curve.start>curve.end||curve.end>length||curve.flags||!velocityCurve(curve))
+            throw std::runtime_error("Invalid instrument automation take");
+    const auto* chunk=optional(lane,"prcc");
+    const auto size=chunk?stride(chunk->data):24;
+    const auto count=parsed.curves.size();
+    std::vector<bool> removed(count);
+    for(const auto i:replace){
+        if(i>=count)throw std::runtime_error("Select an existing Parameter Control curve");
+        removed[i]=true;
+    }
+    const auto remaining=static_cast<std::size_t>(std::ranges::count(removed,false));
+    if(remaining+incoming.size()>(maxRiffBytes-4)/size)
+        throw std::runtime_error("Parameter Control curve capacity exceeded");
+    std::vector<std::pair<music::Tick,std::size_t>> order;
+    order.reserve(remaining+incoming.size());
+    for(std::size_t i=0;i<count;++i)if(!removed[i])order.emplace_back(parsed.curves[i].start,i);
+    for(std::size_t i=0;i<incoming.size();++i)order.emplace_back(incoming[i].start,count+i);
+    std::stable_sort(order.begin(),order.end(),[](const auto& a,const auto& b){return a.first<b.first;});
+    Bytes data(4+size*order.size());
+    put32(data,0,static_cast<std::uint32_t>(size));
+    for(std::size_t i=0;i<order.size();++i){
+        const auto original=order[i].second, offset=4+i*size;
+        if(original<count)std::copy_n(chunk->data.begin()+4+original*size,size,data.begin()+offset);
+        else writeCurve(data,offset,incoming[original-count]);
+    }
+    if(auto* current=lane.find("prcc"))current->data=std::move(data);
+    else lane.children.push_back(leaf("prcc",std::move(data)));
 }
 bool echoParameter(const ParamTarget& target,const ParamLane& lane) noexcept {
     return target.objectClass==echoEffectClass&&target.stage==paramBufferDmo&&
@@ -496,6 +562,15 @@ ParamPlayback parameterPlayback(const Chunk& segment,const SegmentView& view,con
         }catch(const std::runtime_error& e){result.notices.push_back(e.what());continue;}
         for(const auto& object:found->objects)for(const auto& parameter:object.parameters){
             if(parameter.curves.empty())continue;
+            if(instrumentParameter(object.target,parameter)){
+                music::InstrumentParameterLane lane{{object.target.objectClass,parameter.index,object.target.channel,parameter.name},{}};
+                for(const auto& curve:parameter.curves){
+                    if(velocityCurve(curve)&&!curve.flags)lane.curves.push_back(curve);
+                    else result.notices.emplace_back("Unsupported instrument automation curve is retained");
+                }
+                if(!lane.curves.empty())result.instruments.push_back(std::move(lane));
+                continue;
+            }
             if(echoParameter(object.target,parameter)){
                 EchoAutomation automation{object.target,{parameter.index,parameter.flags,{}},bool(flags&trackClockTime)};
                 for(const auto& curve:parameter.curves){

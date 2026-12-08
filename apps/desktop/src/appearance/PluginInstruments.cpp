@@ -1,8 +1,10 @@
 #include "PluginInstruments.h"
 #include "../playback/HalionPresetCatalog.h"
 #include "../playback/PluginRack.h"
+#include "../playback/Vst3MidiPorts.h"
 #include "AppKitFilePanel.h"
 #include "AudioUnitEditor.h"
+#include "HalionAutomationWindow.h"
 #include "NativeAppKitWindow.h"
 #include "NativePluginAssignmentsWindow.h"
 #include "PluginParameterEditor.h"
@@ -434,9 +436,34 @@ std::shared_ptr<PluginRack> makeRack(const PluginRack::Voices& voices,const Spec
     auto rack=std::make_shared<PluginRack>(voices,specs,plan.alternates,plan.reused,std::move(reloads),plan.scoreKey,
         plan.unavailable,offlineExport);
     const auto defaultAssignment=specs.find(defaultPluginKey);
-    if(!plan.reloads.empty()||(defaultAssignment!=specs.end()&&!defaultAssignment->second.automation.empty()))
+    if(!plan.reloads.empty()||defaultAssignment!=specs.end())
         pollHalionRack(rack);
     return rack;
+}
+
+std::vector<HalionAutomationParameter> halionAutomationParameters(const juce::AudioPluginInstance& processor){
+    const juce::ScopedValueSetter titles(readCurrentVst3ParameterTitles,true);
+    std::vector<HalionAutomationParameter> result;
+    const auto append=[&](auto&& visit,const juce::AudioProcessorParameterGroup& group,const juce::String& unit)->void {
+        for(const auto* item:group){
+            if(const auto* child=item->getGroup()){
+                visit(visit,*child,unit.isEmpty()?child->getName():unit+" / "+child->getName());
+                continue;
+            }
+            const auto* parameter=dynamic_cast<juce::HostedAudioProcessorParameter*>(item->getParameter());
+            if(!parameter||!parameter->isAutomatable())continue;
+            const auto name=parameter->getName(512);
+            if(name.isEmpty()||name.endsWith("Producer Program Request")||name.endsWith("Program Change")||
+                name.endsWith("not in use"))continue;
+            if(name.startsWith("Automation ")&&name.substring(11).containsOnly("0123456789"))continue;
+            auto value=parameter->getCurrentValueAsText();
+            if(const auto label=parameter->getLabel();label.isNotEmpty()&&!value.endsWith(label))value+=" "+label;
+            result.push_back({name.toStdString(),parameter->getParameterID().toStdString(),unit.toStdString(),value.toStdString()});
+        }
+    };
+    append(append,processor.getParameterTree(),{});
+    std::ranges::sort(result,{},&HalionAutomationParameter::name);
+    return result;
 }
 
 struct HalionProgramLoad : std::enable_shared_from_this<HalionProgramLoad>{
@@ -587,6 +614,7 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
     std::function<void(formats::Bytes)> save;
     std::function<void(std::string)> report;
     std::function<void()> defaultEditorChanged;
+    std::function<AutomationContext()> automationContext;
     Formats factory=makePluginFormats();
     Specs assignments;
     PluginRack::Voices voices;
@@ -599,6 +627,7 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
     std::unique_ptr<AppKitTextEntrySheet> routeSheet;
     std::unique_ptr<AppKitTextEntrySheet> gmSoundSheet;
     std::unique_ptr<AppKitTextEntrySheet> automationSheet;
+    std::unique_ptr<HalionAutomationWindow> automationWindow;
     std::filesystem::path multiFolder;
     std::map<std::uint32_t,std::unique_ptr<EditorWindow>> editors;
     std::map<std::uint32_t,std::unique_ptr<AudioUnitCocoaEditor>> audioUnitEditors;
@@ -612,9 +641,10 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
     juce::String status;
 
     Impl(void* parent,engine::AudioPlayer& player,std::function<bool()> editable,
-        std::function<void(formats::Bytes)> store,std::function<void(std::string)> notice,std::function<void()> editorChanged)
+        std::function<void(formats::Bytes)> store,std::function<void(std::string)> notice,std::function<void()> editorChanged,
+        std::function<AutomationContext()> context)
         :owner(parent),audio(player),canEdit(std::move(editable)),save(std::move(store)),report(std::move(notice)),
-         defaultEditorChanged(std::move(editorChanged)){}
+         defaultEditorChanged(std::move(editorChanged)),automationContext(std::move(context)){}
     ~Impl(){
         audioUnitEditors.clear();
         vst3Editors.clear();
@@ -640,8 +670,7 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
             }
             if(const auto entry=unavailable.find(channel);entry!=unavailable.end())text+="  |  Unavailable";
             rows.push_back({channel,text,spec.sharedChannels.has_value(),
-                spec.sharedChannels.has_value()&&supportsSonicGmSounds(spec.description),isDefault,
-                isDefault&&!supportsSonicGmSounds(spec.description)});
+                spec.sharedChannels.has_value()&&supportsSonicGmSounds(spec.description),isDefault,isDefault});
         }
         auto message=status;
         if(loading)message="Loading Project instruments…";
@@ -687,6 +716,48 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
         halionBandNotice=std::move(plan.notice);
         routing=std::move(plan);
         ++rackRevision;
+        if(rack&&rack->missingOutputBuses())notice("A saved HALion audio output is unavailable. Check Audio Outputs in the HALion Mixer.");
+    }
+    bool canSetHalionOutputs() const {
+        return canEdit()&&!loading&&!editing&&voices.contains(defaultPluginKey)&&
+            !voices.at(defaultPluginKey)->stereoOutputs().empty();
+    }
+    std::vector<PluginOutputRow> halionOutputs() const {
+        std::vector<PluginOutputRow> rows;
+        const auto voice=voices.find(defaultPluginKey);
+        if(voice==voices.end())return rows;
+        const auto& outputs=assignments.at(defaultPluginKey).outputs;
+        for(const auto& bus:voice->second->stereoOutputs())
+            rows.push_back({{bus.index,bus.name,{},!outputs&&bus.index==0,false},true});
+        if(outputs)for(const auto& route:*outputs){
+            const auto match=std::ranges::find_if(rows,[&](const auto& row){
+                return row.route.index==route.index&&row.route.name==route.name;
+            });
+            if(match==rows.end())rows.push_back({route,false});
+            else match->route=route;
+        }
+        return rows;
+    }
+    std::string setHalionOutputs(std::uint64_t revision,std::vector<PluginOutputRoute> routes) {
+        try{
+            if(!canSetHalionOutputs()||revision!=rackRevision)
+                throw std::runtime_error("The HALion output setup changed. Open Audio Outputs again.");
+            auto next=assignments;
+            next.at(defaultPluginKey).outputs=std::move(routes);
+            capture(next);
+            const auto data=encodePluginAssignments(next);
+            auto prepared=makeRack(voices,next,routing);
+            audio.setInstrumentRack(prepared);
+            try{save(data);}
+            catch(...){audio.setInstrumentRack(rack);throw;}
+            rack=std::move(prepared);
+            assignments=std::move(next);
+            reportedFailure=false;
+            ++rackRevision;
+            status="HALion audio outputs saved.";
+            refreshNeeded=true;refresh();
+            return {};
+        }catch(const std::exception& e){return e.what();}
     }
     void load(PluginAssignment assignment,Loaded done,juce::MemoryBlock preset={}){
         const auto stats=audio.stats();
@@ -749,6 +820,7 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
         routeSheet.reset();
         gmSoundSheet.reset();
         automationSheet.reset();
+        automationWindow.reset();
         audioUnitEditors.clear();
         vst3Editors.clear();
         editors.clear();
@@ -1136,15 +1208,112 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
                 }catch(const std::exception& e){self->notice(e.what());}
             });
     }
-    void editAutomation(std::uint32_t channel){
+    bool canEditAutomation(std::uint32_t channel) const {
+        return channel==defaultPluginKey&&canEdit()&&!loading&&!editing&&voices.contains(channel)&&
+            !(automationWindow&&automationWindow->active());
+    }
+    void editAutomation(std::uint32_t channel,void* parent=nullptr){
+        if(!canEditAutomation(channel))return;
+        auto* presenter=parent?parent:dialog->nativeView();
+        try{
+            auto context=automationContext();
+            auto parameters=halionAutomationParameters(voices.at(channel)->processor());
+            std::vector<std::uint32_t> channels;
+            for(const auto& available:defaultPluginChannels(assignments))
+                if(available)channels.push_back(*available);
+            if(channels.empty())throw std::runtime_error("No PChannel is assigned to the default HALion.");
+            std::vector<HalionAutomationInput> inputs;
+            for(const auto& route:assignments.at(channel).automation){
+                const auto key=std::pair{route.pchannel,route.controller};
+                inputs.push_back({route.pchannel,route.controller,route.name,context.usedControllers.erase(key)!=0});
+            }
+            for(const auto& [pchannel,controller]:context.usedControllers)
+                inputs.push_back({pchannel,controller,{},true});
+            std::optional<HalionAutomationWindow::SequencePart> part;
+            if(context.part&&std::ranges::find(channels,context.part->channel)!=channels.end())
+                part=HalionAutomationWindow::SequencePart{context.part->channel,context.part->name};
+            if(!automationWindow)automationWindow=std::make_unique<HalionAutomationWindow>();
+            const auto revision=project;
+            const std::weak_ptr<HostedInstrument> voice=voices.at(channel);
+            auto weak=weak_from_this();
+            HalionAutomationWindow::AddParameterLane createLane;
+            if(context.addParameterLane)createLane=[weak,revision,voice,create=std::move(context.addParameterLane)](
+                    const HalionAutomationParameter& parameter,std::uint32_t pchannel)->std::string{
+                const auto self=weak.lock();
+                const auto selected=voice.lock();
+                if(!self||self->project!=revision||!self->canEdit()||self->loading||self->editing||
+                    !selected||!self->voices.contains(defaultPluginKey)||self->voices.at(defaultPluginKey)!=selected)
+                    return "The default instrument changed. Open HALion Automation again.";
+                const auto routes=defaultPluginChannels(self->assignments);
+                const auto& number=parameter.id;
+                std::uint32_t id=0;
+                const auto [end,error]=std::from_chars(number.data(),number.data()+number.size(),id);
+                if(error!=std::errc{}||end!=number.data()+number.size()||pchannel>=routes.size()||!routes[pchannel]||
+                    !findHalionAutomation(selected->processor(),parameter.name,number))
+                    return "This parameter or PChannel changed. Open HALion Automation again.";
+                try{
+                    const auto& description=self->assignments.at(defaultPluginKey).description;
+                    const auto product=supportsSonicGmSounds(description)?HalionProduct::sonic:HalionProduct::full;
+                    create({halionAutomationComponent(product),id,pchannel,parameter.name});
+                    return {};
+                }catch(const std::exception& e){return e.what();}
+            };
+            if(!automationWindow->show(presenter,std::move(parameters),std::move(channels),std::move(inputs),
+                std::move(part),[weak,revision,channel,voice,part=std::move(context.part)](const auto& parameter,
+                    std::uint32_t pchannel,std::uint8_t controller,bool addLane)->std::string{
+                    const auto self=weak.lock();
+                    const auto selected=voice.lock();
+                    if(!self||self->project!=revision||!self->canEdit()||self->loading||self->editing||
+                        !selected||!self->voices.contains(channel)||self->voices.at(channel)!=selected)
+                        return "The default instrument changed. Open HALion Automation again.";
+                    try{
+                        self->assignAutomation(channel,parameter,pchannel,controller,addLane?&part.value():nullptr);
+                        return {};
+                    }catch(const std::exception& e){return e.what();}
+                },std::move(createLane),[weak,revision,channel,presenter]{
+                    if(const auto self=weak.lock();self&&self->project==revision)self->editAutomationText(channel,presenter);
+                }))notice("Could not open HALion Automation.");
+        }catch(const std::exception& e){notice(e.what());}
+    }
+    void assignAutomation(std::uint32_t channel,const HalionAutomationParameter& parameter,
+        std::uint32_t pchannel,std::uint8_t controller,const AutomationSequencePart* part){
+        const auto available=defaultPluginChannels(assignments);
+        if(pchannel>=available.size()||!available[pchannel]||(part&&part->channel!=pchannel))
+            throw std::runtime_error("Select a PChannel using the default HALion.");
+        if(!findHalionAutomation(voices.at(channel)->processor(),parameter.name,parameter.id))
+            throw std::runtime_error("This parameter changed. Open HALion Automation again.");
+        auto next=assignments;
+        auto& routes=next.at(channel).automation;
+        const PluginAutomationRoute route{pchannel,controller,parameter.id,parameter.name};
+        const auto previous=std::ranges::find_if(routes,[&](const auto& existing){
+            return existing.pchannel==pchannel&&existing.controller==controller;
+        });
+        if(previous==routes.end())routes.push_back(route);
+        else *previous=route;
+        capture(next);
+        const auto data=encodePluginAssignments(next);
+        auto nextRack=makeRack(voices,next,routing);
+        audio.setInstrumentRack(nextRack);
+        try{
+            if(part)part->saveWithLane(data,controller);
+            else save(data);
+        }catch(...){audio.setInstrumentRack(rack);throw;}
+        rack=std::move(nextRack);
+        assignments=std::move(next);
+        reportedFailure=false;
+        ++rackRevision;
+        status="Assigned "+juce::String::fromUTF8(parameter.name.c_str())+" to PChannel "+
+            juce::String(std::uint64_t(pchannel)+1)+", CC "+juce::String(static_cast<int>(controller))+".";
+        refreshNeeded=true;refresh();
+    }
+    void editAutomationText(std::uint32_t channel,void* presenter){
         if(channel!=defaultPluginKey||!canEdit()||loading||editing||!voices.contains(channel))return;
-        if(supportsSonicGmSounds(assignments.at(channel).description))return;
         juce::StringArray entries;
         for(const auto& route:assignments.at(channel).automation)
             entries.add(juce::String(route.pchannel+1)+"/"+juce::String(route.controller)+"="+juce::String(route.name));
         if(!automationSheet)automationSheet=std::make_unique<AppKitTextEntrySheet>();
         const auto revision=project;
-        automationSheet->show(dialog->nativeView(),{"HALion Automation",
+        automationSheet->show(presenter,{"HALion Automation",
             "In HALion, assign the control to Automation. Enter PChannel/CC=parameter name, for example 1/102=Reverb.Mix. Use CC 102–119 and separate routes with |. Clear the field to remove all routes.",
             "Routes", "Apply", 75, "HALion automation unavailable", nullptr, true, "HALion automation"},
             entries.joinIntoString(" | ").toStdString(),[weak=weak_from_this(),revision,channel](auto input){
@@ -1413,9 +1582,10 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
 };
 
 PluginInstruments::PluginInstruments(void* owner,engine::AudioPlayer& audio,std::function<bool()> canEdit,
-    std::function<void(formats::Bytes)> save,std::function<void(std::string)> report,std::function<void()> defaultEditorChanged)
+    std::function<void(formats::Bytes)> save,std::function<void(std::string)> report,std::function<void()> defaultEditorChanged,
+    std::function<AutomationContext()> automationContext)
     :impl_(std::make_shared<Impl>(owner,audio,std::move(canEdit),std::move(save),std::move(report),
-                                std::move(defaultEditorChanged))){}
+                                std::move(defaultEditorChanged),std::move(automationContext))){}
 PluginInstruments::~PluginInstruments()=default;
 void PluginInstruments::show(){impl_->show();}
 void PluginInstruments::restore(formats::ByteView bytes,std::optional<HalionProduct> product){impl_->restore(bytes,product);}
@@ -1427,9 +1597,25 @@ std::optional<HalionProduct> PluginInstruments::defaultHalion() const noexcept {
     if(entry==impl_->assignments.end())return {};
     return supportsSonicGmSounds(entry->second.description)?HalionProduct::sonic:HalionProduct::full;
 }
+std::shared_ptr<HostedInstrument> PluginInstruments::defaultHalionVoice() const {
+    const auto found=impl_->voices.find(defaultPluginKey);
+    return found==impl_->voices.end()?nullptr:found->second;
+}
 bool PluginInstruments::defaultEditorVisible() const{return impl_->defaultEditorVisible();}
 bool PluginInstruments::canToggleDefaultEditor() const{return impl_->canToggleDefaultEditor();}
 bool PluginInstruments::toggleDefaultEditor(){return impl_->toggleDefaultEditor();}
+bool PluginInstruments::canShowHalionAutomation() const{return impl_->canEditAutomation(defaultPluginKey);}
+void PluginInstruments::showHalionAutomation(void* owner){if(owner)impl_->editAutomation(defaultPluginKey,owner);}
+bool PluginInstruments::canSetHalionOutputs() const{return impl_->canSetHalionOutputs();}
+bool PluginInstruments::hasHalionExportOutputs() const {
+    const auto found=impl_->assignments.find(defaultPluginKey);
+    return found!=impl_->assignments.end()&&found->second.outputs&&
+        std::ranges::any_of(*found->second.outputs,&PluginOutputRoute::exportWave);
+}
+std::vector<PluginOutputRow> PluginInstruments::halionOutputs() const{return impl_->halionOutputs();}
+std::string PluginInstruments::setHalionOutputs(std::uint64_t revision,std::vector<PluginOutputRoute> routes){
+    return impl_->setHalionOutputs(revision,std::move(routes));
+}
 std::uint64_t PluginInstruments::rackRevision() const noexcept{return impl_->rackRevision;}
 bool PluginInstruments::canChooseHalionProgram(std::uint32_t pchannel) const {
     return pchannel<16&&defaultHalion()&&defaultPluginChannels(impl_->assignments)[pchannel].has_value();

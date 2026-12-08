@@ -27,6 +27,16 @@
 
 工場音色はライブラリとMediaBayの識別子を含めて保存されます。表示名が同じProgramでも、ライブラリが違えば別の音色として扱われます。Sonicのブラウザーは登録されたGM音色と互換の単体Programを扱います。[Sonicの設定](sonic.md)
 
+## 使用中の音色・最近使った音色・お気に入り
+
+検索欄の右で、**Used in Project**、**Recent**、**Favorites** を選べます。どの一覧でも検索語とCategory／Styleなどを組み合わせて絞り込めます。
+
+- **Used in Project** はBandなどに音色参照が保存されているProgramを表示します。
+- **Recent** は **Choose** などで確定したProgramを新しい順に最大32件表示します。
+- **Favorites** に追加するには音色の行を選び、**Add to Favorites** を押します。登録解除は **Remove from Favorites** です。
+
+最近とお気に入りは利用者設定に保存され、HALion 7とSonic 7で別々に管理されます。お気に入りへの追加や解除は、Bandの音色選択とは独立してその場で適用されます。[ブラウザーの実装と照合](../../development/halion-expansion-browser-collections-2026-12-08.md)
+
 ## 単体ProgramとMulti
 
 - 単体の音色を使うときは、音色ブラウザーの **Open Preset File…** から、使う製品で保存した単体の **.vstpreset** を選びます。対応製品とProgram用のデータが揃ったファイルが必要です。移動や改名後に **Missing** が出た場合も、同じ操作で新しい場所を選び直します。

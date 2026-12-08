@@ -8,6 +8,8 @@
 
 [ProducerでHALionを使いこなすための利用ガイド制作計画](macos-halion-user-guide-plan.md)は、2026-12-08に9章の初版と操作検証を完了した。[利用ガイド](../guides/halion/README.md) · [検証記録](../development/halion-guide-verification-2026-12-08.md)
 
+[macOS版ProducerのHALion連携拡張計画](macos-halion-integration-expansion-plan.md)は、Producer内のミキサーとオートメーションから、分割WAV、音色の試聴と移行、Sonicの待ち時間短縮、奏法の選択までの実装順と受入条件を扱う。HALion 7の3系統出力と、両製品の音色ブラウザーの一覧を別起動で照合した。[実装単位と着手条件](macos-halion-integration-expansion-plan.md#実装単位と着手条件) · [調査と実測記録](../development/halion-integration-opportunities-2026-12-08.md)
+
 **Windows追加調査の反映は[Windows追加調査をmacOS版に反映する計画（9ceedcdd）](macos-windows-gui-followup-9ceedcdd-plan.md)に従う。** 新しいチャットからは[継続用プロンプト](macos-windows-gui-followup-9ceedcdd-prompt.md)を使う。[前回の5a6974aa計画](macos-windows-gui-followup-5a6974aa-plan.md)はWGUI-06-01で統合受入を終え、その候補と記録を今回の基準にする。
 
 [Rust版再構築計画](rust-reconstruction-plan.md)は、[完了した試作とCPAL検証](rust-prototype-cpal-validation-plan.md#7-最終判定)を引き継ぐ。現行Mac版との比較、Windowsクラシックスタイルの適用、2文書の共通画面から統合受入までの順序を扱う。[継続用プロンプト](rust-reconstruction-prompt.md)

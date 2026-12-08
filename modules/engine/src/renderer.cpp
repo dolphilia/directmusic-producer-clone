@@ -181,7 +181,8 @@ RenderPlan SegmentPlayback::compile(double rate,std::vector<const SegmentPlaybac
     if(stack.size()>=8||std::find(stack.begin(),stack.end(),this)!=stack.end())throw std::runtime_error("SegmentRef dependency cycle or depth limit");
     stack.push_back(this);
     auto result=RenderPlan::compile(notes,music::TempoMap(tempos),length,rate,samples,curves,settings,midi,waves,channels,routes,mutes,
-        velocityTools,true,harmonicNotes,pickupNotes,index?std::span<const std::size_t>{}:patternTailNotes,patternLoops);
+        velocityTools,true,harmonicNotes,pickupNotes,index?std::span<const std::size_t>{}:patternTailNotes,patternLoops,
+        instrumentAutomation);
     result.sourceKey=sourceKey;result.name=name;result.referenceIndex=index;
     result.authoredStartFrame=settings.clockTime?referenceSample(settings.referenceStart,rate,result.clockSpeed):
         result.tempo.sample(std::clamp(authoredStart,music::Tick(0),length),rate);
@@ -475,6 +476,7 @@ void eventMidi(const Event& event,std::uint32_t channel,const detail::SynthState
         return;
     }
     const auto c=event.control->controller;
+    if(event.control->instrumentLane!=UINT32_MAX)return;
     ProducerControllerMessage messages[PRODUCER_CONTROLLER_MAX_MESSAGES];
     const auto count=producer_controller_messages({c.type,c.data,c.parameter},event.control->value,messages);
     for(std::uint8_t i=0;i<count;++i){
@@ -690,6 +692,7 @@ bool dispatch(detail::SynthState& state,const RenderPlan& plan,const Event& even
         return false;
     }
     if(event.control) {
+        if(event.control->instrumentLane!=UINT32_MAX)return false;
         const auto c=event.control->controller;const auto value=event.control->value;
         if(c.type==3) {channel.bend=std::exp2(value/8192.0*2.0/12.0);for(auto& v:state.voices)if(v.active&&v.wave==SIZE_MAX&&v.channel==event.channel)v.step=v.baseStep*channel.bend;}
         if(c.type==4) {
@@ -957,7 +960,7 @@ const music::MeterMap* groupedMeter(const RenderPlan* plan,std::int64_t frame,st
 const music::MeterMap defaultMeter;
 }
 RenderPlan RenderPlan::compile(const std::vector<music::Note>& notes, const music::TempoMap& tempo,
-        music::Tick length, double rate, std::vector<Sample> samples,const std::vector<music::Curve>& curves,PlaybackSettings settings,const std::vector<music::TimedMidi>& midi,std::vector<WaveClip> waves,const std::vector<music::ChannelChange>& changes,std::vector<SamplerRoute> routes,const std::vector<music::ChannelRoute>& mutes,const std::vector<music::VelocityTool>& velocityTools,bool keepRouting,std::span<const HarmonicNote> harmonicNotes,std::span<const std::size_t> pickupNotes,std::span<const std::size_t> patternTailNotes,const PatternLoopPlayback& patternLoops) {
+        music::Tick length, double rate, std::vector<Sample> samples,const std::vector<music::Curve>& curves,PlaybackSettings settings,const std::vector<music::TimedMidi>& midi,std::vector<WaveClip> waves,const std::vector<music::ChannelChange>& changes,std::vector<SamplerRoute> routes,const std::vector<music::ChannelRoute>& mutes,const std::vector<music::VelocityTool>& velocityTools,bool keepRouting,std::span<const HarmonicNote> harmonicNotes,std::span<const std::size_t> pickupNotes,std::span<const std::size_t> patternTailNotes,const PatternLoopPlayback& patternLoops,std::span<const music::InstrumentParameterLane> instrumentAutomation) {
     if (!std::isfinite(rate) || rate < 8000 || rate > 384000 || length < 0 || notes.size() > 1000000)
         throw std::runtime_error("Invalid render plan");
     if(!harmonicNotes.empty()&&(!keepRouting||
@@ -1088,6 +1091,65 @@ RenderPlan RenderPlan::compile(const std::vector<music::Note>& notes, const musi
     const auto emitScore=[&](Event event,EventSource source,std::uint32_t destination){
         emit(event,source,destination,result.events);
     };
+    // Parameter lanes share the score cursor with notes, including clock/tempo changes,
+    // while keeping their normalized values and identities out of the MIDI stream.
+    std::vector<music::InstrumentParameterLane> automation;
+    for(const auto& incoming:instrumentAutomation){
+        auto found=std::ranges::find(automation,incoming.parameter,&music::InstrumentParameterLane::parameter);
+        if(found==automation.end())automation.push_back(incoming);
+        else found->curves.insert(found->curves.end(),incoming.curves.begin(),incoming.curves.end());
+    }
+    for(auto& lane:automation){
+        auto& curves=lane.curves;
+        if(curves.empty())continue;
+        std::stable_sort(curves.begin(),curves.end(),[](const auto& a,const auto& b){return a.start<b.start;});
+        const auto index=static_cast<std::uint32_t>(result.instrumentAutomation.size());
+        auto& points=result.instrumentAutomation.emplace_back(InstrumentAutomationLane{std::move(lane.parameter),{}}).points;
+        const auto pchannel=result.instrumentAutomation.back().parameter.channel;
+        const auto add=[&](std::int64_t at,float value,std::int64_t begin){
+            if(at>=result.length)return;
+            if(result.events.size()>=2000000)throw std::runtime_error("Instrument automation event capacity exceeded");
+            points.push_back({at,value});
+            emitScore({at,SIZE_MAX,{},false,ControlEvent{{},0,begin,index,value}}, {pchannel,0},pchannel);
+        };
+        float held=curves.front().from;
+        if(curves.front().start>0)add(0,held,0);
+        for(std::size_t n=0;n<curves.size();++n){
+            const auto& curve=curves[n];
+            if(!music::knownParameterShape(curve.shape)||curve.flags||curve.start<0||curve.end<curve.start||
+                !std::isfinite(curve.from)||!std::isfinite(curve.to)||curve.from<0||curve.from>1||curve.to<0||curve.to>1)
+                throw std::runtime_error("Invalid instrument automation curve");
+            const auto start=sampleAt(curve.start,false), finish=sampleAt(curve.end,false);
+            if(start>=result.length)break;
+            const auto next=n+1<curves.size()?sampleAt(curves[n+1].start,false):result.length;
+            if(next<=start)continue;
+            const auto last=std::min({finish,next-1,result.length-1});
+            const bool jump=curve.shape==music::ParameterShape::jump||finish==start;
+            const auto initial=jump?curve.to:curve.from;
+            if(start>0&&held!=initial&&(points.empty()||points.back().frame<start-1))add(start-1,held,start);
+            add(start,initial,start);
+            held=initial;
+            if(jump)continue;
+            const auto atFrame=[&](std::int64_t frame){
+                if(frame==finish)return curve.to;
+                const auto nextTempo=std::upper_bound(result.tempoPoints.begin(),result.tempoPoints.end(),frame,
+                    [](auto at,const auto& tempo){return at<tempo.frame;});
+                const auto& tempo=nextTempo==result.tempoPoints.begin()?*nextTempo:*std::prev(nextTempo);
+                const auto tick=tempo.tick+(frame-tempo.frame)*tempo.bpm*music::clocksPerQuarter/(rate*60.0);
+                return static_cast<float>(music::parameterValue(curve,(tick-curve.start)/(curve.end-curve.start)));
+            };
+            // Include the endpoint and the tempo boundaries as well as samples of non-linear shapes.
+            constexpr std::int64_t spacing=128;
+            auto nextTempo=std::upper_bound(result.tempoPoints.begin(),result.tempoPoints.end(),start,
+                [](auto at,const auto& tempo){return at<tempo.frame;});
+            for(auto frame=start;frame<last;){
+                frame=std::min(last,frame+spacing);
+                if(nextTempo!=result.tempoPoints.end()&&nextTempo->frame<=frame)frame=(nextTempo++)->frame;
+                held=atFrame(frame);
+                add(frame,held,start);
+            }
+        }
+    }
     if(routes.size()>1000000||changes.size()>2000000)throw std::runtime_error("Sampler route/channel setting capacity exceeded");
     for(auto& r:routes){if(r.pchannel>=0xfffffffcu)throw std::runtime_error("Invalid sampler PChannel");if(r.begin)r.beginFrame=sampleAt(*r.begin,r.beginMilliseconds);if(r.end)r.endFrame=sampleAt(*r.end,r.endMilliseconds);if(r.endFrame<r.beginFrame)throw std::runtime_error("Invalid sampler route");channel(r.pchannel);}result.samplerRoutes=std::move(routes);
     for(const auto& s:result.samples)if(s.pchannel)channel(*s.pchannel);
@@ -1780,6 +1842,7 @@ void Renderer::advanceContinuedScore(ContinuedScore& score,double sharedTempo) n
         if(e->control&&e->control->curveBegin<score.cut){
             if(const auto routed=routeEvent(*e,plan,score.synth,{},score.frame)){
                 dispatch(score.synth,plan,*routed);
+                if(emitInstrumentAutomation(*routed,plan))continue;
                 eventMidi(*routed,channelId(plan,score.synth,routed->channel),score.synth,[&](music::MidiMessage message){
                     if(sink_)sink_->send(message,outputOffset_);
                     if(performanceMidi_)performanceMidi_->message(source,stamp,message,false);
@@ -3244,7 +3307,7 @@ void Renderer::renderStyles(const RenderPlan& owner,std::int64_t frame,std::size
                     advance(state.synth,*state.phrase,frame-at,bands);
                     if(frame>0)applyStyleBands(state,owner,parameters,frame-1,midiLayer,false);
                 }else chaseState(*state.phrase,localFrame,state.synth,state.event);
-                chaseNestedMidi(midiLayer,*state.phrase,state.synth);
+                chaseNestedMidi(midiLayer,*state.phrase,state.synth,localFrame);
                 if(performanceMidi_)for(const auto& voice:state.synth.voices)if(voice.active&&voice.keyDown&&
                     voice.id<state.phrase->styleNoteEnds.size()){
                     const auto end=styleEventFrame(owner,*state.phrase,start,state.phrase->styleNoteEnds[voice.id]);
@@ -3539,7 +3602,29 @@ void Renderer::resetMidi() noexcept {
 void Renderer::resetNestedMidi(unsigned layer) noexcept {
     if(performanceMidi_)performanceMidi_->reset({performanceMidiSource_,layer},performanceMidiBase_+outputOffset_);
 }
-void Renderer::chaseNestedMidi(unsigned layer,const RenderPlan& plan,const detail::SynthState& state) noexcept {
+bool Renderer::emitInstrumentAutomation(const Event& event,const RenderPlan& plan) noexcept {
+    if(!event.control||event.control->instrumentLane==UINT32_MAX)return false;
+    if(instruments_&&!event.silent)
+        instruments_->automate(performanceMidiBase_+outputOffset_,
+            plan.instrumentAutomation[event.control->instrumentLane].parameter,event.control->instrumentValue);
+    return true;
+}
+void Renderer::chaseInstrumentAutomation(const RenderPlan& plan,std::int64_t frame) noexcept {
+    if(!instruments_)return;
+    for(const auto& lane:plan.instrumentAutomation){
+        const auto& points=lane.points;
+        if(points.empty())continue;
+        const auto next=std::upper_bound(points.begin(),points.end(),frame,
+            [](auto sample,const auto& point){return sample<point.frame;});
+        if(next==points.begin())continue;
+        const auto& last=*std::prev(next);
+        const auto value=next==points.end()?last.value:
+            std::lerp(last.value,next->value,static_cast<float>(frame-last.frame)/(next->frame-last.frame));
+        instruments_->automate(performanceMidiBase_+outputOffset_,lane.parameter,value);
+    }
+}
+void Renderer::chaseNestedMidi(unsigned layer,const RenderPlan& plan,const detail::SynthState& state,std::int64_t frame) noexcept {
+    chaseInstrumentAutomation(plan,frame);
     if(!performanceMidi_)return;
     chaseMidiState(plan,state,[&](music::MidiMessage message,bool initialization,std::size_t note,bool sampled){
         if(permitOutputNote(message))sendPerformanceMidi(layer,message,initialization,note,sampled);
@@ -3547,6 +3632,7 @@ void Renderer::chaseNestedMidi(unsigned layer,const RenderPlan& plan,const detai
 }
 void Renderer::captureNestedEvent(unsigned layer,const Event& event,const RenderPlan& plan,const detail::SynthState& state,
         bool sampled) noexcept {
+    if(emitInstrumentAutomation(event,plan))return;
     if(!performanceMidi_||event.wave||event.transpose)return;
     const bool tracked=event.midi?event.id<plan.wireNoteCount&&(noteOn(*event.midi)||noteOff(*event.midi)):!event.control;
     if(event.silent&&!(tracked&&event.midi&&noteOff(*event.midi)))return;
@@ -3607,6 +3693,7 @@ void Renderer::forgetWire(std::size_t id) noexcept {
     held.pass=0;
 }
 void Renderer::wire(const Event& e,bool sampled) noexcept {
+    if(emitInstrumentAutomation(e,*plan_))return;
     if((!sink_&&!performanceMidi_)||e.wave||e.transpose)return;
     const bool tracked=e.source.pchannel!=music::mutedChannel&&e.id<current_->wireNotes.size()&&
         (e.midi?noteOn(*e.midi)||noteOff(*e.midi):!e.control);
@@ -3630,7 +3717,9 @@ void Renderer::wire(const Event& e,bool sampled) noexcept {
     });
 }
 void Renderer::chaseWire(bool capture) noexcept {
-    chaseNeeded_=false;if(!sink_&&!performanceMidi_)return;
+    chaseNeeded_=false;
+    chaseInstrumentAutomation(*plan_,frame_);
+    if(!sink_&&!performanceMidi_)return;
     chaseMidiState(*plan_,state_,[this,capture](music::MidiMessage message,bool initialization,std::size_t note,bool sampled){
         if(!permitOutputNote(message))return;
         sendMidi(message,initialization,note,capture,sampled);
@@ -4250,7 +4339,7 @@ void Renderer::render(float* left,float* right,int count,std::span<const LiveMid
                 if(slot>=authoredChildCapacity)while(child.lyric<plan.lyrics.size()&&plan.lyrics[child.lyric].frame<=child.frame)
                     ++child.lyric;
                 if(child.midiChase){
-                    chaseNestedMidi(childMidiLayer(slot),plan,child.synth);
+                    chaseNestedMidi(childMidiLayer(slot),plan,child.synth,child.frame);
                     child.midiChase=false;
                 }
                 if(scriptCallsEnabled_&&plan.hasLocalScripts){

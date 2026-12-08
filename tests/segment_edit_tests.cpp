@@ -1064,6 +1064,31 @@ void parameters() {
     auto root=dm::newSegment("Parameter Control");
     dm::setSegmentSettings(root,{3072});
     const auto index=dm::addTrack(root,dm::TrackType::parameters,2);
+    auto native=root;
+    const music::InstrumentParameter reverb{{1,2,3},303169536,0,"Reverb.Mix"};
+    const auto nativeAddress=dm::addInstrumentParameter(native,index,reverb);
+    const music::ParameterCurve point{256,256,.312345f,.312345f,music::ParameterShape::jump};
+    dm::setParamCurve(native,nativeAddress,{},point);
+    const auto nativeBytes=native.encode();
+    const auto nativeRestored=Chunk::parse(nativeBytes);
+    const auto restoredPlayback=dm::parameterPlayback(nativeRestored,dm::inspectSegment(nativeRestored));
+    check(restoredPlayback.instruments.size()==1&&restoredPlayback.instruments.front().parameter==reverb&&
+        restoredPlayback.instruments.front().curves==std::vector<music::ParameterCurve>{point}&&restoredPlayback.notices.empty(),
+        "A named VST3 parameter or normalized value did not survive Segment reload");
+    auto otherName=reverb;
+    otherName.name="Wrong target";
+    rejects([&]{dm::addInstrumentParameter(native,index,otherName);});
+    rejects([&]{dm::setParamCurve(native,nativeAddress,{}, {0,768,0,2});});
+    check(native.encode()==nativeBytes,"Rejected instrument lane edits changed the Segment bytes");
+    project::Document recorded(native);
+    const std::array take{music::ParameterCurve{768,832,.71517f,.21987f,music::ParameterShape::linear}};
+    const std::array<std::size_t,1> replaced{0};
+    check(recorded.apply("Record HALion Knob",[&](auto& candidate){
+        dm::applyInstrumentParameterTake(candidate,nativeAddress,take,replaced);
+    }),"The automation take was not applied");
+    const auto recordedPlayback=dm::parameterPlayback(recorded.root(),recorded.segment());
+    check(recordedPlayback.instruments.front().curves==std::vector<music::ParameterCurve>(take.begin(),take.end())&&
+        recorded.undo()&&recorded.bytes()==nativeBytes,"The automation take did not round-trip in one undo");
     const auto& header=*track(root,index).find("trkh");
     check(readGuid(header.data,0)==dm::paramTrackIdentity&&read32(header.data,20)==2
         &&std::string(header.data.begin()+28,header.data.begin()+32)=="prmt"

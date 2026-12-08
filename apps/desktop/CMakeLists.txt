@@ -186,7 +186,9 @@ add_custom_command(TARGET producer_desktop POST_BUILD
     VERBATIM)
 
 target_sources(producer_desktop PRIVATE src/playback/SoundFontPlayback.cpp src/playback/PluginRack.cpp
-  src/playback/HalionPresetCatalog.cpp src/appearance/PluginInstruments.cpp src/editors/HalionProgramBrowser_mac.mm)
+  src/playback/HalionPresetCatalog.cpp src/appearance/PluginInstruments.cpp
+  src/appearance/HalionAutomationWindow_mac.mm src/appearance/HalionMixerWindow_mac.mm
+  src/editors/HalionProgramBrowser_mac.mm)
 find_package(SQLite3 REQUIRED)
 if(TARGET SQLite3::SQLite3)
   target_link_libraries(producer_desktop PRIVATE SQLite3::SQLite3)

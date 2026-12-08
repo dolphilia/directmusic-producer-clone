@@ -18,6 +18,8 @@
 #include "appearance/FloatingStatusWindow.h"
 #include "appearance/DlsConditionsToolbar.h"
 #include "appearance/PluginInstruments.h"
+#include "playback/ParameterTake.h"
+#include "playback/PluginRack.h"
 #include "appearance/TransportOptions.h"
 #include "appearance/ExportRangeContent.h"
 #include "appearance/TextChoiceContent.h"
@@ -45,6 +47,7 @@
 #include "appearance/ClassicContextMenu.h"
 #include "appearance/AppKitMenuHeadings.h"
 #include "appearance/FileOutputWarningWindow.h"
+#include "appearance/HalionMixerWindow.h"
 #include "appearance/MidiExportStartWindow.h"
 #include "editors/AddParameterWindow.h"
 #include "editors/DlsInstrumentWindow.h"
@@ -2113,7 +2116,7 @@ enum Command { newFile=100,openFile,saveFile,saveAs,undo,redo,play,fromStart,sto
     playSecondary,stopSecondary,transition,composeSegmentChords,showStylePlayer,assignAudioPath,defaultAudioPath,
     standardToolbar,bookmarksToolbar,statusBar,transportControls,transportOptions,outputStatus,secondaryToolbar,
     synthStatus,exportToolbar,dlsConditions,tileVertically,minimiseChild,resizeChild,stopBoundary,showScriptMessages,helpContents,insertProjectFiles,runtimeSaveAs,importWaveFile,workspaceToolbar,sequenceToolbar,showPluginInstruments,
-    closeChild,nextChild,openSettings,helpContext,toggleMainFullScreen,toggleDefaultSynthesizerEditor };
+    closeChild,nextChild,openSettings,helpContext,toggleMainFullScreen,toggleDefaultSynthesizerEditor,toggleHalionMixer };
 constexpr int firstSecondaryShortcut=250;
 bool isSecondaryShortcut(int id) {
     return id>=firstSecondaryShortcut&&id<firstSecondaryShortcut+desktop::SecondaryToolbar::shortcutRows;
@@ -3057,6 +3060,7 @@ public:
     }
     ~Main() override {
         stopTimer();
+        clearHalionTake();
         cancelProjectFilePaste();
         midiImportPanel.reset();
         if(mainWindow_){
@@ -3115,6 +3119,7 @@ public:
         stylePlayerDialog_.reset();
         newFileWindow.reset();
         newSegmentLengthDialog.reset();
+        halionMixer.reset();
         pluginInstruments.reset();
         if (mainWindow_) mainWindow_->prepareToClose();
         mainWindow_.reset();
@@ -3362,10 +3367,11 @@ public:
         return source&&source->kind()==dm::Kind::wave&&auditionWaveFromStart(source);
     }
     void exportAudioPath(const juce::File& file,producer::music::Tick begin,producer::music::Tick end,double rate,
-            std::function<void(bool)> done){
+            std::function<void(bool)> done,bool split=false){
         try{
             if(!primaryDocument)throw std::runtime_error("Choose a Primary Segment for audio export");
             auto request=exportRequest(*primaryDocument,file,begin,end,rate);
+            request.splitInstrumentOutputs=split;
             auto segment=primaryDocument->segment();
             auto scoreKey=desktop::playbackDocumentKey(request.source.root(),request.source.path());
             auto tempo=scoreTempo(primaryDocument);
@@ -4132,7 +4138,10 @@ public:
                 if(!viewFeatureEnabled(view.id))continue;
                 if(view.id==showPropertySheet)result.addSeparator();
                 add(view.id);
-                if(view.id==synthStatus)add(toggleDefaultSynthesizerEditor);
+                if(view.id==synthStatus){
+                    add(toggleDefaultSynthesizerEditor);
+                    add(toggleHalionMixer);
+                }
             }
             result.addSeparator();
             add(toggleMainFullScreen);
@@ -4224,6 +4233,7 @@ public:
         list.add(openSettings);
         list.add(toggleMainFullScreen);
         list.add(toggleDefaultSynthesizerEditor);
+        list.add(toggleHalionMixer);
         for(const auto& view : viewCommands)list.add(view.id);
         for(int row=0;row<desktop::SecondaryToolbar::shortcutRows;++row)list.add(firstSecondaryShortcut+row);
     }
@@ -4272,6 +4282,13 @@ public:
             info.setInfo(label,label,"View",0);
             info.setActive(product&&pluginInstruments->canToggleDefaultEditor());
             info.setTicked(product&&pluginInstruments->defaultEditorVisible());
+            return;
+        }
+        if(id==toggleHalionMixer){
+            const auto label=ui("HALion Mixer");
+            info.setInfo(label,label,"View",0);
+            info.setActive(projectOpen&&pluginInstruments&&pluginInstruments->defaultHalion());
+            info.setTicked(halionMixer&&halionMixer->shown());
             return;
         }
         const auto d = target();
@@ -4455,6 +4472,7 @@ public:
     {
         if(invocation.commandID==toggleDefaultSynthesizerEditor)
             return projectOpen&&pluginInstruments&&pluginInstruments->toggleDefaultEditor();
+        if(invocation.commandID==toggleHalionMixer)return toggleHalionMixerWindow();
         if(invocation.commandID==openSettings){
             showApplicationSettings();
             return true;
@@ -7703,6 +7721,21 @@ private:
     std::uint64_t scoreTempoRevision=UINT64_MAX;
     producer::music::TempoMap scoreTempoMap;
     std::unique_ptr<producer::engine::MidiTake> recordTake;
+    struct HalionTake {
+        std::weak_ptr<project::Session> session;
+        std::shared_ptr<ProducerDocument> document;
+        std::shared_ptr<desktop::HostedInstrument> voice;
+        dm::ParamAddress address;
+        producer::music::InstrumentParameter target;
+        std::uint64_t revision,parameterRevision;
+        float initial;
+        bool discrete;
+        std::optional<std::uint64_t> run;
+        desktop::ParameterTake captured;
+        bool failed=false;
+    };
+    std::optional<HalionTake> halionTake;
+    juce::String halionTakeStatus;
     std::shared_ptr<ProducerDocument> recordDocument;
     std::size_t recordTrack=0;
     std::uint64_t nextTake=1,recordDropStart=0,seenDisconnects=0;
@@ -7879,6 +7912,19 @@ private:
     std::unique_ptr<desktop::AddParameterWindow> addParameterDialog;
     std::unique_ptr<desktop::DlsInstrumentWindow> dlsInstrumentDialog;
     std::unique_ptr<desktop::HalionProgramBrowser> halionProgramBrowser;
+    std::unique_ptr<desktop::HalionMixerWindow> halionMixer;
+    struct HalionMixerContext {
+        std::shared_ptr<ProducerDocument> document;
+        std::optional<dm::BandAddress> band;
+        std::uint64_t documentRevision=0,rackRevision=0;
+        producer::music::Tick cursor=0;
+        std::uint32_t groups=1;
+        bool editor=false,automation=false,outputs=false;
+        bool operator==(const HalionMixerContext&) const=default;
+    };
+    std::optional<HalionMixerContext> halionMixerContext;
+    std::array<std::optional<dm::BandAddress>,desktop::HalionMixerWindow::channelCount> halionMixerBands;
+    std::uint64_t halionMixerRevision=0;
     std::unique_ptr<desktop::ApplicationWarningWindow> applicationWarning;
     std::unique_ptr<desktop::AlternateTempoWindow> alternateTempoWindow;
     std::unique_ptr<desktop::MetronomeOptionsDialog> metronomeOptionsWindow;
@@ -7926,7 +7972,8 @@ private:
     std::unique_ptr<desktop::AppKitOpenFileSheet> midiImportPanel;
     desktop::NativeRangeExportToolbar rangeExportToolbar{[this] { if (exportJob) exportJob->cancel(); }};
     juce::String exportName, exportResult;
-    juce::File waveCaptureFile, rangeExportFile;
+    juce::File waveCaptureFile;
+    std::vector<std::filesystem::path> rangeExportDestinations;
     std::unique_ptr<desktop::ClassicContextMenu> waveCaptureMenu_;
     enum class WaveCaptureSource {automatic=1,mix,fileOutput};
     WaveCaptureSource waveCaptureSource=WaveCaptureSource::automatic;
@@ -8556,6 +8603,10 @@ private:
         secondaryOpenedDocuments.clear();
         importedToolGraphsAwaitingGroup.clear();
         secondaryTools.setRowCount(viewSettings->getIntValue("secondary-rows",4));
+        if(halionMixer)halionMixer->setShown(false);
+        halionMixerContext.reset();
+        clearHalionTake();
+        halionTakeStatus.clear();
         audio.stop(true);primaryDocument.reset();secondaryTargets={};secondarySlots={};selectedSecondaryRow=0;transitionRequests.clear();scriptPrimary.reset();pendingScriptPrimary.reset();audioDocument.reset();audioRevision=UINT64_MAX;cursors.clear();segmentElapsed.clear();wasPlaying=false;workspace.activeChanged={};
         if(projectSession->referenceProjects().empty())workspace.closeProjectDocuments();
         else workspace.closeProjectDocuments([&](const desktop::Workspace::Document& component){
@@ -8818,6 +8869,10 @@ private:
         view->addParameter=[this,document,safe=Timeline::Reference(view)](std::size_t track){
             if(safe)showAddParameter(document,safe,track);
         };
+        view->knobRecordingArmed=[this,document](dm::ParamAddress address){
+            return halionTake&&halionTake->document==document&&halionTake->address==address;
+        };
+        view->toggleKnobRecording=[this,document](dm::ParamAddress address){setHalionRecording(document,address);};
         view->assignScriptCall=[this,document,safe=Timeline::Reference(view)](std::size_t track,std::optional<std::size_t> index){
             if(safe)showScriptCall(document,safe,track,index);
         };
@@ -10056,6 +10111,252 @@ private:
     bool canChooseHalionProgram(std::uint32_t pchannel) const {
         return pluginInstruments&&pluginInstruments->canChooseHalionProgram(pchannel);
     }
+    HalionMixerContext currentHalionMixerContext() const {
+        HalionMixerContext result;
+        result.rackRevision=pluginInstruments->rackRevision();
+        result.editor=pluginInstruments->canToggleDefaultEditor();
+        result.automation=pluginInstruments->canShowHalionAutomation();
+        result.outputs=pluginInstruments->canSetHalionOutputs();
+        if(const auto* band=dynamic_cast<const BandEditor*>(workspace.getActiveDocument());band&&band->available()){
+            result.document=band->document;
+            result.band=band->address;
+        }else{
+            result.document=active();
+            if(!result.document||result.document->kind()!=dm::Kind::segment)result.document=primaryDocument;
+            if(result.document){
+                result.cursor=cursorFor(result.document);
+                if(const auto* view=viewFor(result.document)){
+                    const auto& tracks=result.document->segment().tracks;
+                    const auto track=std::ranges::find(tracks,view->selectedTrackHeader().value_or(view->activeTrack()),&dm::TrackInfo::index);
+                    if(track!=tracks.end())result.groups=track->groups;
+                }
+            }
+        }
+        if(result.document)result.documentRevision=result.document->revision();
+        return result;
+    }
+    void updateHalionMixer(){
+        if(!halionMixer||!halionMixer->shown())return;
+        if(!projectOpen||!pluginInstruments||!pluginInstruments->defaultHalion()){
+            halionMixer->setShown(false);
+            halionMixerContext.reset();
+            return;
+        }
+        auto context=currentHalionMixerContext();
+        if(halionMixerContext!=context){
+            halionMixerContext=context;
+            try{updateHalionMixerRows(context);}
+            catch(const std::exception& e){
+                halionMixerBands.fill({});
+                desktop::HalionMixerWindow::State unavailable;
+                unavailable.revision=++halionMixerRevision;
+                unavailable.position=e.what();
+                halionMixer->update(std::move(unavailable));
+            }
+        }
+        for(std::uint32_t channel=0;channel<desktop::HalionMixerWindow::channelCount;++channel){
+            const auto status=outputTools.channelStatus(channel);
+            halionMixer->setOutput(channel,status.muted,status.solo);
+        }
+    }
+    void updateHalionMixerRows(const HalionMixerContext& context){
+        desktop::HalionMixerWindow::State state;
+        state.revision=++halionMixerRevision;
+        state.editor=context.editor;
+        state.automation=context.automation;
+        state.outputs=context.outputs;
+        halionMixerBands.fill({});
+        std::optional<dm::BandView> selectedBand;
+        const dm::SegmentView* segment=nullptr;
+        std::vector<dm::SequencePart> parts;
+        if(context.band){
+            selectedBand=dm::inspectBand(dm::bandAt(context.document->root(),*context.band));
+            state.position=ui("Band").toStdString()+"  "+selectedBand->name;
+        }else if(context.document){
+            segment=&context.document->segment();
+            parts=dm::inspectSequenceParts(context.document->root(),*segment);
+            state.position=context.document->name()+"  •  "+std::to_string(context.cursor)+" tick  •  "+
+                (japaneseUI?"トラック グループ ":"Track groups ")+juce::String::toHexString(context.groups).toStdString();
+        }else{
+            state.position=japaneseUI?"セグメントまたはバンドを開いてください。":"Open a Segment or Band to edit mix values.";
+        }
+        const auto instrumentAt=[](const dm::BandView& band,std::uint32_t channel)->const dm::BandInstrument*{
+            const auto found=std::ranges::find(band.instruments,channel,&dm::BandInstrument::pchannel);
+            return found==band.instruments.end()?nullptr:&*found;
+        };
+        const auto seconds=segment?scoreTempo(context.document).seconds(context.cursor):0.0;
+        for(std::uint32_t channel=0;channel<state.rows.size();++channel){
+            auto& row=state.rows[channel];
+            const dm::BandInstrument* mix=nullptr;
+            const dm::BandInstrument* sound=nullptr;
+            if(selectedBand){
+                mix=sound=instrumentAt(*selectedBand,channel);
+                if(mix){
+                    halionMixerBands[channel]=context.band;
+                    row.band=selectedBand->name;
+                }
+            }else if(segment){
+                const dm::BandEvent* latest=nullptr;
+                double mixTime=-std::numeric_limits<double>::infinity();
+                double soundTime=mixTime;
+                const auto& tempo=scoreTempo(context.document);
+                for(const auto& event:segment->bands){
+                    if(!(event.groups&context.groups))continue;
+                    const auto physical=event.milliseconds?event.physical/1000.0:tempo.seconds(event.physical);
+                    if(physical>seconds)continue;
+                    const auto* value=instrumentAt(event.band,channel);
+                    if(!value)continue;
+                    if(physical>=mixTime){mixTime=physical;latest=&event;mix=value;}
+                    if(physical>=soundTime&&((value->flags&1u)||value->collection)){
+                        soundTime=physical;sound=value;
+                    }
+                }
+                if(latest){
+                    halionMixerBands[channel]=latest->address;
+                    row.band=latest->band.name;
+                }
+            }
+            const auto assigned=canChooseHalionProgram(channel);
+            const bool dls=(sound&&sound->collection)||(mix&&mix->collection);
+            row.routed=assigned&&!dls;
+            if(!assigned)row.instrument=japaneseUI?"個別プラグイン":"Other plug-in";
+            else if(dls)row.instrument=desktop::bandPatchName(sound&&sound->collection?*sound:*mix).toStdString();
+            else if(sound){
+                auto name=desktop::bandGmSoundName(*sound,bandGmSounds(channel));
+                if(name.isEmpty())name=desktop::bandPatchName(*sound);
+                row.instrument=name.toStdString();
+            }else row.instrument="—";
+            if(mix&&row.routed){
+                row.editable=true;
+                if(mix->flags&0x40u)row.volume=mix->volume;
+                if(mix->flags&0x20u)row.pan=mix->pan;
+            }
+            if(row.routed)for(const auto& part:parts)
+                if(part.channel==channel&&(part.groups&context.groups))
+                    row.parts.push_back({part.track,part.name+"  ["+std::to_string(part.track+1)+"]"});
+        }
+        halionMixer->update(std::move(state));
+    }
+    bool validHalionMixerEdit(std::uint64_t revision,std::uint32_t channel) const {
+        if(revision!=halionMixerRevision||!halionMixerContext||!pluginInstruments||
+            channel>=halionMixerBands.size()||!canChooseHalionProgram(channel))return false;
+        auto current=currentHalionMixerContext();
+        current.editor=halionMixerContext->editor;
+        current.automation=halionMixerContext->automation;
+        current.outputs=halionMixerContext->outputs;
+        return current==*halionMixerContext;
+    }
+    std::string setHalionBandMix(std::uint64_t revision,std::uint32_t channel,bool volume,int value){
+        if(!validHalionMixerEdit(revision,channel)||!halionMixerBands[channel])
+            return "The Band selection changed. Check the current row and enter the value again.";
+        try{
+            const auto document=halionMixerContext->document;
+            const auto address=*halionMixerBands[channel];
+            if(document->apply(volume?"Set Band Volume":"Set Band Pan",[&](auto& root){
+                auto& band=dm::bandAt(root,address);
+                auto instruments=dm::inspectBand(band).instruments;
+                const auto found=std::ranges::find(instruments,channel,&dm::BandInstrument::pchannel);
+                if(found==instruments.end()||found->collection)throw std::runtime_error("The PChannel no longer uses HALion.");
+                if(volume){found->volume=static_cast<std::uint8_t>(value);found->flags|=0x40u;}
+                else {found->pan=static_cast<std::uint8_t>(value);found->flags|=0x20u;}
+                dm::changeBandInstrument(band,static_cast<std::size_t>(found-instruments.begin()),*found);
+            }))refresh();
+            updateHalionMixer();
+            return {};
+        }catch(const std::exception& e){return e.what();}
+    }
+    std::string setHalionSequenceMix(std::uint64_t revision,std::uint32_t channel,std::size_t track,
+            std::uint8_t cc,int value,bool replace){
+        if(!validHalionMixerEdit(revision,channel)||!halionMixerContext->document||halionMixerContext->band)
+            return "The Segment or position changed. Check the Sequence Part and enter the value again.";
+        try{
+            const auto context=*halionMixerContext;
+            const auto document=context.document;
+            const auto& segment=document->segment();
+            if(context.cursor>=segment.length)return "Place the cursor inside the Segment.";
+            const auto parts=dm::inspectSequenceParts(document->root(),segment);
+            const auto part=std::ranges::find_if(parts,[&](const auto& item){
+                return item.track==track&&item.channel==channel&&(item.groups&context.groups);
+            });
+            if(part==parts.end())return "Select a Sequence Part using this PChannel.";
+            const auto& tempo=scoreTempo(document);
+            const auto seconds=tempo.seconds(context.cursor);
+            const auto clocked=(dm::trackFlags(document->root(),track)&dm::trackClockTime)!=0;
+            const auto time=clocked?static_cast<producer::music::Tick>(std::llround(seconds*1000.0)):context.cursor;
+            producer::music::Curve curve{.time=time,.duration=0,.channel=channel,
+                .start=static_cast<std::int16_t>(value),.end=static_cast<std::int16_t>(value),
+                .reset=static_cast<std::int16_t>(value),.controller={4,cc,0},.shape=1};
+            const auto toTick=[&](auto at,bool milliseconds){return milliseconds?tempo.ticks(at/1000.0):at;};
+            for(const auto& event:segment.midi)
+                if(event.priority!=0&&(event.groups&part->groups)&&event.message.channel==channel&&
+                    (event.message.status&0xf0)==0xb0&&event.message.data1==cc&&
+                    toTick(event.time,event.milliseconds)==context.cursor)
+                    return "A MIDI CC already exists at this time. Edit it in the Sequence.";
+            const dm::CurveRef* previous=nullptr;
+            for(const auto& entry:segment.curves){
+                const auto& other=entry.curve;
+                if(!(other.groups&part->groups)||other.channel!=channel||other.controller!=curve.controller)continue;
+                const auto at=toTick(other.time,other.milliseconds);
+                const auto end=toTick(other.time+other.duration+((other.flags&1u)?other.resetDuration:0),other.milliseconds);
+                if(context.cursor<at||context.cursor>end)continue;
+                if(entry.track!=track||other.duration!=0||!entry.supported||previous)
+                    return "An overlapping controller curve exists. Edit it in the Sequence.";
+                previous=&entry;
+            }
+            if(previous&&!replace)return "A CC point already exists here. Choose Replace point to change it.";
+            if(document->apply("Set Mixer Controller",[&](auto& root){
+                if(previous){
+                    auto changed=previous->curve;
+                    changed.start=changed.end=static_cast<std::int16_t>(value);
+                    dm::changeCurve(root,track,previous->index,changed);
+                }else{
+                    dm::insertCurve(root,track,curve);
+                    dm::addSequenceControllerLane(root,track,channel,curve.controller);
+                }
+            }))refresh();
+            updateHalionMixer();
+            return {};
+        }catch(const std::exception& e){return e.what();}
+    }
+    bool toggleHalionMixerWindow(){
+        if(!projectOpen||!pluginInstruments||!pluginInstruments->defaultHalion())return false;
+        if(!halionMixer){
+            halionMixer=std::make_unique<desktop::HalionMixerWindow>(mainContentView(),japaneseUI,
+                desktop::HalionMixerWindow::Actions{
+                    .setBandValue=[this](auto revision,auto channel,auto volume,auto value){
+                        return setHalionBandMix(revision,channel,volume,value);
+                    },
+                    .setController=[this](auto revision,auto channel,auto track,auto cc,auto value,auto replace){
+                        return setHalionSequenceMix(revision,channel,track,cc,value,replace);
+                    },
+                    .toggleOutput=[this](auto channel,bool solo){
+                        if(!canChooseHalionProgram(channel))return;
+                        if(solo)audio.toggleOutputSolo(channel);
+                        else audio.toggleOutputMute(channel);
+                        outputTools.update();
+                        updateHalionMixer();
+                    },
+                    .showEditor=[this]{pluginInstruments->toggleDefaultEditor();},
+                    .showAutomation=[this]{pluginInstruments->showHalionAutomation(halionMixer->contentView());},
+                    .showOutputs=[this]{
+                        if(!pluginInstruments||!pluginInstruments->canSetHalionOutputs())return;
+                        const auto revision=pluginInstruments->rackRevision();
+                        halionMixer->showOutputs(pluginInstruments->halionOutputs(),
+                            [safe=Reference(this),session=std::weak_ptr(projectSession),revision](auto routes){
+                                if(!safe||session.lock()!=safe->projectSession||!safe->pluginInstruments)
+                                    return std::string("The Project changed. Open Audio Outputs again.");
+                                return safe->pluginInstruments->setHalionOutputs(revision,std::move(routes));
+                            });
+                    },
+                    .visibilityChanged=[this]{commands.commandStatusChanged();}
+                });
+        }
+        halionMixerContext.reset();
+        halionMixer->setShown(!halionMixer->shown());
+        if(halionMixer->shown())outputTools.update();
+        updateHalionMixer();
+        return true;
+    }
     desktop::BandDlsPatchDisplay bandDlsPatchDisplay(const ProducerDocument& owner,const dm::BandInstrument& instrument) const {
         desktop::BandDlsPatchDisplay display;
         if(!instrument.collection)return display;
@@ -10850,12 +11151,12 @@ private:
     void chooseHalionProgram(const dm::BandInstrument& instrument,desktop::HalionProgramSelected selected){
         if(!canChooseHalionProgram(instrument.pchannel)||(halionProgramBrowser&&halionProgramBrowser->active()))return;
         try{
-            std::vector<dm::HalionProgramReference> registered;
+            std::vector<dm::HalionProgramReference> used;
             const auto collect=[&](auto&& visit,const producer::formats::Chunk& node)->void{
                 if(dm::kind(node)==dm::Kind::band){
                     for(const auto& entry:dm::inspectBand(node).instruments)
-                        if(entry.halionProgram&&std::ranges::find(registered,*entry.halionProgram)==registered.end())
-                            registered.push_back(*entry.halionProgram);
+                        if(entry.halionProgram&&std::ranges::find(used,*entry.halionProgram)==used.end())
+                            used.push_back(*entry.halionProgram);
                     return;
                 }
                 for(const auto& child:node.children)if(!child.children.empty())visit(visit,child);
@@ -10865,11 +11166,11 @@ private:
             halionProgramBrowser=std::make_unique<desktop::HalionProgramBrowser>();
             const auto product=*pluginInstruments->defaultHalion();
             if(!halionProgramBrowser->show(owner,instrument.pchannel,product,pluginInstruments->gmSounds(instrument.pchannel),
-                instrument.halionProgram,std::move(registered),
-                [safe=Reference(this),session=std::weak_ptr(projectSession),selected=std::move(selected)](auto reference,int gmNumber){
-                    if(!safe||session.lock()!=safe->projectSession)return;
-                    try{selected(std::move(reference),gmNumber);}
-                    catch(const std::exception& e){safe->error(e.what());}
+                instrument.halionProgram,std::move(used),*viewSettings,
+                [safe=Reference(this),session=std::weak_ptr(projectSession),selected=std::move(selected)](const auto& reference,int gmNumber){
+                    if(!safe||session.lock()!=safe->projectSession)return false;
+                    try{selected(reference,gmNumber);return true;}
+                    catch(const std::exception& e){safe->error(e.what());return false;}
                 }))halionProgramBrowser.reset();
         }catch(const std::exception& e){error(e.what());}
     }
@@ -13208,8 +13509,12 @@ private:
     void applyPerformanceOptions(desktop::PerformanceOptions next){
         const auto current=pluginInstruments?pluginInstruments->defaultHalion():std::nullopt;
         const auto selected=halionProduct(next.synthesizer);
-        const bool retry=selected&&current&&!pluginInstruments->defaultError().empty();
-        if(retry||(next.synthesizer!=displayedSynthesizer()&&(selected||current))){
+        if(selected&&selected==current&&!pluginInstruments->defaultError().empty()){
+            next.synthesizer=performanceOptions.synthesizer;
+            if(commitPerformanceOptions(next))restoreProjectInstruments(true);
+            return;
+        }
+        if(next.synthesizer!=displayedSynthesizer()&&(selected||current)){
             projectPluginInstruments().selectDefault(selected,projectOpen,
                 [safe=Reference(this),next=std::move(next)]{
                     return safe&&safe->commitPerformanceOptions(next);
@@ -13221,16 +13526,237 @@ private:
     }
     producer::formats::Bytes projectPluginState;
     bool preparingPluginExport=false;
+    static const dm::ParamObject* halionRecordingObject(const ProducerDocument& document,dm::ParamAddress address){
+        const auto& tracks=document.segment().parameters;
+        const auto track=std::ranges::find(tracks,address.track,&dm::ParamTrack::index);
+        if(track==tracks.end()||!track->issue.empty()||address.object>=track->objects.size())return nullptr;
+        const auto& object=track->objects[address.object];
+        return address.parameter<object.parameters.size()&&
+            dm::instrumentParameter(object.target,object.parameters[address.parameter])?&object:nullptr;
+    }
+    void clearHalionTake(){
+        if(desktop::vst3EditorEditListener.context==this)desktop::vst3EditorEditListener={};
+        if(halionTake&&halionTake->voice)halionTake->voice->setTouchedParameter({});
+        halionTake.reset();
+    }
+    bool halionRecordingSource(const HalionTake& take,const engine::TransportPosition& timing) const {
+        return audioDocument.lock()==take.document&&!timing.replacedPrimary&&
+            !playingStyle&&!scriptPrimary&&!pendingScriptPrimary;
+    }
+    bool currentHalionRecording(const HalionTake& take) const {
+        return take.session.lock()==projectSession&&take.document->revision()==take.revision&&
+            std::ranges::find(documents,take.document)!=documents.end()&&pluginInstruments&&
+            pluginInstruments->defaultHalionVoice()==take.voice&&pluginInstruments->canChooseHalionProgram(take.target.channel);
+    }
+    void restoreHalionKnob(const HalionTake& take){
+        if(take.captured.empty()||!currentHalionRecording(take))return;
+        if(auto* parameter=desktop::findHalionAutomation(take.voice->processor(),take.target.name,std::to_string(take.target.id)))
+            parameter->setValue(take.initial);
+    }
+    void receiveHalionEdit(desktop::Vst3EditorEdit change) noexcept {
+        if(!halionTake||change.id!=halionTake->target.id||halionTake->failed)return;
+        auto& take=*halionTake;
+        using Phase=desktop::Vst3EditorEdit::Phase;
+        if(change.phase==Phase::end){
+            take.captured.endGesture();
+            take.voice->setTouchedParameter({});
+            return;
+        }
+        const auto timing=audio.transportPosition();
+        if(timing.phase!=engine::TransportPhase::playing||!halionRecordingSource(take,timing)||
+            take.document->revision()!=take.revision||take.parameterRevision!=take.voice->parameterRevision()||
+            (take.run&&*take.run!=timing.run))return;
+        take.run=timing.run;
+        if(change.phase==Phase::begin){
+            take.captured.beginGesture();
+            take.voice->setTouchedParameter(change.id);
+            return;
+        }
+        if(!std::isfinite(change.value)||change.value<0||change.value>1)return;
+        const auto length=take.document->segment().length;
+        try{
+            if(length>0)take.failed=!take.captured.add(std::clamp<producer::music::Tick>(timing.tick,0,length-1),
+                timing.loops,static_cast<float>(change.value));
+        }catch(...){take.failed=true;}
+    }
+    void setHalionRecording(const std::shared_ptr<ProducerDocument>& document,dm::ParamAddress address){
+        if(halionTake&&halionTake->document==document&&halionTake->address==address){
+            restoreHalionKnob(*halionTake);
+            clearHalionTake();
+            halionTakeStatus=ui("Knob recording cancelled");
+            return;
+        }
+        if(halionTake){error("A HALion knob recording is already armed. Stop playback or cancel that recording.");return;}
+        const auto* object=halionRecordingObject(*document,address);
+        if(!object||!pluginInstruments){error("Select a HALion Parameter Control lane.");return;}
+        try{
+            if(!(dm::trackFlags(document->root(),address.track)&dm::trackPlayEnabled))
+                throw std::runtime_error("Enable playback for this Parameter Control track before recording.");
+            const auto product=pluginInstruments->defaultHalion();
+            auto voice=pluginInstruments->defaultHalionVoice();
+            const auto& lane=object->parameters[address.parameter];
+            producer::music::InstrumentParameter target{object->target.objectClass,lane.index,object->target.channel,lane.name};
+            if(!product||!voice||desktop::halionAutomationComponent(*product)!=target.component||
+                !pluginInstruments->canChooseHalionProgram(target.channel))
+                throw std::runtime_error("The selected lane needs its HALion default instrument and PChannel.");
+            auto* parameter=desktop::findHalionAutomation(voice->processor(),target.name,std::to_string(target.id));
+            if(!parameter)throw std::runtime_error("The selected HALion parameter is unavailable. Check its published name and ID.");
+            auto take=HalionTake{projectSession,document,voice,address,std::move(target),document->revision(),
+                voice->parameterRevision(),std::clamp(parameter->getValue(),0.f,1.f),parameter->isDiscrete(),{},{}};
+            const auto timing=audio.transportPosition();
+            if(timing.active()){
+                if(!halionRecordingSource(take,timing))
+                    throw std::runtime_error("Stop the current Segment before arming this recording.");
+                take.run=timing.run;
+            }else if(primaryDocument!=document||primaryStyle)setPrimary(document);
+            if(!pluginInstruments->defaultEditorVisible()&&!pluginInstruments->toggleDefaultEditor())
+                throw std::runtime_error("The HALion editor could not be opened.");
+            halionTake=std::move(take);
+            desktop::vst3EditorEditListener={&voice->processor(),this,[](void* context,desktop::Vst3EditorEdit edit) noexcept{
+                static_cast<Main*>(context)->receiveHalionEdit(edit);
+            }};
+            halionTakeStatus.clear();
+        }catch(const std::exception& e){error(e.what());}
+    }
+    void finishHalionRecording(){
+        auto take=std::move(*halionTake);
+        take.voice->setTouchedParameter({});
+        clearHalionTake();
+        if(take.captured.empty()){halionTakeStatus=ui("No HALion knob changes recorded");return;}
+        const auto* object=halionRecordingObject(*take.document,take.address);
+        if(!object)return;
+        try{
+            restoreHalionKnob(take);
+            const auto& old=object->parameters[take.address.parameter].curves;
+            auto edit=take.captured.edit(old,take.initial,take.discrete);
+            const auto replaced=edit.replace.size();
+            auto first=edit.curves.front().start, last=edit.curves.back().end;
+            for(const auto index:edit.replace){
+                first=std::min(first,old[index].start);
+                last=std::max(last,old[index].end);
+            }
+            const auto apply=[safe=Reference(this),take=std::move(take),edit=std::move(edit)](int choice){
+                if(!safe)return;
+                if(choice!=1){safe->halionTakeStatus=safe->ui("Knob recording cancelled");return;}
+                try{
+                    if(!safe->currentHalionRecording(take)||!desktop::findHalionAutomation(take.voice->processor(),
+                        take.target.name,std::to_string(take.target.id)))
+                        throw std::runtime_error("The recording target changed. The take was discarded.");
+                    take.document->apply("Record HALion Knob",[&](auto& root){
+                        dm::applyInstrumentParameterTake(root,take.address,edit.curves,edit.replace);
+                    });
+                    safe->halionTakeStatus=safe->ui("HALion knob recording applied");
+                    safe->refresh();
+                    if(auto* view=safe->viewFor(take.document))view->selectParamLane(take.address,false);
+                }catch(const std::exception& e){safe->error(e.what());}
+            };
+            if(replaced==0){apply(1);return;}
+            showConfirmation({"Replace Automation Curves",
+                "Replace "+std::to_string(replaced)+" overlapping curves in the range "+
+                    std::to_string(first)+"–"+std::to_string(last)+" ticks with the HALion recording?",
+                desktop::MessageBoxIcon::warning,{{"Replace Curves",1},{"Cancel",0}},1,0},apply);
+        }catch(const std::exception& e){error(e.what());}
+    }
+    void pollHalionRecording(const engine::TransportPosition& timing){
+        if(!halionTake)return;
+        auto& take=*halionTake;
+        if(take.failed||!currentHalionRecording(take)){
+            halionTakeStatus=take.failed?ui("HALion knob recording could not store more points"):
+                ui("HALion knob recording target changed");
+            clearHalionTake();
+            return;
+        }
+        if(const auto revision=take.voice->parameterRevision();revision!=take.parameterRevision){
+            if(!desktop::findHalionAutomation(take.voice->processor(),take.target.name,std::to_string(take.target.id))){
+                clearHalionTake();
+                halionTakeStatus=ui("HALion knob recording target changed");
+                return;
+            }
+            take.parameterRevision=revision;
+        }
+        if(const auto source=halionRecordingSource(take,timing);
+           take.run&&(!timing.active()||*take.run!=timing.run||!source))finishHalionRecording();
+        else if(timing.active()&&source)take.run=timing.run;
+    }
+    void rememberPluginInstrumentEdit(producer::formats::Bytes state){
+        projectPluginState=std::move(state);
+        commands.commandStatusChanged();
+        juce::MessageManager::callAsync([safe=Reference(this)]{if(safe)safe->refresh(false);});
+    }
+    desktop::PluginInstruments::AutomationContext halionAutomationContext(){
+        using namespace producer::music;
+        desktop::PluginInstruments::AutomationContext result;
+        const auto addUsed=[&](std::uint32_t channel,std::uint8_t control){
+            if(channel<16&&control>=firstAssignableController&&control<=lastAssignableController)
+                result.usedControllers.emplace(channel,control);
+        };
+        for(const auto& document:documents)if(document->kind()==dm::Kind::segment){
+            const auto& segment=document->segment();
+            for(const auto& event:segment.midi)
+                if((event.message.status&0xf0)==0xb0)addUsed(event.message.channel,event.message.data1);
+            for(const auto& entry:segment.curves)
+                if(entry.supported&&entry.curve.controller.type==4)
+                    addUsed(entry.curve.channel,entry.curve.controller.data);
+        }
+        const auto* view=currentView();
+        if(!view||view->document->kind()!=dm::Kind::segment)return result;
+        const auto document=view->document;
+        const auto track=view->activeTrack();
+        const auto channel=view->activePartChannel();
+        const auto& tracks=document->segment().tracks;
+        const auto selected=std::ranges::find(tracks,view->selectedTrackHeader().value_or(track),&dm::TrackInfo::index);
+        const auto groups=selected==tracks.end()?1u:selected->groups;
+        const auto paramTrack=selected!=tracks.end()&&selected->classId==dm::paramTrackClass?selected->index:SIZE_MAX;
+        result.addParameterLane=[safe=Reference(this),session=std::weak_ptr(projectSession),document,groups,paramTrack,
+                revision=document->revision()](const producer::music::InstrumentParameter& parameter){
+            const auto current=session.lock();
+            if(!safe||!current||safe->projectSession!=current||document->revision()!=revision)
+                throw std::runtime_error("The Segment changed. Open HALion Automation again.");
+            dm::ParamAddress address{paramTrack};
+            const auto edited=document->apply("Add Instrument Parameter Lane",[&](auto& root){
+                if(address.track==SIZE_MAX){
+                    for(const auto& track:document->segment().parameters){
+                        const auto info=std::ranges::find(document->segment().tracks,track.index,&dm::TrackInfo::index);
+                        if(info->groups==groups&&std::ranges::any_of(track.objects,[](const auto& item){
+                            return item.target.stage==dm::paramVst3Instrument;
+                        })){
+                            address.track=track.index;
+                            break;
+                        }
+                    }
+                    if(address.track==SIZE_MAX)address.track=dm::addTrack(root,dm::TrackType::parameters,groups);
+                }
+                address=dm::addInstrumentParameter(root,address.track,parameter);
+            });
+            if(edited)safe->refresh();
+            if(auto* view=safe->viewFor(document))view->selectParamLane(address,false);
+        };
+        const auto parts=dm::inspectSequenceParts(document->root(),document->segment());
+        const auto part=std::ranges::find_if(parts,[&](const auto& entry){
+            return entry.track==track&&entry.channel==channel;
+        });
+        if(part==parts.end())return result;
+        result.part=desktop::PluginInstruments::AutomationSequencePart{channel,part->name+" (PChannel "+
+            std::to_string(std::uint64_t(channel)+1)+")",
+            [safe=Reference(this),session=std::weak_ptr(projectSession),document,track,channel,
+                revision=document->revision()](auto state,std::uint8_t cc){
+                const auto current=session.lock();
+                if(!safe||!current||safe->projectSession!=current||document->revision()!=revision)
+                    throw std::runtime_error("The Sequence Part changed. Open HALion Automation again.");
+                current->setPluginInstrumentStateAndAddControllerLane(state,*document,track,channel,{4,cc,0});
+                safe->rememberPluginInstrumentEdit(std::move(state));
+            }};
+        return result;
+    }
     desktop::PluginInstruments& projectPluginInstruments(){
         auto* owner = mainContentView();
         if(!pluginInstruments)pluginInstruments=std::make_unique<desktop::PluginInstruments>(owner,audio,
             [this]{return canChangePerformanceAudio();},
             [this](auto state){
                 projectSession->setPluginInstrumentState(state);
-                projectPluginState=std::move(state);
-                commands.commandStatusChanged();
-                juce::MessageManager::callAsync([safe=Reference(this)]{if(safe)safe->refresh(false);});
-            },[this](auto why){performanceNotice=juce::String(why);},[this]{commands.commandStatusChanged();});
+                rememberPluginInstrumentEdit(std::move(state));
+            },[this](auto why){performanceNotice=juce::String(why);},[this]{commands.commandStatusChanged();},
+            [this]{return halionAutomationContext();});
         return *pluginInstruments;
     }
     void restoreProjectInstruments(bool force=false){
@@ -14513,7 +15039,7 @@ private:
             throw std::runtime_error("Choose a different destination. Capture cannot replace a Project source.");
     }
     void validateWaveCaptureDestination(const std::filesystem::path& destination) const {
-        if(exportJob&&sameOutputPath(destination,rangeExportFile.getFullPathName().toStdString()))
+        if(rangeExportUses(destination))
             throw std::runtime_error("Audio range export is already using this destination");
         if(midiCapture&&sameOutputPath(destination,midiCaptureFile.getFullPathName().toStdString()))
             throw std::runtime_error("MIDI capture is already using this destination");
@@ -14527,6 +15053,11 @@ private:
                 if(source.path)protectCaptureSource(destination,*source.path);
             }
         }
+    }
+    bool rangeExportUses(const std::filesystem::path& destination) const {
+        return exportJob&&std::ranges::any_of(rangeExportDestinations,[&](const auto& path){
+            return sameOutputPath(destination,path);
+        });
     }
     bool waveCaptureUses(const std::filesystem::path& destination) const {
         return waveCapture&&std::any_of(waveCapture->destinations().begin(),waveCapture->destinations().end(),
@@ -14748,7 +15279,7 @@ private:
             if(!safe||safe->midiCapture||safe->midiCaptureFile!=file)return;
             try{
                 const auto path=file.getFullPathName().toStdString();
-                if((safe->exportJob&&sameOutputPath(path,safe->rangeExportFile.getFullPathName().toStdString()))||
+                if(safe->rangeExportUses(path)||
                     safe->waveCaptureUses(path))
                     throw std::runtime_error("Audio export is already using this destination");
                 safe->protectCaptureSource(path,safe->projectSession->project().path());
@@ -14830,7 +15361,7 @@ private:
                 if(begin<0||begin>=end||end>source->segment().length)throw std::runtime_error("Export range must be inside the Segment");
                 const auto folder=source->path().empty()?juce::File::getSpecialLocation(juce::File::userDocumentsDirectory):juce::File(source->path().string()).getParentDirectory();
                 safe->chooseSaveFile("Export Audio",folder.getChildFile(source->name()+".wav"),"*.wav",true,
-                    [safe,source,begin,end,rate=range.sampleRate](const juce::File& file){
+                    [safe,source,begin,end,rate=range.sampleRate,split=range.splitHalion](const juce::File& file){
                         if(!safe||safe->exportJob||safe->preparingPluginExport||file==juce::File{})return;
                         try {
                             if(!file.hasFileExtension("wav"))throw std::runtime_error("Choose a .wav destination for audio export");
@@ -14838,7 +15369,9 @@ private:
                                 throw std::runtime_error("WAV capture is already using this destination");
                             if(safe->midiCapture&&sameOutputPath(file.getFullPathName().toStdString(),safe->midiCaptureFile.getFullPathName().toStdString()))
                                 throw std::runtime_error("MIDI capture is already using this destination");
-                            safe->startRangeExport(safe->exportRequest(*source,file,begin,end,rate),file);
+                            auto request=safe->exportRequest(*source,file,begin,end,rate);
+                            request.splitInstrumentOutputs=split;
+                            safe->startRangeExport(std::move(request),file);
                         }catch(const std::exception& e){safe->error(e.what());}
                     });
             }catch(const std::exception& e){safe->error(e.what());}
@@ -14847,7 +15380,7 @@ private:
         exportRangeSheet_.show(mainContentView(),desktop::ExportRangeContent::title,false,
             [chooseFile](std::optional<desktop::ExportRangeContent::Range> range){
                 if(range)chooseFile(*range);
-            },segmentLength.toStdString());
+            },segmentLength.toStdString(),pluginInstruments&&pluginInstruments->hasHalionExportOutputs());
     }
     void startRangeExport(desktop::AudioExportRequest request,const juce::File& file){
         const auto rate=request.sampleRate;
@@ -14863,11 +15396,16 @@ private:
             safe->preparingPluginExport=false;
             try{
                 if(!problem.empty())throw std::runtime_error(problem);
-                if(safe->waveCaptureUses(file.getFullPathName().toStdString()))
-                    throw std::runtime_error("WAV capture is already using this destination");
                 request.instruments=std::move(rack);
+                auto destinations=desktop::audioExportDestinations(request);
+                for(const auto& destination:destinations){
+                    if(safe->waveCaptureUses(destination))
+                        throw std::runtime_error("WAV capture is already using this destination");
+                    if(safe->midiCapture&&sameOutputPath(destination,safe->midiCaptureFile.getFullPathName().toStdString()))
+                        throw std::runtime_error("MIDI capture is already using this destination");
+                }
                 safe->exportJob=std::make_unique<desktop::AudioExportJob>(std::move(request));
-                safe->rangeExportFile=file;
+                safe->rangeExportDestinations=std::move(destinations);
                 safe->exportName=file.getFileName();safe->exportResult.clear();
                 safe->updateRangeExportToolbar(-1, "Preparing audio...", true);
                 safe->resized();
@@ -14900,7 +15438,7 @@ private:
             try{exportJob->rethrowFailure();}catch(const std::exception& e){if(!quitAfterExport)error(e.what());}
             catch(...){if(!quitAfterExport)error("Unknown audio export failure");}
         }
-        exportJob.reset();resized();
+        exportJob.reset();rangeExportDestinations.clear();resized();
         completeQuitAfterExports();
     }
     static void publishSingleFile(const std::filesystem::path& path, producer::formats::ByteView bytes,
@@ -15146,6 +15684,7 @@ private:
         if(++midiPollTicks%30==0)audio.midi().poll();const auto midi=audio.midi().status();if(midi.disconnects!=seenDisconnects){seenDisconnects=midi.disconnects;audio.stop(true);}
         drainRecording();dispatchScriptTracks();audio.collectRetired();pollTransition();const bool scriptEnded=pollScriptPrimary();
         const auto timing=audio.transportPosition();const auto stats=audio.stats();
+        pollHalionRecording(timing);
         if(const auto rate=dlsOutputRate(stats);rate!=dlsAuditionRate){
             dlsAuditionRate=rate;
             sequenceAuditionNotices.clear();
@@ -15160,7 +15699,8 @@ private:
         const auto replacedPrimary=showCursor&&timing.replacedPrimary?root:nullptr;
         const bool directSegment=!ref&&!playingStyle&&!scriptPrimary&&!pendingScriptPrimary;
         if(synthStatusIsShowing())updateSynthStatus(stats);
-        if(outputTools.displayed())outputTools.update();
+        if(outputTools.displayed()||(halionMixer&&halionMixer->shown()))outputTools.update();
+        updateHalionMixer();
         if(!timing.active()&&timing.phase!=engine::TransportPhase::idle&&timing.run!=handledTransportEnd){
             handledTransportEnd=timing.run;
             const bool ended=timing.phase==engine::TransportPhase::ended;
@@ -15327,6 +15867,12 @@ private:
         if(audio.auditioning())label="Audition    "+label;
         if(!tooltip.empty())label+="    Playback notices";
         if(recordTake)label="Recording    "+juce::String(recordDocument->name())+"    "+label;
+        if(halionTake){
+            const auto& take=*halionTake;
+            label=ui(take.run?"Recording HALion knob":"HALion knob recording armed")+"    "+
+                juce::String(take.document->name())+"    "+juce::String(take.target.name)+
+                "    PChannel "+juce::String(take.target.channel+1)+"    "+label;
+        }else if(halionTakeStatus.isNotEmpty())label=halionTakeStatus+"    "+label;
         if(midi.received||midi.sent)label+="    MIDI In "+juce::String(static_cast<juce::int64>(midi.received))+" / Out "+juce::String(static_cast<juce::int64>(midi.sent));
         if(midi.unrouted)label+="    Unrouted "+juce::String(static_cast<juce::int64>(midi.unrouted));
         if(exportResult.isNotEmpty())label+="    "+exportResult;
@@ -15455,7 +16001,12 @@ public:
             if(std::none_of(std::begin(independentRuns),std::end(independentRuns),[&](const auto flag){return args.contains(flag);}))
                 window->content->restoreLastProject();
         }
-        if(const auto output=argument("--export-audio");output.isNotEmpty()){const auto begin=argument("--export-begin").getLargeIntValue(),end=argument("--export-end").getLargeIntValue();window->content->exportAudioPath(juce::File(output),begin,end,argument("--export-rate").isEmpty()?48000:argument("--export-rate").getDoubleValue(),[this](bool ok){if(!ok)setApplicationReturnValue(1);});}
+        if(const auto output=argument("--export-audio");output.isNotEmpty()){
+            const auto begin=argument("--export-begin").getLargeIntValue(),end=argument("--export-end").getLargeIntValue();
+            window->content->exportAudioPath(juce::File(output),begin,end,
+                argument("--export-rate").isEmpty()?48000:argument("--export-rate").getDoubleValue(),
+                [this](bool ok){if(!ok)setApplicationReturnValue(1);},args.contains("--export-halion-outputs"));
+        }
         const auto snapshot=argument("--snapshot");
         if(snapshot.isNotEmpty()){
             const auto delay = argument("--snapshot-delay-ms");

@@ -9,6 +9,7 @@
 #include <set>
 #include <stdexcept>
 #include <system_error>
+#include <type_traits>
 #include <stdio.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -1404,6 +1405,20 @@ bool Session::setPluginInstrumentState(formats::Bytes state){
         else if(auto* chunk=root.find("pvst"))chunk->data=std::move(state);
         else root.children.push_back(formats::leaf("pvst",std::move(state)));
     });
+}
+void Session::setPluginInstrumentStateAndAddControllerLane(formats::Bytes state,Document& segment,
+    std::size_t track,std::uint32_t channel,music::Controller controller){
+    if(segment.kind()!=dm::Kind::segment||
+        !std::ranges::any_of(entries_,[&](const auto& entry){return entry.document.get()==&segment;}))
+        throw std::runtime_error("The Sequence Part is no longer in this Project.");
+    auto candidate=segment;
+    const bool changed=candidate.apply("Add CC Track",[&](auto& root){
+        dm::addSequenceControllerLane(root,track,channel,controller);
+    });
+    // Complete both edits before publishing the lane.
+    static_assert(std::is_nothrow_move_assignable_v<Document>);
+    setPluginInstrumentState(std::move(state));
+    if(changed)segment=std::move(candidate);
 }
 bool Session::setPChannelName(std::uint32_t channel,const std::string& name) {
     return project_.apply("PChannel Name",[&](auto& root){dm::setProjectPChannelName(root,channel,name);});

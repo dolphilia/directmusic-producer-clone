@@ -41,4 +41,14 @@ void PcmWaveOutput::seal() {
     file_.seal();
 }
 
+void PcmWaveOutput::publishNewGroup(std::span<const std::unique_ptr<PcmWaveOutput>> files) {
+    std::size_t published=0;
+    try {
+        for(;published<files.size();++published)files[published]->publishNew();
+    } catch (...) {
+        while(published)files[--published]->rollbackNew();
+        throw;
+    }
+}
+
 }

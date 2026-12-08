@@ -1,10 +1,23 @@
 #pragma once
 
 #include <producer/engine/midi_sink.h>
+#include <producer/music/parameter.h>
+#include <span>
+#include <string>
 #include <string_view>
 
 namespace producer::engine {
 class OutputStatus;
+
+struct InstrumentBus {
+    unsigned index;
+    std::string label;
+};
+class InstrumentBusCapture {
+public:
+    virtual ~InstrumentBusCapture()=default;
+    virtual void write(unsigned bus,int offset,std::span<const float> left,std::span<const float> right) noexcept=0;
+};
 
 // The host owns all instruments and prepares them before the device starts.
 class InstrumentRack : public PerformanceMidiSink {
@@ -18,9 +31,13 @@ public:
         if(overridesAuthoredInstrument(midi.channel))message(source,frame,midi,false,id);
     }
     virtual void prepare(double sampleRate,int maximumFrames)=0;
-    virtual void mix(float* left,float* right,int frames,std::uint64_t firstFrame,OutputStatus*) noexcept=0;
+    virtual void mix(float* left,float* right,int frames,std::uint64_t firstFrame,OutputStatus*,
+        InstrumentBusCapture* capture=nullptr,int captureOffset=0) noexcept=0;
+    virtual std::span<const InstrumentBus> exportBuses() const noexcept {return {};}
+    virtual std::string_view exportBusIssue() const noexcept {return {};}
     virtual bool failed() const noexcept=0;
     virtual std::string_view failureReason() const noexcept {return {};}
+    virtual void automate(std::uint64_t,const music::InstrumentParameter&,float) noexcept {}
     virtual void scorePosition(std::string_view,double,bool) noexcept {}
     virtual void silenceIdle() noexcept {}
 };

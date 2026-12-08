@@ -105,7 +105,38 @@
          for (const auto metadata : midiBuffer)
 --- a/juce_VST3PluginFormatImpl.h
 +++ b/juce_VST3PluginFormatImpl.h
-@@ -2097,5 +2097,8 @@
+@@ -1784,6 +1784,29 @@
+         list.insert (std::move (node));
+     }
+-
++
++    bool appendAutomation (Item item)
++    {
++        // MIDI and editor values can already occupy this queue. A score point
++        // replaces the value at its sample, otherwise it is inserted in order.
++        if (list.empty() || std::prev (list.end())->second.offset < item.offset)
++        {
++            if (sharedStorage.empty()) return false;
++            append (item);
++            return true;
++        }
++        auto it = std::lower_bound (list.begin(), list.end(), item.offset,
++                                   [] (const auto& point, auto offset) { return point.second.offset < offset; });
++        if (it->second.offset == item.offset)
++        {
++            for (; it != list.end() && it->second.offset == item.offset; ++it) it->second.value = item.value;
++            return true;
++        }
++        if (sharedStorage.empty()) return false;
++        for (; it != list.end(); ++it) std::swap (it->second, item);
++        append (item);
++        return true;
++    }
++
+     void clear()
+     {
+         while (! list.empty())
+@@ -2097,5 +2120,8 @@
          String getName (int /*maximumStringLength*/) const override
          {
 +            if (desktop::readCurrentVst3ParameterTitles)
@@ -114,7 +145,7 @@
              return toString (cachedInfo.title);
          }
  
-@@ -2259,6 +2262,8 @@
+@@ -2259,6 +2285,8 @@
      {
          return holder->component.get();
      }
@@ -123,7 +154,7 @@
  
     #ifdef JUCE_INTERNAL_HAS_ARA
            AudioPluginExtensions::ARAClient* getARAClient()       override { return this; }
-@@ -2277,7 +2282,11 @@
+@@ -2277,7 +2305,11 @@
          const SpinLock::ScopedLockType processLock (processMutex);
  
          if (midiMapping != nullptr)
@@ -135,7 +166,28 @@
      }
  
      //==============================================================================
-@@ -3012,6 +3019,7 @@
+@@ -2507,6 +2539,18 @@
+             inputParameterChanges->set (cachedParamValues.getParamID (index), value, 0);
+         });
+-
++
++        const auto& automation = desktop::vst3ParameterInput;
++        if (automation.buffer == &midiMessages)
++        {
++            for (const auto& point : automation.points)
++            {
++                Steinberg::int32 queueIndex{};
++                auto* queue = inputParameterChanges->addParameterData (point.id, queueIndex);
++                if (queue == nullptr || ! queue->appendAutomation ({ point.offset, point.value }))
++                    *automation.failed = true;
++            }
++        }
++
+         processor->process (data);
+-
++
+         outputParameterChanges->forEach ([&] (Steinberg::int32 vstParamIndex, Vst::ParamID id, float value)
+@@ -3012,6 +3056,7 @@
      std::map<Vst::ParamID, VST3Parameter*> idToParamMap;
      EditControllerParameterDispatcher parameterDispatcher;
      StoredMidiMapping storedMidiMapping;
@@ -143,7 +195,7 @@
      HostToClientParamQueue::NodeStorage hostToClientParamQueueStorage;
  
      /*  The plugin may request a restart during playback, which may in turn
-@@ -3343,10 +3351,12 @@
+@@ -3343,10 +3388,12 @@
                  }
              };
  
@@ -160,3 +212,21 @@
          }
  
          destination.inputEvents = midiInputs.get();
+@@ -3467,4 +3467,5 @@
+     if (auto* param = plugin->getParameterForID (paramID))
+     {
++        desktop::reportVst3EditorEdit (plugin, { paramID, desktop::Vst3EditorEdit::Phase::begin });
+         param->beginChangeGesture();
+         return kResultTrue;
+@@ -3481,4 +3482,5 @@
+     if (auto* param = plugin->getParameterForID (paramID))
+     {
++        desktop::reportVst3EditorEdit (plugin, { paramID, desktop::Vst3EditorEdit::Phase::value, valueNormalised });
+         param->setValueFromPerformEdit ((float) valueNormalised);
+
+@@ -3500,4 +3502,5 @@
+     if (auto* param = plugin->getParameterForID (paramID))
+     {
++        desktop::reportVst3EditorEdit (plugin, { paramID, desktop::Vst3EditorEdit::Phase::end });
+         param->endChangeGesture();
+         return kResultTrue;

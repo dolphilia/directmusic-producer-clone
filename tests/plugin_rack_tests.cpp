@@ -1,4 +1,5 @@
 #include "../apps/desktop/src/playback/PluginRack.h"
+#include "../apps/desktop/src/playback/ParameterTake.h"
 #include "../apps/desktop/src/playback/Vst3MidiPorts.h"
 #include <producer/engine/output_status.h>
 #include <producer/engine/renderer.h>
@@ -30,7 +31,7 @@ class TestInstrument final : public juce::AudioPluginInstance {
 public:
     struct Event {int channel,position;bool noteOn,noteOff,pedalDown,pedalUp;bool portB;};
     struct MixParameter : juce::AudioParameterFloat {
-        MixParameter():AudioParameterFloat(juce::ParameterID{"effect-mix",1},"Reverb.Mix",0.0f,1.0f,0.5f){}
+        MixParameter():AudioParameterFloat(juce::ParameterID{"42",1},"Reverb.Mix",0.0f,1.0f,0.5f){}
         juce::String getName(int) const override {return title;}
         juce::String title="Reverb.Mix";
     };
@@ -95,10 +96,15 @@ public:
         receive(midi,false);
         const auto ports=desktop::vst3PortBInput;
         if(ports.portA==&midi&&ports.portB)receive(*ports.portB,true);
+        const auto automation=desktop::vst3ParameterInput;
+        if(automation.buffer==&midi)nativePoints.assign(automation.points.begin(),automation.points.end());
         audio.clear();
         const auto active=static_cast<float>(std::ranges::count(held,true));
-        for(int channel=0;channel<audio.getNumChannels();++channel)
-            for(int i=0;i<audio.getNumSamples();++i)audio.setSample(channel,i,active/32+tail);
+        for(int channel=0;channel<audio.getNumChannels();++channel){
+            const auto sample=separateBuses?(channel==0&&held[0]?.25f:channel==1&&held[0]?.125f:
+                channel==2&&held[1]?.5f:channel==3&&held[1]?.25f:0.f):active/32+tail;
+            for(int i=0;i<audio.getNumSamples();++i)audio.setSample(channel,i,sample);
+        }
     }
 
     int calls=0;
@@ -109,7 +115,9 @@ public:
     juce::AudioParameterFloat* request=nullptr;
     MixParameter* effectMix=nullptr;
     std::vector<std::pair<int,float>> mixPoints;
+    std::vector<desktop::Vst3ParameterPoint> nativePoints;
     bool trackMix=false;
+    bool separateBuses=false;
     float tail=0;
 
 private:
@@ -377,12 +385,10 @@ void reuseHalionSlot(){
     require(probe->held[15]&&reload->state==State::ready,"The ready Program did not play on the reused A slot");
 }
 
-void halionNamedAutomation(){
-    auto description=sonicDescription();
-    description.name="HALion 7";
+void halionNamedAutomation(const juce::PluginDescription& description){
     const auto key=desktop::defaultPluginKey;
     PluginAssignment assignment{key,description,{},desktop::defaultPluginChannels({}),{}};
-    assignment.automation={{0,102,"effect-mix","Reverb.Mix"}};
+    assignment.automation={{0,102,"42","Reverb.Mix"}};
     const auto config=desktop::decodePluginAssignments(desktop::encodePluginAssignments({{key,assignment}}));
     require(config.at(key).automation==assignment.automation,"The named automation route did not round-trip");
     auto synth=std::make_unique<TestInstrument>(description);
@@ -400,11 +406,127 @@ void halionNamedAutomation(){
 
     probe->effectMix->title="Filter.Cutoff";
     probe->updateHostDisplay(juce::AudioProcessorListener::ChangeDetails{}.withParameterInfoChanged(true));
-    rack.refreshAutomation();
     rack.message({0,0},64,{0,0xb0,102,0},false,SIZE_MAX);
     rack.mix(nullptr,nullptr,64,64,nullptr);
+    require(probe->effectMix->get()==1.0f,"Pending parameter metadata still permitted a write through the old binding");
+    rack.refreshAutomation();
+    rack.message({0,0},128,{0,0xb0,102,0},false,SIZE_MAX);
+    rack.mix(nullptr,nullptr,64,128,nullptr);
     require(probe->effectMix->get()==1.0f&&rack.failed()&&!rack.failureReason().empty(),
         "A saved automation route wrote to a different control after an ID was reused");
+}
+
+void nativeParameterAutomation(){
+    const auto key=desktop::defaultPluginKey;
+    const auto description=sonicDescription();
+    const PluginAssignment assignment{key,description,{},desktop::defaultPluginChannels({}),{}};
+    auto synth=std::make_unique<TestInstrument>();
+    auto* probe=synth.get();
+    auto voice=std::make_shared<desktop::HostedInstrument>(std::move(synth),false,true);
+    PluginRack rack({{key,voice}},{{key,assignment}});
+    rack.prepare(48000,64);
+
+    namespace music=producer::music;
+    namespace engine=producer::engine;
+    engine::SegmentPlayback score;
+    score.length=768;
+    const auto component=desktop::halionAutomationComponent(desktop::HalionProduct::sonic);
+    score.instrumentAutomation.push_back({{component,42,0,"Reverb.Mix"},
+        {{0,0,.234567f,.234567f,music::ParameterShape::jump},
+         {10,10,.876543f,.876543f,music::ParameterShape::jump},
+         {20,44,.1f,.8f,music::ParameterShape::linear}}});
+    const auto plan=score.compile(48000);
+    require(plan.instrumentAutomation.size()==1&&plan.instrumentAutomation[0].points.size()>6,
+        "Instrument automation lost its independent lane or ramp");
+
+    engine::Renderer renderer;
+    renderer.setPlan(plan);
+    renderer.start();
+    std::array<float,64> left{},right{};
+    const auto render=[&](std::uint64_t frame){
+        renderer.render(left.data(),right.data(),64,{},nullptr,nullptr,{
+            .outputFrameBase=frame,.performanceMidi=&rack,.instruments=&rack});
+        rack.mix(left.data(),right.data(),64,frame,nullptr);
+    };
+    render(0);
+    require(std::ranges::any_of(probe->nativePoints,[](const auto& point){
+        return point.id==42&&point.offset==0&&point.value==.234567f;
+    }),"The curve's normalized value was quantized or lost at playback start");
+    for(std::uint64_t frame=64;frame<=256;frame+=64)render(frame);
+    require(std::ranges::any_of(probe->nativePoints,[](const auto& point){
+        return point.id==42&&point.offset==57&&point.value==.876543f;
+    }),"The authored jump missed its VST3 sample offset");
+    require(probe->effectMix->get()==.5f&&!rack.failed(),
+        "A dedicated parameter was sent through the edit controller");
+
+    rack.automate(320,{component,42,0,"Stale name"},0);
+    rack.mix(left.data(),right.data(),64,320,nullptr);
+    require(rack.failed()&&probe->nativePoints.empty(),"A stale dedicated lane still sent a VST3 point");
+}
+
+void parameterTakeEdits(){
+    using desktop::ParameterTake;
+    using Shape=ParameterTake::Shape;
+    ParameterTake take;
+    take.beginGesture();
+    require(take.add(100,0,.2f)&&take.add(200,0,.6f)&&take.add(200,0,.8f),
+        "The take could not store editor gestures");
+    require(take.add(50,1,.3f)&&take.add(80,1,.4f),"The take could not continue after a loop");
+    take.endGesture();
+    require(take.add(180,1,.9f),"The take could not store an isolated edit");
+    const std::vector<ParameterTake::Curve> existing{{20,70,0,1},{350,380,1,0}};
+    const auto edit=take.edit(existing,1,false);
+    require(edit.replace==std::vector<std::size_t>{0}&&edit.curves.size()==4&&
+        edit.curves[0]==ParameterTake::Curve{50,80,.3f,.4f,Shape::linear}&&
+        edit.curves[1].start==100&&edit.curves[1].end==179&&
+        edit.curves[2]==ParameterTake::Curve{180,180,.9f,.9f,Shape::jump}&&
+        edit.curves[3].start==181&&edit.curves[3].end==200&&edit.curves[3].to==.8f,
+        "The take joined points across a loop or an isolated edit damaged the remaining ramp");
+    const auto discrete=take.edit({},.5f,true);
+    require(discrete.curves.front()==ParameterTake::Curve{0,0,.5f,.5f,Shape::jump}&&
+        std::ranges::all_of(discrete.curves,[](const auto& c){return c.start==c.end&&c.shape==Shape::jump;}),
+        "Discrete edits were interpolated or lacked the initial value");
+}
+
+void instrumentBusOutputs(){
+    auto description=sonicDescription();
+    description.name="HALion 7";
+    const auto key=desktop::defaultPluginKey;
+    auto synth=std::make_unique<TestInstrument>(description);
+    auto* probe=synth.get();
+    probe->separateBuses=true;
+    auto voice=std::make_shared<desktop::HostedInstrument>(std::move(synth),false,true);
+    const auto actual=voice->stereoOutputs();
+    require(actual.size()==2&&actual[0].name=="Main"&&actual[1].name=="Aux"&&actual[1].left==2,
+        "The additional stereo bus did not receive its process-buffer channel range");
+    PluginAssignment entry{key,description,{},desktop::defaultPluginChannels({}),{}};
+    const auto legacy=desktop::decodePluginAssignments(desktop::encodePluginAssignments({{key,entry}}));
+    require(!legacy.at(key).outputs,"An existing Project unexpectedly opted in to additional outputs");
+    entry.outputs=std::vector<desktop::PluginOutputRoute>{{0,"Main","Piano",true,true},{1,"Aux","Drums",false,true}};
+    const auto loaded=desktop::decodePluginAssignments(desktop::encodePluginAssignments({{key,entry}}));
+    require(loaded.at(key).outputs==entry.outputs,"HALion output labels or switches did not survive Project reload");
+    struct Capture final : producer::engine::InstrumentBusCapture {
+        std::array<std::array<float,80>,2> left{},right{};
+        void write(unsigned index,int offset,std::span<const float> l,std::span<const float> r) noexcept override {
+            std::ranges::copy(l,left[index].begin()+offset);
+            std::ranges::copy(r,right[index].begin()+offset);
+        }
+    } tap;
+    PluginRack rack({{key,voice}},loaded);
+    rack.prepare(48000,64);
+    rack.message({0,0},0,{0,0x90,60,96},false,0);
+    rack.message({0,0},0,{1,0x90,69,96},false,1);
+    std::array<float,64> left{},right{};
+    const auto calls=probe->calls;
+    rack.mix(left.data(),right.data(),64,0,nullptr,&tap,7);
+    require(probe->calls==calls+1&&left[0]==.25f&&right[0]==.125f&&tap.left[0][7]==.25f&&
+        tap.left[1][6]==0&&tap.left[1][7]==.5f&&tap.right[1][70]==.25f,
+        "The monitored and exported buses did not come from the same uncombined stereo block");
+    auto stale=loaded;
+    stale.at(key).outputs->at(1).name="Moved Bus";
+    PluginRack changed({{key,voice}},stale);
+    require(changed.missingOutputBuses()&&!changed.exportBusIssue().empty()&&changed.exportBuses().size()==1,
+        "The rack accepted a bus whose name no longer matches its index");
 }
 
 void defaultSonicPrograms(){
@@ -433,6 +555,13 @@ void defaultSonicPrograms(){
 }
 
 int main(){
-    try{run();defaultRoutes();alternateHalionRoutes();reuseHalionSlot();halionNamedAutomation();defaultSonicPrograms();}
+    try{
+        run();defaultRoutes();alternateHalionRoutes();reuseHalionSlot();defaultSonicPrograms();nativeParameterAutomation();parameterTakeEdits();
+        instrumentBusOutputs();
+        auto description=sonicDescription();
+        halionNamedAutomation(description);
+        description.name="HALion 7";
+        halionNamedAutomation(description);
+    }
     catch(const std::exception& e){std::cerr<<e.what()<<'\n';return 1;}
 }

@@ -1098,7 +1098,66 @@ void exportAudio(){
     invalid=plan;invalid.length=std::int64_t(1)<<30;rejects([&]{desktop::writeAudioWave(invalid,0,invalid.length,destination);});
     folder.clean();
 }
+void splitExportCancellation(){
+    class Rack final : public engine::InstrumentRack {
+    public:
+        bool assigned(std::uint32_t) const noexcept override{return false;}
+        bool failed() const noexcept override{return false;}
+        void prepare(double,int) override {}
+        void message(engine::PerformanceMidiSource,std::uint64_t,music::MidiMessage,bool,std::size_t) noexcept override {}
+        void reset(engine::PerformanceMidiSource,std::uint64_t) noexcept override {}
+        void muteChannel(std::uint64_t,std::uint32_t) noexcept override {}
+        void clock(unsigned,std::uint64_t,engine::PerformanceMidiClock) noexcept override {}
+        void endBlock(std::uint64_t) noexcept override {}
+        void outputStopped() noexcept override {}
+        std::span<const engine::InstrumentBus> exportBuses() const noexcept override {return buses;}
+        void mix(float* left,float* right,int frames,std::uint64_t,engine::OutputStatus*,
+                engine::InstrumentBusCapture* capture,int offset) noexcept override {
+            if(!capture)return;
+            const auto size=static_cast<std::size_t>(frames);
+            std::fill_n(left,size,.375f);
+            std::fill_n(right,size,.375f);
+            capture->write(0,offset,std::span(main).first(size),std::span(main).first(size));
+            capture->write(1,offset,std::span(extra).first(size),std::span(extra).first(size));
+        }
+        std::array<engine::InstrumentBus,2> buses{{{0,"Main"},{1,"Percussion"}}};
+        std::array<float,formats::PcmWaveOutput::blockFrames> main,extra;
+        Rack(){main.fill(.125f);extra.fill(.25f);}
+    };
+    ExportFolder folder;
+    project::Document source(dm::newSegment("Split Export"));
+    desktop::AudioExportRequest request{source.snapshot(),{},384,1536,48000,folder.path/"Mix.wav"};
+    request.instruments=std::make_shared<Rack>();
+    request.splitInstrumentOutputs=true;
+    const auto paths=desktop::audioExportDestinations(request);
+    check(paths.size()==3&&paths[1].filename()=="Mix - 1 Main.wav"&&paths[2].filename()=="Mix - 2 Percussion.wav",
+        "Split WAV destinations lost the saved bus IDs or labels");
+    check(!desktop::exportAudio(request,{},[]{return false;})&&
+        std::ranges::none_of(paths,[](const auto& path){return std::filesystem::exists(path);}),
+        "Cancelling during finalization published some split WAVs");
+    folder.clean();
+    const formats::Bytes sentinel{42};
+    rejects([&]{desktop::exportAudio(request,{},[&]{
+        formats::writeFileAtomic(paths[2],sentinel);
+        return true;
+    });});
+    check(!std::filesystem::exists(paths[0])&&!std::filesystem::exists(paths[1])&&formats::readFile(paths[2])==sentinel,
+        "A late stem conflict left part of the export or replaced the conflicting file");
+    folder.clean();
+    std::filesystem::remove(paths[2]);
+    check(desktop::exportAudio(request),"A split WAV export could not be retried");
+    auto pcm=[&](const auto& path){
+        return dm::decodePcmAudio(formats::Chunk::parse(formats::readFile(path)));
+    };
+    const auto mix=pcm(paths[0]),main=pcm(paths[1]),extra=pcm(paths[2]);
+    check(mix.left.size()==36000&&main.left.size()==mix.left.size()&&extra.left.size()==mix.left.size()&&
+        std::abs(mix.left.front()-main.left.front()-extra.left.front())<.0001f,
+        "The split WAVs did not share the requested range or process output");
+    folder.clean();
+}
+
 void cancelExport(){
+    splitExportCancellation();
     ExportFolder folder;const auto old=folder.path/"Old.wav",absent=folder.path/"Absent.wav";
     const formats::Bytes original{22,14,19,83};
     formats::writeFileAtomic(old,original);

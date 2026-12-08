@@ -1935,6 +1935,7 @@ private:
                         }
                     }
                     const bool editable = dm::velocityParameter(object->target,*lane) ||
+                        dm::instrumentParameter(object->target,*lane) ||
                         (row && row->echo && row->echo->name.isNotEmpty() && dm::editableEchoCurve(*curve));
                     if (press && !event.mods.isCommandDown() && editable && curve->end >= curve->start &&
                         curve->end - curve->start <= std::min<Tick>(parameterTime(length, milliseconds), INT32_MAX)) {

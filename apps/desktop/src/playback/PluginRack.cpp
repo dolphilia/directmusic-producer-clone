@@ -14,6 +14,7 @@ using namespace producer;
 namespace {
 constexpr std::size_t maximumEvents=8192,maximumHeldNotes=1024;
 constexpr std::size_t maximumStateBytes=16*1024*1024;
+constexpr unsigned maximumOutputBusIndex=63;
 constexpr std::string_view halionLoaderName="Producer Preset Loader.Producer Program Request";
 // Restoring a HALion Multi can leave a small signal even during a long rest.
 constexpr float halionQuietPeak=0.0001f;
@@ -39,7 +40,7 @@ void validatePluginChannels(const PluginAssignments& assignments){
             if(entry.pchannel!=key||!supportsSharedPluginChannels(entry.description)||!entry.sharedChannels||
                 *entry.sharedChannels!=defaultPluginChannels({}))
                 throw std::runtime_error("Invalid Project default instrument");
-            if(!isHalion7(entry.description)&&(!entry.automation.empty()||!entry.preparedHalionPrograms[9].empty()||
+            if(!isHalion7(entry.description)&&(!entry.preparedHalionPrograms[9].empty()||
                 std::ranges::any_of(std::span(entry.preparedHalionPrograms).subspan(16),
                     [](const auto& program){return !program.empty();})))
                 throw std::runtime_error("Invalid Project HALion 7 settings");
@@ -51,7 +52,12 @@ void validatePluginChannels(const PluginAssignments& assignments){
                     !controls.emplace(route.pchannel,route.controller).second)
                     throw std::runtime_error("Invalid or duplicate HALion automation route");
             }
-        }else if(entry.pchannel!=key||key>maximumPluginPChannel||!entry.description.isInstrument||!entry.automation.empty()||
+            std::set<unsigned> buses;
+            if(entry.outputs)for(const auto& bus:*entry.outputs)
+                if(bus.index>maximumOutputBusIndex||bus.name.empty()||bus.name.size()>512||bus.label.size()>160||
+                    (!bus.monitor&&!bus.exportWave&&bus.label.empty())||!buses.insert(bus.index).second)
+                    throw std::runtime_error("Invalid or duplicate HALion audio output");
+        }else if(entry.pchannel!=key||key>maximumPluginPChannel||!entry.description.isInstrument||!entry.automation.empty()||entry.outputs||
             (entry.sharedChannels&&(!supportsSharedPluginChannels(entry.description)||entry.sharedChannels->front()!=key)))
             throw std::runtime_error("Invalid Project plug-in assignment");
         if(!entry.programs.empty()&&(!entry.sharedChannels||!supportsSonicGmSounds(entry.description)))
@@ -91,6 +97,12 @@ bool supportsSharedPluginChannels(const juce::PluginDescription& description){
 
 bool supportsSonicGmSounds(const juce::PluginDescription& description){
     return description.name=="HALion Sonic"&&supportsSharedPluginChannels(description);
+}
+std::array<std::uint8_t,16> halionAutomationComponent(HalionProduct product) noexcept{
+    // The component FUIDs in Steinberg's VST3 preset headers, stored in their byte order.
+    if(product==HalionProduct::sonic)
+        return {0x80,0x70,0x62,0x8d,0x8a,0x89,0x47,0x13,0xa7,0xff,0x69,0xe8,0x95,0x07,0xda,0xea};
+    return {0x3b,0x63,0xd7,0x41,0x30,0xb3,0x4a,0xe3,0x97,0xaf,0x92,0xa9,0x65,0x91,0x37,0xd5};
 }
 
 PluginChannels pluginChannels(const PluginAssignment& entry){
@@ -170,7 +182,7 @@ formats::Bytes encodePluginAssignments(const PluginAssignments& assignments){
     if(assignments.size()-hasDefault>maximumPluginAssignments)throw std::runtime_error("Too many Project plug-in instruments");
     validatePluginChannels(assignments);
     juce::XmlElement root("PluginInstruments");
-    root.setAttribute("version",hasDefault?3:std::ranges::any_of(assignments,[](const auto& item){
+    root.setAttribute("version",hasDefault?(assignments.at(defaultPluginKey).outputs?4:3):std::ranges::any_of(assignments,[](const auto& item){
         return item.second.sharedChannels.has_value();
     })?2:1);
     for(const auto& [channel,entry]:assignments){
@@ -212,6 +224,17 @@ formats::Bytes encodePluginAssignments(const PluginAssignments& assignments){
                 automation->setAttribute("name",juce::String(route.name));
             }
         }
+        if(entry.outputs){
+            auto* outputs=element->createNewChildElement("Outputs");
+            for(const auto& item:*entry.outputs){
+                auto* bus=outputs->createNewChildElement("Bus");
+                bus->setAttribute("index",static_cast<int>(item.index));
+                bus->setAttribute("name",juce::String(item.name));
+                bus->setAttribute("label",juce::String(item.label));
+                bus->setAttribute("monitor",static_cast<int>(item.monitor));
+                bus->setAttribute("export",static_cast<int>(item.exportWave));
+            }
+        }
         if(entry.state.getSize()){
             auto* state=element->createNewChildElement("State");
             state->addTextElement(entry.state.toBase64Encoding());
@@ -228,7 +251,7 @@ PluginAssignments decodePluginAssignments(formats::ByteView bytes){
     const auto root=juce::parseXML(juce::String::fromUTF8(reinterpret_cast<const char*>(bytes.data()),static_cast<int>(bytes.size())));
     if(!root||!root->hasTagName("PluginInstruments"))
         throw std::runtime_error("Invalid Project plug-in assignments");
-    const auto version=unsignedAttribute(*root,"version",3);
+    const auto version=unsignedAttribute(*root,"version",4);
     if(version==0)throw std::runtime_error("Invalid Project plug-in assignments");
     for(const auto* element:root->getChildWithTagNameIterator("Assignment")){
         const auto* description=element->getChildByName("PLUGIN");
@@ -272,6 +295,15 @@ PluginAssignments decodePluginAssignments(formats::ByteView bytes){
             entry.automation.push_back({unsignedAttribute(*automation,"pchannel",15),
                 static_cast<std::uint8_t>(unsignedAttribute(*automation,"cc",music::lastAssignableController)),
                 automation->getStringAttribute("id").toStdString(),automation->getStringAttribute("name").toStdString()});
+        for(const auto* outputs:element->getChildWithTagNameIterator("Outputs")){
+            if(version<4||entry.outputs)
+                throw std::runtime_error("Invalid Project plug-in output version");
+            entry.outputs.emplace();
+            for(const auto* bus:outputs->getChildWithTagNameIterator("Bus"))
+                entry.outputs->push_back({unsignedAttribute(*bus,"index",maximumOutputBusIndex),
+                    bus->getStringAttribute("name").toStdString(),bus->getStringAttribute("label").toStdString(),
+                    unsignedAttribute(*bus,"monitor",1)!=0,unsignedAttribute(*bus,"export",1)!=0});
+        }
         if(const auto* state=element->getChildByName("State"))
             if(!decodeState(*state,entry.state))
                 throw std::runtime_error("Invalid Project plug-in state");
@@ -350,6 +382,13 @@ HostedInstrument::HostedInstrument(std::unique_ptr<juce::AudioPluginInstance> pr
     const int channelLimit=fullHalion?32*2+6:32;
     if(mainChannels_<1||mainChannels_>2||channels_>channelLimit)
         throw std::runtime_error("The instrument's output layout exceeds the host's supported channel count");
+    if(shared&&supportsSharedPluginChannels(description))
+        for(int index=0;index<processor_->getBusCount(false);++index){
+            const auto* bus=processor_->getBus(false,index);
+            if(bus->getCurrentLayout()!=juce::AudioChannelSet::stereo())continue;
+            stereoOutputs_.push_back({static_cast<unsigned>(index),bus->getName().toStdString(),
+                bus->getChannelIndexInProcessBlockBuffer(0),bus->getChannelIndexInProcessBlockBuffer(1)});
+        }
     if(shared){
         for(std::size_t channel=0;channel<programParameters_.size();++channel){
             const auto title="S"+juce::String(static_cast<int>(channel)+1)+" Program Change";
@@ -364,8 +403,11 @@ HostedInstrument::HostedInstrument(std::unique_ptr<juce::AudioPluginInstance> pr
     for(auto& channel:midiChannels_)channel.notes.reserve(maximumHeldNotes);
     midi_.ensureSize((maximumEvents+midiChannels_.size()*130)*16);
     if(midiChannels_.size()>16)midiPortB_.ensureSize((maximumEvents+16*130)*16);
-    observesParameterInfo_=fullHalion&&shared;
-    if(observesParameterInfo_)processor_->addListener(this);
+    observesParameterInfo_=shared&&supportsSharedPluginChannels(description);
+    if(observesParameterInfo_){
+        parameterPoints_.reserve(maximumEvents);
+        processor_->addListener(this);
+    }
 }
 HostedInstrument::~HostedInstrument(){
     if(observesParameterInfo_)processor_->removeListener(this);
@@ -399,6 +441,7 @@ void HostedInstrument::send(std::uint8_t slot,std::uint8_t status,std::uint8_t a
 
 void HostedInstrument::process(juce::AudioBuffer<float>& buffer){
     const juce::ScopedValueSetter port(vst3PortBInput,Vst3PortBInput{&midi_,midiPortB_.isEmpty()?nullptr:&midiPortB_});
+    const juce::ScopedValueSetter automation(vst3ParameterInput,Vst3ParameterInput{&midi_,parameterPoints_,&failed_});
     processor_->processBlock(buffer,midi_);
 }
 
@@ -466,6 +509,27 @@ PluginRack::PluginRack(const Voices& voices,const PluginAssignments& assignments
                 routes_.emplace(*pchannel,Route{instruments_.size(),midiChannel});
         auto& instrument=instruments_.emplace_back(Instrument{voice,{}, {},assignment.sharedChannels.has_value(),isDefault,{}});
         std::copy(channels.begin(),channels.end(),instrument.channels.begin());
+        if(!isDefault||!assignment.outputs)instrument.monitors.emplace_back(0,voice->mainChannels_-1);
+        else {
+            bool missingMonitor=false;
+            for(const auto& route:*assignment.outputs){
+                const auto bus=std::ranges::find_if(voice->stereoOutputs_,[&](const auto& current){
+                    return current.index==route.index&&current.name==route.name;
+                });
+                if(bus==voice->stereoOutputs_.end()){
+                    missingOutputBuses_=true;
+                    missingMonitor|=route.monitor;
+                    missingExportBuses_|=route.exportWave;
+                    continue;
+                }
+                if(route.monitor)instrument.monitors.emplace_back(bus->left,bus->right);
+                if(route.exportWave){
+                    instrument.captures.push_back(&*bus);
+                    exportBuses_.push_back({route.index,route.label.empty()?route.name:route.label});
+                }
+            }
+            if(missingMonitor&&instrument.monitors.empty())instrument.monitors.emplace_back(0,voice->mainChannels_-1);
+        }
         if(isDefault&&supportsSonicGmSounds(assignment.description))
             for(std::size_t midi=0;midi<channels.size();++midi)
                 instrument.sonicLocalPrograms.set(midi,!assignment.preparedHalionPrograms[midi].empty());
@@ -486,7 +550,10 @@ PluginRack::PluginRack(const Voices& voices,const PluginAssignments& assignments
             reloadParameter_=findHalionProgramLoader(voice->processor());
             if(!reloadParameter_)throw std::runtime_error("The current HALion Multi lacks the Program loader");
         }
-        if(isDefault&&!assignment.automation.empty()){
+        if(isDefault){
+            nativeAutomationComponent_=halionAutomationComponent(
+                supportsSonicGmSounds(assignment.description)?HalionProduct::sonic:HalionProduct::full);
+            nativeAutomationInstrument_=instruments_.size()-1;
             automationVoice_=voice;
             for(const auto& route:assignment.automation)
                 automation_.try_emplace(std::pair{route.pchannel,route.controller},std::make_unique<AutomationTarget>(route));
@@ -506,6 +573,10 @@ bool PluginRack::overridesAuthoredInstrument(std::uint32_t pchannel) const noexc
 bool PluginRack::needsRealtimeExport() const noexcept{
     return !reloads_.empty()||std::ranges::any_of(instruments_,[](const auto& instrument){return instrument.programs.any();});
 }
+std::string_view PluginRack::exportBusIssue() const noexcept{
+    if(missingExportBuses_)return "A saved HALion WAV output is unavailable. Check the bus assignments.";
+    return {};
+}
 std::string_view PluginRack::failureReason() const noexcept{
     if(mismatchedAutomation_.load(std::memory_order_relaxed))
         return "A HALion automation target no longer matches the saved name and parameter ID. Check its assignment.";
@@ -515,6 +586,7 @@ std::string_view PluginRack::failureReason() const noexcept{
 }
 void PluginRack::refreshAutomation(){
     if(!automationVoice_)return;
+    if(parameterNameReaders_.load()==0)retiredParameterNames_.clear();
     const auto revision=automationVoice_->parameterRevision_.load(std::memory_order_acquire);
     if(verifiedAutomationRevision_.load(std::memory_order_relaxed)==revision)return;
     for(const auto& [input,binding]:automation_){
@@ -522,6 +594,22 @@ void PluginRack::refreshAutomation(){
         binding->parameter.store(findHalionAutomation(automationVoice_->processor(),binding->route.name,binding->route.parameterId),
             std::memory_order_release);
     }
+    auto names=std::make_unique<NativeParameterNames>();
+    names->revision=revision;
+    const juce::ScopedValueSetter titles(readCurrentVst3ParameterTitles,true);
+    for(const auto* parameter:automationVoice_->processor().getParameters()){
+        const auto* hosted=dynamic_cast<const juce::HostedAudioProcessorParameter*>(parameter);
+        if(!hosted||!hosted->isAutomatable())continue;
+        const auto id=hosted->getParameterID().toStdString();
+        std::uint32_t value=0;
+        const auto [end,error]=std::from_chars(id.data(),id.data()+id.size(),value);
+        if(error==std::errc{}&&end==id.data()+id.size())
+            names->names.emplace_back(value,hosted->getName(512).toStdString());
+    }
+    std::ranges::sort(names->names,{},&std::pair<std::uint32_t,std::string>::first);
+    if(nativeParameterNames_)retiredParameterNames_.push_back(std::move(nativeParameterNames_));
+    nativeParameterNames_=std::move(names);
+    publishedParameterNames_.store(nativeParameterNames_.get());
     verifiedAutomationRevision_.store(revision,std::memory_order_release);
 }
 
@@ -601,6 +689,26 @@ void PluginRack::message(engine::PerformanceMidiSource source,std::uint64_t fram
     if(const auto found=routes_.find(midi.channel);found!=routes_.end())
         enqueue({frame,0,Kind::message,source,midi,id,found->second});
 }
+void PluginRack::automate(std::uint64_t frame,const music::InstrumentParameter& target,float value) noexcept{
+    const auto route=routes_.find(target.channel);
+    if(!nativeAutomationInstrument_||route==routes_.end()||route->second.instrument!=*nativeAutomationInstrument_||
+        target.component!=nativeAutomationComponent_){
+        mismatchedAutomation_.store(true,std::memory_order_relaxed);
+        return;
+    }
+    parameterNameReaders_.fetch_add(1);
+    const auto* metadata=publishedParameterNames_.load();
+    if(metadata&&metadata->revision==automationVoice_->parameterRevision_.load(std::memory_order_acquire)){
+        const auto name=std::ranges::lower_bound(metadata->names,target.id,{},&std::pair<std::uint32_t,std::string>::first);
+        if(name!=metadata->names.end()&&name->first==target.id&&name->second==target.name){
+            enqueue({frame,0,Kind::automation,{},{},SIZE_MAX,route->second,target.id,value,metadata->revision});
+            parameterNameReaders_.fetch_sub(1);
+            return;
+        }
+    }
+    parameterNameReaders_.fetch_sub(1);
+    mismatchedAutomation_.store(true,std::memory_order_relaxed);
+}
 void PluginRack::reset(engine::PerformanceMidiSource source,std::uint64_t frame) noexcept{
     enqueue({frame,0,Kind::reset,source,{},SIZE_MAX,{}});
 }
@@ -668,6 +776,13 @@ void PluginRack::apply(Instrument& instrument,std::uint8_t midiChannel,const Eve
 
 void PluginRack::applyRouted(Instrument& instrument,const Event& event,int offset) noexcept{
     const auto original=event.route.midiChannel;
+    if(event.kind==Kind::automation){
+        auto& voice=*instrument.voice;
+        if(event.parameterRevision!=voice.parameterRevision())mismatchedAutomation_.store(true,std::memory_order_relaxed);
+        else if(event.parameterId!=voice.touchedParameter_.load(std::memory_order_relaxed))
+            voice.parameterPoints_.push_back({event.parameterId,offset,event.parameterValue});
+        return;
+    }
     if(!instrument.defaultSynthesizer){apply(instrument,original,event,offset);return;}
     if(const auto* target=automationTarget(event)){
         const auto verified=[&]{
@@ -728,7 +843,8 @@ void PluginRack::applyRouted(Instrument& instrument,const Event& event,int offse
         if(release&&instrument.voice->midiChannels_[slot].notes.size()<before)return;
     }
 }
-void PluginRack::mix(float* left,float* right,int frames,std::uint64_t first,engine::OutputStatus* status) noexcept{
+void PluginRack::mix(float* left,float* right,int frames,std::uint64_t first,engine::OutputStatus* status,
+        engine::InstrumentBusCapture* capture,int captureOffset) noexcept{
     std::sort(events_.begin(),events_.end(),[](const auto& a,const auto& b){
         return std::pair(a.frame,a.order)<std::pair(b.frame,b.order);
     });
@@ -754,6 +870,7 @@ void PluginRack::mix(float* left,float* right,int frames,std::uint64_t first,eng
             const auto end=start+static_cast<std::uint64_t>(count);
             voice->midi_.clear();
             voice->midiPortB_.clear();
+            voice->parameterPoints_.clear();
             const auto clearAll=[&](bool force){
                 for(std::uint8_t channel=0;channel<voice->midiChannels_.size();++channel){
                     const auto& state=voice->midiChannels_[channel];
@@ -799,7 +916,7 @@ void PluginRack::mix(float* left,float* right,int frames,std::uint64_t first,eng
                 voice->process(buffer);
                 if(instrument.defaultSynthesizer&&!reloads_.empty()){
                     auto quiet=true;
-                    for(int channel=0;quiet&&channel<voice->mainChannels_;++channel){
+                    for(int channel=0;quiet&&channel<voice->processor_->getTotalNumOutputChannels();++channel){
                         const auto* pcm=buffer.getReadPointer(channel);
                         quiet=std::none_of(pcm,pcm+count,[](float sample){return !(std::abs(sample)<=halionQuietPeak);});
                     }
@@ -808,10 +925,17 @@ void PluginRack::mix(float* left,float* right,int frames,std::uint64_t first,eng
                     requestReload(instrument);
                 }
                 if(audible&&!voice->silent_){
-                    const auto* l=buffer.getReadPointer(0);
-                    const auto* r=buffer.getReadPointer(voice->mainChannels_-1);
+                    const auto size=static_cast<std::size_t>(count);
+                    if(capture)for(const auto* bus:instrument.captures)
+                        capture->write(bus->index,captureOffset+at,{buffer.getReadPointer(bus->left),size},
+                            {buffer.getReadPointer(bus->right),size});
                     for(int i=0;i<count;++i){
-                        const float a=std::isfinite(l[i])?l[i]:0,b=std::isfinite(r[i])?r[i]:0;
+                        float a=0,b=0;
+                        for(const auto& [l,r]:instrument.monitors){
+                            const auto ls=buffer.getSample(l,i),rs=buffer.getSample(r,i);
+                            if(std::isfinite(ls))a+=ls;
+                            if(std::isfinite(rs))b+=rs;
+                        }
                         if(left)left[at+i]=std::clamp(left[at+i]+a,-1.0f,1.0f);
                         if(right)right[at+i]=std::clamp(right[at+i]+b,-1.0f,1.0f);
                         if(status&&!instrument.shared&&(a!=0||b!=0)){

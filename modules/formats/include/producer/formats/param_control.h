@@ -12,6 +12,7 @@ inline constexpr Guid paramTimeReference{0x2b,0x71,0xad,0x93,0xa0,0xda,0xfe,0x4f
 inline constexpr Guid velocityToolClass{0x33,0x89,0x7b,0x36,0x0b,0xf1,0xce,0x4d,0xa5,0xc5,0x7d,0x09,0x5c,0xc8,0xec,0x35};
 inline constexpr std::uint32_t paramAllChannels=0xfffffffbu,paramSegmentTool=0x1300,paramAudioPathTool=0x2300;
 inline constexpr std::uint32_t paramBufferDmo=0x6100;
+inline constexpr std::uint32_t paramVst3Instrument=0x80000001u;
 inline constexpr float echoParameterMaximum=100.0f;
 
 struct SegmentView;
@@ -23,7 +24,7 @@ struct ParamTarget {
     std::uint32_t channel=0,stage=paramAudioPathTool,buffer=0,index=0,flags=0;
     bool operator==(const ParamTarget&) const=default;
 };
-struct ParamLane {std::uint32_t index=0,flags=0;std::vector<music::ParameterCurve> curves;};
+struct ParamLane {std::uint32_t index=0,flags=0;std::vector<music::ParameterCurve> curves;std::string name={};};
 struct ParamObject {ParamTarget target;std::vector<ParamLane> parameters;bool expanded=false;};
 struct ParamTrack {std::size_t index;std::vector<ParamObject> objects;std::string issue;};
 struct ParamAddress {
@@ -35,10 +36,13 @@ struct ParamPlayback {
     std::vector<music::VelocityTool> tools;
     std::vector<std::string> notices;
     std::vector<EchoAutomation> echo;
+    std::vector<music::InstrumentParameterLane> instruments;
 };
 ParamTrack inspectParamTrack(const Chunk&,std::size_t track);
 bool velocityParameter(const ParamTarget&,const ParamLane&) noexcept;
 bool velocityCurve(const music::ParameterCurve&) noexcept;
+bool instrumentParameter(const ParamTarget&,const ParamLane&) noexcept;
+ParamAddress addInstrumentParameter(Chunk&,std::size_t track,const music::InstrumentParameter&);
 ParamAddress addVelocityTarget(Chunk&,std::size_t track,std::uint32_t channel);
 ParamAddress addVelocityParameter(Chunk&,std::size_t track,std::uint32_t stage,std::size_t tool,
     std::uint32_t channel,const Chunk* defaultAudioPath=nullptr);
@@ -48,6 +52,8 @@ void setParamObjectExpanded(Chunk&,std::size_t track,std::size_t object,bool exp
 std::optional<ParamTarget> standardWavesReverbTarget(const AudioPathView&);
 ParamAddress addPerformanceWavesInGain(Chunk&,std::size_t track,const ParamTarget&,const Chunk* activeAudioPath);
 std::size_t setParamCurve(Chunk&,ParamAddress,std::optional<std::size_t>,const music::ParameterCurve&);
+void applyInstrumentParameterTake(Chunk&,ParamAddress,std::span<const music::ParameterCurve>,
+    std::span<const std::size_t> replace);
 bool echoParameter(const ParamTarget&,const ParamLane&) noexcept;
 bool editableEchoCurve(const music::ParameterCurve&) noexcept;
 bool canEditEchoParamCurveGroup(const ParamTarget&,const ParamLane&,std::span<const std::size_t> indices={}) noexcept;

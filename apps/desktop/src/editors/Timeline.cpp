@@ -6272,7 +6272,7 @@ public:
         return row!=paramRows.end()&&row->echo&&(row->expanded||editor.isVertical());
     }
     void parameterMenu(const ParamRow& row,bool inValueArea,IntPoint point,Tick clickTime) {
-        enum { addParameter=1,deleteParameters,drawCurve,deleteTrack,properties,snapBase=10000 };
+        enum { addParameter=1,deleteParameters,drawCurve,deleteTrack,properties,recordKnob,snapBase=10000 };
         const auto address=row.address;
         const auto* track=editor.selectedParamTrack();
         const auto* object=editor.selectedParamObject();
@@ -6280,7 +6280,8 @@ public:
         const bool editable=track&&track->issue.empty();
         const bool echo=row.echo&&row.echo->name.isNotEmpty()&&(row.expanded||editor.isVertical())&&inValueArea&&object&&lane&&
             dm::echoParameter(object->target,*lane);
-        const bool draw=editable&&object&&lane&&(echo||dm::velocityParameter(object->target,*lane))&&
+        const bool draw=editable&&object&&lane&&(echo||dm::velocityParameter(object->target,*lane)||
+            dm::instrumentParameter(object->target,*lane))&&
             editor.document->segment().length>0;
         desktop::MenuModel menu;
         const auto add=[&](int id,const char* label,const char* shortcut,bool enabled){
@@ -6299,6 +6300,10 @@ public:
         menu.addItem(deleteParameters,TRANS("Delete Parameter(s)"),editable&&lane);
         menu.addSeparator();
         add(drawCurve,"Draw Curve","Ins",draw);
+        if(object&&lane&&dm::instrumentParameter(object->target,*lane)&&editor.toggleKnobRecording){
+            const bool armed=editor.knobRecordingArmed&&editor.knobRecordingArmed(address);
+            menu.addItem(recordKnob,TRANS(armed?"Cancel Knob Recording":"Arm Knob Recording"),editable,armed);
+        }
         add(editDelete,"Delete","Del",(editor.selectedParamCurve()||editor.hasParamCurveGroup())&&bool(editor.invokeCommand));
         menu.addSeparator();
         desktop::MenuModel snap;
@@ -6322,7 +6327,8 @@ public:
                     editor.focusEditor();
                     safe->notePointer_.reset();
                     safe->repaint();
-                }else if(id==deleteParameters)safe->safely([&]{
+                }else if(id==recordKnob&&editor.toggleKnobRecording)editor.toggleKnobRecording(address);
+                else if(id==deleteParameters)safe->safely([&]{
                     safe->cancelParameterDraw();
                     editor.clearSelection(false);
                     editor.commit("Delete Parameter(s)",[&](auto& root){dm::deleteParamLane(root,address);},revision);
@@ -6497,6 +6503,7 @@ public:
                     if(dm::velocityParameter(object.target,lane))
                         return (object.target.channel==dm::paramAllChannels?juce::String("All"):
                             juce::String(object.target.channel+1))+": Velocity";
+                    if(dm::instrumentParameter(object.target,lane))return juce::String::fromUTF8(lane.name.c_str());
                     if(isWavesInGain(object,lane))return "WavesReverb";
                     return "Parameter "+juce::String(lane.index);
                 }

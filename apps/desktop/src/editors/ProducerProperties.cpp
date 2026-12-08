@@ -3919,9 +3919,10 @@ desktop::NativeParameterCurveProperties::State ProducerProperties::nativeParamet
     const auto meter=dm::trackMeter(document_->segment(),track.index);
     const bool musical=object.target.timeFormat==dm::paramTimeMusic;
     const bool velocity=dm::velocityParameter(object.target,lane);
+    const bool instrument=dm::instrumentParameter(object.target,lane);
     const bool allowed=dm::velocityCurve(curve);
     const bool editable=timeline_->parameterCurveForProperties()!=nullptr;
-    const bool canFlip=editable&&velocity&&allowed&&!curve.flags;
+    const bool canFlip=editable&&(velocity||instrument)&&allowed&&!curve.flags;
     const auto format=[&](Tick value){return (musical?gridPosition(meter,value):juce::String(value)).toStdString();};
     desktop::NativeParameterCurveProperties::State state;
     state.text={format(curve.start),format(curve.end),juce::String(curve.end-curve.start).toStdString(),
@@ -3930,9 +3931,11 @@ desktop::NativeParameterCurveProperties::State ProducerProperties::nativeParamet
     const bool canEditTime=editable&&musical;
     state.editable={canEditTime,canEditTime,canEditTime,editable,editable};
     state.choicesEditable=editable;
-    state.showFlip=velocity;
+    state.modeEditable=!instrument;
+    state.showFlip=velocity||instrument;
     state.canFlip={canFlip,canFlip&&canReverseParameterTime(curve.shape)};
-    if(!velocity)state.notice="This target is saved. Playback supports the built-in Velocity Tool.";
+    if(instrument)state.notice=lane.name+" (0–1)";
+    else if(!velocity)state.notice="This target is saved. Playback supports the built-in Velocity Tool.";
     else if(!allowed)state.notice="The stored curve is outside the Velocity Tool's playback range.";
     const auto labels=nativeParameterCurveLabels();
     const auto store=[&](std::size_t group,auto value,const auto& values,const auto& names){

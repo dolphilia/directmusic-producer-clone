@@ -57,7 +57,18 @@ struct SoundFontBank {
     std::vector<SoundFontRegion> regions;
     std::shared_ptr<const std::vector<float>> pcm;
 };
-struct ControlEvent {music::Controller controller;int value=0;std::int64_t curveBegin=INT64_MAX;};
+struct ControlEvent {
+    music::Controller controller;
+    int value=0;
+    std::int64_t curveBegin=INT64_MAX;
+    std::uint32_t instrumentLane=UINT32_MAX;
+    float instrumentValue=0;
+};
+struct InstrumentAutomationPoint {std::int64_t frame;float value;};
+struct InstrumentAutomationLane {
+    music::InstrumentParameter parameter;
+    std::vector<InstrumentAutomationPoint> points;
+};
 struct SamplerRoute {std::uint32_t pchannel=0;std::optional<music::Tick> begin,end;std::int64_t beginFrame=INT64_MIN,endFrame=INT64_MAX;bool beginMilliseconds=false,endMilliseconds=false;};
 struct WaveClip {
     std::shared_ptr<const std::vector<float>> left,right; // absent right = mono
@@ -463,6 +474,7 @@ struct RenderPlan {
     // Prepared for Style phrases so their MIDI releases can outlive short PCM.
     std::vector<std::int64_t> styleNoteEnds;
     std::vector<detail::CurveReset> curveResets;
+    std::vector<InstrumentAutomationLane> instrumentAutomation;
     music::ChannelRouting muteFrames;
     std::vector<detail::ChordLane> chordLanes;
     std::vector<detail::CommandLane> commandLanes;
@@ -482,7 +494,7 @@ struct RenderPlan {
     // Index 0 denotes this root. The remaining entries are immutable targets.
     std::vector<std::shared_ptr<const RenderPlan>> referencePlans;
     static RenderPlan compile(const std::vector<music::Note>&, const music::TempoMap&, music::Tick length,
-        double sampleRate, std::vector<Sample> samples = {},const std::vector<music::Curve>& curves = {},PlaybackSettings = {},const std::vector<music::TimedMidi>& midi = {},std::vector<WaveClip> waves = {},const std::vector<music::ChannelChange>& channels = {},std::vector<SamplerRoute> routes = {},const std::vector<music::ChannelRoute>& mutes = {},const std::vector<music::VelocityTool>& velocityTools = {},bool keepRouting=false,std::span<const HarmonicNote> harmonicNotes={},std::span<const std::size_t> pickupNotes={},std::span<const std::size_t> patternTailNotes={},const PatternLoopPlayback& patternLoops={});
+        double sampleRate, std::vector<Sample> samples = {},const std::vector<music::Curve>& curves = {},PlaybackSettings = {},const std::vector<music::TimedMidi>& midi = {},std::vector<WaveClip> waves = {},const std::vector<music::ChannelChange>& channels = {},std::vector<SamplerRoute> routes = {},const std::vector<music::ChannelRoute>& mutes = {},const std::vector<music::VelocityTool>& velocityTools = {},bool keepRouting=false,std::span<const HarmonicNote> harmonicNotes={},std::span<const std::size_t> pickupNotes={},std::span<const std::size_t> patternTailNotes={},const PatternLoopPlayback& patternLoops={},std::span<const music::InstrumentParameterLane> instrumentAutomation={});
 };
 
 inline constexpr std::size_t stylePatternCapacity=256;
@@ -515,6 +527,7 @@ struct SegmentPlayback {
     music::Tick length=0;
     std::vector<Sample> samples;
     std::vector<music::Curve> curves;
+    std::vector<music::InstrumentParameterLane> instrumentAutomation;
     PlaybackSettings settings;
     std::vector<music::TimedMidi> midi;
     std::vector<WaveClip> waves;
@@ -953,7 +966,9 @@ private:
     void resetMidi() noexcept;
     void observePerformanceMidi(bool counting,double bpm,double sharedTempo,const TriggerState*) noexcept;
     void resetNestedMidi(unsigned layer) noexcept;
-    void chaseNestedMidi(unsigned layer,const RenderPlan&,const detail::SynthState&) noexcept;
+    void chaseNestedMidi(unsigned layer,const RenderPlan&,const detail::SynthState&,std::int64_t frame) noexcept;
+    bool emitInstrumentAutomation(const Event&,const RenderPlan&) noexcept;
+    void chaseInstrumentAutomation(const RenderPlan&,std::int64_t frame) noexcept;
     void captureNestedEvent(unsigned layer,const Event&,const RenderPlan&,const detail::SynthState&,
                             bool sampledNote=false) noexcept;
     void preparePublication(Publication&);

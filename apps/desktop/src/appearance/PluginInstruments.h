@@ -1,29 +1,49 @@
 #pragma once
 #include "../playback/HalionPresetCatalog.h"
+#include "../playback/PluginOutputs.h"
 
 #include <producer/engine/audio_player.h>
 #include <producer/formats/riff.h>
 #include <producer/formats/band.h>
 #include <juce_core/juce_core.h>
 #include <map>
+#include <set>
 
 namespace producer::formats::directmusic { struct SegmentView; }
 
 namespace desktop {
+class HostedInstrument;
 class PluginInstruments {
 public:
     using ExportReady=std::function<void(std::shared_ptr<producer::engine::InstrumentRack>,std::string)>;
+    struct AutomationSequencePart {
+        std::uint32_t channel;
+        std::string name;
+        std::function<void(producer::formats::Bytes,std::uint8_t)> saveWithLane;
+    };
+    struct AutomationContext {
+        std::set<std::pair<std::uint32_t,std::uint8_t>> usedControllers;
+        std::optional<AutomationSequencePart> part;
+        std::function<void(producer::music::InstrumentParameter)> addParameterLane;
+    };
     PluginInstruments(void* owner,producer::engine::AudioPlayer&,std::function<bool()> canEdit,
         std::function<void(producer::formats::Bytes)> save,std::function<void(std::string)> report,
-        std::function<void()> defaultEditorChanged);
+        std::function<void()> defaultEditorChanged,std::function<AutomationContext()> automationContext);
     ~PluginInstruments();
     void show();
     void restore(producer::formats::ByteView,std::optional<HalionProduct> defaultProduct={});
     void selectDefault(std::optional<HalionProduct>,bool projectOpen,std::function<bool()> commit);
     std::optional<HalionProduct> defaultHalion() const noexcept;
+    std::shared_ptr<HostedInstrument> defaultHalionVoice() const;
     bool defaultEditorVisible() const;
     bool canToggleDefaultEditor() const;
     bool toggleDefaultEditor();
+    bool canShowHalionAutomation() const;
+    void showHalionAutomation(void* owner);
+    bool canSetHalionOutputs() const;
+    bool hasHalionExportOutputs() const;
+    std::vector<PluginOutputRow> halionOutputs() const;
+    std::string setHalionOutputs(std::uint64_t revision,std::vector<PluginOutputRoute>);
     std::uint64_t rackRevision() const noexcept;
     bool canChooseHalionProgram(std::uint32_t pchannel) const;
     bool prepareBandPrograms(const producer::formats::directmusic::SegmentView&,

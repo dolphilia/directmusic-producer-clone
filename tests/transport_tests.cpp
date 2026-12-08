@@ -1043,6 +1043,16 @@ void mutes(){
     check(status->read(levels)==2&&levels[0].pchannel==leftChannel&&levels[1].pchannel==rightChannel&&
         !levels[0].muted&&!levels[1].solo&&levels[0].peak>0.01f&&levels[1].peak>0.01f,
         "Output Status did not rediscover direct and hashed PChannels after clearing");
+
+    status->clear();
+    status->toggleMute(leftChannel);
+    check(status->read(levels)==1&&levels[0].pchannel==leftChannel&&levels[0].muted,
+        "Output Status did not accept a mixer mute before the first note");
+    r.start();block(500);
+    check(std::abs(left[100])<1e-7f,"A mixer mute set before playback did not suppress the first note");
+    status->toggleSolo(rightChannel);
+    check(status->read(levels)==2&&levels[1].pchannel==rightChannel&&levels[1].solo,
+        "Output Status did not accept a mixer solo before the first note on that PChannel");
 }
 void parameters(){
     using music::ParameterShape;

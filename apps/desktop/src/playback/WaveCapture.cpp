@@ -130,15 +130,8 @@ void WaveCapture::run(double sampleRate,Outputs files) noexcept {
                     for(const auto& file:files)file->seal();
                     auto expected = Stage::finishing;
                     if (!stage_.compare_exchange_strong(expected, Stage::publishing)) break;
-                    if(pathKey_){
-                        std::size_t published=0;
-                        try {
-                            for(;published<files.size();++published)files[published]->publishNew();
-                        } catch (...) {
-                            while(published)files[--published]->rollbackNew();
-                            throw;
-                        }
-                    }else files.front()->publish();
+                    if(pathKey_)PcmWaveOutput::publishNewGroup(files);
+                    else files.front()->publish();
                     stage_.store(Stage::succeeded, std::memory_order_release);
                     return;
                 }

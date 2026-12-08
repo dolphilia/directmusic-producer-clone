@@ -76,6 +76,8 @@ public:
     std::shared_ptr<Document> segmentForGuid(const formats::Guid&) const;
     bool setPlaybackBookmarks(const std::vector<formats::directmusic::PlaybackBookmark>&);
     bool setPluginInstrumentState(formats::Bytes);
+    void setPluginInstrumentStateAndAddControllerLane(formats::Bytes,Document&,std::size_t track,
+        std::uint32_t channel,music::Controller);
     bool setPChannelName(std::uint32_t channel,const std::string& name);
     std::optional<std::string> runtimeName(const Document&) const;
     bool setRuntimeDestination(const Document&,const std::filesystem::path&);

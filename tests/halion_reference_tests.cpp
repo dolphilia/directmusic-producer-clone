@@ -28,20 +28,29 @@ struct Temp {
     Temp(){fs::create_directory(path);}
     ~Temp(){std::error_code ignored;fs::remove_all(path,ignored);}
 };
-void writePreset(const fs::path& path,HalionProduct product,std::uint8_t marker){
-    pf::Bytes bytes(84);
+void writePreset(const fs::path& path,HalionProduct product,std::uint8_t marker,std::string_view unitType={}){
+    const auto metadata=unitType.empty()?std::string{}:
+        "\xef\xbb\xbf<MetaInfo><Attribute id=\"VST3UnitTypePath\" value=\""+std::string(unitType)+"\"/></MetaInfo>";
+    const auto directory=56+metadata.size();
+    pf::Bytes bytes(directory+28+(metadata.empty()?0:20));
     const auto write=[&](std::size_t at,std::string_view text){
         std::ranges::copy(text,bytes.begin()+static_cast<std::ptrdiff_t>(at));
     };
     write(0,"VST3");
     write(8,product==HalionProduct::full?"3B63D74130B34AE397AF92A9659137D5":"8070628D8A894713A7FF69E89507DAEA");
-    pf::put64(bytes,40,56);
+    pf::put64(bytes,40,directory);
     bytes[48]=marker;
-    write(56,"List");
-    pf::put32(bytes,60,1);
-    write(64,"Prog");
-    pf::put64(bytes,68,48);
-    pf::put64(bytes,76,8);
+    write(56,metadata);
+    write(directory,"List");
+    pf::put32(bytes,directory+4,metadata.empty()?1:2);
+    write(directory+8,"Prog");
+    pf::put64(bytes,directory+12,48);
+    pf::put64(bytes,directory+20,8);
+    if(!metadata.empty()){
+        write(directory+28,"Info");
+        pf::put64(bytes,directory+32,56);
+        pf::put64(bytes,directory+40,metadata.size());
+    }
     fs::create_directories(path.parent_path());
     pf::writeFileAtomic(path,bytes);
 }
@@ -82,9 +91,11 @@ void referenceAudit(){
     const auto a=temp.path/"Recovery"/"A"/"Voice.vstpreset";
     const auto b=temp.path/"Recovery"/"B"/"Voice.vstpreset";
     const auto incompatible=temp.path/"Recovery"/"C"/"Voice.vstpreset";
+    const auto layer=temp.path/"Recovery"/"D"/"Voice.vstpreset";
     writePreset(a,HalionProduct::full,1);
-    writePreset(b,HalionProduct::full,2);
+    writePreset(b,HalionProduct::full,2,"program");
     writePreset(incompatible,HalionProduct::sonic,3);
+    writePreset(layer,HalionProduct::full,4,"program/layer");
     const std::vector<desktop::HalionFactoryPreset> catalog{{.uri="vstsound://current/Piano",.name="Piano",.library="Factory Library"}};
     const std::bitset<16> routed(0xffff);
     HalionReferenceAudit audit(session,HalionProduct::full,routed,{},catalog);
@@ -96,10 +107,11 @@ void referenceAudit(){
         audit.rows().at(g).status=="Indexed by name and library","Missing and factory status did not agree with the stored references");
     require(audit.rows().at(m).resolved==temp.path/"Original"/"Voice.vstpreset","Expected path is not Project relative");
     const auto candidates=HalionReferenceAudit::findCandidates(temp.path/"Recovery",std::array{std::string("Voice.vstpreset")},HalionProduct::full);
-    require(candidates.at("Voice.vstpreset")==std::vector{a,b},"Compatible same-name candidates were lost or a Sonic file was offered");
+    require(candidates.at("Voice.vstpreset")==std::vector{a,b},"The search must offer both Program variants and filter out Sonic and Layer files");
     require(!session->dirty(),"Inspecting and previewing candidates changed a document");
     const auto originalMain=main->bytes(),originalStyle=styleDoc->bytes(),originalOther=other->bytes();
     rejects([&]{audit.apply({{m,a},{s,incompatible}});},"Relink accepted an incompatible file");
+    rejects([&]{audit.apply({{m,a},{s,layer}});},"Relink accepted a HALion 7 Layer as a Program");
     require(main->bytes()==originalMain&&styleDoc->bytes()==originalStyle&&!session->dirty(),"A failed batch changed some documents");
     require(audit.apply({{m,b},{s,a}})==2,"Selected documents were not updated in one batch");
     require(dm::inspectBand(main->root()).instruments.front().halionProgram->location=="Recovery/B/Voice.vstpreset"&&

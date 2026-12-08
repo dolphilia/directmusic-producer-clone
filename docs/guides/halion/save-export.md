@@ -51,7 +51,9 @@ HALionの出力は、Producerで処理したDLS、SoundFont、Waveの出力な�
 
 HALion 7の共有リバーブを分けるには、HALionの **Mixer → AUX** でリバーブを挿したAUXの出力を **Out 3** などに切り替え、Producer側でもそのバスを **WAV** の対象にします。[HALionのAUX出力設定](https://www.steinberg.help/r/halion/7.5/en/halion/topics/mixing/output_assignment_of_an_aux_bus_changing_t.html)
 
-現在のローダーを含むHALion 7のMultiでは、Band切り替え用に割り当てられたB Slotが、対応するA Slotの出力先を引き継ぎます。たとえばA1を **Out 4** にすると、切り替え前の保持音と切り替え後の発音を同じWAVに収録できます。以前のローダーを含むMultiでは保存済みの配線を使います。ステータス欄に出力確認の案内が出たら、そこに表示されたA SlotとB Slotの出力先をHALionエディターで確認してください。Program内でLayerやZoneに出力先を指定した場合も、書き出しの対象バスを確認します。[ポートBの出力継承の照合](../../development/halion-expansion-output-buses-2026-12-08.md#動的に割り当てたb-slotの出力継承)
+HALion 7では、同じProgramのLayerやZoneを別々のWAVにできます。Layerのバスは **Mixer** で **Show Depending Bus Channels** を有効にし、Program TreeでLayerを選んで出力先を指定します。ZoneはProgram Treeで選び、**Sound** または **Zone** エディターの **Amplifier → Output** でプラグイン出力を指定します。たとえばSlotを **Master**、Layerを **Out 2**、Layer内の特定のZoneを **Out 3** にすると、Out 3へ直結したZoneはLayerとSlotのバスを経由しません。Producerの **オーディオ出力…** では、使った出力先を再生やWAVの対象にします。[Layerのバス設定](https://www.steinberg.help/r/halion/7.5/en/halion/topics/mixing/output_assignment_of_an_audio_bus_changing_t.html) · [Zoneの出力設定](https://www.steinberg.help/r/halion/7.5/en/halion/topics/editing_zones/sound_editor_amplifier_section_r.html) · [実機での出力照合](../../development/halion-expansion-zone-outputs-2026-12-08.md)
+
+現在のローダーを含むHALion 7のMultiでは、Band切り替え用に割り当てられたB Slotが、対応するA Slotの出力先を引き継ぎます。たとえばA1を **Out 4** にすると、切り替え前の保持音と切り替え後の発音を同じWAVに収録できます。以前のローダーを含むMultiでは保存済みの配線を使います。ステータス欄に出力確認の案内が出たら、そこに表示されたA SlotとB Slotの出力先をHALionエディターで確認してください。[ポートBの出力継承の照合](../../development/halion-expansion-output-buses-2026-12-08.md#動的に割り当てたb-slotの出力継承)
 
 ## MIDIファイルで受け渡す
 

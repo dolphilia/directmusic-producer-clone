@@ -18,6 +18,16 @@ std::string childLabel(std::string label,const std::string& parent){
     if(label.starts_with(parent+"|"))label.erase(0,parent.size()+1);
     return label;
 }
+
+bool isHalionLayerPreset(std::string_view info){
+    if(info.starts_with("\xef\xbb\xbf"))info.remove_prefix(3);
+    const auto metadata=juce::parseXML(juce::String::fromUTF8(info.data(),static_cast<int>(info.size())));
+    if(!metadata||!metadata->hasTagName("MetaInfo"))return false;
+    for(const auto* attribute:metadata->getChildWithTagNameIterator("Attribute"))
+        if(attribute->getStringAttribute("id")=="VST3UnitTypePath"&&
+            attribute->getStringAttribute("value")=="program/layer")return true;
+    return false;
+}
 }
 
 std::vector<HalionFactoryPreset> readHalionFactoryPresets(bool programsOnly){
@@ -96,7 +106,7 @@ producer::formats::Bytes readHalionProgramFile(const std::filesystem::path& path
         throw std::runtime_error("Invalid HALion Program preset");
     const auto count=riff::read32(data,listOffset+4);
     if(count>(bytes.size()-listOffset-8)/20)throw std::runtime_error("Truncated HALion Program preset");
-    bool program=false;
+    bool program=false,layer=false;
     for(std::size_t i=0;i<count;++i){
         const auto chunk=listOffset+8+i*20;
         const auto id=bytes.substr(chunk,4);
@@ -106,8 +116,10 @@ producer::formats::Bytes readHalionProgramFile(const std::filesystem::path& path
             throw std::runtime_error("Invalid HALion preset chunk range");
         if(id=="Comp"||id=="Cont")throw std::runtime_error("Load this Multi from Plug-in Instruments");
         if(id=="Prog"&&size>4)program=true;
+        if(id=="Info"&&product==HalionProduct::full)layer|=isHalionLayerPreset(bytes.substr(start,size));
     }
     if(!program)throw std::runtime_error("The file contains no HALion Program");
+    if(layer)throw std::runtime_error("This HALion 7 preset contains a Layer. Save it as a Program in HALion before selecting it in Producer.");
     return data;
 }
 }

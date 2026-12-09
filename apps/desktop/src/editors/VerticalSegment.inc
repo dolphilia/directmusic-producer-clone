@@ -2498,9 +2498,14 @@ private:
             return;
         }
         if (!isGridY(event.y)) return;
-        if (column.piano() && !hitNote(*i, event.getPosition())) {
-            selectPiano(*i, event.getPosition(), false, false);
-            source.safely([&] { source.insertNote(Canvas::NoteInsert::keepPosition); });
+        if (column.piano()) {
+            if (event.getNumberOfClicks() != 2) return;
+            if (const auto* note = hitNote(*i, event.getPosition())) {
+                source.safely([&] { source.deleteClickedNote(*note); });
+            } else {
+                selectPiano(*i, event.getPosition(), false, false);
+                source.safely([&] { source.insertNote(Canvas::NoteInsert::keepPosition); });
+            }
         } else if (column.controller) {
             selectController(*i, event.getPosition(), false);
             if (editor.selection_.curves.empty())

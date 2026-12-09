@@ -3127,6 +3127,12 @@ public:
         editor.clearSelection();
         editor.kind_=Selection::note;editor.selection_.notes={index};editor.notifySelection();
     }
+    void deleteClickedNote(const dm::NoteRef& note) {
+        editor.commit("Delete Sequence",[&](auto& root){
+            dm::deleteSequenceSelection(root,note.track,{{note.index},{}});
+        });
+        editor.clearSelection();
+    }
     void saveParts(Timeline::ViewState& state) const {
         if(const auto* row=activePart()){
             state.channel=row->info.channel;
@@ -9304,6 +9310,13 @@ public:
                 if(tempo)editor.insertTempo(editor.selectedTimingTrack());else editor.insertMeter(editor.selectedTimingTrack());
             }else if(tempo&&editor.requestProperties)editor.requestProperties();
             return;
+        }
+        if(const auto* row=partAt(e.y);row&&inNoteDragArea(*row,e.position)){
+            if(e.getNumberOfClicks()!=2||!e.mods.isLeftButtonDown()||e.mods.isPopupMenu())return;
+            if(const auto hit=hitNote(*row,e.position)){
+                deleteClickedNote(*hit->note);
+                return;
+            }
         }
         if(editor.kind_==Selection::curve||(editor.kind_==Selection::note&&!editor.selection_.notes.empty())){
             if(editor.requestProperties)editor.requestProperties();

@@ -19,3 +19,9 @@
 DebugとReleaseのCTestは各127件、core ASan／UBSanのCTestは126件成功した。範囲Overwriteが同じSequenceの別PChannelに及ばないこと、使用済み番号の拒否、空のPartの往復を回帰試験に追加した。合成入力、独立RIFF検査、表示設定、callbackとCTestのログは `local/evidence/gui03-sequence-parts/` にある。[回帰試験](../../tests/segment_edit_tests.cpp)
 
 Partごとに表示するCCは現在1種類。CCの追加と複数レーンの同時表示、曲線とResetの操作、鍵盤試聴と縦ズーム、残るノート・Tempoの操作はGUI-03で継続する。[原版GUI照合計画](../plans/original-gui-fidelity-plan.md)
+
+## 2026-12-09 最後のイベントを削除したPart
+
+`Four bars for HALion.sgp` の1本のSequence TrackにはPChannel 1・2・10が同居する。旧Releaseの形式ライブラリでPChannel 10の4音を消すと、RIFF上のTrackは4本のままで、表示用のPart一覧は1・2に減った。PChannel 10は音符から推定されており、手動で追加したPartには `qPCh` でPChannelが記録されていた。[修正前後の再現記録](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-09/scratch/sequence-empty-part.bebYingl/reproduction.txt)
+
+個別・範囲の削除と上書き貼り付けで最後のイベントがなくなったPChannelを、同じTrackに記録する。既存の `qPCh` の形式を引き継ぎ、複数の番号を保持する場合は追加分を `qPCs` に置く。修正版Releaseの画面でDeleteとカットの両方を試し、保存後にPChannel 1の4音と2の2音、全CCと他のTrackのバイト一致を確認した。別プロセスで空のPChannel 10を復元し、そこに入力したノートもPChannel 10に保存された。CTest 167件が成功した。[保存処理](../../modules/formats/src/segment_edit.cpp) · [回帰試験](../../tests/segment_edit_tests.cpp) · [CTestログ](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-09/scratch/sequence-empty-part.bebYingl/ctest.log)

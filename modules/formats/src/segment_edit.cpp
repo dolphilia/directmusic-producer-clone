@@ -6,6 +6,7 @@
 #include <producer/formats/style.h>
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -82,6 +83,15 @@ Chunk sequence(const Chunk& root,std::size_t track) {return container("LIST","se
 void commitSequence(Chunk& root,std::size_t track,const Chunk& parts) {required(trackAt(root,track),"seqt").data=join(parts.children);}
 constexpr Guid partDesign{0x1d,0xb4,0x1a,0x75,0xe4,0x5f,0x4d,0xc3,0xa4,0xe1,0x53,0x51,0x50,0x43,0x48,0x31};
 constexpr std::uint32_t channelLimit=0xfffffffcu;
+using PartChannels=std::set<std::uint32_t>;
+
+std::optional<std::uint32_t> declaredPartChannel(const Chunk& track) {
+    const auto* field=track.find("qPCh");
+    if(!field||field->data.size()!=24||readGuid(field->data,0)!=partDesign||read32(field->data,16)!=1||
+       std::count_if(track.children.begin(),track.children.end(),[](const auto& c){return c.id=="qPCh";})!=1)return {};
+    const auto channel=read32(field->data,20);
+    return channel<channelLimit?std::optional(channel):std::nullopt;
+}
 void declarePartChannel(Chunk& track,std::uint32_t channel) {
     Bytes design(24);
     putGuid(design,0,partDesign);
@@ -89,8 +99,37 @@ void declarePartChannel(Chunk& track,std::uint32_t channel) {
     put32(design,20,channel);
     track.children.push_back(leaf("qPCh",std::move(design)));
 }
-std::set<std::uint32_t> sequenceChannels(const Chunk& parts) {
-    std::set<std::uint32_t> channels;
+// Keep the single-PChannel record readable by older editors. The companion
+// record keeps additional Parts when several PChannels share one RIFF track.
+std::optional<PartChannels> retainedPartChannels(const Chunk& track) {
+    PartChannels result;
+    const auto* field=track.find("qPCs");
+    if(!field)return result;
+    const auto& data=field->data;
+    if(data.size()<24||(data.size()-24)%4||readGuid(data,0)!=partDesign||read32(data,16)!=1||
+       read32(data,20)!=(data.size()-24)/4||
+       std::count_if(track.children.begin(),track.children.end(),[](const auto& c){return c.id=="qPCs";})!=1)return {};
+    for(std::size_t at=24;at<data.size();at+=4){
+        const auto channel=read32(data,at);
+        if(channel>=channelLimit||!result.insert(channel).second)return {};
+    }
+    return result;
+}
+void writeRetainedPartChannels(Chunk& track,const PartChannels& channels) {
+    Bytes data(24+4*channels.size());
+    putGuid(data,0,partDesign);
+    put32(data,16,1);
+    put32(data,20,static_cast<std::uint32_t>(channels.size()));
+    std::size_t at=24;
+    for(const auto channel:channels){
+        put32(data,at,channel);
+        at+=4;
+    }
+    if(auto* field=track.find("qPCs"))field->data=std::move(data);
+    else track.children.push_back(leaf("qPCs",std::move(data)));
+}
+PartChannels sequenceChannels(const Chunk& parts) {
+    PartChannels channels;
     for(const bool curve:{false,true})if(const auto* events=optional(parts,curve?"curl":"evtl")) {
         const auto size=stride(*events,curve?28:20);
         for(std::size_t at=4;at<events->data.size();at+=size){
@@ -102,13 +141,30 @@ std::set<std::uint32_t> sequenceChannels(const Chunk& parts) {
     }
     return channels;
 }
-void commitSequenceDeletion(Chunk& root,std::size_t track,const Chunk& parts,const std::set<std::uint32_t>& before) {
-    commitSequence(root,track,parts);
-    // Imported single-Part tracks can carry their PChannel only in the events.
-    if(before.size()!=1||*before.begin()==0)return;
+void retainEmptiedParts(Chunk& track,const PartChannels& before,PartChannels remaining) {
+    if(std::ranges::includes(remaining,before))return;
+    if(const auto channel=declaredPartChannel(track))remaining.insert(*channel);
+    auto retained=retainedPartChannels(track);
+    if(!retained)return;
+    remaining.insert(retained->begin(),retained->end());
+    PartChannels missing;
+    std::ranges::set_difference(before,remaining,std::inserter(missing,missing.end()));
+    if(missing.empty())return;
+
+    if(!track.find("qPCh")){
+        declarePartChannel(track,*missing.begin());
+        missing.erase(missing.begin());
+    }
+    if(!missing.empty()){
+        retained->merge(missing);
+        writeRetainedPartChannels(track,*retained);
+    }
+}
+void commitSequenceDeletion(Chunk& root,std::size_t track,const Chunk& parts,const PartChannels& before) {
+    auto payload=join(parts.children);
     auto& owner=trackAt(root,track);
-    if(!owner.find("qPCh")&&!owner.find("qCCL")&&sequenceChannels(parts).empty())
-        declarePartChannel(owner,*before.begin());
+    if(!before.empty())retainEmptiedParts(owner,before,sequenceChannels(parts));
+    required(owner,"seqt").data=std::move(payload);
 }
 Chunk& ensureCurve(Chunk& parts) {
     if(auto* p=optional(parts,"curl"))return *p;
@@ -846,6 +902,7 @@ SequenceSelection pasteSequence(Chunk& root,std::size_t track,const SequenceClip
     if(at<INT32_MIN||at>INT32_MAX||clip.span<0||clip.span>UINT32_MAX||clip.anchor<INT32_MIN-32768LL||
         clip.anchor>INT32_MAX+32767LL||(channel&&*channel>=0xfffffffcu))throw std::runtime_error("Invalid clipboard position or PChannel");
     const auto source=container("LIST","seqt",Chunk::parseChunks(clip.payload));auto parts=sequence(root,track);SequenceSelection result;
+    const auto channels=overwrite?sequenceChannels(parts):PartChannels{};
     const auto end=at+clip.span;
     for(const bool curve:{false,true}) {
         const auto id=curve?"curl":"evtl";
@@ -884,7 +941,9 @@ SequenceSelection pasteSequence(Chunk& root,std::size_t track,const SequenceClip
         std::size_t n=0;
         for(const auto& r:list)if(curve||noteRecord(r.bytes)){if(r.pasted)(curve?result.curves:result.notes).push_back(n);++n;}
     }
-    commitSequence(root,track,parts);return result;
+    if(overwrite)commitSequenceDeletion(root,track,parts,channels);
+    else commitSequence(root,track,parts);
+    return result;
 }
 namespace {
 // Identified design record shared with the earlier Producer reconstruction.
@@ -912,13 +971,6 @@ std::optional<PartControllers> declaredControllerLanes(const Chunk& track) {
         if(channel>=channelLimit||!music::supportedController(controller)||!appendController(result,channel,controller))return {};
     }
     return result;
-}
-std::optional<std::uint32_t> declaredPartChannel(const Chunk& track) {
-    const auto* field=track.find("qPCh");
-    if(!field||field->data.size()!=24||readGuid(field->data,0)!=partDesign||read32(field->data,16)!=1||
-       std::count_if(track.children.begin(),track.children.end(),[](const auto& c){return c.id=="qPCh";})!=1)return {};
-    const auto channel=read32(field->data,20);
-    return channel<channelLimit?std::optional(channel):std::nullopt;
 }
 const Chunk* originalPartLayout(const Chunk& track) {
     if (std::count_if(track.children.begin(),track.children.end(),[](const auto& child){
@@ -969,6 +1021,8 @@ std::vector<SequencePart> inspectSequenceParts(const Chunk& root,const SegmentVi
         auto& used=channels[track.index];
         if(auto lanes=declaredControllerLanes(chunk))used=std::move(*lanes);
         if(const auto channel=declaredPartChannel(chunk))used.try_emplace(*channel);
+        if(const auto retained=retainedPartChannels(chunk))
+            for(const auto channel:*retained)used.try_emplace(channel);
     }
     for(const auto& ref:view.notes)if(ref.note.channel<channelLimit){
         channels[ref.track].try_emplace(ref.note.channel);

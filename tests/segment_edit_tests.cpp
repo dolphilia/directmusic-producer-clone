@@ -82,8 +82,9 @@ void clipboard() {
     check(mixed.encode()==checkpoint,"Duplicate Part changed the Segment");
     auto restored=Chunk::parse(checkpoint);
     const auto restoredParts=dm::inspectSequenceParts(restored,dm::inspectSegment(restored));
-    check(restoredParts.size()==3&&restoredParts[1].track==empty&&restoredParts[1].channel==9&&
-        restoredParts[2].track==independent&&restoredParts[2].groups==2,"Empty Parts did not restore their PChannels and groups");
+    check(restoredParts.size()==4&&restoredParts[1].track==2&&restoredParts[1].channel==1&&
+        restoredParts[2].track==empty&&restoredParts[2].channel==9&&
+        restoredParts[3].track==independent&&restoredParts[3].groups==2,"Empty Parts did not restore their PChannels and groups");
 
     auto imported=dm::newSegment("Implicit PChannel");
     dm::insertNote(imported,2,{192,192,9,60,90});
@@ -163,6 +164,52 @@ void clipboard() {
         pastedNote.channel==2&&pastedNote.pitch==69,"Selection paste changed timing, length or destination PChannel");
     check(notes.front().note.pitch==55&&notes.front().note.duration==768&&notes[2].note.channel==1&&
         notes.back().note.time==selectionEnd+1,"Selection Overwrite changed an overlap, another Part or the next clock");
+}
+void emptySequenceParts() {
+    auto root=dm::newSegment("Shared Sequence Track");
+    dm::insertNote(root,2,{192,192,0,60,90});
+    dm::insertNote(root,2,{384,192,1,64,90});
+    const auto first=dm::insertNote(root,2,{576,192,9,36,90});
+    const auto second=dm::insertNote(root,2,{768,192,9,38,90});
+    dm::addSequenceControllerLane(root,2,1,{4,11,0});
+    const auto clip=dm::copySequenceSelection(root,2,{{first,second},{}});
+    const auto checkParts=[](const Chunk& segment) {
+        const auto parts=dm::inspectSequenceParts(segment,dm::inspectSegment(segment));
+        check(parts.size()==3&&parts[0].channel==0&&parts[1].channel==1&&parts[2].channel==9&&
+            std::ranges::all_of(parts,[](const auto& part){return part.track==2&&part.groups==1;}),
+            "Emptying an inferred Part changed the shared track's PChannels");
+        check(parts[1].controllers==std::vector<music::Controller>{{4,11,0}},"Emptying a Part changed a declared CC lane");
+    };
+    for(const bool range:{false,true}) {
+        project::Document document(root);
+        const auto original=document.bytes();
+        document.apply("Clear drums",[&](auto& segment){
+            if(range)dm::deleteSequenceRange(segment,2,0,1536,9);
+            else dm::deleteSequenceSelection(segment,2,{{first,second},{}});
+        });
+        const auto cleared=document.bytes();
+        check(document.segment().notes.size()==2,"Clearing PChannel 10 touched another Part's notes");
+        auto reopened=Chunk::parse(cleared);
+        checkParts(reopened);
+        check(document.undo()&&document.bytes()==original&&document.redo()&&document.bytes()==cleared,
+            "Undo or Redo changed the Sequence Part history");
+        rejects([&]{(void)dm::addSequencePart(reopened,1,9);});
+        const auto pasted=dm::pasteSequence(reopened,2,clip,1536,false,9);
+        const auto view=dm::inspectSegment(reopened);
+        check(pasted.notes.size()==2&&view.notes.size()==4&&view.notes[2].note.channel==9&&view.notes[3].note.channel==9,
+            "Pasting into the retained empty Part lost its PChannel");
+    }
+
+    auto emptied=root;
+    dm::deleteSequenceRange(emptied,2,0,1536);
+    checkParts(Chunk::parse(emptied.encode()));
+    check(dm::inspectSegment(emptied).notes.empty(),"Deleting the whole track range left notes");
+
+    auto overwritten=root;
+    const auto replacement=dm::copySequenceRange(root,2,0,1536,0);
+    dm::pasteSequence(overwritten,2,replacement,0,true);
+    checkParts(Chunk::parse(overwritten.encode()));
+    check(dm::inspectSegment(overwritten).notes.size()==1,"Overwriting a shared track range left old notes");
 }
 void curves() {
     auto root=dm::newSegment("Curves");music::Curve bend;bend.controller={3,0,0};bend.start=-8192;bend.end=8191;bend.reset=0;bend.shape=4;bend.offset=-7;bend.time=100;
@@ -1403,7 +1450,7 @@ void segmentTriggers() {
 int main(int argc,char** argv) {
     try {
         const std::string name=argc>1?argv[1]:"";
-        if(name=="signed_batch")signedBatch();else if(name=="sequence_clipboard")clipboard();else if(name=="controller_curves")curves();else if(name=="segment_settings")settings();else if(name=="meter_map")meters();else if(name=="chord_codec")chords();else if(name=="command_codec")commands();else if(name=="cue_codec")cues();else if(name=="mute_codec")mutes();else if(name=="param_codec")parameters();else if(name=="segment_trigger_codec")segmentTriggers();else throw std::runtime_error("Unknown test");
+        if(name=="signed_batch")signedBatch();else if(name=="sequence_clipboard")clipboard();else if(name=="empty_sequence_parts")emptySequenceParts();else if(name=="controller_curves")curves();else if(name=="segment_settings")settings();else if(name=="meter_map")meters();else if(name=="chord_codec")chords();else if(name=="command_codec")commands();else if(name=="cue_codec")cues();else if(name=="mute_codec")mutes();else if(name=="param_codec")parameters();else if(name=="segment_trigger_codec")segmentTriggers();else throw std::runtime_error("Unknown test");
         std::cout<<"PASS "<<name<<'\n';return 0;
     }catch(const std::exception& e){std::cerr<<"FAIL: "<<e.what()<<'\n';return 1;}
 }

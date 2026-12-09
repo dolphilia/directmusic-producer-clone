@@ -486,17 +486,7 @@ void fillSequenceTrack(Chunk& root,std::size_t track,std::vector<music::Note> no
     payload=join(parts.children);
 }
 void deleteNote(Chunk& root, std::size_t trackIndex, std::size_t index) {
-    auto& payload = required(trackAt(root, trackIndex), "seqt").data;
-    auto parts = container("LIST", "seqt", Chunk::parseChunks(payload)); auto& events = required(parts, "evtl");
-    const auto stride = sequenceStride(events), at = noteOffset(events, index);
-    events.data.erase(events.data.begin() + static_cast<std::ptrdiff_t>(at), events.data.begin() + static_cast<std::ptrdiff_t>(at + stride));
-    auto expressions=readSequenceExpressions(parts);
-    if(!expressions.empty()){
-        std::erase_if(expressions,[index](const auto& expression){return expression.index==index;});
-        for(auto& expression:expressions)if(expression.index>index)--expression.index;
-        writeSequenceExpressions(parts,expressions);
-    }
-    payload=join(parts.children);
+    deleteSequenceSelection(root, trackIndex, {{index}, {}});
 }
 void setSequenceNoteExpression(Chunk& root,std::size_t trackIndex,std::size_t index,
         std::span<const music::NoteExpressionPoint> points) {

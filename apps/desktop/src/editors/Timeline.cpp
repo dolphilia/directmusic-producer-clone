@@ -3545,6 +3545,13 @@ public:
         }
         return std::max(end,row.eventEnd);
     }
+    const Part* sequenceInsertionPart() const {
+        const bool editingNotes=editor.kind_==Selection::note||
+            (editor.kind_==Selection::trackHeader&&editor.sequenceKeyboardSelected_)||
+            (editor.kind_==Selection::segment&&editor.cutNoteStart_);
+        const auto* row=activePart();
+        return editingNotes&&!ccFocus&&row&&row->expanded?row:nullptr;
+    }
     Tick sequenceInsertPosition(const Part& row,const dm::SegmentView& view,const music::MeterMap& meter,Tick at) const {
         if(view.length<=0)return 0;
         const auto end=sequenceEnd(row,view,meter);
@@ -5052,11 +5059,9 @@ public:
         return editor.playhead_ ? gridX(*editor.playhead_) : editCursorColumn();
     }
     IntRect sequenceInsertPreview(int column,int gridTop,int gridBottom) {
-        const bool showPreview=editor.kind_==Selection::note||
-            (editor.kind_==Selection::trackHeader&&editor.sequenceKeyboardSelected_);
-        if(editor.playhead_||!showPreview||ccFocus||!hasTimelineInputFocus())return {};
-        const auto* row=activePart();
-        if(!row||!row->expanded)return {};
+        if(editor.playhead_||!hasTimelineInputFocus())return {};
+        const auto* row=sequenceInsertionPart();
+        if(!row)return {};
         const auto y=row->pitchY(row->cursorPitch);
         if(y+row->keyHeight<=row->y||y>=row->pianoBottom())return {};
         const auto& view=editor.document->segment();
@@ -12795,15 +12800,19 @@ void Timeline::perform(int id,EditorClipboard& data) {
         notifySelection();
     }else if(id==editPaste||id==editPasteOverwrite){
         const auto& copy=std::get<CopiedSequence>(data);
+        const auto& view=document->segment();
+        const auto* part=vertical_?nullptr:canvas_->sequenceInsertionPart();
+        // Use the same start as the piano roll's insertion preview.
+        const auto at=part?canvas_->sequenceInsertPosition(*part,view,dm::trackMeter(view,track_),cursor):cursor;
         // A ruler-only Copy keeps Paste available across meters without editing the destination.
         if(const auto& source=copy.rulerMeter){
-            const auto destination=dm::trackMeter(document->segment(),track_).at(cursor);
+            const auto destination=dm::trackMeter(view,track_).at(at);
             if(source->beats!=destination.beats||source->denominator!=destination.denominator)return;
         }
         const bool overwrite=id==editPasteOverwrite;
         dm::SequenceSelection pasted;
         commit(overwrite?"Overwrite Sequence":"Insert Sequence",[&](auto& root){
-            pasted=dm::pasteSequence(root,track_,copy.events,cursor,overwrite,partChannel_);
+            pasted=dm::pasteSequence(root,track_,copy.events,at,overwrite,partChannel_);
         });
         range_.reset();rulerSelected_=false;rulerActive_=false;header_.reset();
         statusNoteIndex_.reset();cutNoteStart_.reset();

@@ -33,6 +33,7 @@ desktop::sequence::Point screenPoint(NSEvent* event) {
 }
 - (void)finishTracking;
 - (void)updateHighlight;
+- (void)clearHoverCursor;
 @end
 
 @implementation ProducerProjectTreeDockControlView
@@ -69,7 +70,7 @@ desktop::sequence::Point screenPoint(NSEvent* event) {
 - (void)setAccessibilityFocused:(BOOL)focused { if (focused) [self.window makeFirstResponder:self]; }
 - (void)resetCursorRects {
     [super resetCursorRects];
-    [self addCursorRect:self.bounds cursor:cursor];
+    if (!tracksHoverCursor) [self addCursorRect:self.bounds cursor:cursor];
 }
 - (void)cursorUpdate:(NSEvent*)event {
     if (!tracksHoverCursor) {
@@ -80,6 +81,7 @@ desktop::sequence::Point screenPoint(NSEvent* event) {
     auto* parent = content.superview;
     const auto point = parent ? [parent convertPoint:event.locationInWindow fromView:nil] : event.locationInWindow;
     if ([content hitTest:point] == self) [cursor set];
+    else if (!escapeMonitor) [self clearHoverCursor];
 }
 - (void)mouseMoved:(NSEvent*)event {
     if (tracksHoverCursor) [self cursorUpdate:event];
@@ -103,7 +105,16 @@ desktop::sequence::Point screenPoint(NSEvent* event) {
     pointerInside = YES;
     [self updateHighlight];
 }
-- (void)mouseExited:(NSEvent*)event { (void)event; pointerInside = NO; [self updateHighlight]; }
+- (void)mouseExited:(NSEvent*)event {
+    (void)event;
+    if (!escapeMonitor) [self clearHoverCursor];
+    pointerInside = NO;
+    [self updateHighlight];
+}
+- (void)clearHoverCursor {
+    // A plain control may leave the divider's cursor in place. Preserve any cursor its new owner set.
+    if (tracksHoverCursor && NSCursor.currentCursor == cursor) [NSCursor.arrowCursor set];
+}
 - (void)updateHighlight {
     const auto active = pointerInside || escapeMonitor != nil;
     if ((highlighted != NO) == active) return;
@@ -116,6 +127,7 @@ desktop::sequence::Point screenPoint(NSEvent* event) {
 - (void)mouseUp:(NSEvent*)event {
     if (!escapeMonitor) return;
     [self finishTracking];
+    if (tracksHoverCursor) [self cursorUpdate:event];
     actions.end(screenPoint(event));
 }
 - (void)keyDown:(NSEvent*)event {
@@ -161,6 +173,11 @@ struct AppKitPaneControl::Impl {
         view->actions = std::move(actions);
         if (kind == Kind::divider) view->cursor = static_cast<NSCursor*>(createAppKitAssetCursor("tree-splitter", 20, 20, 10, 10));
         if (kind == Kind::grip) view->cursor = [NSCursor.openHandCursor retain];
+        if (view->tracksHoverCursor) {
+            // Use a distinct cursor object so leaving this divider does not clear a neighboring resize cursor.
+            auto* systemCursor = NSCursor.resizeLeftRightCursor;
+            view->cursor = [[NSCursor alloc] initWithImage:systemCursor.image hotSpot:systemCursor.hotSpot];
+        }
         if (!view->cursor) view->cursor = [NSCursor.resizeLeftRightCursor retain];
         if (!view->divider) view->closedHand = static_cast<NSCursor*>(createAppKitClosedHandCursor());
         view->redraw = [this] { surface.invalidate(bounds()); };

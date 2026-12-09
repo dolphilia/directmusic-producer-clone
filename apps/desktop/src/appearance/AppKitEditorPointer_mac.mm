@@ -307,10 +307,13 @@ namespace desktop {
 
 struct AppKitEditorPointer::Impl {
     ProducerEditorPointerView* view = [ProducerEditorPointerView new];
-    id escapeMonitor = nil;
+    id gestureMonitor = nil;
+    id windowResignObserver = nil;
 
     void detach() {
-        if (escapeMonitor) [NSEvent removeMonitor:std::exchange(escapeMonitor, nil)];
+        if (gestureMonitor) [NSEvent removeMonitor:std::exchange(gestureMonitor, nil)];
+        if (windowResignObserver)
+            [NSNotificationCenter.defaultCenter removeObserver:std::exchange(windowResignObserver, nil)];
         view->hovered = false;
         [view removeFromSuperview];
     }
@@ -357,12 +360,25 @@ void AppKitEditorPointer::attach(void* host, sequence::Rect frame, sequence::Rec
     view->visible = NSMakeRect(visible.x, visible.y, visible.width, visible.height);
     if (view.superview == parent) return;
     [parent addSubview:view positioned:NSWindowAbove relativeTo:nil];
-    if (!impl_->escapeMonitor) {
-        impl_->escapeMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
+    if (view->actions.captureMouseRelease && !impl_->windowResignObserver) {
+        impl_->windowResignObserver = [NSNotificationCenter.defaultCenter
+            addObserverForName:NSWindowDidResignKeyNotification object:nil queue:nil usingBlock:^(NSNotification* notification) {
+                if (notification.object == view.window) [view cancelGesture];
+            }];
+    }
+    if (!impl_->gestureMonitor) {
+        NSEventMask mask = NSEventMaskKeyDown;
+        if (view->actions.captureMouseRelease) mask |= NSEventMaskLeftMouseUp;
+        impl_->gestureMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:mask
             handler:^NSEvent*(NSEvent* event) {
                 auto* window = view.window;
-                if (!window || event.window != window || window.attachedSheet || NSApp.modalWindow) return event;
-                if (view->tracking && event.keyCode == 53) {
+                if (!view->tracking || !window || event.window != window || window.attachedSheet || NSApp.modalWindow) return event;
+                if (event.type == NSEventTypeLeftMouseUp && !view->rightDown) {
+                    // The tracking view owns release even if the pointer now hits a different control.
+                    [view mouseUp:event];
+                    return nil;
+                }
+                if (event.type == NSEventTypeKeyDown && event.keyCode == 53) {
                     [view cancelGesture];
                     return nil;
                 }

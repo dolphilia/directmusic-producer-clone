@@ -300,6 +300,8 @@ private:
     std::optional<NoteDrag> dragging;
     std::optional<NoteLasso> lasso;
     std::optional<Canvas::NoteAudition> noteAudition;
+    struct KeyboardAudition {std::size_t column;int pitch=-1;};
+    std::optional<KeyboardAudition> keyboardAudition;
     std::optional<CurveDrag> draggingCurve;
     std::optional<CurveDraw> drawingCurve;
     std::optional<WaveDrag> draggingWave;
@@ -336,6 +338,7 @@ private:
             nativeInput.setTooltip(tooltip.toStdString());
             return cursor;
         },
+        .captureMouseRelease=true,
         .keyStroke=[this](auto key) {
             if(handleTimelineKey(key))return true;
             const auto command=editor.nativeEditorCommand;
@@ -1592,8 +1595,23 @@ private:
     }
 
     void finishNoteAudition() {
-        if (std::exchange(noteAudition,{}) && editor.stopEditedNoteAudition)
-            editor.stopEditedNoteAudition();
+        if(noteAudition||keyboardAudition)editor.finishPointerAudition();
+        noteAudition.reset();
+        keyboardAudition.reset();
+    }
+
+    void updateKeyboardAudition(IntPoint point) {
+        auto& preview=*keyboardAudition;
+        const auto& column=columns[preview.column];
+        const bool inside=columnAt(point.x)==preview.column&&point.y>=gridBottom()&&point.y<gridBottom()+keyboardHeight;
+        const auto pitch=inside?keyboardPitchAt(preview.column,point):-1;
+        if(pitch==preview.pitch)return;
+        preview.pitch=pitch;
+        if(pitch<0){editor.finishPointerAudition();return;}
+        if(auto* part=source.activePart()){
+            part->cursorPitch=pitch;
+            editor.auditionPointerNote({editor.cursor,1,*column.channel,static_cast<std::uint8_t>(pitch)},part->info.groups);
+        }
     }
 
     void selectPiano(std::size_t i, IntPoint point, bool extend,bool gesture) {
@@ -1607,8 +1625,10 @@ private:
         part->cursorPitch = pitch;
         if (onKeyboard) {
             source.selectHeader(column.track);
-            if (gesture && point.y < gridBottom() + keyboardHeight && editor.auditionKey)
-                editor.auditionKey(*column.channel, part->info.groups, static_cast<std::uint8_t>(pitch), editor.cursor);
+            if (gesture && point.y < gridBottom() + keyboardHeight) {
+                keyboardAudition=KeyboardAudition{i};
+                updateKeyboardAudition(point);
+            }
             return;
         }
 
@@ -1638,9 +1658,9 @@ private:
                         selectedContains(editor.selection_.notes,ref.index))
                         dragging->originals.push_back({ref.index,ref.note,{}});
                 }
-                if (editor.auditionEditedNote && editor.auditionEditedNote(hit->note,part->info.groups))
-                    noteAudition = Canvas::NoteAudition{hit->index,hit->note.pitch,hit->note.velocity};
             }
+            if (gesture && editor.auditionPointerNote(hit->note,part->info.groups))
+                noteAudition = Canvas::NoteAudition{hit->index,hit->note.pitch,hit->note.velocity};
         } else {
             editor.header_ = column.track;
             if (extend) {
@@ -2054,6 +2074,7 @@ private:
 
 
     void pointerDown(const Canvas::PointerInput& event) {
+        finishNoteAudition();
         const bool inHeader = isHeaderY(event.y);
         const bool inGrid = isGridY(event.y);
         const bool onSelector = isSelectorY(event.y);
@@ -2208,6 +2229,7 @@ private:
     }
 
     void pointerDrag(const Canvas::PointerInput& event) {
+        if(keyboardAudition){updateKeyboardAudition(event.getPosition());return;}
         if (stripSelection) {
             if (isSelectorY(event.y))
                 if (const auto i = columnAt(event.x)) setStripSelection(columns[*i].track,*stripSelection);
@@ -2331,7 +2353,7 @@ private:
             (column.width / pitchCount(column) + 16);
         drag.preview = source.sequenceDragChanges(drag.originals,drag.handle,drag.anchor,column.track,
             drag.tickAtPress,position,pitchDelta,velocityDelta,event.mods.isAltDown());
-        if (noteAudition && editor.auditionEditedNote) {
+        if (noteAudition) {
             const auto original = std::ranges::find(drag.originals,noteAudition->index,&dm::NoteChange::index);
             if (original != drag.originals.end()) {
                 const auto found = drag.preview.find(noteAudition->index);
@@ -2339,7 +2361,7 @@ private:
                 if (noteAudition->pitch != note.pitch || noteAudition->velocity != note.velocity) {
                     noteAudition->pitch = note.pitch;
                     noteAudition->velocity = note.velocity;
-                    editor.auditionEditedNote(note,part->info.groups);
+                    editor.auditionPointerNote(note,part->info.groups);
                 }
             }
         }
@@ -2529,7 +2551,7 @@ private:
         key.character = static_cast<char16_t>(juce::CharacterFunctions::toUpperCase(key.character));
         auto* part = source.activePart();
         if (key.character == escapeKey && key.unmodified() &&
-            (dragging || lasso || draggingCurve || draggingWave || resizing || rangeAnchor || muteStroke || timedDrag ||
+            (keyboardAudition || noteAudition || dragging || lasso || draggingCurve || draggingWave || resizing || rangeAnchor || muteStroke || timedDrag ||
                 paramDrag || source.armedParam || referenceDrag || drawingCurve || (part && part->armedController))) {
             if (resizing) {
                 columns[resizing->column].width = resizing->initialWidth;

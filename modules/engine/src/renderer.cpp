@@ -1287,7 +1287,8 @@ RenderPlan RenderPlan::compile(const std::vector<music::Note>& notes, const musi
             result.noteExpressions.push_back({i,begin,static_cast<std::uint32_t>(result.noteExpressionPoints.size()),note.milliseconds});
         }
         if(end<=0)continue;
-        emitScore(on,source,target);emitScore(off,source,target);
+        emitScore(on,source,target);
+        if(!result.settings.holdAuditionNotes)emitScore(off,source,target);
     }
     for(const auto& event:result.pickupEvents)result.pickupStart=std::min(result.pickupStart,event.frame);
     auto variationCurve=patternLoops.curves.begin();
@@ -1463,6 +1464,9 @@ RenderPlan RenderPlan::compile(const std::vector<music::Note>& notes, const musi
             if(t>INT64_MAX-beat)break;t+=beat;
         }
     }
+    // Held audition has no scheduled note-off or transport end. Keep its
+    // compiled timing tables bounded by the authored preview length.
+    if(result.settings.holdAuditionNotes)result.length=INT64_MAX;
     return result;
 }
 

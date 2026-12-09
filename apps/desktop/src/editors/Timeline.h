@@ -64,9 +64,8 @@ public:
     std::function<bool(desktop::NativeAppKitWindow::KeyStroke)> nativeEditorCommand;
     std::function<void()> requestProperties;
     std::function<void(bool triggerRowClick)> selectSegmentTransport;
-    std::function<void(std::uint32_t channel,std::uint32_t groups,std::uint8_t pitch,producer::music::Tick)> auditionKey;
-    std::function<bool(const producer::music::Note&,std::uint32_t groups)> auditionEditedNote;
-    std::function<void()> stopEditedNoteAudition;
+    std::function<std::uint64_t(const producer::music::Note&,std::uint32_t groups)> startPointerAudition;
+    std::function<void(std::uint64_t)> releasePointerAudition;
     std::function<void(producer::formats::directmusic::BandAddress,std::optional<std::uint32_t>)> openBand;
     using DlsInstrumentSelected=std::function<void(const producer::formats::Chunk&,std::size_t)>;
     std::function<void(std::uint32_t patch,DlsInstrumentSelected)> chooseDlsInstrument;
@@ -426,6 +425,9 @@ private:
     void insertCurve(producer::music::Tick,int);
     void insertCurve(producer::music::Curve,bool showProperties);
     void showAddSequenceParts();
+    bool auditionPointerNote(const producer::music::Note&,std::uint32_t groups);
+    void finishPointerAudition();
+    std::uint64_t pointerAudition_=0;
     std::unique_ptr<desktop::SequencePartWindow> partDialog_;
     std::unique_ptr<desktop::NoteBatchDialog> noteBatchDialog_;
     juce::PropertySet* noteBatchSettings_=nullptr;

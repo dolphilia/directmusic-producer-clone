@@ -113,6 +113,15 @@ void sequenceKeyAudition(){
     const auto quieter=render(renderer,2000);
     check(quieter.first[500]<0&&energy(quieter.first)<energy(changed.first)&&energy(quieter.second)==0,
         "Edited note audition did not use its Velocity and timed Band program");
+    auto held=edited;
+    held.settings.holdAuditionNotes=true;
+    renderer.setPlan(held.compile(48000));renderer.start();
+    const auto sustained=render(renderer,48000);
+    check(sustained.first.back()<-.01f&&renderer.playing(),"A held key released at the timed audition length");
+    renderer.stop();
+    const auto released=render(renderer,2000);
+    check(released.first.front()<-.01f&&released.first.back()==0&&!renderer.playing(),
+        "Releasing a held key did not start and finish the instrument's release");
     check(source.bytes()==root.encode(),"Audition changed the source Segment");
 }
 }

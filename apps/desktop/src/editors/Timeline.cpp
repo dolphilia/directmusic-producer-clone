@@ -1349,6 +1349,7 @@ public:
     }
     void refreshParts() {
         if(editor.document->kind()!=dm::Kind::segment||revision==editor.document->revision())return;
+        if(gesture==Gesture::keyboard)finishKeyboardAudition();
         const bool hadSequence=hasSequence();
         const auto* previous=activePart();
         const auto previousExpanded=previous&&previous->expanded;
@@ -8618,6 +8619,7 @@ public:
         if(e.mods.isPopupMenu())ccMenu(row,lane.has_value(),e.getScreenPosition());
     }
     void resetPointerGesture(sequence::Point position) {
+        if(gesture==Gesture::keyboard)finishKeyboardAudition();
         previewNotes.clear();previewCurve.reset();originalNotes.clear();
         originalCurveGroup.clear();previewCurveGroup.clear();curvePressIndex.reset();
         gesture=Gesture::none;start=position;startLeft=editor.left_;
@@ -9149,10 +9151,9 @@ public:
                 const bool popup=e.mods.isPopupMenu();
                 selectHeader(row->info.track,onKeyboard&&e.mods.isLeftButtonDown()&&!popup);
                 if(popup){editor.contextMenu(screenPosition(e.getScreenPosition()));return;}
-                if(onKeyboard&&editor.auditionKey){
-                    pressedKey=std::pair(keyOf(*row),pitch);
-                    repaint(keyboardArea(*row));
-                    editor.auditionKey(row->info.channel,row->info.groups,static_cast<std::uint8_t>(pitch),editor.cursor);
+                if(onKeyboard&&e.mods.isLeftButtonDown()){
+                    gesture=Gesture::keyboard;
+                    updateKeyboardAudition(*row,e.getPosition());
                 }
                 return;
             }
@@ -9177,7 +9178,7 @@ public:
                 noteDragAnchor=ref->note.time+(noteDragHandle==NoteHandle::end?ref->note.duration:0);
                 setNotePointer(noteDragHandle);
                 gesture=Gesture::notes;
-                if(e.mods.isLeftButtonDown()&&editor.auditionEditedNote&&editor.auditionEditedNote(ref->note,row->info.groups))
+                if(e.mods.isLeftButtonDown()&&editor.auditionPointerNote(ref->note,row->info.groups))
                     noteAudition=NoteAudition{ref->index,ref->note.pitch,ref->note.velocity};
                 editor.notifySelection();return;
             }
@@ -9391,7 +9392,28 @@ public:
         if(noteAudition->pitch==note.pitch&&noteAudition->velocity==note.velocity)return;
         noteAudition->pitch=note.pitch;
         noteAudition->velocity=note.velocity;
-        editor.auditionEditedNote(note,row.info.groups);
+        editor.auditionPointerNote(note,row.info.groups);
+    }
+    void updateKeyboardAudition(Part& row,IntPoint point) {
+        const auto pitch=row.pitchAt(point.y);
+        const auto area=keyboardArea(row);
+        const auto key=area.contains(point)&&pitch>=0&&pitch<128
+            ?std::optional(std::pair(keyOf(row),pitch)):std::nullopt;
+        if(key==pressedKey)return;
+        pressedKey=key;
+        if(key){
+            row.cursorPitch=pitch;
+            editor.auditionPointerNote({editor.cursor,1,row.info.channel,static_cast<std::uint8_t>(pitch)},row.info.groups);
+        }else editor.finishPointerAudition();
+        repaint(area);
+    }
+    void finishKeyboardAudition() {
+        gesture=Gesture::none;
+        editor.finishPointerAudition();
+        if(const auto key=std::exchange(pressedKey,{})){
+            const auto part=parts.find(key->first);
+            if(part!=parts.end())repaint(keyboardArea(*part->second));
+        }
     }
     void cancelNoteDrag() {
         if(gesture!=Gesture::notes)return;
@@ -9399,7 +9421,8 @@ public:
         originalNotes.clear();
         previewNotes.clear();
         noteDropLane.reset();
-        if(std::exchange(noteAudition,{})&&editor.stopEditedNoteAudition)editor.stopEditedNoteAudition();
+        noteAudition.reset();
+        editor.finishPointerAudition();
         notePointer_.reset();
         repaint();
     }
@@ -9657,6 +9680,11 @@ public:
     }
     void pointerDrag(const PointerInput& e) {
         if(editor.document->kind()!=dm::Kind::segment)return;
+        if(gesture==Gesture::keyboard){
+            if(auto* part=activePart();part&&part->expanded)updateKeyboardAudition(*part,e.getPosition());
+            else finishKeyboardAudition();
+            return;
+        }
         if(gesture==Gesture::patternHeader)return;
         if(gesture==Gesture::triggerSelection){
             triggerDrop=triggerDestination(e);
@@ -9911,7 +9939,8 @@ public:
         repaint();
     }
     void pointerUp(const PointerInput& e) {safely([&]{
-        pressedKey.reset();
+        if(gesture==Gesture::keyboard){finishKeyboardAudition();return;}
+        if(std::exchange(noteAudition,{}))editor.finishPointerAudition();
         if(stripDrag){
             stripPointerDragging=false;
             notePointer_.reset();
@@ -10080,7 +10109,6 @@ public:
                 noteDragHandle==NoteHandle::move?"Move Notes":"Resize Notes";
             editor.changedNotes(label,changes);
         }
-        noteAudition.reset();
         if(gesture==Gesture::curve){
             if(!previewCurveGroup.empty())editor.editSequenceCurves(std::exchange(previewCurveGroup,{}),"Move Controller Curves");
             else if(previewCurve){const auto c=*previewCurve;previewCurve.reset();editor.editCurve(c);}
@@ -10232,10 +10260,8 @@ public:
     bool handleTimelineKey(desktop::KeyStroke key) {
         key.character=static_cast<char16_t>(juce::CharacterFunctions::toUpperCase(key.character));
         if(editor.document->kind()!=dm::Kind::segment)return false;
-        if(key.character==escapeKey&&pressedKey){
-            const auto part=parts.find(pressedKey->first);
-            pressedKey.reset();
-            if(part!=parts.end())repaint(keyboardArea(*part->second));
+        if(key.character==escapeKey&&gesture==Gesture::keyboard){
+            finishKeyboardAudition();
             return true;
         }
         if(const auto* track=editor.selectedScriptTrack();track&&!editor.header_&&
@@ -10927,6 +10953,7 @@ private:
                     return Cursor::horizontalResize;
                 return Cursor::arrow;
             },
+            .captureMouseRelease=true,
             .keyStroke=[this](auto key){return canvas_.appKitTimelineKey(key);}
         },true};
         desktop::AppKitPaneControl headerDivider_{desktop::AppKitPaneControl::Kind::editorDivider,{
@@ -10989,7 +11016,7 @@ private:
     std::uint64_t revision=UINT64_MAX;
     std::uint64_t bandDisplayRevision=UINT64_MAX;
     Tick bandDisplayTime=0,bandCellStart=0;
-    enum class Gesture {none,notes,curve,curveRectangle,drawCurve,drawPatternCurve,drawParameter,editParameter,lasso,range,wave,wavePartDivider,timedEvent,patternHeader,triggerSelection,scriptSelection,scriptGroupMove}gesture=Gesture::none;
+    enum class Gesture {none,keyboard,notes,curve,curveRectangle,drawCurve,drawPatternCurve,drawParameter,editParameter,lasso,range,wave,wavePartDivider,timedEvent,patternHeader,triggerSelection,scriptSelection,scriptGroupMove}gesture=Gesture::none;
     struct ScriptDrag {
         std::size_t track=SIZE_MAX;
         std::uint64_t revision=0;
@@ -11099,10 +11126,20 @@ Timeline::Timeline(std::shared_ptr<producer::project::Document> source)
     refreshDocument();
 }
 Timeline::~Timeline() {
+    finishPointerAudition();
     noteBatchDialog_.reset();
     partDialog_.reset();
     verticalCanvas_.reset();
     canvas_.reset();
+}
+bool Timeline::auditionPointerNote(const music::Note& note,std::uint32_t groups) {
+    finishPointerAudition();
+    if(startPointerAudition)pointerAudition_=startPointerAudition(note,groups);
+    return pointerAudition_!=0;
+}
+void Timeline::finishPointerAudition() {
+    if(const auto audition=std::exchange(pointerAudition_,0);audition&&releasePointerAudition)
+        releasePointerAudition(audition);
 }
 int Timeline::sequenceToolbarHeightForWidth(int width){
     return desktop::NativeSequenceToolbar::layout(width,[](auto...){});

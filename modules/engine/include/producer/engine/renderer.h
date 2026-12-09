@@ -155,6 +155,7 @@ struct PlaybackSettings {
     std::optional<double> inheritedTempo;
     bool inheritBendAndExpression=false;
     std::shared_ptr<const SoundFontBank> soundFont;
+    bool holdAuditionNotes=false;
     bool fixedClock() const noexcept {return clockTime||referenceLength.has_value();}
 };
 enum class TransportPhase { idle, countingIn, playing, stopped, ended };

@@ -48,6 +48,9 @@ public:
     std::shared_ptr<InstrumentRack> instruments;
     std::shared_ptr<InstrumentRack> auditionInstrument;
     std::uint64_t auditionOutputGeneration=0;
+    // Guarded by the audio callback lock, like the preview rack.
+    std::uint64_t heldAudition=0,heldAuditionSerial=0;
+    static constexpr unsigned auditionSource=SecondaryBank::capacity+1;
     std::atomic<bool> isolatedAuditionStopped{false};
     std::atomic<bool> routePreviewInstruments{true},instrumentPanic{false},instrumentStop{false};
 
@@ -62,6 +65,12 @@ public:
     ~Impl() override { if (attached) devices.removeAudioCallback(this); devices.closeAudioDevice(); }
     const juce::CriticalSection& callbackLock() noexcept {
         return backend == OutputBackend::external ? externalCallbackLock : devices.getAudioCallbackLock();
+    }
+    void resetPreviewBeforeRackChange() noexcept {
+        // The renderer's reset will be delivered to the new rack on the next callback.
+        heldAudition=0;
+        if(!auditionInstrument&&routePreviewInstruments.load(std::memory_order_relaxed)&&instruments)
+            instruments->reset({auditionSource,0},frames.load(std::memory_order_relaxed));
     }
     void adoptMusic(){
         if(loopMusic&&loopMusic->second->load(std::memory_order_acquire)){
@@ -244,7 +253,7 @@ public:
         auto* isolated=auditionOutputGeneration==outputGeneration.load(std::memory_order_relaxed)?auditionInstrument.get():nullptr;
         auto* previewRack=auditionInstrument?isolated:
             routePreviewInstruments.load(std::memory_order_relaxed)?instruments.get():nullptr;
-        mixPreview(preview,SecondaryBank::capacity+1,previewRack,isolated?nullptr:&outputStatus);
+        mixPreview(preview,auditionSource,previewRack,isolated?nullptr:&outputStatus);
         mixPreview(motifPreview,SecondaryBank::capacity+2,instruments.get(),&outputStatus);
         if(instruments)instruments->mix(left,right,count,frameBase,&outputStatus);
         for (int ch = 2; ch < channels; ++ch) if (output[ch]) std::fill_n(output[ch],count,0.0f);
@@ -376,6 +385,7 @@ void AudioPlayer::stop(bool panic,bool stopFollowers) {
         const juce::ScopedLock lock(impl_->callbackLock());
         retired=std::move(impl_->auditionInstrument);
         if(retired)impl_->isolatedAuditionStopped.store(true,std::memory_order_relaxed);
+        impl_->heldAudition=0;
         impl_->preview.stop(panic||bool(retired));
     }
     impl_->motifPreview.stop(panic);impl_->midiDevices.endTake();
@@ -550,21 +560,44 @@ bool AudioPlayer::midiPerformanceRunning() const noexcept {
 void AudioPlayer::audition(std::vector<music::Note> notes,std::vector<Sample> samples,music::Tick length,
                            std::vector<WaveClip> waves,unsigned voiceLimit){
     stopIsolatedAudition();
-    std::lock_guard lock(impl_->musicMutex);
-    impl_->routePreviewInstruments.store(false,std::memory_order_relaxed);
+    const auto generation=outputGeneration();
     PlaybackSettings settings;settings.voiceLimit=voiceLimit;
     auto plan=RenderPlan::compile(notes,music::TempoMap{},length,impl_->rate.load(),std::move(samples),{},settings,{},std::move(waves));
-    impl_->isolatedAuditionStopped.store(false,std::memory_order_relaxed);
+    const juce::ScopedLock outputLock(impl_->callbackLock());
+    if(generation!=outputGeneration())throw std::runtime_error("The audio output changed. Try auditioning again.");
+    std::lock_guard musicLock(impl_->musicMutex);
     impl_->preview.publishPlan(std::move(plan),false);
+    impl_->resetPreviewBeforeRackChange();
+    impl_->routePreviewInstruments.store(false,std::memory_order_relaxed);
+    impl_->isolatedAuditionStopped.store(false,std::memory_order_relaxed);
     impl_->preview.start();
 }
 void AudioPlayer::audition(SegmentPlayback music){
+    startAudition(std::move(music),false);
+}
+std::uint64_t AudioPlayer::auditionHeld(SegmentPlayback music){
+    return startAudition(std::move(music),true);
+}
+std::uint64_t AudioPlayer::startAudition(SegmentPlayback music,bool held){
     stopIsolatedAudition();
-    std::lock_guard lock(impl_->musicMutex);
+    const auto generation=outputGeneration();
+    music.settings.holdAuditionNotes=held;
+    auto plan=music.compile(impl_->rate.load());
+    const juce::ScopedLock outputLock(impl_->callbackLock());
+    if(generation!=outputGeneration())throw std::runtime_error("The audio output changed. Try auditioning again.");
+    std::lock_guard musicLock(impl_->musicMutex);
+    impl_->preview.publishPlan(std::move(plan),false);
+    impl_->heldAudition=held?++impl_->heldAuditionSerial:0;
     impl_->routePreviewInstruments.store(true,std::memory_order_relaxed);
     impl_->isolatedAuditionStopped.store(false,std::memory_order_relaxed);
-    impl_->preview.publishPlan(music.compile(impl_->rate.load()),false);
     impl_->preview.start();
+    return impl_->heldAudition;
+}
+void AudioPlayer::releaseHeldAudition(std::uint64_t token){
+    const juce::ScopedLock lock(impl_->callbackLock());
+    if(!token||impl_->heldAudition!=token)return;
+    impl_->heldAudition=0;
+    impl_->preview.stop(false);
 }
 void AudioPlayer::audition(SegmentPlayback music,std::shared_ptr<InstrumentRack> rack){
     if(!rack)throw std::invalid_argument("Audition requires an instrument rack");
@@ -575,6 +608,8 @@ void AudioPlayer::audition(SegmentPlayback music,std::shared_ptr<InstrumentRack>
     std::shared_ptr<InstrumentRack> retired;
     const juce::ScopedLock lock(impl_->callbackLock());
     if(output.outputGeneration!=outputGeneration())throw std::runtime_error("The audio output changed. Try auditioning again.");
+    std::lock_guard musicLock(impl_->musicMutex);
+    impl_->resetPreviewBeforeRackChange();
     retired=std::move(impl_->auditionInstrument);
     impl_->auditionInstrument=std::move(rack);
     impl_->auditionOutputGeneration=output.outputGeneration;
@@ -583,14 +618,16 @@ void AudioPlayer::audition(SegmentPlayback music,std::shared_ptr<InstrumentRack>
     impl_->preview.start();
 }
 bool AudioPlayer::updateAudition(SegmentPlayback music,std::uint64_t run){
-    std::lock_guard lock(impl_->musicMutex);
     const auto isCurrent=[this,run]{
         const auto position=impl_->preview.transportPosition();
         return (position.run==run&&position.active())||position.run==run-1;
     };
+    const auto generation=outputGeneration();
     if(!run||!impl_->outputReady.load()||!isCurrent())return false;
     auto plan=music.compile(impl_->rate.load());
-    if(!isCurrent())return false;
+    const juce::ScopedLock outputLock(impl_->callbackLock());
+    if(impl_->heldAudition||generation!=outputGeneration()||!isCurrent())return false;
+    std::lock_guard musicLock(impl_->musicMutex);
     impl_->routePreviewInstruments.store(true,std::memory_order_relaxed);
     impl_->preview.publishPlan(std::move(plan),true);
     return true;
@@ -604,6 +641,7 @@ void AudioPlayer::stopAudition(){
     const juce::ScopedLock lock(impl_->callbackLock());
     retired=std::move(impl_->auditionInstrument);
     if(retired)impl_->isolatedAuditionStopped.store(true,std::memory_order_relaxed);
+    impl_->heldAudition=0;
     impl_->preview.stop(true);
 }
 void AudioPlayer::stopIsolatedAudition(){

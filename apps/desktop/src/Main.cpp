@@ -8871,19 +8871,16 @@ private:
         };
         view->openBand=[this,document,view](dm::BandAddress address,std::optional<std::uint32_t> channel){openBand(document,address,view,channel);};
         view->chooseDlsInstrument=[this](auto patch,auto selected){chooseDlsInstrument(patch,std::move(selected));};
-        view->auditionKey=[this,document](auto channel,auto groups,auto pitch,auto cursor){
-            try{auditionSegmentPitches(*document,channel,groups,std::array{pitch},cursor);}
-            catch(const std::exception& e){error(e.what());}
-        };
-        view->auditionEditedNote=[this,document](const auto& note,auto groups){
-            if(audio.playing())return false;
+        view->startPointerAudition=[this,document](const auto& note,auto groups)->std::uint64_t{
             try{
-                auditionSegmentPitches(*document,note.channel,groups,std::array{note.pitch},note.time,
+                const auto tick=note.milliseconds?producer::music::TempoMap(document->segment().tempos).ticks(note.time/1000.0):note.time;
+                auto material=segmentAuditionMaterial(*document,note.channel,groups,std::array{note.pitch},tick,
                     std::clamp<std::uint8_t>(note.velocity,1,127));
-                return true;
-            }catch(const std::exception& e){error(e.what());return false;}
+                material.settings.voiceLimit=playback.voiceLimit;
+                return audio.auditionHeld(std::move(material));
+            }catch(const std::exception& e){error(e.what());return 0;}
         };
-        view->stopEditedNoteAudition=[this]{audio.stopAudition();};
+        view->releasePointerAudition=[this](auto token){audio.releaseHeldAudition(token);};
         view->openWaveTrack=[this,document](std::size_t track,std::optional<dm::WaveAddress> selected){openWaveTrack(document,track,selected);};
         view->openWaveSource=[this,document](const auto& item){openWaveSource(document,item);};
         view->insertEmptyWave=[this,document](dm::WavePartAddress part,std::uint32_t layer,std::uint32_t mask,producer::music::Tick tick){

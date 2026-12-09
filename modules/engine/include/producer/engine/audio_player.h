@@ -78,6 +78,9 @@ public:
                   unsigned voiceLimit=maximumSynthVoices);
     void audition(SegmentPlayback);
     void audition(SegmentPlayback,std::shared_ptr<InstrumentRack>);
+    // The returned token owns this preview until released or replaced.
+    std::uint64_t auditionHeld(SegmentPlayback);
+    void releaseHeldAudition(std::uint64_t token);
     bool updateAudition(SegmentPlayback,std::uint64_t run);
     bool auditioning() const;
     TransportPosition auditionPosition() const noexcept;
@@ -127,6 +130,7 @@ public:
     void toggleOutputSolo(std::uint32_t pchannel);
     MidiDevices& midi();
 private:
+    std::uint64_t startAudition(SegmentPlayback,bool held);
     class Impl;
     std::unique_ptr<Impl> impl_;
 };

@@ -845,13 +845,71 @@ void defaultSonicPrograms(){
         restoredVoice.programPreparationReadyAt()==restoredVoice.programChangedAt(0)+desktop::sonicProgramLead,
         "Sonic did not start the final preparation wait from the dispatched target value");
 }
+void heldSequenceAudition(){
+    using namespace producer;
+    const auto description=sonicDescription();
+    const auto key=desktop::defaultPluginKey;
+    auto synth=std::make_unique<TestInstrument>(description);
+    auto* probe=synth.get();
+    const PluginRack::Voices voices{{key,std::make_shared<desktop::HostedInstrument>(std::move(synth),false,true)}};
+    const PluginAssignment entry{key,description,{},{desktop::defaultPluginChannels({})},{}};
+    engine::AudioPlayer player(engine::AudioPlayer::OutputBackend::external);
+    require(player.prepareExternalOutput(48000,64,"Test external output").empty(),"Could not open the test callback");
+    player.setInstrumentRack(std::make_shared<PluginRack>(voices,PluginAssignments{{key,entry}}));
+    engine::SegmentPlayback primary;
+    primary.length=6144;
+    primary.notes={{0,6144,0,52,96}};
+    player.setMusic(std::move(primary),false);
+    require(player.start(),"Could not start the primary for the audition test");
+
+    std::array<float,64> left{},right{};
+    float* output[]{left.data(),right.data()};
+    const auto render=[&]{player.renderExternalOutput(output,2,64,0);};
+    const auto noteOn=[&](int pitch){return std::ranges::any_of(probe->events,[pitch](const auto& e){return e.noteOn&&e.number==pitch;});};
+    const auto noteOff=[&](int pitch){return std::ranges::any_of(probe->events,[pitch](const auto& e){return e.noteOff&&e.number==pitch;});};
+    engine::SegmentPlayback preview;
+    preview.length=768;
+    preview.notes={{0,384,0,60,96}};
+    const auto first=player.auditionHeld(preview);
+    render();
+    require(noteOn(52)&&noteOn(60),"Primary and held audition did not both receive a note-on");
+    for(int i=0;i<480;++i){
+        render();
+        require(!noteOff(60),"A held audition sent a scheduled note-off");
+    }
+    require(player.auditioning(),"The held audition expired at its preview length");
+
+    preview.notes.front().pitch=64;
+    const auto second=player.auditionHeld(preview);
+    player.releaseHeldAudition(first);
+    render();
+    require(noteOff(60)&&noteOn(64)&&!noteOff(52),"Changing audition pitch disturbed the primary or failed to release the old pitch");
+    player.releaseHeldAudition(second);
+    render();
+    require(noteOff(64)&&!noteOff(52)&&player.playing(),"Mouse release did not send note-off only for the audition");
+    for(int i=0;i<100&&player.auditioning();++i)render();
+    require(!player.auditioning(),"The held audition did not finish after its release envelope");
+
+    const auto cancelled=player.auditionHeld(preview);
+    player.releaseHeldAudition(cancelled);
+    render();
+    require(!noteOn(64)&&!player.auditioning(),"An audition cancelled before its first callback still started");
+
+    const auto replaced=player.auditionHeld(preview);
+    render();
+    require(noteOn(64),"The next audition did not start");
+    player.audition({{0,384,0,67,96}},{},768);
+    player.releaseHeldAudition(replaced);
+    render();
+    require(noteOff(64)&&!noteOff(52)&&player.auditioning(),"Replacing a held audition left a note on the plug-in rack or stopped the new preview");
+}
 }
 
 int main(){
     try{
         run();defaultRoutes();isolatedHalionAudition();alternateHalionRoutes();alternateSonicRoutes();sonicBandRest();reuseHalionSlot();
         defaultSonicPrograms();articulationSlotRouting();nativeNoteExpressionRouting();nativeParameterAutomation();parameterTakeEdits();
-        instrumentBusOutputs();
+        instrumentBusOutputs();heldSequenceAudition();
         auto description=sonicDescription();
         halionNamedAutomation(description);
         description.name="HALion 7";

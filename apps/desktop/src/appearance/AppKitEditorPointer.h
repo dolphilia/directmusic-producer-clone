@@ -59,6 +59,7 @@ public:
         std::function<void(Event)> buttonClick{};
         std::function<void(Event)> buttonContextMenu{};
         std::function<CursorShape(Event)> cursor{};
+        bool captureMouseRelease = false;
         std::function<bool(NativeAppKitWindow::KeyStroke)> keyStroke{};
     };
 

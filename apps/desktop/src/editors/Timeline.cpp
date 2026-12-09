@@ -714,7 +714,11 @@ class Timeline::Canvas final :
             if(!nativeInput_){
                 nativeInput_=std::make_unique<desktop::AppKitEditorPointer>("","",desktop::AppKitEditorPointer::Actions{
                     .press=[this](auto event){
-                        if(event.rightButton)return false;
+                        if(event.contextMenu){
+                            const auto bounds=getBounds();
+                            canvas.pointerDown({event,{bounds.x+event.local.x,bounds.y+event.local.y}});
+                            return false;
+                        }
                         dragSelection=!isSelected();
                         applySelection(*dragSelection);
                         return true;
@@ -1074,12 +1078,15 @@ class Timeline::Canvas final :
     };
     class SequenceHeader final : public TimelineButtonInput {
     public:
-        explicit SequenceHeader([[maybe_unused]] Canvas& canvas)
+        explicit SequenceHeader(Canvas& canvas)
             : nativeInput_(canvas,*this,{.click=[this](auto event) {
                 const juce::WeakReference<SequenceHeader> safe(this);
                 if(const auto select=onClick)select();
                 if(!safe||event.clicks<2||event.contextMenu||event.dragged)return;
                 if(const auto toggle=onDoubleClick)toggle();
+            },.contextMenu=[this,&canvas](auto event) {
+                if(const auto select=onClick)select();
+                canvas.editor.contextMenu(event.screen,ContextMenuTarget::track);
             }})
         {}
         std::function<void()> onDoubleClick;
@@ -5937,7 +5944,7 @@ public:
         editor.addPasteMenu(menu,data,"Ctrl+V");
         add(editSelectAll,"Select All","Ctrl+A",editor.invokeCommand&&editor.canCommand(editSelectAll,data));
         menu.addSeparator();
-        add(editInsertSegmentRef,"Insert","Ins",!selected&&editor.canCommand(editInsertSegmentRef,empty));
+        add(editInsertSegmentRef,"Insert","Ins",!editor.header_&&!selected&&editor.canCommand(editInsertSegmentRef,empty));
         add(editDelete,"Delete","Del",editor.invokeCommand&&editor.canCommand(editDelete,data));
         menu.addSeparator();
         menu.addItem(cycle,TRANS("Cycle Items"),choices.size()>1);
@@ -8662,6 +8669,9 @@ public:
     }
     void pointerDown(const PointerInput& e) {
         if(editor.document->kind()!=dm::Kind::segment)return;
+        const auto showTrackMenu=[&] {
+            if(e.mods.isPopupMenu())editor.contextMenu(screenPosition(e.getScreenPosition()),ContextMenuTarget::track);
+        };
         cancelNoteDrag();
         focusTimelineInput();
         if(editor.selectSegmentTransport){
@@ -8789,7 +8799,7 @@ public:
         if(const auto track=rowAt(e.y,dm::bandTrackClass)){
             if(e.x<headerWidth()){
                 selectHeader(*track);
-                if(e.mods.isPopupMenu())editor.contextMenu();
+                showTrackMenu();
             }else{
                 selectBandCell(*track,time(e.position.x));
                 if(itemHit&&itemHit->kind==Selection::band){
@@ -8869,7 +8879,7 @@ public:
                 editor.kind_=Selection::chordMapHeader;
                 editor.header_=*track;
                 editor.notifySelection();
-                if(e.mods.isPopupMenu()&&editor.requestProperties)editor.requestProperties();
+                showTrackMenu();
                 return;
             }
             editor.kind_=Selection::chordMapRef;
@@ -9082,10 +9092,10 @@ public:
                     const bool occupied=editor.selectedSignpost()!=nullptr;
                     timedTrackCellMenu(e.getScreenPosition(),Selection::signpost,at>=0&&at<view.length&&!occupied,occupied);
                 }
-                else if(e.x>=headerWidth()&&strip.kind==Selection::segmentRef&&clicked>=0&&clicked<view.length)
+                else if(strip.kind==Selection::segmentRef&&(e.x<headerWidth()||(clicked>=0&&clicked<view.length)))
                     segmentTriggerMenu(e.getScreenPosition());
                 else if(e.x>=headerWidth()&&strip.kind==Selection::scriptCall)scriptCellMenu(e.getScreenPosition(),editor.cursor);
-                else editor.contextMenu();
+                else showTrackMenu();
             }
             return;
         }
@@ -9108,14 +9118,14 @@ public:
             return;
         }
         auto* row=partAt(e.y);
-        if(!row){if(e.mods.isPopupMenu())editor.contextMenu();return;}
+        if(!row){showTrackMenu();return;}
         activate(keyOf(*row));
         if(row->expanded&&e.y>=row->pianoBottom()){
             selectCC(*row,e);return;
         }
         if(!row->expanded||(e.x<headerWidth()&&e.y<row->pianoTop())){
             selectHeader(row->info.track);
-            if(e.mods.isPopupMenu())editor.contextMenu();
+            showTrackMenu();
             return;
         }
         if(e.y<row->pianoBottom()) {
@@ -13182,9 +13192,10 @@ void Timeline::showChordMenu(desktop::sequence::Point position){
         items, "Chord cell menu", "PRODUCER_CHORD_MENU_SURFACE_FAILURE",
         {.standard=true,.minimumWidth=272,.submenuMinimumWidth=182},perform);
 }
-void Timeline::contextMenu(std::optional<desktop::sequence::Point> position,ContextMenuTarget target){
+void Timeline::contextMenu(desktop::sequence::Point position,ContextMenuTarget target){
     desktop::MenuModel menu;
-    const bool piano=position.has_value()&&target!=ContextMenuTarget::ruler;
+    const bool trackMenu=target==ContextMenuTarget::track;
+    const bool piano=!trackMenu&&target!=ContextMenuTarget::ruler;
     const bool afterSequenceEnd=target==ContextMenuTarget::afterSequenceEnd;
     const EditorClipboard empty;
     const auto& data=clipboard?clipboard():empty;
@@ -13195,7 +13206,7 @@ void Timeline::contextMenu(std::optional<desktop::sequence::Point> position,Cont
         desktop::MenuModel::Item item(TRANS(name));
         item.itemID=id;
         item.isEnabled=enabled;
-        if(position)item.shortcutKeyDescription=shortcut;
+        if(!trackMenu)item.shortcutKeyDescription=shortcut;
         menu.addItem(std::move(item));
     };
     const auto add=[&](int id,const char* name,const juce::String& shortcut={}){
@@ -13267,19 +13278,10 @@ void Timeline::contextMenu(std::optional<desktop::sequence::Point> position,Cont
             else if(id==noteExpression){if(const auto note=safe->noteForStatus())safe->canvas_->editNoteExpression(*note);}
             else if(safe->invokeCommand)safe->invokeCommand(id);
         };
-    if (!directView_) return;
-    desktop::sequence::Rect area{0, 0, static_cast<float>(getWidth()), static_cast<float>(getHeight())};
-    if (position) {
-        const auto local = desktop::NativeAppKitWindow::viewPointFromScreen(directView_,
-            {static_cast<float>(position->x), static_cast<float>(position->y)});
-        area = {local.x, local.y, 1, 1};
-    } else if (!vertical_) {
-        area={0,-static_cast<float>(getViewPositionY()),static_cast<float>(canvas_->getWidth()),
-              static_cast<float>(canvas_->getHeight())};
-    }
     if(!nativeContextMenu_)nativeContextMenu_=std::make_unique<desktop::ClassicContextMenu>();
-    nativeContextMenu_->openNative(directView_, area, menu, "Timeline menu", "PRODUCER_TIMELINE_MENU_SURFACE_FAILURE",
-        {.standard=position.has_value(),.minimumWidth=position?(afterSequenceEnd?226:294):0,
-         .fontHeight=12,.submenuChevron=position.has_value()},
+    nativeContextMenu_->openOnScreen(directView_, {position.x,position.y,1,1}, menu,
+        "Timeline menu", "PRODUCER_TIMELINE_MENU_SURFACE_FAILURE",
+        {.standard=!trackMenu,.minimumWidth=trackMenu?0:afterSequenceEnd?226:294,
+         .fontHeight=12,.submenuChevron=!trackMenu},
         [safe = Reference(this)] { return safe != nullptr; }, perform);
 }

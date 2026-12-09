@@ -432,8 +432,8 @@ private:
     bool quantizeStarts_=false,quantizeDurations_=false;
     void openNoteBatch(desktop::NoteBatchAction);
     void applyNoteBatch(desktop::NoteBatchAction,const desktop::NoteBatchOptions&);
-    enum class ContextMenuTarget { sequence, afterSequenceEnd, ruler };
-    void contextMenu(std::optional<desktop::sequence::Point> position={},
+    enum class ContextMenuTarget { track, sequence, afterSequenceEnd, ruler };
+    void contextMenu(desktop::sequence::Point position,
                      ContextMenuTarget target=ContextMenuTarget::sequence);
     void showChordMenu(desktop::sequence::Point screenPosition);
     void addPasteMenu(desktop::MenuModel&,const EditorClipboard&,const juce::String& shortcut={}) const;

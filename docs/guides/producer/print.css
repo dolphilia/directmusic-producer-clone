@@ -1,0 +1,98 @@
+@page { size: A4; }
+
+:root {
+  color-scheme: light;
+  font-size: 10.5pt;
+}
+
+body {
+  margin: 0;
+  color: #18232b;
+  font-family: "Hiragino Mincho ProN", "Yu Mincho", serif;
+  line-height: 1.65;
+  line-break: strict;
+  overflow-wrap: anywhere;
+  print-color-adjust: exact;
+}
+
+h1, h2, h3, thead, nav {
+  color: #173b52;
+  font-family: "Hiragino Sans", "Yu Gothic", sans-serif;
+}
+
+h1, h2, h3 {
+  line-height: 1.4;
+  break-after: avoid;
+}
+
+h1 {
+  font-size: 29pt;
+  margin: 11mm 0 0;
+  padding: 6mm 0 7mm;
+  border-top: 5px solid #2d718f;
+  border-bottom: 1px solid #abbdc7;
+}
+
+h1 + p {
+  color: #365a70;
+  font: 9pt "Hiragino Sans", "Yu Gothic", sans-serif;
+  margin-bottom: 8mm;
+}
+
+h2 {
+  font-size: 19pt;
+  padding: 0 0 .2em .55em;
+  border-left: 5px solid #2d718f;
+  margin: 0 0 .8em;
+}
+
+h2[id] { break-before: page; }
+
+h3 { font-size: 12.25pt; margin: 1.1em 0 .45em; }
+
+p { margin: .6em 0; orphans: 3; widows: 3; }
+ul, ol { padding-left: 1.55em; margin: .55em 0; }
+li { margin: .2em 0; }
+
+a { color: #135d7b; text-underline-offset: .12em; }
+code { font-family: Menlo, "SFMono-Regular", monospace; font-size: .86em; }
+
+pre {
+  margin: .7em 0;
+  background: #f2f6f8;
+  border: 1px solid #cad8df;
+  border-left: 4px solid #4a8199;
+  padding: .65em .85em;
+  line-height: 1.42;
+  white-space: pre-wrap;
+  break-inside: avoid;
+}
+
+table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: .91rem;
+  line-height: 1.5;
+  margin: .85em 0;
+}
+tr { break-inside: avoid; }
+th, td {
+  border: 1px solid #b8c8d0;
+  padding: .31em .54em;
+  text-align: left;
+  vertical-align: top;
+}
+th { background: #e8f0f4; }
+th:first-child, td:first-child { width: 28%; }
+th:nth-child(2):not(:last-child) { width: 28%; }
+
+nav {
+  margin-top: 11mm;
+  padding: 6mm 7mm;
+  background: #f2f6f8;
+  break-inside: avoid;
+}
+nav h2 { font-size: 15pt; }
+nav ul { columns: 2; column-gap: 6mm; padding: 0; list-style: none; margin: 0; }
+nav li { break-inside: avoid; margin: 0 0 .38em; }
+nav a { text-decoration: none; }

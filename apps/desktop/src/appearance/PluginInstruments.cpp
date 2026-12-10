@@ -26,6 +26,7 @@
 #include <limits>
 #include <set>
 #include <stdexcept>
+#include <utility>
 
 namespace desktop {
 namespace {
@@ -155,10 +156,10 @@ void prepareHalion(std::shared_ptr<HostedInstrument> voice,double rate,int frame
     warmup->step();
 }
 
-juce::MemoryBlock halionLoaderPreset(){
+juce::MemoryBlock bundledHalionPreset(const char* name){
     const auto executable=juce::File::getSpecialLocation(juce::File::currentExecutableFile);
     const auto file=executable.getParentDirectory().getParentDirectory()
-        .getChildFile("Resources/Instruments/HalionLoader.vstpreset");
+        .getChildFile("Resources/Instruments").getChildFile(name);
     juce::MemoryBlock preset;
     if(!file.loadFileAsData(preset)||preset.isEmpty())throw std::runtime_error("The HALion loader preset is missing");
     return preset;
@@ -224,11 +225,22 @@ std::string halionBandStatus(const HalionBandPlan& plan,const Specs& specs){
     return notice;
 }
 
-struct SonicLocalPlan {
+struct SonicProgramPlan {
     struct Program {unsigned midiChannel;std::string name;formats::Bytes preset;};
     std::array<std::string,32> prepared;
     std::vector<Program> loads;
+    std::vector<dm::HalionProgramReference> uncached;
 };
+
+using SonicFactoryPrograms=std::map<std::string,formats::Bytes>;
+
+bool registeredSonicProgram(const PluginAssignment& entry,const dm::HalionProgramReference& ref,
+        std::uint32_t midiChannel,std::uint32_t patch){
+    if(midiChannel==9)return (patch&0x80000000u)&&ref.name=="[GM 129] Stereo GM Kit";
+    if(patch>=128||(!ref.location.empty()&&ref.library!="Sonic Selection"))return false;
+    const auto mapped=entry.programs.find(static_cast<std::uint8_t>(patch));
+    return mapped!=entry.programs.end()&&mapped->second.toStdString()==ref.name;
+}
 
 HalionBandPlan sonicBandPlan(const Specs& specs,const PluginAssignment& entry,const dm::SegmentView& segment,
         const music::TempoMap& tempo,std::bitset<16> occupied){
@@ -264,7 +276,8 @@ HalionBandPlan sonicBandPlan(const Specs& specs,const PluginAssignment& entry,co
             if(!(instrument.flags&1u)||pchannel==9)continue;
             if(instrument.collection||instrument.patch>=128||
                 !entry.programs.contains(static_cast<std::uint8_t>(instrument.patch))||
-                (instrument.halionProgram&&instrument.halionProgram->source==dm::HalionProgramSource::localFile)){
+                (instrument.halionProgram&&(instrument.halionProgram->source==dm::HalionProgramSource::localFile||
+                    !registeredSonicProgram(entry,*instrument.halionProgram,pchannel,instrument.patch)))){
                 incompatible.set(pchannel);
                 continue;
             }
@@ -343,9 +356,9 @@ void copySonicSlotMix(HostedInstrument& voice,std::span<const PluginRack::Halion
     }
 }
 
-SonicLocalPlan sonicLocalPlan(const Specs& specs,const PluginAssignment& entry,const dm::SegmentView& segment,
-        const std::filesystem::path& projectFile){
-    std::array<const dm::HalionProgramReference*,16> local{};
+SonicProgramPlan sonicProgramPlan(const Specs& specs,const PluginAssignment& entry,const dm::SegmentView& segment,
+        const std::filesystem::path& projectFile,const SonicFactoryPrograms& factoryPrograms){
+    std::array<const dm::HalionProgramReference*,16> programs{};
     std::array<std::filesystem::path,16> paths;
     std::bitset<16> other;
     const auto routes=defaultPluginChannels(specs);
@@ -355,37 +368,50 @@ SonicLocalPlan sonicLocalPlan(const Specs& specs,const PluginAssignment& entry,c
             const auto channel=part.pchannel;
             if(channel>=routes.size()||!routes[channel]||!(part.flags&1u))continue;
             const auto& ref=part.halionProgram;
-            if(ref&&ref->source==dm::HalionProgramSource::localFile){
+            const bool local=ref&&ref->source==dm::HalionProgramSource::localFile;
+            const bool factory=ref&&!part.collection&&ref->source==dm::HalionProgramSource::factory&&
+                ref->location.starts_with("vstsound://")&&!registeredSonicProgram(entry,*ref,channel,part.patch);
+            if(local||factory){
                 if(channel==9)throw std::runtime_error("HALion Sonic keeps MIDI channel 10 for its GM drum kit");
-                auto path=producer::project::resolveHalionProgramPath(projectFile,ref->location);
-                if(path.empty())throw std::runtime_error("Save the Project to resolve HALion Sonic Program "+ref->name);
-                std::error_code comparison;
-                if(local[channel]&&paths[channel]!=path&&!std::filesystem::equivalent(paths[channel],path,comparison))
-                    throw std::runtime_error("HALion Sonic can use one local Program per part in this Segment");
-                local[channel]=&*ref;
+                auto path=local?producer::project::resolveHalionProgramPath(projectFile,ref->location):std::filesystem::path{};
+                if(local&&path.empty())throw std::runtime_error("Save the Project to resolve HALion Sonic Program "+ref->name);
+                if(const auto* previous=programs[channel]){
+                    std::error_code comparison;
+                    const bool same=previous->source==ref->source&&
+                        (local?(paths[channel]==path||std::filesystem::equivalent(paths[channel],path,comparison)):
+                            previous->location==ref->location);
+                    if(!same)throw std::runtime_error("HALion Sonic needs the same file or factory Program in each Band for this part");
+                }
+                programs[channel]=&*ref;
                 paths[channel]=std::move(path);
             }else{
                 other.set(channel);
-                if(!ref||part.collection)continue;
-                if(channel==9&&ref->name=="[GM 129] Stereo GM Kit"&&(part.patch&0x80000000u))continue;
-                const auto mapped=entry.programs.find(static_cast<std::uint8_t>(part.patch&127));
-                if(channel==9||part.patch>=128||mapped==entry.programs.end()||mapped->second.toStdString()!=ref->name)
+                if(ref&&!part.collection&&!registeredSonicProgram(entry,*ref,channel,part.patch))
                     throw std::runtime_error("Register this Program in HALion Sonic GM Sound Names: "+ref->name);
             }
         }
     }
-    SonicLocalPlan plan;
-    for(unsigned midi=0;midi<local.size();++midi){
-        const auto* ref=local[midi];
+    SonicProgramPlan plan;
+    for(unsigned midi=0;midi<programs.size();++midi){
+        const auto* ref=programs[midi];
         if(!ref)continue;
+        if(other[midi])throw std::runtime_error("HALion Sonic needs the same file or factory Program in each Band for this part");
+        auto& key=plan.prepared[midi];
+        if(ref->source==dm::HalionProgramSource::factory){
+            key=ref->location;
+            if(entry.preparedHalionPrograms[midi]==key)continue;
+            if(const auto found=factoryPrograms.find(ref->location);found!=factoryPrograms.end())
+                plan.loads.push_back({midi,ref->name,found->second});
+            else if(std::ranges::find(plan.uncached,ref->location,&dm::HalionProgramReference::location)==plan.uncached.end())
+                plan.uncached.push_back(*ref);
+            continue;
+        }
         const auto& path=paths[midi];
-        if(other[midi])throw std::runtime_error("HALion Sonic needs the same local Program in each Band for this part");
         std::error_code error;
         const auto modified=std::filesystem::last_write_time(path,error);
         if(error)throw std::runtime_error("HALion Sonic preset file is unavailable: "+path.string());
         const auto size=std::filesystem::file_size(path,error);
         if(error)throw std::runtime_error("HALion Sonic preset file is unavailable: "+path.string());
-        auto& key=plan.prepared[midi];
         key=path.string()+'\n'+std::to_string(std::chrono::duration_cast<std::chrono::microseconds>(modified.time_since_epoch()).count())+
             '\n'+std::to_string(size);
         if(entry.preparedHalionPrograms[midi]!=key)
@@ -394,7 +420,7 @@ SonicLocalPlan sonicLocalPlan(const Specs& specs,const PluginAssignment& entry,c
     return plan;
 }
 
-void loadSonicPrograms(HostedInstrument& voice,const SonicLocalPlan& plan){
+void loadSonicPrograms(HostedInstrument& voice,const SonicProgramPlan& plan){
     if(plan.loads.empty())return;
     auto& processor=voice.processor();
     juce::MemoryBlock previous;
@@ -576,6 +602,10 @@ void stageLocalHalionProgram(const std::filesystem::path& source,const std::file
 
 float stageHalionRequest(const HalionLoadCommand& command,std::filesystem::path& directory){
     constexpr int maximumRequest=1048575; // matches HalionLoader.lua
+    const bool local=command.program.source==dm::HalionProgramSource::localFile;
+    if(!local&&(!command.program.location.starts_with("vstsound://")||
+        command.program.location.find_first_of("\r\n\0",0,3)!=std::string::npos))
+        throw std::runtime_error("Invalid factory Program location for "+command.program.name);
     const auto root=juce::File::getSpecialLocation(juce::File::userDocumentsDirectory)
         .getChildFile("Steinberg/DirectMusic Producer/Requests");
     if(root.createDirectory().failed())throw std::runtime_error("Could not create the HALion requests folder in Documents");
@@ -584,7 +614,6 @@ float stageHalionRequest(const HalionLoadCommand& command,std::filesystem::path&
         auto candidate=std::filesystem::path(root.getChildFile(juce::String(number)).getFullPathName().toStdString());
         if(!std::filesystem::create_directory(candidate))continue;
         directory=std::move(candidate);
-        const bool local=command.program.source==dm::HalionProgramSource::localFile;
         if(local)stageLocalHalionProgram(command.program.location,directory/"program.vstpreset");
         std::ofstream data(directory/"load.txt",std::ios::binary);
         data << command.slots << '\n' << (local?"local":command.program.location) << '\n'
@@ -658,6 +687,7 @@ struct HalionProgramLoad : std::enable_shared_from_this<HalionProgramLoad>{
     Loaded done;
     std::function<bool()> currentProject;
     std::function<void(const HalionLoadCommand&,bool)> assigned;
+    std::function<void(const HalionLoadCommand&,const std::filesystem::path&)> consume;
     engine::AudioPlayer* liveAudio=nullptr;
     std::filesystem::path directory;
     std::size_t nextSound=0;
@@ -711,6 +741,7 @@ struct HalionProgramLoad : std::enable_shared_from_this<HalionProgramLoad>{
             const bool routed=!directory.empty()&&std::filesystem::exists(directory/"routed.vstpreset");
             if(routed||(!directory.empty()&&std::filesystem::exists(directory/"assigned.vstpreset")))settledBlocks+=4;
             if(settledBlocks>=128){
+                if(consume)consume(commands[nextSound],directory);
                 clearRequest();
                 settledBlocks=0;
                 deadline={};nextLoaderLookup={};
@@ -817,6 +848,7 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
     bool sonicStartSnapshotPending=false;
     std::uint64_t preparedSonicEditorState=0;
     std::string halionBandNotice;
+    SonicFactoryPrograms sonicFactoryPrograms;
     struct Audition {
         struct Request {
             dm::HalionProgramReference program;
@@ -1021,7 +1053,7 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
                     throw std::runtime_error("The installed "+discovered.name.toStdString()+" plug-in has a different class ID");
                 assignment.description=discovered;
                 if(product==HalionProduct::full&&assignment.state.isEmpty()&&preset.isEmpty()){
-                    preset=halionLoaderPreset();
+                    preset=bundledHalionPreset("HalionLoader.vstpreset");
                     initialSounds=halionStartingSounds();
                 }
             }catch(const std::exception& e){done({},e.what());return;}
@@ -1060,6 +1092,7 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
     void restore(formats::ByteView bytes,std::optional<HalionProduct> defaultProduct){
         stopHalionAudition(true);
         ++project;
+        sonicFactoryPrograms.clear();
         halionStartupCheck.reset();
         halionStartupResults={};
         whenReady.clear();
@@ -1481,6 +1514,70 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
             result(false,{});
         });
     }
+    void prepareSonicFactoryPrograms(std::vector<dm::HalionProgramReference> programs,std::function<bool()> current,
+            std::function<void(std::string)> complete){
+        const auto self=weak_from_this();
+        juce::MessageManager::callAsync([self,programs=std::move(programs),current=std::move(current),complete=std::move(complete)]{
+            if(!current())return;
+            const auto owner=self.lock();
+            if(!owner)return;
+            try{
+                const auto catalog=readHalionFactoryPresets(HalionProduct::sonic);
+                auto task=std::make_shared<HalionProgramLoad>();
+                for(auto program:programs){
+                    if(owner->sonicFactoryPrograms.contains(program.location))continue;
+                    const auto* preset=findHalionFactoryProgram(catalog,program);
+                    if(!preset)throw std::runtime_error("HALion Sonic Program or library is unavailable: "+program.name);
+                    auto key=std::exchange(program.location,preset->uri);
+                    task->commands.push_back({"1",std::move(program),false,16,std::move(key)});
+                }
+                if(task->commands.empty()){complete({});return;}
+                task->currentProject=current;
+                task->done=[complete](auto,std::string problem){complete(std::move(problem));};
+                task->consume=[self](const auto& command,const auto& directory){
+                    const auto owner=self.lock();
+                    if(!owner)return;
+                    try{
+                        owner->sonicFactoryPrograms.insert_or_assign(command.cacheKey,
+                            readHalionProgramFile(directory/"export.vstpreset",HalionProduct::sonic));
+                    }catch(const std::exception& e){
+                        throw std::runtime_error("HALion 7 could not prepare "+command.program.name+" for Sonic: "+e.what());
+                    }
+                };
+                const auto check=std::make_shared<std::unique_ptr<HalionStartupCheck>>();
+                *check=std::make_unique<HalionStartupCheck>(HalionProduct::full,[self,task,check](std::string problem){
+                    check->reset();
+                    const auto owner=self.lock();
+                    if(!owner||!task->currentProject())return;
+                    if(!problem.empty()){
+                        task->done({},"HALion 7 is required to prepare the Sonic factory Programs. "+problem);
+                        return;
+                    }
+                    try{
+                        auto assignment=halionDefaultAssignment(HalionProduct::full);
+                        assignment.description=findHalionPlugin(owner->factory,HalionProduct::full);
+                        auto preset=bundledHalionPreset("HalionSonicExporter.vstpreset");
+                        const auto output=owner->audio.stats();
+                        const auto rate=output.sampleRate>0?output.sampleRate:48000;
+                        const auto block=static_cast<int>(output.bufferFrames?output.bufferFrames:512);
+                        loadPluginVoice(owner->factory,std::move(assignment),rate,block,false,
+                            [task,preset=std::move(preset),rate,block](auto voice,std::string error){
+                                if(!task->currentProject())return;
+                                if(!voice){task->done({},std::move(error));return;}
+                                try{
+                                    voice->prepare(rate,block);
+                                    auto* client=voice->processor().getVST3Client();
+                                    if(!client||!client->setPreset(preset))
+                                        throw std::runtime_error("HALion 7 could not open the Sonic Program exporter");
+                                    task->voice=std::move(voice);
+                                    task->step();
+                                }catch(const std::exception& e){task->done({},e.what());}
+                            });
+                    }catch(const std::exception& e){task->done({},e.what());}
+                });
+            }catch(const std::exception& e){complete(e.what());}
+        });
+    }
     void loadAuditionProgram(const std::shared_ptr<Audition>& state){
         if(audition!=state||!state->pending)return;
         const auto generation=state->generation;
@@ -1505,16 +1602,31 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
                 return;
             }
             auto readyAt=std::chrono::steady_clock::now();
-            if(request.program.source==dm::HalionProgramSource::localFile){
-                const auto bytes=readHalionProgramFile(request.program.location,HalionProduct::sonic);
-                if(!loadVst3SlotProgram(state->voice->processor(),state->slot,bytes))
+            const auto number=halionGmMidiProgram(request.gmNumber);
+            const bool registered=registeredSonicProgram(entry,request.program,state->slot,
+                request.gmNumber==129?0x80000000u:number.value_or(128));
+            const bool local=request.program.source==dm::HalionProgramSource::localFile;
+            if(local||(!registered&&request.program.location.starts_with("vstsound://"))){
+                formats::Bytes file;
+                const formats::Bytes* bytes=nullptr;
+                if(local){
+                    file=readHalionProgramFile(request.program.location,HalionProduct::sonic);
+                    bytes=&file;
+                }else if(const auto cached=sonicFactoryPrograms.find(request.program.location);cached!=sonicFactoryPrograms.end()){
+                    bytes=&cached->second;
+                }else{
+                    prepareSonicFactoryPrograms({request.program},current,[weak=weak_from_this(),state,complete](std::string error){
+                        if(!error.empty()){complete({},std::move(error));return;}
+                        if(const auto self=weak.lock())self->loadAuditionProgram(state);
+                    });
+                    return;
+                }
+                if(!loadVst3SlotProgram(state->voice->processor(),state->slot,*bytes))
                     throw std::runtime_error("HALion Sonic could not load "+request.program.name+" in the audition Slot.");
                 state->voice->forgetSelectedProgram(state->slot);
                 readyAt+=sonicProgramLead;
             }else if(state->slot!=9){
-                const auto number=halionGmMidiProgram(request.gmNumber);
-                const auto name=number?entry.programs.find(*number):entry.programs.end();
-                if(name==entry.programs.end()||name->second.toStdString()!=request.program.name)
+                if(!registered||!number)
                     throw std::runtime_error("Register this Program in HALion Sonic GM Sound Names before auditioning it.");
                 const auto settled=state->voice->prepareProgram(state->slot,*number);
                 if(settled==std::chrono::steady_clock::time_point{})
@@ -1549,7 +1661,7 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
                 audition->slot=*slot;
             }
             const auto state=audition;
-            state->pending=Audition::Request{program,gmNumber,channel==9,result};
+            state->pending=Audition::Request{program,gmNumber,channel==9||gmNumber>=129,result};
             if(state->voice){loadAuditionProgram(state);return;}
             if(state->loading)return;
 
@@ -1586,6 +1698,39 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
             result(false,e.what());
         }
     }
+    bool applySonicBandPrograms(SonicProgramPlan plan,HalionBandPlan bands,std::function<void(std::string)> complete){
+        if(!plan.uncached.empty())throw std::runtime_error("HALion Sonic factory Programs are still loading");
+        const auto& voice=voices.at(defaultPluginKey);
+        audio.withAudioPaused([&]{loadSonicPrograms(*voice,plan);});
+        assignments.at(defaultPluginKey).preparedHalionPrograms=std::move(plan.prepared);
+        std::optional<PluginAssignment> originalMulti;
+        if(!bands.alternates.empty()||(!bands.sonicRests.empty()&&!defaultEditorVisible())){
+            auto snapshot=assignments;
+            capture(snapshot);
+            originalMulti=std::move(snapshot.at(defaultPluginKey));
+            if(originalMulti->state.isEmpty())
+                throw std::runtime_error("HALion Sonic could not preserve the Multi before Band preparation");
+        }
+        attach(voices,assignments,std::move(bands));
+        sonicMultiBeforePreload=std::move(originalMulti);
+        if(plan.loads.empty())return false;
+        auto warmup=std::make_shared<HalionWarmup>();
+        warmup->voice=voice;
+        warmup->liveAudio=&audio;
+        warmup->readyAt=std::chrono::steady_clock::now()+sonicProgramLead;
+        const auto self=weak_from_this();
+        const auto revision=project;
+        warmup->current=[self,revision]{const auto locked=self.lock();return locked&&locked->project==revision;};
+        warmup->done=[self,revision,complete=std::move(complete)](auto,std::string error) mutable {
+            if(const auto locked=self.lock();locked&&locked->project==revision){
+                locked->editing=false;locked->refreshNeeded=true;locked->refresh();
+                complete(std::move(error));
+            }
+        };
+        editing=true;refreshNeeded=true;refresh();
+        warmup->step();
+        return true;
+    }
     bool prepareBandPrograms(const dm::SegmentView& segment,const music::TempoMap& tempo,double startSeconds,std::string scoreKey,
             const std::filesystem::path& projectFile,std::function<void(std::string)> complete){
         const auto entry=assignments.find(defaultPluginKey);
@@ -1597,7 +1742,7 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
             auto bands=segment.bands.size()>1?sonicBandPlan(assignments,entry->second,segment,tempo,
                 defaultEditorVisible()?std::bitset<16>{}.set():sonicOccupiedChannels()):HalionBandPlan{};
             if(!bands.sonicRests.empty())bands.scoreKey=std::move(scoreKey);
-            auto plan=sonicLocalPlan(assignments,entry->second,segment,projectFile);
+            auto plan=sonicProgramPlan(assignments,entry->second,segment,projectFile,sonicFactoryPrograms);
             const bool sameRoutes=routing.alternates==bands.alternates&&routing.sonicPrograms==bands.sonicPrograms&&
                 routing.sonicRests==bands.sonicRests&&routing.scoreKey==bands.scoreKey;
             if(sameRoutes&&entry->second.preparedHalionPrograms==plan.prepared){
@@ -1608,37 +1753,31 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
             if(sonicMultiBeforePreload){
                 restoreSonicMulti();
                 attach(voices,assignments);
-                plan=sonicLocalPlan(assignments,entry->second,segment,projectFile);
+                plan=sonicProgramPlan(assignments,entry->second,segment,projectFile,sonicFactoryPrograms);
             }
-            audio.withAudioPaused([&]{loadSonicPrograms(*voice->second,plan);});
-            entry->second.preparedHalionPrograms=std::move(plan.prepared);
-            std::optional<PluginAssignment> originalMulti;
-            if(!bands.alternates.empty()||(!bands.sonicRests.empty()&&!defaultEditorVisible())){
-                auto snapshot=assignments;
-                capture(snapshot);
-                originalMulti=std::move(snapshot.at(defaultPluginKey));
-                if(originalMulti->state.isEmpty())
-                    throw std::runtime_error("HALion Sonic could not preserve the Multi before Band preparation");
+            if(!plan.uncached.empty()){
+                editing=true;refreshNeeded=true;refresh();
+                const auto self=weak_from_this();
+                const auto revision=project;
+                prepareSonicFactoryPrograms(std::move(plan.uncached),
+                    [self,revision]{const auto owner=self.lock();return owner&&owner->project==revision;},
+                    [self,revision,segment,bands=std::move(bands),projectFile,
+                        complete=std::move(complete)](std::string problem) mutable {
+                        const auto owner=self.lock();
+                        if(!owner||owner->project!=revision)return;
+                        owner->editing=false;owner->refreshNeeded=true;owner->refresh();
+                        if(problem.empty())try{
+                            if(owner->audio.midiPerformanceRunning()||owner->audio.auditioning())
+                                throw std::runtime_error("Stop playback or capture before loading HALion Sonic Programs");
+                            const auto& entry=owner->assignments.at(defaultPluginKey);
+                            auto prepared=sonicProgramPlan(owner->assignments,entry,segment,projectFile,owner->sonicFactoryPrograms);
+                            if(owner->applySonicBandPrograms(std::move(prepared),std::move(bands),complete))return;
+                        }catch(const std::exception& e){problem=e.what();}
+                        complete(std::move(problem));
+                    });
+                return true;
             }
-            attach(voices,assignments,std::move(bands));
-            sonicMultiBeforePreload=std::move(originalMulti);
-            if(plan.loads.empty())return false;
-            auto warmup=std::make_shared<HalionWarmup>();
-            warmup->voice=voice->second;
-            warmup->liveAudio=&audio;
-            warmup->readyAt=std::chrono::steady_clock::now()+sonicProgramLead;
-            const auto self=weak_from_this();
-            const auto revision=project;
-            warmup->current=[self,revision]{const auto locked=self.lock();return locked&&locked->project==revision;};
-            warmup->done=[self,revision,complete=std::move(complete)](auto,std::string error) mutable {
-                if(const auto locked=self.lock();locked&&locked->project==revision){
-                    locked->editing=false;locked->refreshNeeded=true;locked->refresh();
-                    complete(std::move(error));
-                }
-            };
-            editing=true;refreshNeeded=true;refresh();
-            warmup->step();
-            return true;
+            return applySonicBandPrograms(std::move(plan),std::move(bands),std::move(complete));
         }
         const bool reloadIssued=rack&&rack->reloadedSlots().any();
         if(reloadIssued&&canEdit()&&!loading&&!editing){
@@ -2036,7 +2175,7 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
         dm::SegmentView segment;
         music::TempoMap tempo;
         HalionBandPlan bandPlan;
-        SonicLocalPlan sonicPlan;
+        SonicProgramPlan sonicPlan;
         std::vector<std::uint32_t> queue;
         PluginRack::Voices voices;
         ExportReady done;
@@ -2132,7 +2271,21 @@ struct PluginInstruments::Impl : std::enable_shared_from_this<Impl> {
             offline->specs=std::move(snapshot);
             if(const auto entry=offline->specs.find(defaultPluginKey);entry!=offline->specs.end()&&voices.contains(defaultPluginKey)){
                 if(supportsSonicGmSounds(entry->second.description)){
-                    offline->sonicPlan=sonicLocalPlan(offline->specs,entry->second,segment,projectFile);
+                    offline->sonicPlan=sonicProgramPlan(offline->specs,entry->second,segment,projectFile,sonicFactoryPrograms);
+                    if(!offline->sonicPlan.uncached.empty()){
+                        const auto self=weak_from_this();
+                        const auto revision=project;
+                        prepareSonicFactoryPrograms(std::move(offline->sonicPlan.uncached),
+                            [self,revision]{const auto owner=self.lock();return owner&&owner->project==revision;},
+                            [self,rate,done=std::move(done),segment=std::move(segment),tempo=std::move(tempo),
+                                scoreKey=std::move(scoreKey),projectFile=std::move(projectFile)](std::string problem) mutable {
+                                if(!problem.empty()){done({},std::move(problem));return;}
+                                if(const auto owner=self.lock())
+                                    owner->prepareExport(rate,std::move(done),std::move(segment),std::move(tempo),
+                                        std::move(scoreKey),std::move(projectFile));
+                            });
+                        return;
+                    }
                     if(segment.bands.size()>1)
                         offline->bandPlan=sonicBandPlan(offline->specs,entry->second,segment,tempo,sonicOccupiedChannels());
                     if(!offline->bandPlan.sonicRests.empty())offline->bandPlan.scoreKey=std::move(scoreKey);

@@ -13,6 +13,12 @@ Producer Releaseの操作確認でのSonic 7.5.10のブラウザー。音色名�
 
 ## GM外の音色を使う
 
+### インストール済みの工場Programを選ぶ
+
+BandまたはSequenceの **HALion Programs…** → **All Libraries** でライブラリを選びます。たとえば **Carrier8** の **Altered Wave** や **Model C** の **All Bars** を検索し、**Audition** で試聴して **Choose** で確定できます。HALion 7を同じMacにインストールすると、Producerが必要なProgramをSonic用に準備します。Projectには工場音色の参照が保存されるので、移行先でも両製品と該当ライブラリを使えるようにします。
+
+PChannel 10はGMキット用です。同じSegmentの同じPChannelで工場Programを使う場合は、各Bandの音色をそろえます。複数の工場Programを使う曲では、それぞれに別のPChannelを割り当てます。
+
 ### Sonic側でGM番号を付ける
 
 1. 使いたい音色をSonicのMediaBayで探し、**GM Sound** 列で番号を割り当てます。工場コンテンツから編集するときは、必要に応じて別名でユーザーProgramを作ります。同じ番号が複数の音色に付いている場合はRatingで選択が変わるため、先に意図した音色が読み込まれることを確認します。
@@ -27,7 +33,7 @@ Sonicで音色を単体Programとして保存し、Producerの **HALion Programs
 
 ## 再生前の音色準備
 
-Projectを開くと、停止位置で使うGM音色と単体Programを準備します。準備中に **再生** を押すと、必要な音色を待ってから演奏します。待機中の再生要求は **停止** で取り消せます。
+Projectを開くと、停止位置で使うGM音色、工場Program、単体Programを準備します。準備中に **再生** を押すと、必要な音色を待ってから演奏します。待機中の再生要求は **停止** で取り消せます。
 
 次回の起動でも同じ位置から再生したい場合は、Projectを開いて演奏を始める前にその位置へ移動し、音色の準備が終わってから保存します。保存したMultiと音色の番号、登録名、配線、プラグインの版が合うと、読み込み済みの音色を再利用します。同じSlotを使う追加出力の試験では、第3小節から再生したときのPlayから初音までが約10.0秒から約4.1秒になりました。保存時と異なるGM音色から始める場合や、単体Programを更新した場合は、必要な音色を準備してから再生します。[途中開始の保存と別起動の比較](../../development/halion-expansion-sonic-prepared-split-2026-12-08.md)
 

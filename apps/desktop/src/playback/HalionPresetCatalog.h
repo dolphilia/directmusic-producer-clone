@@ -30,7 +30,8 @@ constexpr std::optional<std::uint8_t> halionGmMidiProgram(int displayNumber) noe
 }
 
 // Return HALion factory content visible in the local Steinberg MediaBay index.
-std::vector<HalionFactoryPreset> readHalionFactoryPresets(bool programsOnly=true);
+std::vector<HalionFactoryPreset> readHalionFactoryPresets(HalionProduct=HalionProduct::full,bool programsOnly=true);
+std::vector<HalionFactoryPreset> readHalionFactoryPresets(const std::filesystem::path&,HalionProduct,bool programsOnly=true);
 const HalionFactoryPreset* findHalionFactoryProgram(std::span<const HalionFactoryPreset>,
     const producer::formats::directmusic::HalionProgramReference&);
 producer::formats::Bytes readHalionProgramFile(const std::filesystem::path& path,HalionProduct product=HalionProduct::full);

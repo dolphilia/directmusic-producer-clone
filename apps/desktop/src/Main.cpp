@@ -3531,8 +3531,7 @@ public:
                 [launchPrepared](std::string problem) mutable {
                     launchPrepared(launchPrepared,std::move(problem));
                 });
-            // The local Sonic files have already been submitted synchronously.
-            // Selecting GM sounds on other slots can share their warmup time.
+            // GM sounds on other Sonic slots can start preparing while Programs settle.
             const bool sonic=pluginInstruments&&pluginInstruments->defaultHalion()==desktop::HalionProduct::sonic;
             const auto gm=(!preparingHalion||sonic)?gmDelay():desktop::PluginInstruments::GmSoundWait{};
             const auto delay=gm.milliseconds;
@@ -11237,7 +11236,7 @@ private:
         if(!product)return false;
         try{
             std::optional<std::vector<desktop::HalionFactoryPreset>> catalog;
-            try{catalog=desktop::readHalionFactoryPresets();}
+            try{catalog=desktop::readHalionFactoryPresets(*product);}
             catch(const std::exception&){/* Local files and GM registrations remain inspectable. */}
             std::bitset<16> routed;
             for(std::uint32_t channel=0;channel<routed.size();++channel)

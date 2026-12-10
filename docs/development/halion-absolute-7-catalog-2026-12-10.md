@@ -1,0 +1,7 @@
+# Absolute 7のHALion音色一覧
+
+2026-12-10。Absolute 7の追加ライブラリを登録済みのMacで、MediaBayのSQLite索引を読み取り専用で確認した。工場ProgramはHALion 7向けが34ライブラリ6,145件、うちSonic互換が33ライブラリ5,875件だった。Sonicの互換判定には索引のVST3クラスIDを使い、現行SonicとSonic SEの両方を含める。Program、Layer、Multiは索引の種別を引き継ぐ。全ライブラリの一覧はブラウザーを開くときと **Refresh Library List** で読み直す。[索引の照会](../../apps/desktop/src/playback/HalionPresetCatalog.cpp) · [ブラウザー](../../apps/desktop/src/editors/HalionProgramBrowser_mac.mm)
+
+Sonicに工場Programを割り当てると、ProjectはMediaBayのURIを保存する。試聴、再生、オーディオ書き出しで必要になったとき、Producerは別インスタンスのHALion 7で対象Programを読み、Luaの `savePreset` でSonic用の単体Programを一時領域に書き出す。Producerは `Prog` を検査し、対象Slotを指定してVST3の `IProgramListData` に渡す。書き出したファイルは要求完了時に片づけ、同じProjectを開いている間はURIごとに変換結果を再利用する。GM用のPChannel 10と登録済みGM音色は従来の経路を使う。[Lua書き出し](../../apps/desktop/assets/HalionSonicExporter.lua) · [ProducerのProgram準備](../../apps/desktop/src/appearance/PluginInstruments.cpp) · [SteinbergのsavePreset](https://steinbergmedia.github.io/halion-script-api/HALion-Script/pages/savePreset.html)
+
+ReleaseのCTestは167件通過。索引の回帰テストでは、現行SonicとSonic SE、HALion専用、同名の別音色、LayerとMulti、別製品、追加登録後の再読込を確認した。独立VST3ホストでは、Releaseに同梱した書き出し用プリセットでCarrier8の **Altered Wave** を準備し、Sonicのスロット3でPCMを確認した。Model Cの **All Bars** は同じLua APIを使った試作で書き出し、スロット2でPCMを確認した。Producerでの試験用Sonic Projectは開いたが、MediaBayクライアントがmacOSのホスト名解決を待って起動確認が終了したため、Producer内での試聴、保存後の再演奏、WAV書き出しの照合は保留。スタックの待機箇所は `mediaclient → NSHost blockingResolveUntil:`。[外部ディスクの検証結果](/Volumes/CT2000X8/directmusic-producer-clone/archive/2026-12-10/scratch/absolute7-catalog.1TVRJ3c9)

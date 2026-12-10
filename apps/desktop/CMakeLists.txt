@@ -197,10 +197,11 @@ if(TARGET SQLite3::SQLite3)
 else()
   target_link_libraries(producer_desktop PRIVATE SQLite::SQLite3)
 endif()
-set(producer_halion_loader "${CMAKE_CURRENT_SOURCE_DIR}/assets/HalionLoader.vstpreset")
-set_source_files_properties("${producer_halion_loader}"
+set(producer_halion_presets "${CMAKE_CURRENT_SOURCE_DIR}/assets/HalionLoader.vstpreset"
+  "${CMAKE_CURRENT_SOURCE_DIR}/assets/HalionSonicExporter.vstpreset")
+set_source_files_properties(${producer_halion_presets}
   PROPERTIES HEADER_FILE_ONLY TRUE MACOSX_PACKAGE_LOCATION "Resources/Instruments")
-target_sources(producer_desktop PRIVATE "${producer_halion_loader}")
+target_sources(producer_desktop PRIVATE ${producer_halion_presets})
 include(${PROJECT_SOURCE_DIR}/cmake/GeneralUserGS.cmake)
 producer_generaluser_gs_assets(producer_soundfont producer_soundfont_license)
 set_source_files_properties("${producer_soundfont}" "${producer_soundfont_license}"

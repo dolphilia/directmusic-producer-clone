@@ -1,6 +1,7 @@
 #include "../apps/desktop/src/editors/HalionReferenceAudit.h"
 
 #include <producer/formats/style.h>
+#include <sqlite3.h>
 
 #include <algorithm>
 #include <iostream>
@@ -59,7 +60,7 @@ void referenceAudit(){
     const auto session=std::make_shared<project::Session>("Relink");
     const auto projectFile=temp.path/"Relink.pro";
     const dm::HalionProgramReference local{dm::HalionProgramSource::localFile,"Voice","Local Presets","Original/Voice.vstpreset"};
-    const dm::HalionProgramReference factory{dm::HalionProgramSource::factory,"Piano","Factory Library","vstsound://old/Piano"};
+    const dm::HalionProgramReference factory{dm::HalionProgramSource::factory,"Piano","Sonic Selection","vstsound://old/Piano"};
     dm::BandInstrument part;
     part.flags|=1u;
     part.halionProgram=local;
@@ -96,7 +97,7 @@ void referenceAudit(){
     writePreset(b,HalionProduct::full,2,"program");
     writePreset(incompatible,HalionProduct::sonic,3);
     writePreset(layer,HalionProduct::full,4,"program/layer");
-    const std::vector<desktop::HalionFactoryPreset> catalog{{.uri="vstsound://current/Piano",.name="Piano",.library="Factory Library"}};
+    const std::vector<desktop::HalionFactoryPreset> catalog{{.uri="vstsound://current/Piano",.name="Piano",.library="Sonic Selection"}};
     const std::bitset<16> routed(0xffff);
     HalionReferenceAudit audit(session,HalionProduct::full,routed,{},catalog);
     const auto rowFor=[&](const std::shared_ptr<project::Document>& document){
@@ -123,7 +124,7 @@ void referenceAudit(){
         "Recovery/B/Voice.vstpreset"&&saved.entries().at(1).document->bytes()==originalOther,
         "Relink did not restore the explicit candidate and document scope");
     auto ambiguous=catalog;
-    ambiguous.push_back({.uri="vstsound://duplicate/Piano",.name="Piano",.library="Factory Library"});
+    ambiguous.push_back({.uri="vstsound://duplicate/Piano",.name="Piano",.library="Sonic Selection"});
     HalionReferenceAudit unavailable(session,HalionProduct::full,routed,{},ambiguous);
     require(std::ranges::any_of(unavailable.rows(),[](const auto& row){return row.status=="Ambiguous factory Program";}),
         "Same-name factory sources were silently confused");
@@ -134,10 +135,55 @@ void referenceAudit(){
     require(std::ranges::any_of(sonic.rows(),[](const auto& row){
         return row.sound=="Piano"&&row.source.starts_with("GM 001")&&row.status.ends_with("Registered");
     }),"Sonic GM registration and Program name are missing");
+    HalionReferenceAudit sonicFactory(session,HalionProduct::sonic,routed,{},catalog);
+    require(std::ranges::any_of(sonicFactory.rows(),[](const auto& row){
+        return row.sound=="Piano"&&row.source=="Sonic Selection"&&row.status=="Indexed by name and library";
+    }),"Unregistered factory Program was reported as a GM number");
+}
+
+void factoryCatalog(){
+    Temp temp;
+    const auto path=temp.path/"mediabay3.db";
+    sqlite3* raw=nullptr;
+    const auto open=sqlite3_open(path.c_str(),&raw);
+    const std::unique_ptr<sqlite3,decltype(&sqlite3_close)> database(raw,sqlite3_close);
+    require(open==SQLITE_OK,"Could not create MediaBay test index");
+    const auto exec=[&](const char* sql){require(sqlite3_exec(raw,sql,nullptr,nullptr,nullptr)==SQLITE_OK,"MediaBay test SQL failed");};
+    exec(R"sql(
+        CREATE TABLE media(url, FileName, MediaLibraryName, MusicalCategory, MusicalInstrument,
+            MusicalStyle, MusicalSubStyle, MusicalGmSound, VST3UnitTypePath, PlugInName, VST3UniqueID);
+        INSERT INTO media VALUES
+            ('vstsound://full/Voice','Voice.vstpreset','FM Lab','Synth','Synth|FM','','',0,'program',
+                'HALion 4','3B63D74130B34AE397AF92A9659137D5'),
+            ('vstsound://sonic/Voice','Voice.vstpreset','Carrier8','Synth','Synth|FM','Electronic','Electronic|Ambient',0,'program',
+                'HALion Sonic','8070628d8a894713a7ff69e89507daea'),
+            ('vstsound://legacy/Voice','Voice.vstpreset','Model C','Organ','Organ|Electric','','',0,'program',
+                'HALion Sonic SE','5B6D6402C5F74C35B3BE88ADF7FC7D27'),
+            ('vstsound://legacy/Layer','Layer.vstpreset','Model C','','','','',0,'program/layer',
+                'HALion Sonic SE','5B6D6402C5F74C35B3BE88ADF7FC7D27'),
+            ('vstsound://legacy/Multi/Kit.vstpreset','Kit.vstpreset','Model C','','','','',0,'',
+                'HALion Sonic SE','5B6D6402C5F74C35B3BE88ADF7FC7D27'),
+            ('vstsound://drums/Kit','Kit.vstpreset','Drums','','','','',0,'program','Groove Agent',''),
+            ('file:///Local.vstpreset','Local.vstpreset','User','','','','',0,'program',
+                'HALion Sonic','8070628D8A894713A7FF69E89507DAEA');
+    )sql");
+    const auto full=desktop::readHalionFactoryPresets(path,HalionProduct::full);
+    const auto sonic=desktop::readHalionFactoryPresets(path,HalionProduct::sonic);
+    require(full.size()==3&&sonic.size()==2&&sonic[0].library=="Carrier8"&&sonic[1].library=="Model C",
+        "Factory catalog did not distinguish modern and legacy Sonic programs from HALion-only, local or unrelated presets");
+    require(sonic[0].subCategory=="FM"&&sonic[0].subStyle=="Ambient"&&sonic[0].uri!=sonic[1].uri,
+        "Catalog lost sound classifications or distinct sources with the same name");
+    const auto all=desktop::readHalionFactoryPresets(path,HalionProduct::sonic,false);
+    require(all.size()==4&&all[0].kind==desktop::HalionPresetKind::multi&&all[1].kind==desktop::HalionPresetKind::layer,
+        "Sonic catalog did not preserve Layer and Multi types");
+    exec(R"sql(INSERT INTO media VALUES ('vstsound://new/Grand','Grand.vstpreset','New Library','','','','',0,'program',
+        'HALion Sonic','8070628D8A894713A7FF69E89507DAEA'))sql");
+    require(desktop::readHalionFactoryPresets(path,HalionProduct::sonic).size()==3,
+        "New installed content did not appear when the MediaBay index was reopened");
 }
 }
 
 int main(){
-    try{referenceAudit();}
+    try{referenceAudit();factoryCatalog();}
     catch(const std::exception& error){std::cerr<<error.what()<<'\n';return 1;}
 }

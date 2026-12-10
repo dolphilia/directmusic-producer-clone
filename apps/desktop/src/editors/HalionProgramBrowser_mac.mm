@@ -43,7 +43,7 @@ namespace desktop {
 namespace {
 namespace dm=producer::formats::directmusic;
 using SoundList=std::vector<dm::HalionProgramReference>;
-constexpr int width=840,height=480;
+constexpr int width=840,height=519;
 constexpr std::size_t recentLimit=32;
 NSString* ns(const std::string& text){
     auto* value=[NSString stringWithUTF8String:text.c_str()];
@@ -60,7 +60,8 @@ struct Entry {
     bool available=true;
 };
 bool sameSound(const dm::HalionProgramReference& a,const dm::HalionProgramReference& b){
-    return a.source==b.source&&a.location==b.location;
+    return a.source==b.source&&a.location==b.location&&
+        (!a.location.empty()||a==b);
 }
 auto findSound(const SoundList& sounds,const dm::HalionProgramReference& ref){
     return std::ranges::find_if(sounds,[&](const auto& sound){return sameSound(sound,ref);});
@@ -102,6 +103,7 @@ struct HalionProgramBrowser::Impl : std::enable_shared_from_this<Impl> {
     NSSearchField* search=nil;
     NSPopUpButton* mode=nil;
     NSPopUpButton* collection=nil;
+    NSPopUpButton* library=nil;
     std::array<NSPopUpButton*,4> filters{};
     NSTableView* table=nil;
     NSButton* choose=nil;
@@ -109,12 +111,15 @@ struct HalionProgramBrowser::Impl : std::enable_shared_from_this<Impl> {
     NSButton* open=nil;
     NSButton* favorite=nil;
     NSButton* auditionButton=nil;
+    NSButton* refreshIndex=nil;
     NSTextField* status=nil;
     std::vector<Entry> entries;
     std::vector<std::size_t> filtered;
     std::optional<dm::HalionProgramReference> current;
     std::optional<Entry> accepted;
     SoundList used,recent,favorites;
+    SoundList openedFiles;
+    BandSoundNames sonicGmSounds;
     juce::PropertySet* settings=nullptr;
     std::string indexStatus;
     HalionProduct product=HalionProduct::full;
@@ -132,13 +137,14 @@ struct HalionProgramBrowser::Impl : std::enable_shared_from_this<Impl> {
             if(sender==choose){accept();return;}
             if(sender==cancel){window.finish(0);return;}
             if(sender==open){pickFile();return;}
+            if(sender==refreshIndex){reload();return;}
             if(sender==favorite){toggleFavorite();return;}
             if(sender==auditionButton){
                 if(followSelection)stopAudition(false);
                 else{followSelection=true;updateSelection();}
                 return;
             }
-            if(sender==mode||sender==collection||sender==filters[0]||sender==filters[2])updateFilters();
+            if(sender==mode||sender==collection||sender==library||sender==filters[0]||sender==filters[2])updateFilters();
             filterRows();
         };
         actions->count=[this]{return static_cast<NSInteger>(filtered.size());};
@@ -156,12 +162,14 @@ struct HalionProgramBrowser::Impl : std::enable_shared_from_this<Impl> {
         mode=popup(NSMakeRect(596,16,226,26),@"Sound type");
         [mode addItemsWithTitles:@[@"Programs",@"GM",@"Layers",@"Multis",@"All sound types"]];
 
+        library=popup(NSMakeRect(18,55,390,26),@"Sound library");
+        refreshIndex=button(@"Refresh Library List",NSMakeRect(642,55,180,26),@"");
         constexpr std::array labels{"Category","Sub Category","Style","Sub Style"};
         for(std::size_t i=0;i<filters.size();++i)
-            filters[i]=popup(NSMakeRect(18+static_cast<CGFloat>(i)*203,55,196,26),
+            filters[i]=popup(NSMakeRect(18+static_cast<CGFloat>(i)*203,94,196,26),
                 [NSString stringWithUTF8String:labels[i]]);
 
-        auto* scroll=[[[NSScrollView alloc] initWithFrame:NSMakeRect(18,94,804,322)] autorelease];
+        auto* scroll=[[[NSScrollView alloc] initWithFrame:NSMakeRect(18,133,804,322)] autorelease];
         scroll.hasVerticalScroller=YES;
         scroll.borderType=NSBezelBorder;
         table=[[[NSTableView alloc] initWithFrame:scroll.bounds] autorelease];
@@ -184,15 +192,15 @@ struct HalionProgramBrowser::Impl : std::enable_shared_from_this<Impl> {
         [root addSubview:scroll];
 
         status=[NSTextField labelWithString:@""];
-        status.frame=NSMakeRect(18,424,804,18);
+        status.frame=NSMakeRect(18,463,804,18);
         status.textColor=NSColor.secondaryLabelColor;
         status.lineBreakMode=NSLineBreakByTruncatingTail;
         [root addSubview:status];
-        open=button(@"Open Preset File…",NSMakeRect(18,448,180,24),@"");
-        favorite=button(@"Add to Favorites",NSMakeRect(208,448,184,24),@"");
-        auditionButton=button(@"Audition",NSMakeRect(402,448,138,24),@"");
-        cancel=button(@"Cancel",NSMakeRect(630,448,92,24),@"\033");
-        choose=button(@"Choose",NSMakeRect(730,448,92,24),@"\r");
+        open=button(@"Open Preset File…",NSMakeRect(18,487,180,24),@"");
+        favorite=button(@"Add to Favorites",NSMakeRect(208,487,184,24),@"");
+        auditionButton=button(@"Audition",NSMakeRect(402,487,138,24),@"");
+        cancel=button(@"Cancel",NSMakeRect(630,487,92,24),@"\033");
+        choose=button(@"Choose",NSMakeRect(730,487,92,24),@"\r");
     }
     ~Impl(){
         openFile.reset();
@@ -241,18 +249,24 @@ struct HalionProgramBrowser::Impl : std::enable_shared_from_this<Impl> {
         updateFilters();
         filterRows();
     }
-    void load(const BandSoundNames& sonicGmSounds){
+    void reload(){
+        std::optional<dm::HalionProgramReference> selected;
+        if(const auto* entry=selection())selected=entry->reference;
+        if(followSelection)stopAudition(false);
+        [table deselectAll:nil];
+        filtered.clear();
+        load();
+        updateFilters();
+        filterRows(std::move(selected));
+    }
+    void load(){
+        entries.clear();
+        indexStatus.clear();
         try{
-            for(auto& preset:readHalionFactoryPresets(false)){
+            for(auto& preset:readHalionFactoryPresets(product,false)){
                 if(product==HalionProduct::sonic){
-                    if(preset.kind!=HalionPresetKind::program||preset.library!="Sonic Selection")continue;
-                    if(sonicDrums&&preset.gmNumber!=129)continue;
-                    if(!sonicDrums){
-                        const auto number=halionGmMidiProgram(preset.gmNumber);
-                        if(!number)continue;
-                        const auto name=sonicGmSounds.find(*number);
-                        if(name==sonicGmSounds.end()||name->second.toStdString()!=preset.name)continue;
-                    }
+                    if(sonicDrums&&(preset.kind!=HalionPresetKind::program||preset.library!="Sonic Selection"||
+                        preset.gmNumber!=129))continue;
                 }
                 entries.push_back({{dm::HalionProgramSource::factory,std::move(preset.name),
                     std::move(preset.library),std::move(preset.uri)},
@@ -263,7 +277,10 @@ struct HalionProgramBrowser::Impl : std::enable_shared_from_this<Impl> {
         if(product==HalionProduct::sonic&&!sonicDrums){
             for(const auto& [number,name]:sonicGmSounds){
                 const auto displayNumber=static_cast<int>(number)+1;
-                if(std::ranges::any_of(entries,[&](const auto& entry){return entry.gmNumber==displayNumber;}))continue;
+                if(std::ranges::any_of(entries,[&](const auto& entry){
+                    return entry.gmNumber==displayNumber&&entry.reference.library=="Sonic Selection"&&
+                        entry.reference.name==name.toStdString();
+                }))continue;
                 const auto label="GM "+juce::String(displayNumber).paddedLeft('0',3);
                 entries.push_back({{dm::HalionProgramSource::factory,name.toStdString(),label.toStdString(),{}},{},displayNumber});
             }
@@ -283,7 +300,7 @@ struct HalionProgramBrowser::Impl : std::enable_shared_from_this<Impl> {
             entries.push_back({ref,{},0,HalionPresetKind::program,exists});
         };
         if(current)addStored(*current);
-        for(const auto* list:{&used,&recent,&favorites}){
+        for(const auto* list:{&used,&recent,&favorites,&openedFiles}){
             for(const auto& ref:*list)addStored(ref);
         }
         std::ranges::stable_sort(entries,[](const auto& a,const auto& b){
@@ -313,26 +330,36 @@ struct HalionProgramBrowser::Impl : std::enable_shared_from_this<Impl> {
         const auto* list=selectedCollection();
         return !list||findSound(*list,entry.reference)!=list->end();
     }
+    bool showsLibrary(const Entry& entry) const{
+        return library.indexOfSelectedItem<=0||[library.titleOfSelectedItem isEqualToString:ns(entry.reference.library)];
+    }
+    void populate(NSPopUpButton* popup,NSString* all,const std::set<std::string>& values){
+        NSString* old=[[popup titleOfSelectedItem] copy];
+        [popup removeAllItems];
+        [popup addItemWithTitle:all];
+        for(const auto& value:values)[popup addItemWithTitle:ns(value)];
+        if(old&&[popup itemWithTitle:old])[popup selectItemWithTitle:old];
+        [old release];
+    }
     void updateFilters(){
+        std::set<std::string> libraries;
+        for(const auto& entry:entries)
+            if(!entry.reference.library.empty()&&showsType(entry)&&showsCollection(entry))
+                libraries.insert(entry.reference.library);
+        populate(library,@"All Libraries",libraries);
         const std::array names{@"All Categories",@"All Sub Categories",@"All Styles",@"All Sub Styles"};
         for(std::size_t i=0;i<filters.size();++i){
-            auto* popup=filters[i];
-            NSString* old=[[popup titleOfSelectedItem] copy];
-            [popup removeAllItems];
-            [popup addItemWithTitle:names[i]];
             std::set<std::string> values;
             for(const auto& entry:entries){
-                if(!showsType(entry)||!showsCollection(entry))continue;
+                if(!showsType(entry)||!showsCollection(entry)||!showsLibrary(entry))continue;
                 if((i==1||i==3)&&filters[i-1].indexOfSelectedItem>0&&
                     ![filters[i-1].titleOfSelectedItem isEqualToString:ns(entry.tags[i-1])])continue;
                 if(!entry.tags[i].empty())values.insert(entry.tags[i]);
             }
-            for(const auto& value:values)[popup addItemWithTitle:ns(value)];
-            if(old&&[popup itemWithTitle:old])[popup selectItemWithTitle:old];
-            [old release];
+            populate(filters[i],names[i],values);
         }
     }
-    void filterRows(){
+    void filterRows(std::optional<dm::HalionProgramReference> selectedSound={}){
         const juce::ScopedValueSetter guard(updatingRows,true);
         std::optional<std::size_t> previous;
         if(table.selectedRow>=0&&static_cast<std::size_t>(table.selectedRow)<filtered.size())
@@ -341,7 +368,7 @@ struct HalionProgramBrowser::Impl : std::enable_shared_from_this<Impl> {
         filtered.clear();
         for(std::size_t index=0;index<entries.size();++index){
             const auto& entry=entries[index];
-            if(!showsType(entry)||!showsCollection(entry))continue;
+            if(!showsType(entry)||!showsCollection(entry)||!showsLibrary(entry))continue;
             bool visible=true;
             for(std::size_t tag=0;tag<filters.size();++tag)
                 if(filters[tag].indexOfSelectedItem>0&&
@@ -355,6 +382,7 @@ struct HalionProgramBrowser::Impl : std::enable_shared_from_this<Impl> {
             std::ranges::sort(filtered,{},[&](auto index){return findSound(recent,entries[index].reference)-recent.begin();});
         }
         const auto selected=std::ranges::find_if(filtered,[&](auto index){
+            if(selectedSound)return sameSound(entries[index].reference,*selectedSound);
             return previous==index||(!previous&&current&&sameSound(entries[index].reference,*current));
         });
         [table reloadData];
@@ -466,13 +494,15 @@ struct HalionProgramBrowser::Impl : std::enable_shared_from_this<Impl> {
             if(path.empty())return;
             try{readHalionProgramFile(path,product);}
             catch(const std::exception& e){status.stringValue=ns(e.what());return;}
-            dm::HalionProgramReference file{dm::HalionProgramSource::localFile,path.stem().string(),"Local Presets",path.string()};
+            const dm::HalionProgramReference file{dm::HalionProgramSource::localFile,path.stem().string(),"Local Presets",path.string()};
+            if(findSound(openedFiles,file)==openedFiles.end())openedFiles.push_back(file);
             const auto existing=std::ranges::find_if(entries,[&](const auto& entry){return sameSound(file,entry.reference);});
             const auto index=static_cast<std::size_t>(existing-entries.begin());
-            if(existing==entries.end())entries.push_back({std::move(file),{}});
+            if(existing==entries.end())entries.push_back({file,{}});
             else existing->available=true;
             [collection selectItemAtIndex:0];
             [mode selectItemAtIndex:0];
+            [library selectItemAtIndex:0];
             search.stringValue=@"";
             updateFilters();
             for(auto* filter:filters)[filter selectItemAtIndex:0];
@@ -499,10 +529,10 @@ bool HalionProgramBrowser::show(void* owner,std::uint32_t pchannel,HalionProduct
     ui->audition=std::move(preview);
     ui->stop=std::move(stop);
     ui->sonicDrums=product==HalionProduct::sonic&&pchannel==9;
-    if(product==HalionProduct::sonic){
+    if(ui->sonicDrums){
         [ui->mode removeAllItems];
         [ui->mode addItemsWithTitles:@[@"Programs",@"GM"]];
-        ui->open.hidden=ui->sonicDrums;
+        ui->open.hidden=YES;
     }
     ui->current=std::move(current);
     ui->used=std::move(used);
@@ -510,7 +540,8 @@ bool HalionProgramBrowser::show(void* owner,std::uint32_t pchannel,HalionProduct
     const auto saved=settings.getXmlValue(ui->settingsKey());
     ui->recent=readSounds(saved.get(),"Recent");
     ui->favorites=readSounds(saved.get(),"Favorites");
-    ui->load(sonicGmSounds);
+    ui->sonicGmSounds=std::move(sonicGmSounds);
+    ui->load();
     ui->updateFilters();
     ui->filterRows();
     const auto title=std::string(product==HalionProduct::sonic?"HALion Sonic Program — PChannel ":"HALion Program — PChannel ")+

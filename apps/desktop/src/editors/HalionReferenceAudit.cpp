@@ -104,17 +104,27 @@ HalionReferenceAudit::HalionReferenceAudit(std::shared_ptr<project::Session> ses
                     row.status=factoryStatus(catalog,*row.reference);
                 }else{
                     const auto registered=gm.find(number);
-                    row.source=gmKit?gmLabel(129):gmNumber&&!drums?gmLabel(static_cast<unsigned>(number)+1):"Sonic GM";
-                    row.sound=row.reference?row.reference->name:
-                        gmKit?"Stereo GM Kit":registered==gm.end()?row.source:registered->second;
-                    if(row.reference){
-                        row.source+=" · "+row.reference->library;
-                        row.status=factoryStatus(catalog,*row.reference)+" · ";
+                    const bool registeredGm=gmNumber&&!drums&&registered!=gm.end()&&(!row.reference||
+                        (registered->second==row.reference->name&&
+                            (row.reference->location.empty()||row.reference->library=="Sonic Selection")));
+                    const bool registeredKit=gmKit&&(!row.reference||row.reference->name=="[GM 129] Stereo GM Kit");
+                    if(row.reference&&row.reference->location.starts_with("vstsound://")&&!registeredGm&&!registeredKit){
+                        row.sound=row.reference->name;
+                        row.source=row.reference->library;
+                        row.status=factoryStatus(catalog,*row.reference);
+                        if(drums)row.status+=" · Sonic GM drum Slot";
+                    }else{
+                        row.source=gmKit?gmLabel(129):gmNumber&&!drums?gmLabel(static_cast<unsigned>(number)+1):"Sonic GM";
+                        row.sound=row.reference?row.reference->name:
+                            gmKit?"Stereo GM Kit":registered==gm.end()?row.source:registered->second;
+                        if(row.reference){
+                            row.source+=" · "+row.reference->library;
+                            row.status=factoryStatus(catalog,*row.reference)+" · ";
+                        }
+                        if(registeredKit)row.status+="GM drum kit";
+                        else if(registeredGm)row.status+="Registered";
+                        else row.status+="GM name not registered";
                     }
-                    if(gmKit&&(!row.reference||row.reference->name=="[GM 129] Stereo GM Kit"))row.status+="GM drum kit";
-                    else if(gmNumber&&!drums&&registered!=gm.end()&&(!row.reference||registered->second==row.sound))
-                        row.status+="Registered";
-                    else row.status+="GM name not registered";
                 }
                 if(!playable)row.status+=" · Inactive";
                 rows_.push_back(std::move(row));

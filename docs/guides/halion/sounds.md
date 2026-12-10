@@ -37,7 +37,9 @@
 
 標準音源にHALion 7またはHALion Sonic 7を選んだ場合、点の位置で対象の音符にだけ値が適用されます。途中からの再生やループの折り返しでは、その位置までの値を復元します。全区間・範囲WAVにも反映されます。パート全体の音量・パンを変えるときは、ミキサーやCCレーンを使います。[Note Expressionの実機照合](../../development/halion-expansion-note-expression-2026-12-08.md) · [パートの音量とパン](mix.md)
 
-## HALion 7の工場音色を探す
+## インストール済みの工場音色を探す
+
+ブラウザーを開くと、Steinberg MediaBayに登録された、現在の音源に対応するライブラリを読み込みます。**All Libraries** でライブラリを絞り込めます。追加コンテンツがMediaBayに反映されたら、ブラウザーの **Refresh Library List** で一覧を更新します。
 
 | やりたいこと | 検索や絞り込み |
 | --- | --- |
@@ -47,7 +49,7 @@
 | 曲調で探す | **Style → Electronica/Dance** と **Sub Style → Funky House** を選び、例えば **Bounce House 01** を検索する |
 | 同名の音色を区別する | **Big Hybrid String** のように複数行ある場合は **Library** 列を見て、使いたい方を選ぶ |
 
-工場音色はライブラリとMediaBayの識別子を含めて保存されます。表示名が同じProgramでも、ライブラリが違えば別の音色として扱われます。Sonicのブラウザーは登録されたGM音色と互換の単体Programを扱います。[Sonicの設定](sonic.md)
+工場音色はライブラリとMediaBayの識別子を含めて保存されます。表示名が同じProgramでも、ライブラリが違えば別の音色として扱われます。Sonicでも、HALion Sonic／Sonic SE向けの工場Programを選べます。試聴・再生時の準備には、同じMacにHALion 7が必要です。[Sonicの設定](sonic.md)
 
 ## 使用中の音色・最近使った音色・お気に入り
 
